@@ -7,9 +7,57 @@ use std::{
 fn request(
     value: Value,
     runs: &mut BTreeMap<String, Replay>,
+    survival_runs: &mut BTreeMap<String, agent_arena_demo::survival::Replay>,
     lab: &mut Option<agent_arena_demo::economy::lab::EconomyLab>,
 ) -> Result<Value, String> {
     let command = value["command"].as_str().ok_or("command required")?;
+    if let Some(action) = command.strip_prefix("survival-") {
+        use agent_arena_demo::survival;
+        let session = value["session"]
+            .as_str()
+            .unwrap_or("survival-local")
+            .to_string();
+        if action == "start" {
+            let config: survival::Config =
+                serde_json::from_value(value["config"].clone()).map_err(|e| e.to_string())?;
+            let replay = survival::start(config)?;
+            survival_runs.insert(session, replay.clone());
+            return Ok(json!({"replay": replay}));
+        }
+        if action == "verify" {
+            let replay: survival::Replay =
+                serde_json::from_value(value["replay"].clone()).map_err(|e| e.to_string())?;
+            survival::verify(&replay)?;
+            return Ok(json!({"replay": replay}));
+        }
+        if action == "import" {
+            let replay: survival::Replay =
+                serde_json::from_value(value["replay"].clone()).map_err(|e| e.to_string())?;
+            survival::verify(&replay)?;
+            survival_runs.insert(session, replay.clone());
+            return Ok(json!({"replay": replay}));
+        }
+        if action == "drop" {
+            return Ok(json!({"removed": survival_runs.remove(&session).is_some()}));
+        }
+        let replay = survival_runs
+            .get_mut(&session)
+            .ok_or("Survival session not found")?;
+        return match action {
+            "get" => Ok(json!({"replay": replay})),
+            "step" => {
+                if value["expected_turn"]
+                    .as_u64()
+                    .is_some_and(|turn| turn != replay.turn as u64)
+                {
+                    return Err("Stale Survival turn revision".into());
+                }
+                let events = survival::step(replay)?;
+                Ok(json!({"events": events, "replay": replay}))
+            }
+            _ => Err("Unknown Survival command".into()),
+        };
+    }
     if command == "funded-host" {
         return agent_arena_demo::economy::host_api::request(&value)
             .map_err(|e| serde_json::to_string(&e).unwrap());
@@ -142,12 +190,13 @@ fn main() {
         return;
     }
     let mut runs = BTreeMap::new();
+    let mut survival_runs = BTreeMap::new();
     let mut lab = None;
     for line in io::stdin().lock().lines() {
         let result = line
             .map_err(|e| e.to_string())
             .and_then(|line| serde_json::from_str(&line).map_err(|e| e.to_string()))
-            .and_then(|value| request(value, &mut runs, &mut lab));
+            .and_then(|value| request(value, &mut runs, &mut survival_runs, &mut lab));
         let output = match result {
             Ok(result) => json!({"ok":true,"result":result}),
             Err(error) => json!({"ok":false,"error":error}),
@@ -164,10 +213,12 @@ mod tests {
     fn verification_does_not_retain_a_session() {
         let run = engine::start(config::default_config(2, 42)).unwrap();
         let mut runs = BTreeMap::new();
+        let mut survival_runs = BTreeMap::new();
         let mut lab = None;
         request(
             json!({"command":"verify","replay":run}),
             &mut runs,
+            &mut survival_runs,
             &mut lab,
         )
         .unwrap();
@@ -175,6 +226,7 @@ mod tests {
         request(
             json!({"command":"import","session":"loaded","replay":run}),
             &mut runs,
+            &mut survival_runs,
             &mut lab,
         )
         .unwrap();
