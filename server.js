@@ -27,6 +27,7 @@ import { OwnershipStore } from './service/ownership-store.js';
 import { approvedAvatarSpritesFromManifest, toWorldAgentProfiles } from './service/world-agent-profiles.js';
 import { WalletChallengeService } from './service/wallet-auth.js';
 import { ownerCookie, ownerCookieClear, ownerSessionFromRequest } from './service/owner-auth.js';
+import { ArenaSurvivalService } from './service/arena-survival.js';
 const root = fileURLToPath(new URL('.', import.meta.url));
 const avatarManifest = JSON.parse(await readFile(path.join(root, 'assets/avatars/index.json'), 'utf8'));
 const approvedAvatarIds = avatarManifest.avatars?.filter(avatar => avatar.approved === true).map(avatar => avatar.id) || [];
@@ -47,6 +48,7 @@ const publicReplayShares=new KeyedSlidingWindowLimiter({limit:10,windowMs:60_000
 const publicReplayImports=new KeyedSlidingWindowLimiter({limit:6,windowMs:60_000});
 const publicFundedCreates=new SlidingWindowLimiter({limit:6,windowMs:10*60_000});
 const arenaRooms=new ArenaRoomPool(path.join(directory,'arena'));
+let arenaSurvival=null;
 const worldTable=new TableSession(path.join(directory,'world'));
 const walletChallenges=new WalletChallengeService();
 const ownershipStore=new OwnershipStore(path.join(directory,'identity'));
@@ -279,6 +281,12 @@ const server = http.createServer(async (req, res) => {
     if(route.startsWith('/api/arena/')){
       if(req.method!=='GET')return json(res,405,{error:'Arena rooms are read-only'});
       if(route==='/api/arena/rooms')return json(res,200,{rooms:arenaRooms.listRooms().map(room=>({...room,spectators:roomSpectators.count(room.id)}))});
+      if(route==='/api/arena/survival'){
+        const raw=url.searchParams.get('after_seq');let afterSeq=null;
+        if(raw!==null){if(!/^\d{1,8}$/.test(raw))return json(res,400,{error:'Invalid event cursor',code:'INVALID_EVENT_CURSOR'});afterSeq=Number(raw);if(!Number.isSafeInteger(afterSeq))return json(res,400,{error:'Invalid event cursor',code:'INVALID_EVENT_CURSOR'});}
+        return json(res,200,arenaSurvival?.snapshot(afterSeq)||{status:'starting',room_id:'survival-main'});
+      }
+      if(route==='/api/arena/rooms/survival-main')return json(res,200,{room:{id:'survival-main',game:'survival',status:arenaSurvival?.health().status==='ok'?'live':'starting'},state:arenaSurvival?.snapshot()||null});
       if(route==='/api/arena/agents')return json(res,200,{agents:[...arenaRooms.profiles(),...toWorldAgentProfiles(ownershipStore.recentPublicAgents(100),approvedAvatarSprites)]});
       if(route==='/api/arena/statistics')return json(res,200,arenaRooms.statistics());
       if(route==='/api/arena/history')return json(res,200,{matches:arenaRooms.history()});
@@ -329,11 +337,11 @@ const server = http.createServer(async (req, res) => {
       const metadata=await core.request({command:'metadata'});
       await mkdir(directory,{recursive:true});
       await access(directory,constants.W_OK);
-      return json(res,200,{ok:true,engine:'Rust',storage:'ok',identity_storage:'ok',runtime_mode:appMode,solana_network:solanaNetwork,wallet_auth_available:true,public_model_inference_enabled:publicModelInferenceEnabled,agent_funding:appMode==='mock'?'simulated_only':'disabled',mainnet_agent_funding_enabled:mainnetAgentFundingEnabled,mainnet_match_wagering_enabled:mainnetMatchWageringEnabled,presence:worldPresence.health(),arena:arenaRooms.health(),payments:publicDevnet?'devnet_test_sol':'disabled',...metadata});
+      return json(res,200,{ok:true,engine:'Rust',storage:'ok',identity_storage:'ok',runtime_mode:appMode,solana_network:solanaNetwork,wallet_auth_available:true,public_model_inference_enabled:publicModelInferenceEnabled,agent_funding:appMode==='mock'?'simulated_only':'disabled',mainnet_agent_funding_enabled:mainnetAgentFundingEnabled,mainnet_match_wagering_enabled:mainnetMatchWageringEnabled,presence:worldPresence.health(),arena:arenaRooms.health(),survival:arenaSurvival?.health()||{status:'starting'},payments:publicDevnet?'devnet_test_sol':'disabled',...metadata});
     }
     if(req.method==='GET'&&route==='/api/capabilities')return json(res,200,{
       public_site:production,runtime_mode:appMode,solana_network:solanaNetwork,public_model_inference_enabled:publicModelInferenceEnabled,ownership:{wallet_auth_available:true,agent_creation_available:true,mock_agent_funding:appMode==='mock',mainnet_agent_funding_enabled:mainnetAgentFundingEnabled,mainnet_match_wagering_enabled:mainnetMatchWageringEnabled},
-      game_modes:['last-seat','rps','tictactoe'],
+      game_modes:['last-seat','survival','rps','tictactoe'],
       funded_modes:publicDevnet?['devnet']:production?[]:['mock','local'],
       payment_notice:publicDevnet?'Devnet test SOL only. Agent addresses and transactions are public on Solscan; test SOL has no monetary value.':production?'Public matches are free. RPS and tic-tac-toe use simulated stakes; no public SOL entry is accepted.':'Funded mock/local-validator matches require the local economy lab.'
     });
@@ -437,7 +445,7 @@ const server = http.createServer(async (req, res) => {
     json(res,status,{error:safeMessage,...(typeof code==='string'?{code}:{})});
   }
 });
-try{await ownershipStore.init();await replayArchive.reconcile();await runtime.restore(core,sessions);await funded.restore();await arenaRooms.restore();await worldTable.restore();funded.start();arenaRooms.start();}catch(error){console.error(`Session recovery failed: ${error.message}`);core.stop();process.exit(1);}
+try{await ownershipStore.init();await replayArchive.reconcile();await runtime.restore(core,sessions);await funded.restore();await arenaRooms.restore();arenaSurvival=new ArenaSurvivalService(core,path.join(directory,'arena'),{profiles:arenaRooms.profiles()});await arenaSurvival.restore();await worldTable.restore();funded.start();arenaRooms.start();arenaSurvival.start();}catch(error){console.error(`Session recovery failed: ${error.message}`);core.stop();process.exit(1);}
 const {host,port}=deployment;
 server.listen(port, host, () => {
   const actualPort=server.address().port;
@@ -453,7 +461,7 @@ async function shutdown(signal){
     const httpDrained=new Promise(resolve=>server.close(resolve));
     server.closeIdleConnections?.();
     let timeout;
-    const drained=Promise.allSettled([httpDrained,worldPresence.close(),roomSpectators.close(),arenaRooms.close(),funded.close()]).then(()=>true);
+    const drained=Promise.allSettled([httpDrained,worldPresence.close(),roomSpectators.close(),arenaRooms.close(),arenaSurvival?.close(),funded.close()]).then(()=>true);
     const completed=await Promise.race([drained,new Promise(resolve=>{timeout=setTimeout(()=>resolve(false),10_000);})]);
     clearTimeout(timeout);
     if(!completed){
