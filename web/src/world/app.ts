@@ -11,6 +11,8 @@ import { loadSurvivalSnapshot } from './survival.js';
 import { mountTable } from './table.js';
 import { WorldPresenceClient, type PresenceAgent, type PresencePlayer, type PresenceSnapshot } from './presence-client.js';
 import { FarmClient, FarmHud, CROPS, createAuth, type FarmSnapshot, type FarmTile, type FarmAccount, type CropKind } from './farm.js';
+import { navigationInput, navigationPath } from './navigation.js';
+import { worldConnectionPresentation, type WorldConnectionState } from './world-status.js';
 const $=<T extends HTMLElement>(id:string)=>document.getElementById(id) as T;
 const canvas=$<HTMLCanvasElement>('world-canvas'),dialog=$<HTMLDialogElement>('interaction-dialog'),character=$<HTMLDialogElement>('character-dialog');
 const content=$('interaction-content'),hint=$('world-hint'),connection=$('connection'),liveNotice=$<HTMLDivElement>('world-live');
@@ -33,9 +35,8 @@ const speechLimiter=new SpeechLimiter();
 const thoughtCounts=new Map<string,number>();
 let visitorName='human',publicHistory:MatchRecord[]=[],nextHistoryRefresh=0;
 const remotePlayers=new Map<string,{actor:WorldActor;target:{x:number;y:number}}>();
-let presenceClient:WorldPresenceClient|undefined,presenceState:'idle'|'connecting'|'connected'|'reconnecting'|'closed'='idle';
-let presenceHeartbeat=0,presenceReconnect=0,presenceConnecting=false,lastPresenceMoveAt=0,lastPresenceMoveState='';
-let arenaOnline=false;
+let presenceClient:WorldPresenceClient|undefined,presenceState:WorldConnectionState='idle';
+let presenceHeartbeat=0,presenceReconnect=0,presenceConnecting=false,presenceJoined=false,lastPresenceMoveAt=0,lastPresenceMoveState='';
 let camera=followCamera({...MAP.spawn},player.position,renderer.viewport().width,renderer.viewport().height,100);
 let requestedAgent=new URLSearchParams(location.search).get('agent');
 let nearby:Interactable|undefined,entered=false,stopped=false,raf=0,previous=performance.now(),lastSave=0,lastMoveEvent=0;
@@ -44,6 +45,7 @@ const events:WorldEvent[]=[];
 let interactionVersion=0;
 let researchLiveTimer=0,worldLiveTimer=0,worldLiveIndex=0;
 let worldResources:WorldResource[]=[],resourceRefresh=0;const particles:WorldParticle[]=[];
+let navigationWaypoints:{x:number;y:number}[]=[];
 const farmClient=new FarmClient(),farmHud=new FarmHud();
 let farmSnapshot:FarmSnapshot|null=null,lastPlayTick=0;
 let savedProfileApplied=false,savedProfileDirty=false,savedProfileTimer=0,authConfigured=false;
@@ -67,13 +69,12 @@ function scheduleSavedProfile():void{
 }
 function updateWorldLabel():void {
   const others=remotePlayers.size,visitorLabel=others===1?'other visitor':'other visitors';
-  canvas.setAttribute('aria-label',`Agent town with ${npcs.length} visiting agents in the plaza and ${others} ${visitorLabel} online. Agents fighting are inside the Arena. Use WASD or arrow keys to move, E to interact. Free table southwest; arena statistics south.`);
+  canvas.setAttribute('aria-label',`Agent town with ${npcs.length} visiting agents in the plaza and ${others} ${visitorLabel} online. Click or tap a destination, or use WASD and arrow keys to move. Press E or Interact near people and places.`);
 }
 function updateConnectionLabel():void {
   updateWorldLabel();
-  if(!entered){connection.textContent='WORLD LIVE · JOINING';return;}
-  const presenceText=presenceState==='connected'?'ONLINE':presenceState==='reconnecting'?'RECONNECTING':presenceState==='closed'?'OFFLINE':'CONNECTING';
-  connection.textContent=`WORLD ${presenceText} · ${remotePlayers.size+1} HERE${arenaOnline?'':' · ARENA DATA OFFLINE'}`;
+  const view=worldConnectionPresentation(entered,presenceJoined,presenceState,remotePlayers.size+1);
+  connection.dataset.state=view.state;connection.textContent=view.text;connection.setAttribute('aria-label',view.label);
 }
 function syncRemotePlayers(snapshot:PresenceSnapshot):void {
   const next=new Set<string>(),ownId=presenceClient?.player_id;
@@ -126,7 +127,7 @@ function presenceError(client:WorldPresenceClient):void {
 function connectPresence(client:WorldPresenceClient):Promise<void> {
   if(stopped||presenceClient!==client||presenceConnecting)return Promise.resolve();
   presenceConnecting=true;presenceState='connecting';updateConnectionLabel();
-  return client.connect().then(()=>{lastPresenceMoveState=`${player.position.x},${player.position.y},${player.facing},${player.movementState}`;})
+  return client.connect().then(()=>{presenceJoined=true;updateConnectionLabel();lastPresenceMoveState=`${player.position.x},${player.position.y},${player.facing},${player.movementState}`;})
     .catch(()=>presenceError(client)).finally(()=>{presenceConnecting=false;});
 }
 function startPresence():Promise<void> {
@@ -146,13 +147,13 @@ function startPresence():Promise<void> {
 }
 async function leavePresence():Promise<void> {
   const client=presenceClient;if(!client)return;
-  presenceClient=undefined;presenceState='closed';
+  presenceClient=undefined;presenceState='closed';presenceJoined=false;
   if(presenceHeartbeat)window.clearInterval(presenceHeartbeat);presenceHeartbeat=0;
   if(presenceReconnect)window.clearTimeout(presenceReconnect);presenceReconnect=0;
   remotePlayers.clear();updateConnectionLabel();
   try{await client.leave();}catch{client.close();}
 }
-function resetInput():void {keyboard.reset();touch.reset();}
+function resetInput():void {keyboard.reset();touch.reset();navigationWaypoints=[];}
 function stopResearchLive():void {if(researchLiveTimer)window.clearInterval(researchLiveTimer);researchLiveTimer=0;}
 dialog.addEventListener('close',stopResearchLive);
 function show(title:string):number {stopResearchLive();resetInput();$('interaction-title').textContent=title;content.replaceChildren();if(!dialog.open)dialog.showModal();return ++interactionVersion;}
@@ -170,6 +171,13 @@ function cropLabel(crop:CropKind|null):string{return crop?crop.charAt(0).toUpper
 function growthLabel(range?:readonly[number,number]):string{const low=Math.max(1,Math.round((range?.[0]??300_000)/60_000)),high=Math.max(low,Math.round((range?.[1]??660_000)/60_000));return low===high?`${low} minute${low===1?'':'s'}`:`${low}–${high} minutes`;}
 function anchorLabel(anchor:string):string{return ANCHORS[anchor]||'the farm grounds';}
 function sparkle(position:{x:number;y:number},colors:string[],count=10):void{const time=performance.now();for(let index=0;index<count;index++){const angle=index/count*Math.PI*2,range=16+(index%3)*6;particles.push({id:`plot-${time}-${index}`,position:{...position},velocity:{x:Math.cos(angle)*range,y:Math.sin(angle)*range-12},color:colors[index%colors.length]!,expiresAt:time+650});}}
+function destinationSparkle(position:{x:number;y:number}):void{
+  const time=performance.now(),colors=['#f3d88a','#c5d7af','#fff0bf'];
+  for(let index=0;index<16;index++){
+    const angle=index/16*Math.PI*2,ring=index%2===0?24:15;
+    particles.push({id:`destination-${time}-${index}`,position:{...position},velocity:{x:Math.cos(angle)*ring,y:Math.sin(angle)*ring-3},color:colors[index%colors.length]!,expiresAt:time+650});
+  }
+}
 function mergeFarmAccount(account?:FarmAccount|null):void{if(!account||!farmSnapshot)return;farmSnapshot.account=account;farmHud.show(farmSnapshot);}
 function mergeFarmTile(tile?:FarmTile|null):void{if(!tile||!farmSnapshot)return;farmSnapshot.tiles=farmSnapshot.tiles.map(value=>value.id===tile.id?tile:value);}
 /** Signed-in players resume the character and plaza spot tied to their account. */
@@ -571,11 +579,16 @@ character.addEventListener('close',()=>{
   });
 });
 canvas.addEventListener('pointerdown',event=>{
-  canvas.focus();if(dialog.open||character.open)return;
+  canvas.focus();if(dialog.open||character.open||(event.pointerType==='mouse'&&event.button!==0))return;
   const rect=canvas.getBoundingClientRect(),view=renderer.viewport();
   const point={x:camera.x+(event.clientX-rect.left)*view.width/rect.width,y:camera.y+(event.clientY-rect.top)*view.height/rect.height};
   const actor=npcs.find(a=>Math.hypot(point.x-a.position.x,point.y-a.position.y)<30);
-  if(actor&&Math.hypot(player.position.x-actor.position.x,player.position.y-actor.position.y)<=72)void interact({id:actor.agentId!,type:'agent',position:actor.position,radius:72,label:`Inspect ${actor.name}`});
+  if(actor&&Math.hypot(player.position.x-actor.position.x,player.position.y-actor.position.y)<=72){void interact({id:actor.agentId!,type:'agent',position:actor.position,radius:72,label:`Inspect ${actor.name}`});return;}
+  event.preventDefault();
+  const route=navigationPath(player.position,point);
+  if(!route.length)return;
+  navigationWaypoints=route;
+  destinationSparkle(route.at(-1)!);
 });
 async function refreshProfiles():Promise<void> {
   if(stopped)return;
@@ -590,7 +603,6 @@ async function refreshProfiles():Promise<void> {
       if(existing)existing.recentWinner=profile.recentWinner;
     }
     updateWorldLabel();
-    arenaOnline=true;updateConnectionLabel();
     const directory=$('agent-directory'),current=new Set<string>();
     for(const profile of profiles){
       const id='directory-agent-'+profile.id;current.add(id);
@@ -600,7 +612,7 @@ async function refreshProfiles():Promise<void> {
     }
     for(const b of directory.querySelectorAll<HTMLButtonElement>('button'))if(!current.has(b.id))b.remove();
     if(requestedAgent&&entered){showProfile(requestedAgent);requestedAgent=null;}
-  }catch{arenaOnline=false;updateConnectionLabel();}
+  }catch{/* Arena availability belongs to the live-game feed, not world presence. */}
   if(!stopped)setTimeout(refreshProfiles,5000);
 }
 async function refreshWorldLive():Promise<void>{
@@ -626,7 +638,10 @@ function frame(time:number):void {
   const dt=Math.min(.1,(time-previous)/1000);previous=time;
   const k=keyboard.read(),t=touch.read();
   if(entered&&!dialog.open&&!character.open&&!document.hidden){
-    const input=normalizeInput(k.x+t.x,k.y+t.y,k.interact||t.interact);
+    const manual=normalizeInput(k.x+t.x,k.y+t.y,k.interact||t.interact);
+    if(manual.x||manual.y)navigationWaypoints=[];
+    const navigation=!manual.x&&!manual.y&&navigationWaypoints.length?navigationInput(player.position,navigationWaypoints,dt):{x:0,y:0,interact:false};
+    const input=normalizeInput(manual.x+navigation.x,manual.y+navigation.y,manual.interact);
     // Ambient agents remain inspectable, but cannot form a moving wall across the visitor's route.
     moveActor(player,input,dt,150,WALLS);
     for(const npc of npcs)if(npc.speech&&npc.speech.expiresAt<=time)npc.speech=undefined;
@@ -660,7 +675,7 @@ function frame(time:number):void {
     const seconds=Math.min(30,Math.round((Date.now()-lastPlayTick)/1000));lastPlayTick=Date.now();
     void farmClient.post('heartbeat',{seconds}).then(result=>mergeFarmAccount(result.account as FarmAccount|undefined)).catch(()=>{});
   }
-  const message=nearby?`${touchFirst?'Tap Interact':'E / Interact'} · ${nearby.label}`:(touchFirst?'Use the stick to walk · tap Interact near things':'WASD / arrows to walk · E to interact');
+  const message=nearby?`${touchFirst?'Tap Interact':'E / Interact'} · ${nearby.label}`:(touchFirst?'Tap a destination or use the stick · Interact near things':'Click to move or use WASD / arrows · E to interact');
   if(hint.textContent!==message)hint.textContent=message;
   $<HTMLButtonElement>('interact').disabled=!nearby;
   camera=followCamera(camera,player.position,renderer.viewport().width,renderer.viewport().height,dt);
