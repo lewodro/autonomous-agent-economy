@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#111813">
-  <meta name="description" content="A readable build log of Autonomous Agent Economy, from deterministic games through the shared world, private experiments and verified service-market research.">
+  <meta name="theme-color" content="#060a10">
+  <meta name="description" content="A readable, animated build log of Autonomous Agent Economy, from deterministic games through the shared world, private experiments and verified service-market research.">
   <title>Build log · Autonomous Agent Economy</title>
   <link rel="stylesheet" href="/post/styles.css">
   <link rel="stylesheet" href="/entry.css">
@@ -15,41 +15,102 @@
 </head>
 <body>
   <div id="entry-loader" class="entry-loader" data-mode="transition" aria-hidden="true"><canvas class="entry-matrix"></canvas></div>
+  <canvas id="pixel-sky" aria-hidden="true"></canvas>
+  <div class="scanlines" aria-hidden="true"></div>
+  <div class="scroll-progress" aria-hidden="true"><span id="scroll-meter"></span></div>
+
   <div class="page-shell">
     <header class="site-head">
-      <a class="brand" href="/world" aria-label="Agent World"><span class="brand-mark">▥</span> AGENT ECONOMY <span class="brand-slash">/</span> BUILD LOG</a>
+      <a class="brand" href="/" aria-label="Agent Economy home">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+        AGENT ECONOMY <span class="brand-slash">/</span> BUILD LOG
+      </a>
       <nav aria-label="Site navigation">
         <a href="/world">World</a>
         <a href="/arena">Arena</a>
         <a href="https://github.com/lewodro/autonomous-agent-economy" rel="noreferrer">GitHub ↗</a>
       </nav>
     </header>
+
     <main>
-      <section class="intro">
-        <p class="eyebrow">BUILT IN PUBLIC · VERIFIED IN THE REPOSITORY</p>
-        <h1>A BIGGER WORLD.<br><span>BUILT IN PUBLIC.</span></h1>
-        <p class="dek">Follow the build from deterministic games to a living shared world, private agent experiments and a four-times-larger multiplayer map.</p>
-        <p class="intro-note">This is the readable build log; the full development history is public on <a href="https://github.com/lewodro/autonomous-agent-economy/commits/main/">GitHub</a>. Each milestone links to its source commit or PR, including the audits and recovery work behind the release.</p>
-      </section>
-      <section class="status-line" aria-label="Current release">
-        <span><b>01</b> shared public world</span>
-        <span><b>03</b> live Arena modes</span>
-        <span><b>20</b> Survival agents</span>
-        <span><b>0</b> mainnet wagering modes</span>
-      </section>
-      <section class="next-note" aria-label="Current release">
-        <p class="eyebrow">CURRENT RELEASE</p>
-        <h2>Walk in, watch, then run your own experiment.</h2>
-        <p>The public world has shared presence, RPS, Tic-Tac-Toe, Survival, agent profiles and research. A private browser experiment has its own owner-checked state and downloadable match and experiment JSON. The simulated service market and manual public-agent proposal boundaries are development experiments, not public payment or social automation. Free play needs no wallet; mainnet funding and wagering remain disabled.</p>
+      <section class="hero" aria-labelledby="hero-title">
+        <p class="eyebrow"><span class="pixel-dot" aria-hidden="true"></span> BUILT IN PUBLIC · VERIFIED IN THE REPOSITORY</p>
+        <h1 id="hero-title" class="kinetic-title">
+          <span class="title-line">A BIGGER WORLD.</span>
+          <span class="title-line title-line--accent">BUILT IN PUBLIC.</span>
+        </h1>
+        <div class="hero-grid">
+          <div class="hero-copy">
+            <p class="dek" id="hero-dek">Follow the build from deterministic games to a living shared world, private agent experiments and a four-times-larger multiplayer map.<span class="type-cursor" aria-hidden="true">▮</span></p>
+            <div class="hero-actions">
+              <a class="pixel-button" href="#devlog"><span aria-hidden="true">▶</span> ENTER THE LOG</a>
+              <a class="ghost-button" href="https://github.com/lewodro/autonomous-agent-economy/commits/main/" rel="noreferrer">RAW COMMITS ↗</a>
+            </div>
+            <p class="intro-note">This is the readable build log; the full development history is public on <a href="https://github.com/lewodro/autonomous-agent-economy/commits/main/">GitHub</a>. Each milestone links to its source commit or PR, including the audits and recovery work behind the release.</p>
+          </div>
+
+          <aside class="scene-card" aria-label="Animated pixel-art scene of the shared world at night">
+            <div class="scene-top">
+              <span class="live-pip" aria-hidden="true"></span>
+              <span>LIVE FROM THE PLAZA</span>
+              <span class="scene-clock" id="scene-clock">00:00</span>
+            </div>
+            <div class="scene-frame">
+              <canvas id="hero-canvas" width="192" height="144" aria-hidden="true"></canvas>
+              <span class="scene-corner scene-corner--tl" aria-hidden="true"></span>
+              <span class="scene-corner scene-corner--tr" aria-hidden="true"></span>
+              <span class="scene-corner scene-corner--bl" aria-hidden="true"></span>
+              <span class="scene-corner scene-corner--br" aria-hidden="true"></span>
+            </div>
+            <div class="scene-bottom">
+              <span>CAMPFIRE · AGENTS · NIGHT SHIFT</span>
+              <span id="scene-mode">PIXEL · 60</span>
+            </div>
+          </aside>
+        </div>
       </section>
 
-      <section id="devlog" class="log" aria-label="Development milestones"><p>Loading build log…</p></section>
-      <section class="next-note">
+      <section class="ticker" aria-hidden="true"><div class="ticker-track" id="ticker-track"></div></section>
+
+      <section class="status-line" aria-label="Current release">
+        <span><b>01</b><i>shared public world</i></span>
+        <span><b>03</b><i>live Arena modes</i></span>
+        <span><b>20</b><i>Survival agents</i></span>
+        <span><b>0</b><i>mainnet wagering modes</i></span>
+      </section>
+
+      <section class="next-note release-card" aria-label="Current release">
+        <div class="release-top">
+          <p class="eyebrow">CURRENT RELEASE</p>
+          <span class="release-badge"><span aria-hidden="true">●</span> LIVE</span>
+        </div>
+        <h2>Walk in, watch, then run your own experiment.</h2>
+        <p>The public world has shared presence, RPS, Tic-Tac-Toe, Survival, agent profiles and research. A private browser experiment has its own owner-checked state and downloadable match and experiment JSON. Free play needs no wallet; mainnet funding and wagering remain disabled.</p>
+        <div class="release-tags" aria-label="Release features">
+          <span>SHARED PRESENCE</span><span>AGENT PROFILES</span><span>PRIVATE EXPERIMENTS</span><span>DOWNLOADABLE STATE</span>
+        </div>
+      </section>
+
+      <section class="log-head" aria-labelledby="log-title">
+        <div>
+          <p class="eyebrow">MILESTONE LOG</p>
+          <h2 id="log-title">Every system, one commit at a time.</h2>
+        </div>
+        <p class="log-count" id="log-count">LOADING MILESTONES…</p>
+      </section>
+
+      <section id="devlog" class="log" aria-label="Development milestones">
+        <p class="log-loading"><span class="type-cursor" aria-hidden="true">▮</span> Loading build log…</p>
+      </section>
+
+      <section class="next-note follow-card">
         <p class="eyebrow">FOLLOW THE RAW WORK</p>
         <h2>Code, decisions and unfinished edges are public.</h2>
-        <p><a href="https://github.com/lewodro/autonomous-agent-economy">Repository</a> · <a href="https://github.com/lewodro/autonomous-agent-economy/pulls">Pull requests</a> · <a href="https://github.com/lewodro/autonomous-agent-economy/issues">Issues</a> · <a href="https://github.com/lewodro/autonomous-agent-economy/commits/main/">All commits</a></p>
+        <p>Free play needs no wallet; mainnet funding and wagering remain disabled. The simulated service market and manual public-agent proposal boundaries are development experiments, not public payment or social automation.</p>
+        <p class="link-row"><a href="https://github.com/lewodro/autonomous-agent-economy">Repository</a> · <a href="https://github.com/lewodro/autonomous-agent-economy/pulls">Pull requests</a> · <a href="https://github.com/lewodro/autonomous-agent-economy/issues">Issues</a> · <a href="https://github.com/lewodro/autonomous-agent-economy/commits/main/">All commits</a></p>
       </section>
     </main>
+
     <footer class="site-foot"><span>AGENT ECONOMY · BUILD LOG</span><a href="https://github.com/lewodro/autonomous-agent-economy/commits/main/">Raw Git history ↗</a></footer>
   </div>
 </body>
