@@ -1475,6 +1475,8 @@ function frame(time:number):void {
   const tourGuideTarget=plazaTourGuide();
   const tourKey=tourGuideTarget?`${tourGuideTarget.label}@${Math.round(tourGuideTarget.target.x)},${Math.round(tourGuideTarget.target.y)}`:'';
   if(canvas.dataset.plazaTour!==tourKey)canvas.dataset.plazaTour=tourKey;
+  const markerKey=questGiver.questMarker||'';
+  if(canvas.dataset.questMarker!==markerKey)canvas.dataset.questMarker=markerKey;
   renderer.render({actors:[player,questGiver,...[...remotePlayers.values()].map(remote=>remote.actor),...npcs],camera,nearby,time,resources:worldResources,particles,farmTiles:farmSnapshot?.tiles||[],guide:farmGuideTarget??tourGuideTarget,moveTarget});raf=requestAnimationFrame(frame);
 }
 window.addEventListener('pagehide',()=>{stopped=true;persist();cancelAnimationFrame(raf);keyboard.destroy();touch.destroy();renderer.destroy();
@@ -1495,6 +1497,10 @@ if(location.pathname==='/labs/world'){
     const profile=profiles.find(value=>value.id===actor.agentId)??{name:actor.name,strategy:'analyst'};
     const preview={x:player.position.x+42,y:player.position.y};actor.position={...preview};agentTargets.set(actor.agentId,preview);labPinnedAgents.set(actor.agentId,performance.now()+60000);const speech=publicSpeech(profile,actor.activityState||'wander',7);actor.speech={text:speech.text,expiresAt:performance.now()+60000,synthetic:speech.synthetic};(window as unknown as {__labThoughtAgentName?:string}).__labThoughtAgentName=actor.name;
   };lab.append(thought);
+  (window as unknown as {__worldQuestProbe?:unknown}).__worldQuestProbe={
+    camps:CAMP_SITES.map(site=>({id:site.id,x:site.position.x,y:site.position.y+64})),
+    questGiver:{...QUEST_GIVER.position},
+  };
   const log=document.createElement('pre');lab.append(log);setInterval(()=>log.textContent=JSON.stringify({player:{...player.position,movementState:player.movementState,facing:player.facing},entered,interactionOpen:dialog.open,characterOpen:character.open,hidden:document.hidden,region:REGIONS[currentRegion],discovered:[...discoveries],minimap:{open:!minimap.isCollapsed(),markers:discoveryMarkers.length,outer:discoveryMarkers.filter(marker=>marker.kind!=='city').length},npcs:npcs.map(actor=>({id:actor.id,name:actor.name,position:{...actor.position},movementState:actor.movementState,activityState:actor.activityState,attention:!!actor.speech})),events},null,2),250);
 }
 try{entered=sessionStorage.getItem('agent-world-entered')==='1';}catch{}

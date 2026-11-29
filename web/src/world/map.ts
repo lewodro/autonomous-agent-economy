@@ -289,7 +289,7 @@ export const GROUND_DETAILS: GroundDetail[] = Array.from({length:260},(_,index)=
 });
 export interface MarketProp extends Position {kind:'well'|'statue'|'crates'|'barrels'}
 export const MARKET_PROPS: MarketProp[] = [
-  {x:900,y:1392,kind:'well'},{x:710,y:1090,kind:'statue'},{x:548,y:1268,kind:'crates'},
+  {x:900,y:1392,kind:'well'},{x:780,y:1090,kind:'statue'},{x:548,y:1268,kind:'crates'},
   {x:1190,y:1465,kind:'barrels'},{x:1080,y:1290,kind:'crates'},{x:665,y:1460,kind:'barrels'},
 ];
 /** Plaza furniture is authored, not generated: every piece has a reason to be there. */
