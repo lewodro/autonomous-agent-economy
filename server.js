@@ -96,9 +96,9 @@ const treasury=new TreasuryLedger(treasuryStore,{
 });
 const clerk=createClerkVerifier({publishableKey:process.env.CLERK_PUBLISHABLE_KEY||null,authorizedParties:publicOrigins});
 const worldFarm=new WorldFarm(worldStore,{
-  creditsPerMinute:Number(process.env.WORLD_CREDITS_PER_MINUTE||1),
+  creditsPerMinute:Number(process.env.WORLD_CREDITS_PER_MINUTE||0),
   lamportsPerCredit:Number(process.env.WORLD_LAMPORTS_PER_CREDIT||0),
-  minWithdrawalCredits:Number(process.env.WORLD_MIN_WITHDRAWAL_CREDITS||50),
+  minWithdrawalCredits:Number(process.env.WORLD_MIN_WITHDRAWAL_CREDITS||40),
   timeScale:process.env.WORLD_FARM_TIME_SCALE===undefined?1:Number(process.env.WORLD_FARM_TIME_SCALE),
   allowTimeScale:!production,
   payoutsEnabled:process.env.WORLD_SOL_PAYOUTS_ENABLED==='1',
