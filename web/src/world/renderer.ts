@@ -323,7 +323,15 @@ export class CanvasWorldRenderer implements WorldRenderer {
     for(const prop of MARKET_PROPS){
       const {x,y}=prop;
       if(prop.kind==='well'){rect(x-24,y+8,48,8,'#172a25');rect(x-22,y-8,44,25,'#777363');rect(x-16,y-4,32,15,'#263f3c');rect(x-24,y-13,6,23,'#554838');rect(x+18,y-13,6,23,'#554838');rect(x-27,y-18,54,7,'#76594a');}
-      else if(prop.kind==='sign'){rect(x-3,y-14,6,34,'#5b4938');rect(x-24,y-23,48,18,'#796047');rect(x-18,y-18,36,3,'#d2ba7c');}
+      else if(prop.kind==='statue'){
+        // A small founder monument replaces the old market notice sign: the
+        // plaza tells its story through sculpture rather than instructions.
+        rect(x-16,y+8,32,8,'#172a25');rect(x-14,y-4,28,14,'#8d8876');rect(x-16,y-7,32,4,'#aaa086');
+        rect(x-7,y-30,14,25,'#6c7a70');rect(x-10,y-28,20,6,'#83928a');
+        rect(x-5,y-42,10,11,'#c1b08e');rect(x-6,y-44,12,4,'#5a5348');
+        rect(x+7,y-35,4,13,'#6c7a70');rect(x+7,y-40,5,5,'#e8cf7b');
+        rect(x-8,y+1,16,3,'#d7b675');
+      }
       else if(prop.kind==='crates'){rect(x-18,y-12,22,20,'#76583d');rect(x+3,y-6,19,17,'#8b6946');rect(x-15,y-8,16,2,'#b08a5b');}
       else{rect(x-18,y-12,14,22,'#655044');rect(x+2,y-12,14,22,'#705548');rect(x-20,y-9,18,3,'#9a795b');rect(x,y-9,18,3,'#9a795b');}
     }
