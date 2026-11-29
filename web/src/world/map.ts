@@ -308,6 +308,18 @@ export const PLAZA_PLANTERS: PlazaPlanter[] = [
   {x:1106,y:594,width:24,height:14,tone:1},{x:458,y:694,width:24,height:14,tone:2},
   {x:646,y:694,width:24,height:14,tone:0},{x:746,y:814,width:24,height:14,tone:1},
 ];
+/** Corner urns and short bunting lines soften the plaza edges without blocking routes. */
+export const PLAZA_URNS: Position[] = [
+  {x:398,y:388},{x:1130,y:352},{x:432,y:840},{x:1104,y:840},
+];
+export interface PlazaBunting { from:Position; to:Position; tone:0|1|2 }
+export const PLAZA_BUNTING: PlazaBunting[] = [
+  {from:{...PLAZA_LAMPS[0]!},to:{...PLAZA_LAMPS[1]!},tone:0},
+  {from:{...PLAZA_LAMPS[2]!},to:{...PLAZA_LAMPS[4]!},tone:1},
+  {from:{...PLAZA_LAMPS[5]!},to:{...PLAZA_LAMPS[3]!},tone:2},
+];
+/** A small inlaid compass rose marks the Bazaar-facing threshold. */
+export const PLAZA_COMPASS: Position = {x:556,y:820};
 /**
  * The first-visit route. It only points; it never gates movement or awards
  * anything. Steps complete when the visitor walks into their radius.
@@ -688,6 +700,7 @@ export const WALLS: Rect[] = [...BUILDINGS,
   ...PLAZA_LAMPS.map(({x,y})=>({x:x-5,y:y-4,width:10,height:12})),
   ...PLAZA_BENCHES.map(({x,y,facing})=>({x:x-(facing==='down'?11:14),y:y-4,width:facing==='down'?22:28,height:12})),
   ...PLAZA_PLANTERS.map(({x,y,width,height})=>({x,y,width,height})),
+  ...PLAZA_URNS.map(({x,y})=>({x:x-9,y:y-8,width:18,height:18})),
   ...TREE_TRUNKS,
   ...BUSHES.filter(bush=>bush.solid).map(({x,y,size})=>({x:x-size/2,y:y-size/3,width:size,height:size/2})),
   ...ROCKS.map(({x,y})=>({x:x-12,y:y-8,width:24,height:16})),
