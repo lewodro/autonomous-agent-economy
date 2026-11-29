@@ -7,6 +7,7 @@ import { DISCOVERY_SITES, REGIONS, discoveryGroups, loadDiscoveries, minimapMark
 import { CAVE_CREATURES, loadBestiary } from './bestiary.js';
 import { QUESTS, questById, questEvidence, questProgress, type QuestDefinition } from './quests.js';
 import { addMetAgent, loadDiary, mergeServerQuests, saveDiary, setQuestStatus, type DiaryState } from './diary.js';
+import { TUTORIAL_PAGES, drawTutorialIllustration } from './tutorial.js';
 import { WorldMinimap } from './minimap.js';
 import { AVATARS, SPRITES, loadSettings, saveSettings } from './sprites.js';
 import { DEFAULT_APPEARANCE, appearanceSprites, layerParts, loadAppearanceCatalog, parseAppearance, type Appearance, type AppearanceCatalog } from './appearance.js';
@@ -206,6 +207,35 @@ function showDiary():void {
   }
   content.append(quests);
   text('p','Diary entries are saved in this browser only. Quest rewards are paid once by the world server.',content).className='world-discovery-note';
+}
+function showTutorialSign():void{
+  const version=show('LAST SEAT · FIELD GUIDE');
+  let page=0;
+  text('p','The market sign explains the game. Marlow by the fountain only hands out quests.').className='world-discovery-note';
+  const body=document.createElement('div');body.className='tutorial-page';content.append(body);
+  const draw=():void=>{
+    if(!dialog.open||version!==interactionVersion)return;
+    body.replaceChildren();
+    const current=TUTORIAL_PAGES[page]!;
+    text('p',current.eyebrow,body).className='eyebrow';
+    text('h3',current.title,body);
+    const illustration=document.createElement('canvas');illustration.width=240;illustration.height=120;
+    illustration.className='tutorial-illustration';illustration.setAttribute('aria-label',`${current.title} pixel illustration`);
+    body.append(illustration);drawTutorialIllustration(illustration,current.id);
+    text('p',current.body,body);
+    const points=document.createElement('ul');points.className='tutorial-points';
+    for(const point of current.points)text('li',point,points);
+    body.append(points);
+    const nav=document.createElement('div');nav.className='tutorial-nav';
+    const previous=document.createElement('button');previous.type='button';previous.textContent='PREVIOUS';previous.disabled=page===0;
+    previous.onclick=()=>{page=Math.max(0,page-1);draw();};
+    const next=document.createElement('button');next.type='button';next.className='primary';
+    next.textContent=page===TUTORIAL_PAGES.length-1?'CLOSE GUIDE':'NEXT PAGE';
+    next.onclick=()=>{if(page===TUTORIAL_PAGES.length-1){dialog.close();return;}page=Math.min(TUTORIAL_PAGES.length-1,page+1);draw();};
+    const count=text('span',`${page+1} / ${TUTORIAL_PAGES.length}`,nav);count.className='tutorial-count';
+    nav.prepend(previous,next);body.append(nav);
+  };
+  draw();
 }
 async function completeQuest(quest:QuestDefinition,version:number):Promise<void>{
   const source=diarySource();
@@ -1044,9 +1074,9 @@ async function interact(target:Interactable|undefined=nearby):Promise<void> {
     if(target.id==='compound-entrance'){persist();resetInput();void leavePresence();document.body.classList.add('leaving');setTimeout(()=>location.assign('/compound'),220);return;}
     if(target.id==='treasury-house'){persist();resetInput();void leavePresence();document.body.classList.add('leaving');setTimeout(()=>location.assign('/treasury'),220);return;}
     if(target.id==='south-market'){await showBazaar();return;}
+    if(target.id==='tutorial-sign'){showTutorialSign();return;}
     if(target.id==='plaza-fountain'){
-      show('The Last Seat fountain');
-      text('p','Three stone tiers step down into a wide basin. Water sheets from the upper bowls, breaks into slow rings below, and catches the warm lamplight.');
+      show('The Last Seat fountain');      text('p','Three stone tiers step down into a wide basin. Water sheets from the upper bowls, breaks into slow rings below, and catches the warm lamplight.');
       text('p','Moss gathers on the shaded rim and gold inlay traces the carved base. The whole plaza was laid out around this spot.');
       text('p',tourDone?'The Arena door waits to the east; the Bazaar road runs south.':'First steps: walk to the Arena door to the east, then follow the southern road to the Bazaar.');
       return;

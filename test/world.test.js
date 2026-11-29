@@ -155,15 +155,17 @@ test('town art data is deterministic, varied, and keeps decorative texture non-a
   assert.equal(BUILDINGS.filter(building=>building.kind==='stall').length,5);
   assert.ok(new Set(BUILDINGS.filter(building=>building.kind==='stall').map(building=>building.roof)).size>=4);
   assert.ok(MARKET_PROPS.some(prop=>prop.kind==='well'));assert.ok(ZONES.market.height>=500);
-  assert.equal(MARKET_PROPS.some(prop=>prop.kind==='sign'),false,'the market explains itself through sculpture, not a sign');
-  assert.ok(MARKET_PROPS.some(prop=>prop.kind==='statue'),'the old notice sign is now a founder monument');
+  assert.ok(MARKET_PROPS.some(prop=>prop.kind==='sign'),'the original illustrated tutorial sign is preserved');
+  assert.equal(MARKET_PROPS.some(prop=>prop.kind==='statue'),false,'the sign was not replaced by decoration');
   for(const detail of GROUND_DETAILS)assert.equal(Number.isFinite(detail.x)&&Number.isFinite(detail.y),true);
 });
 test('Agency and market landmarks are real reachable map locations',()=>{
   assert.deepEqual(LANDMARKS.filter(item=>['agent-agency','south-market'].includes(item.id)).map(item=>item.id),['agent-agency','south-market']);
   for(const building of BUILDINGS)assert.equal(collides({x:building.x+building.width/2,y:building.y+building.height/2}),true,`${building.name} should block movement`);
   for(const well of MARKET_PROPS.filter(prop=>prop.kind==='well'))assert.equal(collides(well),true);
-  for(const statue of MARKET_PROPS.filter(prop=>prop.kind==='statue'))assert.equal(collides(statue),true);
+  const sign=MARKET_PROPS.find(prop=>prop.kind==='sign');
+  assert.ok(sign&&LANDMARKS.some(landmark=>landmark.id==='tutorial-sign'&&landmark.prompt==='Read the guide'),'the sign stays an interactive explainer');
+  assert.equal(collides(sign),false,'the sign never blocked the south market path');
 });
 test('procedural outer ring adds deterministic woodland, camps, caves and ruins',()=>{
   assert.ok(OUTER_VEGETATION.trees.length>=60,'the outer woodland keeps a dense tree line');

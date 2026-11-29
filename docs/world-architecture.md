@@ -48,7 +48,7 @@ The central plaza keeps its original footprint (`PLAZA_FLOOR`) but now paints de
 
 A new visitor's first-steps tour is a local, non-gating guide stored under `agent-world-plaza-tour-v1`. It points at the fountain, Arena door and Bazaar in turn, yields to farm errands, and can be skipped from the intro card. The fountain is an ordinary interactable landmark, so no game state or reward depends on completing the tour.
 
-The plaza's finer details are also authored rather than generated: corner urns, short paper garlands strung between lamps, fallen petals beside planters and an inlaid compass at the Bazaar threshold. Every new obstacle contributes a `WALLS` rectangle from the same constants the renderer paints, and placement is checked against the canonical NPC route, visitor spawn and click-to-move probes. The market's old notice sign became a small founder statue, so the world tells its story through sculpture instead of instructions.
+The plaza's finer details are also authored rather than generated: corner urns, short paper garlands strung between lamps, fallen petals beside planters and an inlaid compass at the Bazaar threshold. Every new obstacle contributes a `WALLS` rectangle from the same constants the renderer paints, and placement is checked against the canonical NPC route, visitor spawn and click-to-move probes. The market's original sign is deliberately retained: it explains Last Seat, autonomous agents and world mechanics through three illustrated pages. Marlow is a separate quest giver and never replaces that explanation.
 
 ## Quest giver, diary and bestiary
 
