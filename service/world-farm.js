@@ -14,9 +14,11 @@ const WORLD_BOUNDS = Object.freeze({ minX: -896, minY: -576, maxX: 2688, maxY: 1
 // Production crop durations are exact server timestamps. Tests may apply the
 // explicit constructor time scale; browsers never influence these values.
 export const CROPS = Object.freeze({
-  wheat: { label: 'Wheat', unlockLevel: 1, growMs: 3 * 60_000, seedCost: 0, sell: 4, plantXp: 4, xp: 18 },
-  carrot: { label: 'Carrot', unlockLevel: 2, growMs: 6 * 60_000, seedCost: 2, sell: 10, plantXp: 8, xp: 32 },
-  pumpkin: { label: 'Pumpkin', unlockLevel: 3, growMs: 9 * 60_000, seedCost: 4, sell: 18, plantXp: 12, xp: 54 },
+  // Farming is a slow, low-yield credit sink by design. Quest rewards and
+  // resource gathering are the intended ways to build a real balance.
+  wheat: { label: 'Wheat', unlockLevel: 1, growMs: 3 * 60_000, seedCost: 0, sell: 1, plantXp: 4, xp: 18 },
+  carrot: { label: 'Carrot', unlockLevel: 2, growMs: 6 * 60_000, seedCost: 2, sell: 3, plantXp: 8, xp: 32 },
+  pumpkin: { label: 'Pumpkin', unlockLevel: 3, growMs: 9 * 60_000, seedCost: 4, sell: 6, plantXp: 12, xp: 54 },
 });
 export const CROP_KINDS = Object.freeze(Object.keys(CROPS));
 export const BAZAAR = Object.freeze({ position: { x: 681, y: 1292 }, radius: 160 });
@@ -118,11 +120,11 @@ export class WorldFarm {
   constructor(store, {
     now = () => Date.now(),
     random = Math.random,
-    creditsPerMinute = 1,
+    creditsPerMinute = 0,
     lamportsPerCredit = 0,
     maxTiles = FARM_SCARCITY.maxTiles,
     maxPlotsPerPlayer = 3,
-    minWithdrawalCredits = 50,
+    minWithdrawalCredits = 40,
     spawnIntervalMs = FARM_SCARCITY.spawnIntervalMs,
     wildTtlMs = FARM_SCARCITY.wildTtlMs,
     timeScale = 1,

@@ -277,6 +277,19 @@ test('play time accrues credits at a capped server rate', async () => {
   } finally { await close(); }
 });
 
+test('farming is deliberately low-yield and the payout floor is 40 credits', async () => {
+  const { farm, close } = await setup();
+  try {
+    const snapshot = farm.snapshot(guest);
+    assert.deepEqual(Object.fromEntries(Object.entries(snapshot.crops).map(([kind, crop]) => [kind, crop.sell])), { wheat: 1, carrot: 3, pumpkin: 6 });
+    assert.deepEqual(Object.fromEntries(Object.entries(snapshot.crops).map(([kind, crop]) => [kind, crop.seed_cost])), { wheat: 0, carrot: 2, pumpkin: 4 });
+    assert.equal(snapshot.rates.credits_per_minute, 0);
+    assert.equal(snapshot.rates.min_withdrawal_credits, 40);
+    await farm.heartbeat(guest, { seconds: 30 });
+    assert.equal(farm.snapshot(guest).account.credits, 0, 'idle play does not create credits');
+  } finally { await close(); }
+});
+
 test('payout requests fail closed while real payouts are disabled', async () => {
   const { farm, close } = await setup({ lamportsPerCredit: 1_000, minWithdrawalCredits: 5 });
   const member = { key: 'clerk:user_pay', provider: 'clerk', subject: 'user_pay', name: 'Miro' };

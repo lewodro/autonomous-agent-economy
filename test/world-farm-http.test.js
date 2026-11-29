@@ -44,7 +44,11 @@ test('farm HTTP routes drive the same server-authoritative loop the world render
     assert.equal(snapshot.auth.signed_in, false);
     assert.equal(snapshot.account.credits, 0);
     assert.equal(snapshot.account.signed_in, false);
-    assert.equal(snapshot.bazaar.prices.wheat, 4);
+    assert.equal(snapshot.bazaar.prices.wheat, 1);
+    assert.equal(snapshot.bazaar.prices.carrot, 3);
+    assert.equal(snapshot.bazaar.prices.pumpkin, 6);
+    assert.equal(snapshot.rates.min_withdrawal_credits, 40, 'the treasury payout floor defaults to 40 credits');
+    assert.equal(snapshot.rates.credits_per_minute, 0, 'idle play no longer mints farm credits');
     assert.deepEqual(Object.fromEntries(Object.entries(snapshot.crops).map(([kind,crop])=>[kind,crop.production_grow_ms])),{wheat:180_000,carrot:360_000,pumpkin:540_000});
 
     const tile = snapshot.tiles[0];
