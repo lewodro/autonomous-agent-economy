@@ -1,6 +1,7 @@
 import { createHash, createPublicKey, randomBytes, randomUUID, verify as verifySignature } from 'node:crypto';
 import { validSolanaAddress } from './world-economy.js';
 import { sanitizeAppearance } from './avatar-appearance.js';
+import { questById } from './world-quests.js';
 
 const VERSION = 3;
 const NICKNAME = /^[A-Za-z0-9][A-Za-z0-9 _-]{1,23}$/;
@@ -183,6 +184,7 @@ export class WorldFarm {
       account.user_id ||= internalUserId();
       account.clerk_user_id ??= account.provider === 'clerk' ? account.subject || key.slice(6) : null;
       account.wallet_links ||= [];
+      account.quests ||= {};
       account.updated_at ||= account.last_seen || account.created_at || new Date(this.now()).toISOString();
     }
     this.state.next_spawn_at ??= null;
@@ -305,6 +307,7 @@ export class WorldFarm {
       time_credits: account.time_credits,
       inventory: { ...account.inventory },
       stats: { ...account.stats },
+      quests: Object.fromEntries(Object.entries(account.quests || {}).map(([id, quest]) => [id, { ...quest }])),
       plots_used: active,
       plots_limit: this.maxPlotsPerPlayer,
       profile: account.profile ? {
@@ -483,6 +486,27 @@ export class WorldFarm {
         credits_before: creditsBefore, credits_after: account.credits,
       });
       return { account: this.view(identity), sold: amount, crop, credits: total, event_id };
+    });
+  }
+
+  /** Grants a quest reward once per account; the request id makes retries safe. */
+  async awardQuest(identity, input = {}) {
+    const { quest_id } = input;
+    const account = this.account(identity);
+    return this.command(identity, 'quest', input, () => {
+      const quest = questById(quest_id);
+      if (!quest) throw fail('UNKNOWN_QUEST', 'That quest does not exist', 404);
+      account.quests ||= {};
+      if (account.quests[quest.id]) throw fail('QUEST_ALREADY_COMPLETED', 'That quest reward was already claimed', 409);
+      const completedAt = new Date(this.now()).toISOString();
+      account.credits += quest.reward_credits;
+      account.quests[quest.id] = { status: 'complete', completed_at: completedAt, credits: quest.reward_credits };
+      const event_id = this.event(account, 'quest_completed', { quest_id: quest.id, credits: quest.reward_credits });
+      return {
+        account: this.view(identity),
+        quest: { id: quest.id, title: quest.title, reward_credits: quest.reward_credits, completed_at: completedAt },
+        event_id,
+      };
     });
   }
 
