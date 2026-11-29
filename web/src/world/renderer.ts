@@ -1,4 +1,4 @@
-import { MAP, BUILDINGS, BUSHES, CAMPFIRES, EXPLORATION_SITES, FLOWER_BEDS, FOUNTAIN, GROUND_DETAILS, MARKET_PROPS, OUTER_LOOP, PATHS, PLAZA_BENCHES, PLAZA_FLOOR, PLAZA_LAMPS, PLAZA_PLANTERS, ROCKS, TERRAIN_AREAS, TREES } from './map.js';
+import { MAP, BUILDINGS, BUSHES, CAMPFIRES, EXPLORATION_SITES, FLOWER_BEDS, FOUNTAIN, GROUND_DETAILS, MARKET_PROPS, OUTER_LOOP, PATHS, PLAZA_BENCHES, PLAZA_BUNTING, PLAZA_COMPASS, PLAZA_FLOOR, PLAZA_LAMPS, PLAZA_PLANTERS, PLAZA_URNS, ROCKS, TERRAIN_AREAS, TREES } from './map.js';
 import { SPRITES, type SpriteDefinition } from './sprites.js';
 import { appearanceSprites } from './appearance.js';
 import type { Position, WorldActor, Interactable, WorldParticle, WorldResource } from './model.js';
@@ -316,6 +316,9 @@ export class CanvasWorldRenderer implements WorldRenderer {
     for(const lamp of PLAZA_LAMPS)this.paintLamp(c,lamp.x,lamp.y);
     for(const bench of PLAZA_BENCHES)this.paintPlazaBench(c,bench.x,bench.y,bench.facing);
     for(const planter of PLAZA_PLANTERS)this.paintPlanter(c,planter);
+    for(const urn of PLAZA_URNS)this.paintPlazaUrn(c,urn.x,urn.y);
+    this.paintPlazaCompass(c,PLAZA_COMPASS.x,PLAZA_COMPASS.y);
+    this.paintBunting(c);
     rect(184,530,80,48,'#916d4e');rect(192,538,64,32,'#b29261');
     for(let n=1;n<3;n++){rect(204+n*12,542,2,24,'#493f38');rect(200,538+n*10,44,2,'#493f38');}
     rect(208,590,30,10,'#946f52');rect(208,511,30,10,'#946f52');
@@ -643,6 +646,46 @@ export class CanvasWorldRenderer implements WorldRenderer {
       if(i%2===0)rect(fx+1,fy+1,1,1,'#f6e6b0');
     }
     rect(2,0,2,2,'#9a907b');rect(width-4,0,2,2,'#9a907b');
+    // Fallen petals gather on the paving around each bed.
+    for(let petal=0;petal<6;petal++){
+      const px=x+(petal*7+tone*3)%Math.max(1,width)-3,py=y+height+2+(petal%3);
+      rect(px,py,2,1,['#e7b6a8','#f2d28c','#c9dc9d'][(petal+tone)%3]!);
+    }
+  }
+  /** Corner urn: an planted terracotta pot with a pale stone foot. */
+  private paintPlazaUrn(c:CanvasRenderingContext2D,x:number,y:number):void {
+    const rect=(dx:number,dy:number,w:number,h:number,color:string)=>{c.fillStyle=color;c.fillRect(x+dx,y+dy,w,h);};
+    c.fillStyle='#172a2555';c.beginPath();c.ellipse(x,y+7,11,4,0,0,Math.PI*2);c.fill();
+    rect(-8,3,16,5,'#7d7261');rect(-9,1,18,3,'#a39a82');
+    rect(-7,-8,14,10,'#a06b4a');rect(-5,-7,10,7,'#b37e56');
+    rect(-8,-11,16,4,'#c08a5e');rect(-6,-13,12,2,'#d39a68');
+    rect(-5,-17,10,5,'#4d6b48');rect(-7,-18,5,4,'#5c7d50');rect(2,-19,5,4,'#56764a');
+    rect(-3,-16,2,2,'#f2c982');rect(2,-19,2,2,'#d29dbb');rect(-6,-21,2,2,'#dce4a0');
+  }
+  /** Inlaid compass rose at the Bazaar threshold; purely decorative floor art. */
+  private paintPlazaCompass(c:CanvasRenderingContext2D,x:number,y:number):void {
+    const rect=(dx:number,dy:number,w:number,h:number,color:string)=>{c.fillStyle=color;c.fillRect(x+dx,y+dy,w,h);};
+    c.fillStyle='#172a2540';c.beginPath();c.ellipse(x,y+2,22,11,0,0,Math.PI*2);c.fill();
+    rect(-20,-1,40,3,'#5f5747');rect(-2,-19,4,38,'#5f5747');
+    const point=(dx:number,dy:number,color:string)=>{c.fillStyle=color;c.beginPath();c.moveTo(x+dx,y+dy);c.lineTo(x-3,y);c.lineTo(x+3,y);c.closePath();c.fill();};
+    point(0,-16,'#d7c48c');point(0,16,'#a89a73');point(-16,0,'#b9a97d');point(16,0,'#b9a97d');
+    rect(-2,-2,4,4,'#e5cf8c');rect(-3,-3,1,1,'#8d7d5d');rect(2,2,1,1,'#8d7d5d');
+  }
+  /** Small paper garlands strung between lamps. Baked once with the map. */
+  private paintBunting(c:CanvasRenderingContext2D):void {
+    const palettes=[['#d98d6c','#e8c878','#8fb17a'],['#d7b675','#b8876e','#7f9f8f'],['#e2a36f','#c4d18c','#a98fb8']];
+    for(const {from,to,tone} of PLAZA_BUNTING){
+      const colors=palettes[tone]!;const steps=24,sag=12;
+      for(let index=0;index<=steps;index++){
+        const t=index/steps,x=from.x+(to.x-from.x)*t,y=from.y+(to.y-from.y)*t+Math.sin(Math.PI*t)*sag;
+        c.fillStyle=index%2?'#b9ab88':'#d8c79d';c.fillRect(Math.round(x)-1,Math.round(y),3,1);
+        if(index>1&&index<steps-1&&index%3===0){
+          const color=colors[(index/3|0)%colors.length]!;
+          c.fillStyle=color;c.fillRect(Math.round(x)-1,Math.round(y)+1,4,4);
+          c.fillRect(Math.round(x),Math.round(y)+5,2,2);
+        }
+      }
+    }
   }
   private paintCave(c:CanvasRenderingContext2D,x:number,y:number,index:number,facing:'north'|'south'|'east'|'west'):void {
     const rect=(dx:number,dy:number,w:number,h:number,color:string)=>{c.fillStyle=color;c.fillRect(x+dx,y+dy,w,h);};

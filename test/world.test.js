@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeInput, nearestInteraction } from '../web/dist/world/model.js';
 import { moveActor, moveToward, followCamera, presenceObstacles } from '../web/dist/world/movement.js';
-import { MAP, WORLD_BOUNDS, BUILDINGS, BUSHES, CAMPFIRES, CORE_BOUNDS, EXPLORATION_PROBES, EXPLORATION_SITES, FLOWER_BEDS, FOUNTAIN, GROUND_DETAILS, MARKET_PROPS, NPC_WAYPOINTS, OUTER_LOOP, OUTER_VEGETATION, PATHS, PLAZA_BENCHES, PLAZA_FLOOR, PLAZA_LAMPS, PLAZA_PLANTERS, PLAZA_TOUR, ROCKS, TERRAIN_AREAS, VEGETATION_GROUPS, WORLD_SITE_CLEARANCE, WORLD_SITES, canPlaceBush, canPlaceFlower, canPlaceRock, canPlaceTree, isNaturalGround, safePosition, collides, LANDMARKS, TREES, ZONES } from '../web/dist/world/map.js';
+import { MAP, WORLD_BOUNDS, BUILDINGS, BUSHES, CAMPFIRES, CORE_BOUNDS, EXPLORATION_PROBES, EXPLORATION_SITES, FLOWER_BEDS, FOUNTAIN, GROUND_DETAILS, MARKET_PROPS, NPC_WAYPOINTS, OUTER_LOOP, OUTER_VEGETATION, PATHS, PLAZA_BENCHES, PLAZA_BUNTING, PLAZA_COMPASS, PLAZA_FLOOR, PLAZA_LAMPS, PLAZA_PLANTERS, PLAZA_TOUR, PLAZA_URNS, ROCKS, TERRAIN_AREAS, VEGETATION_GROUPS, WORLD_SITE_CLEARANCE, WORLD_SITES, canPlaceBush, canPlaceFlower, canPlaceRock, canPlaceTree, isNaturalGround, safePosition, collides, LANDMARKS, TREES, ZONES } from '../web/dist/world/map.js';
 import { FARM_ANCHORS } from '../service/world-farm.js';
 import { RESOURCE_NODES } from '../service/world-economy.js';
 import { AVATARS, parseSettings, SPRITES } from '../web/dist/world/sprites.js';
@@ -103,6 +103,7 @@ test('plaza floor, fountain and furniture share one authored, walkable layout',(
     ...PLAZA_LAMPS.map(({x,y})=>({id:`lamp ${x},${y}`,x,y,width:10,height:12,left:x-5,top:y-4})),
     ...PLAZA_BENCHES.map(({x,y,facing})=>({id:`bench ${x},${y}`,x,y,width:facing==='down'?22:28,height:12,left:x-(facing==='down'?11:14),top:y-4})),
     ...PLAZA_PLANTERS.map(({x,y,width,height})=>({id:`planter ${x},${y}`,x,y,width,height,left:x,top:y})),
+    ...PLAZA_URNS.map(({x,y})=>({id:`urn ${x},${y}`,x,y,width:18,height:18,left:x-9,top:y-8})),
   ];
   for(const item of furniture){
     assert.ok(item.x>=PLAZA_FLOOR.x&&item.x<PLAZA_FLOOR.x+PLAZA_FLOOR.width,`${item.id} stays on the plaza floor`);
@@ -120,6 +121,20 @@ test('plaza floor, fountain and furniture share one authored, walkable layout',(
   assert.ok(fountain,'the fountain is an interactable landmark');
   assert.equal(fountain.prompt,'Inspect the fountain');
   assert.ok(Math.hypot(fountain.position.x-(FOUNTAIN.x+FOUNTAIN.width/2),fountain.position.y-(FOUNTAIN.y+FOUNTAIN.height/2))<80,'the prompt sits beside the fountain');
+});
+test('plaza garlands and the inlaid compass stay on the authored floor',()=>{
+  assert.deepEqual([...new Set(PLAZA_BUNTING.map(line=>line.tone))].sort(),[0,1,2]);
+  for(const {from,to} of PLAZA_BUNTING){
+    for(const point of [from,to]){
+      assert.ok(point.x>=PLAZA_FLOOR.x&&point.x<=PLAZA_FLOOR.x+PLAZA_FLOOR.width);
+      assert.ok(point.y>=PLAZA_FLOOR.y&&point.y<=PLAZA_FLOOR.y+PLAZA_FLOOR.height);
+      assert.ok([[16,16],[-16,16],[16,-16],[-16,-16]].some(([dx,dy])=>!collides({x:point.x+dx,y:point.y+dy})),'garlands hang from reachable lamp posts');
+    }
+    assert.ok(Math.hypot(to.x-from.x,to.y-from.y)<500,'garlands stay short enough to read');
+  }
+  assert.ok(PLAZA_COMPASS.x>=PLAZA_FLOOR.x&&PLAZA_COMPASS.x<=PLAZA_FLOOR.x+PLAZA_FLOOR.width);
+  assert.ok(PLAZA_COMPASS.y>=PLAZA_FLOOR.y&&PLAZA_COMPASS.y<=PLAZA_FLOOR.y+PLAZA_FLOOR.height);
+  assert.equal(collides(PLAZA_COMPASS),false,'the compass is floor inlay, not an obstacle');
 });
 test('the first-steps tour is ordered, reachable and never points through stone',()=>{
   assert.deepEqual(PLAZA_TOUR.map(step=>step.id),['fountain','arena','bazaar']);
