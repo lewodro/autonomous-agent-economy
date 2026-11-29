@@ -318,6 +318,10 @@ export const PLAZA_TOUR: PlazaTourStep[] = [
   {id:'arena',label:'Find the Arena door',target:{x:928,y:674},radius:78,notice:'FIRST STEPS · THE ARENA'},
   {id:'bazaar',label:'Visit the Bazaar',target:{x:681,y:1292},radius:80,notice:'FIRST STEPS · THE BAZAAR'},
 ];
+/** A resident quest giver who stands off the fountain's main walking lines. */
+export const QUEST_GIVER = Object.freeze({
+  id: 'quest-giver', name: 'Marlow', position: { x: 470, y: 520 } as Position, radius: 64,
+});
 function overlaps(rect:Rect,point:Position,radius:number):boolean {
   return point.x+radius>rect.x&&point.x-radius<rect.x+rect.width&&point.y+radius>rect.y&&point.y-radius<rect.y+rect.height;
 }
@@ -693,6 +697,7 @@ export const WALLS: Rect[] = [...BUILDINGS,
 export const LANDMARKS: Interactable[] = [
   { id: 'arena-door', type: 'arena', position: { x: 928, y: 674 }, radius: 72, label: 'Enter Arena' },
   { id: 'plaza-fountain', type: 'zone', position: { x: 556, y: 420 }, radius: 40, label: 'Inspect the fountain', prompt: 'Inspect the fountain' },
+  { id: 'quest-giver', type: 'quest', position: { ...QUEST_GIVER.position }, radius: QUEST_GIVER.radius, label: 'Talk to Marlow · quests', prompt: 'Talk to Marlow' },
   { id: 'plaza-table', type: 'table', position: { x: 224, y: 609 }, radius: 68, label: 'Sit · free Tic-Tac-Toe' },
   { id: 'archive', type: 'research', position: { x: 560, y: 790 }, radius: 64, label: 'Open arena statistics' },
   { id: 'forest-clearing', type: 'zone', position: { x: 1280, y: 500 }, radius: 86, label: 'Explore forest clearing' },

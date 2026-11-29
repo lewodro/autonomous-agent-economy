@@ -107,11 +107,11 @@ export function isActorNearVisitor(actor:WorldActor,visitor:WorldActor|undefined
   return actor.type==='human'||!!visitor&&Math.hypot(actor.position.x-visitor.position.x,actor.position.y-visitor.position.y)<distance;
 }
 /** Shared world sprite frame selection for the plaza and the read-only Arena. */
-export function drawActorSprite(c:CanvasRenderingContext2D,sprite:SpriteDefinition|undefined,image:HTMLImageElement|undefined,actor:Pick<WorldActor,'position'|'facing'|'movementState'>,time:number,reduced:boolean,size=48,composed?:HTMLCanvasElement):number {
+export function drawActorSprite(c:CanvasRenderingContext2D,sprite:SpriteDefinition|undefined,image:HTMLImageElement|undefined,actor:Pick<WorldActor,'position'|'facing'|'movementState'|'idleAnimation'>,time:number,reduced:boolean,size=48,composed?:HTMLCanvasElement):number {
   const {x,y}=actor.position;
   const animation=sprite?.animations[`${actor.movementState==='walking'?'walk':'idle'}_${actor.facing}`]||[0];
   const frame=animation[Math.floor(time/150)%animation.length]||0;
-  const bob=actor.movementState==='walking'&&!reduced?Math.floor(time/140)%2*2:0;
+  const bob=(actor.movementState==='walking'||actor.idleAnimation)&&!reduced?Math.floor(time/140)%2*2:0;
   if(composed){
     const column=((frame%3)+3)%3,row=Math.max(0,Math.floor(frame/3))%4;
     c.drawImage(composed,column*32,row*32,32,32,Math.round(x-size/2),Math.round(y-size*5/6-bob),size,size);
@@ -902,6 +902,14 @@ export class CanvasWorldRenderer implements WorldRenderer {
       c.fillStyle='#1a2928e0';c.fillRect(x-name.length*3.2-5,y-57-bob,name.length*6.4+10,14);
       c.fillStyle=actor.type==='human'?'#cce4bf':'#e8d3a6';c.fillText(name,x,y-47-bob);}
     if(actor.recentWinner){c.fillStyle='#edbe66';c.fillRect(x-6,y-68,12,5);c.fillRect(x-6,y-73,3,5);c.fillRect(x-1,y-75,3,7);c.fillRect(x+4,y-73,3,5);}
+    if(actor.questMarker){
+      const lift=reduced?0:Math.floor(time/360)%2,x0=x,y0=y-86-lift;
+      c.fillStyle='#f1cf7820';c.fillRect(x0-11,y0-13,22,24);
+      c.fillStyle='#1a2928ee';c.fillRect(x0-8,y0-11,16,20);
+      c.strokeStyle='#f1cf78';c.lineWidth=1;c.strokeRect(x0-8,y0-11,16,20);
+      c.textAlign='center';c.font='bold 14px monospace';c.fillStyle='#f6d77b';
+      c.fillText(actor.questMarker==='available'?'!':'?',x0,y0+4);
+    }
     if(actor.type==='npc'&&actor.speech&&actor.speech.expiresAt>time){
       const lift=reduced?0:Math.floor(time/320)%2;c.fillStyle='#1a2928e8';c.fillRect(x-7,y-82-lift,14,16);
       c.fillStyle='#f1cf78';c.fillRect(x-1,y-79-lift,3,8);c.fillRect(x-1,y-68-lift,3,3);

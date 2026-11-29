@@ -70,7 +70,7 @@ try{
  assert.ok(await evaluate('(()=>{const text=document.querySelector(".world-legend")?.textContent||"";return text.includes("ARENA")&&text.includes("COMPOUND")})()'),'the world must still show where Arena and Compound are');
  assert.ok(await evaluate('(()=>{const p=document.getElementById("world-minimap"),c=document.getElementById("minimap-canvas"),r=p?.getBoundingClientRect();return !!p&&!!c&&!p.hidden&&r.width>120&&r.width<=160&&r.right<=1280&&c.width===416&&c.height===300})()'),'desktop minimap must load at a compact size with a cached pixel canvas');
  assert.equal(await evaluate("document.getElementById('minimap-canvas').dataset.outer"),'0','undiscovered outer landmarks must stay hidden from the minimap');
- assert.ok((await evaluate("document.getElementById('minimap-journal').textContent")).includes('DISCOVERIES 0/'),'fresh visitors start with an empty discovery journal count');
+ assert.ok((await evaluate("document.getElementById('minimap-journal').textContent")).includes('DIARY 0/'),'fresh visitors start with an empty diary count');
  assert.equal(await evaluate("document.getElementById('minimap-region').textContent"),'CITY CENTER');
  assert.ok(await evaluate("document.getElementById('minimap-canvas').dataset.player.includes(',')"),'minimap publishes the current player marker position');
  await evaluate("document.getElementById('minimap-toggle').click()");
@@ -632,7 +632,7 @@ try{
  await wait(`document.getElementById('minimap-canvas').dataset.player!==${JSON.stringify(caveMarkerBefore)}`);
  assert.equal(await evaluate('document.activeElement?.id'),'world-canvas','discovery feedback must return keyboard focus to the world for WASD movement');
  await evaluate("document.getElementById('minimap-journal').click()");
- await wait("document.getElementById('interaction-dialog').open&&document.getElementById('interaction-title').textContent==='DISCOVERIES'");
+ await wait("document.getElementById('interaction-dialog').open&&document.getElementById('interaction-title').textContent==='DIARY'");
  const journalText=await evaluate("document.getElementById('interaction-content').textContent");
  assert.ok(journalText.includes('CAVES')&&journalText.includes('Northern cave')&&journalText.includes('???')&&journalText.includes('PASSES')&&journalText.includes('CAMPS'),'discovery journal must group found and unknown landmarks');
  assert.ok(journalText.includes('saved in this browser only'),'the visitor-local persistence limitation must be documented in the journal');
@@ -886,7 +886,7 @@ try{
  await secondBrowser.evaluate("fetch('/api/worlds/main/presence/leave',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).then(r=>r.status)");
  await wait('document.getElementById("quick-chat-open").hidden&&document.getElementById("quick-chat-prompt").hidden',8000);
  await evaluate("document.getElementById('minimap-journal').click()");
- await wait("document.getElementById('interaction-dialog').open&&document.getElementById('interaction-title').textContent==='DISCOVERIES'");
+ await wait("document.getElementById('interaction-dialog').open&&document.getElementById('interaction-title').textContent==='DIARY'");
  assert.ok(await evaluate('(()=>{const d=document.getElementById("interaction-dialog"),r=d.getBoundingClientRect(),c=document.getElementById("interaction-content");return r.width<=390&&r.right<=390&&r.left>=0&&c.scrollWidth<=c.clientWidth+1&&document.documentElement.scrollWidth<=390})()'),'discovery journal must fit a 390px bottom sheet without horizontal overflow');
  assert.ok((await evaluate("document.getElementById('interaction-content').textContent")).includes('Northern cave'),'mobile journal keeps the discovered cave');
  await evaluate("document.getElementById('interaction-close').click()");
@@ -910,7 +910,7 @@ try{
  await wait('document.getElementById("challenge-prompt").hidden',5000);
  await secondBrowser.evaluate("fetch('/api/worlds/main/presence/leave',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).then(r=>r.status)");
  await evaluate("document.getElementById('minimap-journal').click()");
- await wait("document.getElementById('interaction-dialog').open&&document.getElementById('interaction-title').textContent==='DISCOVERIES'");
+ await wait("document.getElementById('interaction-dialog').open&&document.getElementById('interaction-title').textContent==='DIARY'");
  assert.ok(await evaluate('(()=>{const d=document.getElementById("interaction-dialog"),r=d.getBoundingClientRect();return r.width<=430&&r.right<=430&&document.documentElement.scrollWidth<=430})()'),'430×932 discovery bottom sheet must not overflow');
  await evaluate("document.getElementById('interaction-close').click()");
  await wait("!document.getElementById('interaction-dialog').open");
