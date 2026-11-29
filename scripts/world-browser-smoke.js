@@ -788,6 +788,56 @@ try{
  await wait("document.getElementById('snow-canvas').dataset.nearest==='high-pass'");
  await snowPress();
  await wait("document.getElementById('snow-canvas').dataset.landmarks.includes('high-pass')");
+ // Ice caves: enter from the mouth, brave the cold and icicles, open a chest.
+ assert.equal(await evaluate("document.getElementById('snow-caves').textContent"),'CAVES 0 / 3');
+ assert.equal(await evaluate("document.getElementById('snow-chests').textContent"),'CHESTS 0 / 8');
+ await snowTeleport(2900,6500);
+ await wait("document.getElementById('snow-canvas').dataset.caveEntrance==='glacier-maw'");
+ assert.ok((await evaluate("document.getElementById('snow-action').textContent")).includes('ENTER GLACIER MAW'),'the cave mouth offers an entrance');
+ await screenshot('snow-cave-mouth');
+ await snowPress();
+ await wait("document.getElementById('snow-canvas').dataset.mode==='cave'");
+ assert.equal(await evaluate("document.getElementById('snow-region').textContent"),'GLACIER MAW');
+ assert.equal(await evaluate("document.getElementById('snow-canvas').dataset.cave"),'glacier-maw');
+ assert.equal(await evaluate("document.getElementById('snow-caves').textContent"),'CAVES 1 / 3');
+ assert.equal(await evaluate("document.getElementById('snow-cold').hidden"),false,'the cold meter appears inside a cave');
+ assert.ok(await evaluate("window.__frostgateCaveState().chestsDetail.length===3"),'the cave contains three caches');
+ await screenshot('snow-cave-inside');
+ // The cold meter climbs in open ice and falls beside a brazier.
+ await evaluate("window.__frostgateCaveTeleport(280,90)");
+ await delay(1300);
+ const caveCold=Number(await evaluate("document.getElementById('snow-canvas').dataset.cold"));
+ assert.ok(caveCold>0,`standing in the cold raises the meter (was ${caveCold})`);
+ await evaluate("window.__frostgateCaveTeleport(182,272)");
+ await wait("document.getElementById('snow-canvas').dataset.warmth==='1'",3000);
+ await wait(`Number(document.getElementById('snow-canvas').dataset.cold)<${caveCold}`,3000);
+ assert.ok(Number(await evaluate("document.getElementById('snow-canvas').dataset.cold"))<caveCold,'a brazier reverses the cold');
+ // An icicle strike is telegraphed and can hurt an explorer who stands under it.
+ const beforeHazard=Number(await evaluate("document.getElementById('snow-canvas').dataset.health"));
+ await evaluate("window.__frostgateCaveTeleport(290,206)");
+ await wait("Number(document.getElementById('snow-canvas').dataset.health)<100",6500);
+ assert.ok(Number(await evaluate("document.getElementById('snow-canvas').dataset.health"))<beforeHazard,'falling icicles make the cave dangerous');
+ // Walk to a cache and open it with E; loot is local and cannot duplicate.
+ await evaluate("window.__frostgateCaveTeleport(96,118)");
+ await wait("document.getElementById('snow-canvas').dataset.caveChest==='maw-cache'");
+ assert.ok((await evaluate("document.getElementById('snow-action').textContent")).includes('OPEN MAW CACHE'));
+ const beforeLoot=Number(await evaluate("document.getElementById('snow-canvas').dataset.lootTotal"));
+ await snowPress();
+ await wait("Number(document.getElementById('snow-canvas').dataset.lootTotal)>0");
+ const afterLoot=Number(await evaluate("document.getElementById('snow-canvas').dataset.lootTotal"));
+ assert.equal(afterLoot-beforeLoot,5,'the cache grants its authored loot once');
+ assert.equal(await evaluate("document.getElementById('snow-chests').textContent"),'CHESTS 1 / 8');
+ assert.ok(await evaluate("document.querySelectorAll('#snow-loot .snow-loot__slot').length>=2"),'the satchel renders pixel-art loot icons');
+ await screenshot('snow-cave-chest');
+ await snowPress();
+ assert.equal(Number(await evaluate("document.getElementById('snow-canvas').dataset.lootTotal")),afterLoot,'an emptied chest cannot be farmed');
+ // Leaving returns to the exact mouth and the cold meter disappears.
+ await evaluate("window.__frostgateCaveTeleport(290,364)");
+ await snowPress();
+ await wait("document.getElementById('snow-canvas').dataset.mode==='exterior'");
+ const frostCaveReturn=await snowPos();
+ assert.ok(Math.abs(frostCaveReturn[0]-2900)<2&&Math.abs(frostCaveReturn[1]-6500)<2,'leaving a cave returns to its mouth');
+ assert.equal(await evaluate("document.getElementById('snow-cold').hidden"),true,'the cold meter hides outside caves');
  await screenshot('snow-upper-mountain');
  await snowTeleport(1500,3560);
  await wait("document.getElementById('snow-canvas').dataset.nearest==='frost-watchtower'");

@@ -5,9 +5,11 @@ import {
   SNOW_TRAIL, SNOW_WALK_SPEED, SNOW_FOOT_RADIUS, trailLength, climbAt, cliffRoute,
   FROSTGATE_LANDMARKS, FROSTGATE_BUILDINGS, INTERIORS, SNOW_OBSTACLES,
   SNOW_PINES, SNOW_ROCKS, SNOW_SHRUBS, SNOW_ICE,
+  ICE_CAVES, CAVE_INTERIORS, caveAt, caveChestAt, caveBlocks, caveChestCount, caveLootTotal,
   terraceAt, elevationAt, cliffBlocks, interiorBlocks, buildingAt,
 } from '../web/dist/world/frostgate.js';
 import { DISCOVERY_SITES, minimapMarkers, parseDiscoveryList } from '../web/dist/world/explore.js';
+import { ITEM_ICON_IDS } from '../web/dist/world/equipment-art.js';
 
 test('Frostgate is a tall mountain whose surfaces stay chunk-safe', () => {
   assert.equal(SNOW_WORLD.width, 3600);
@@ -186,4 +188,82 @@ test('click-to-move routes across every ridge through walkable crossings', () =>
   }
   assert.deepEqual(cliffRoute(SNOW_SPAWN, { x: 1500, y: 19740 }), [{ x: 1500, y: 19740 }],
     'a destination on the same terrace needs no detour');
+});
+
+test('three ice caves open along the climb, clear of cliffs and scenery', () => {
+  assert.equal(ICE_CAVES.length, 3);
+  assert.deepEqual(ICE_CAVES.map(cave => cave.id), ['rime-hollow', 'glacier-maw', 'summit-fissure']);
+  assert.deepEqual(ICE_CAVES.map(cave => elevationAt(cave.entrance.y)), [2, 3, 4]);
+  for (const cave of ICE_CAVES) {
+    const { x, y } = cave.entrance;
+    assert.equal(cliffBlocks(x, y, SNOW_FOOT_RADIUS), false, `${cave.id} mouth is not in a ridge`);
+    const blocked = SNOW_OBSTACLES.some(rect => x + SNOW_FOOT_RADIUS > rect.x
+      && x - SNOW_FOOT_RADIUS < rect.x + rect.width && y + SNOW_FOOT_RADIUS > rect.y
+      && y - SNOW_FOOT_RADIUS < rect.y + rect.height);
+    assert.equal(blocked, false, `${cave.id} mouth is clear of rocks, pines and buildings`);
+    assert.equal(caveAt(x, y)?.id, cave.id, `${cave.id} can be found from its mouth`);
+    assert.equal(caveAt(x + 200, y + 200), null, 'cave detection stays local to the mouth');
+    assert.ok(cave.entranceRadius >= 40 && cave.note.length > 20);
+    assert.equal(CAVE_INTERIORS[cave.id], cave.interior);
+  }
+});
+
+test('cave interiors are walkable with reachable chests, braziers and telegraphed icicles', () => {
+  assert.equal(caveChestCount(), 8);
+  const step = 8;
+  for (const cave of ICE_CAVES) {
+    const interior = cave.interior;
+    assert.equal(interior.kind, 'cave');
+    assert.ok(interior.width <= 600 && interior.height <= 420, 'caves stay within a small pixel surface');
+    assert.ok(interior.coldPerSecond >= 5, 'every cave is genuinely cold');
+    assert.ok(interior.props.some(prop => prop.kind === 'brazier' && prop.solid), 'a brazier offers warmth');
+    assert.ok(interior.props.some(prop => prop.kind === 'crystal' && prop.solid), 'ice crystals add cover');
+    assert.equal(caveBlocks(cave, interior.entry.x, interior.entry.y), false, 'entry is clear');
+    assert.equal(caveBlocks(cave, interior.exit.x, interior.exit.y), false, 'exit is clear');
+
+    // Flood fill from the mouth: any authored interactable must be reachable on
+    // foot, not merely placed inside the canvas behind a wall or crystal.
+    const cols = Math.ceil(interior.width / step), rows = Math.ceil(interior.height / step);
+    const key = (x, y) => `${Math.round(x / step)},${Math.round(y / step)}`;
+    const start = { ix: Math.round(interior.entry.x / step), iy: Math.round(interior.entry.y / step) };
+    const seen = new Set([`${start.ix},${start.iy}`]);
+    const queue = [start];
+    for (let head = 0; head < queue.length; head++) {
+      const { ix, iy } = queue[head];
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = ix + dx, ny = iy + dy;
+        if (nx < 0 || ny < 0 || nx >= cols || ny >= rows || seen.has(`${nx},${ny}`)) continue;
+        if (caveBlocks(cave, nx * step, ny * step)) continue;
+        seen.add(`${nx},${ny}`);
+        queue.push({ ix: nx, iy: ny });
+      }
+    }
+    const reachable = (x, y) => seen.has(key(x, y));
+
+    for (const chest of interior.chests) {
+      const approach = { x: chest.x, y: chest.y + 32 };
+      assert.equal(reachable(approach.x, approach.y), true, `${chest.id} can be reached on foot`);
+      assert.equal(caveChestAt(cave, approach.x, approach.y)?.id, chest.id, `${chest.id} can be opened from there`);
+      assert.equal(caveBlocks(cave, chest.x, chest.y), true, 'closed chests are solid');
+      assert.ok(chest.loot.length >= 2, `${chest.id} holds a real reward`);
+      for (const drop of chest.loot) {
+        assert.ok(ITEM_ICON_IDS.includes(drop.item), `${drop.item} has a shared pixel icon`);
+        assert.ok(drop.amount > 0 && drop.label.length > 3);
+      }
+    }
+    for (const brazier of interior.props.filter(prop => prop.kind === 'brazier')) {
+      const warm = { x: brazier.x + brazier.width / 2, y: brazier.y + brazier.height / 2 + 56 };
+      assert.equal(reachable(warm.x, warm.y), true, 'a brazier can be reached from the mouth');
+    }
+    assert.ok(caveLootTotal(cave) >= 6, `${cave.id} rewards the risk`);
+    assert.ok(interior.icicles.length >= 3, `${cave.id} has falling-ice traps`);
+    for (const trap of interior.icicles) {
+      assert.ok(trap.periodMs > 1000, `${trap.id} has a warning window`);
+      assert.ok(trap.phaseMs >= 0 && trap.phaseMs < trap.periodMs);
+      assert.ok(trap.radius >= 26 && trap.damage >= 8);
+      assert.equal(caveBlocks(cave, trap.x, trap.y), false, `${trap.id} sits in walkable space`);
+      assert.ok(Math.hypot(trap.x - interior.entry.x, trap.y - interior.entry.y) > 60,
+        'traps never sit directly on the cave mouth');
+    }
+  }
 });
