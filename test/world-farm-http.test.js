@@ -6,6 +6,7 @@ import { once } from 'node:events';
 import os from 'node:os';
 import path from 'node:path';
 import { FARM_SCARCITY } from '../service/world-farm.js';
+import { QUEST_CAMP_IDS } from '../service/world-quests.js';
 
 function start(environment) {
   const child = spawn(process.execPath, ['server.js'], { cwd: new URL('../', import.meta.url), env: environment, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -74,6 +75,24 @@ test('farm HTTP routes drive the same server-authoritative loop the world render
     assert.equal(heartbeat.status, 200);
     assert.equal(heartbeat.body.accepted_seconds, 30);
     assert.equal(heartbeat.body.account.seconds_played, 30);
+
+    const quests = await (await fetch(base + '/api/world/quests', { headers: { Cookie: cookie } })).json();
+    assert.equal(quests.quests.length, 3);
+    assert.equal(quests.completed['outer-loop-camps'], undefined);
+    const questPost = async (body) => {
+      const response = await fetch(base + '/api/world/quests/complete', { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: cookie }, body: JSON.stringify(body) });
+      return { status: response.status, body: await response.json() };
+    };
+    const partial = await questPost({ quest_id: 'outer-loop-camps', evidence: { camp_ids: QUEST_CAMP_IDS.slice(0, 2) }, request_id: 'http-quest-partial-1' });
+    assert.equal(partial.status, 409);
+    assert.equal(partial.body.code, 'QUEST_INCOMPLETE');
+    const completed = await questPost({ quest_id: 'outer-loop-camps', evidence: { camp_ids: [...QUEST_CAMP_IDS] }, request_id: 'http-quest-camps-01' });
+    assert.equal(completed.status, 200);
+    assert.equal(completed.body.quest.reward_credits, 3);
+    assert.equal(completed.body.account.credits, 3);
+    const replayed = await questPost({ quest_id: 'outer-loop-camps', evidence: { camp_ids: [...QUEST_CAMP_IDS] }, request_id: 'http-quest-camps-01' });
+    assert.equal(replayed.body.event_id, completed.body.event_id);
+    assert.equal(replayed.body.account.credits, 3);
 
     const savedProfile = await post('profile', { avatar: 'visitor_atlas', position: { x: 560, y: 480 } });
     assert.equal(savedProfile.status, 200);

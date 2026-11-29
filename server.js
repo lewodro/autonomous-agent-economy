@@ -39,6 +39,7 @@ import { WorldStore } from './service/world-store.js';
 import { DurableStateDatabase } from './service/durable-state.js';
 import { createClerkVerifier, accountCookie, clearAccountCookie, accountSession } from './service/world-identity.js';
 import { TreasuryLedger } from './service/treasury.js';
+import { WORLD_QUESTS, questById, verifyQuestEvidence } from './service/world-quests.js';
 const root = fileURLToPath(new URL('.', import.meta.url));
 const avatarManifest = JSON.parse(await readFile(path.join(root, 'assets/avatars/index.json'), 'utf8'));
 const approvedAvatarIds = avatarManifest.avatars?.filter(avatar => avatar.approved === true).map(avatar => avatar.id) || [];
@@ -351,6 +352,24 @@ const server = http.createServer(async (req, res) => {
       if(action==='plant')return json(res,200,{...await worldFarm.plant(identity,data,present.position),auth},cookie);
       if(action==='harvest')return json(res,200,{...await worldFarm.harvest(identity,data,present.position),auth},cookie);
       return json(res,200,{...await worldFarm.sell(identity,data,present.position),auth},cookie);
+    }
+    if(route==='/api/world/quests'||route==='/api/world/quests/complete'){
+      const visitor=visitorSession(req),cookie=visitor.cookie?{'Set-Cookie':visitor.cookie}:{};
+      const accountKey=accountSession(req);
+      const identity=accountKey?{key:accountKey,provider:'clerk'}:{key:`guest:${visitor.id}`,provider:'guest'};
+      if(route==='/api/world/quests'){
+        if(req.method!=='GET')return json(res,405,{error:'Method not allowed'},cookie);
+        return json(res,200,{quests:WORLD_QUESTS,completed:worldFarm.view(identity).quests},cookie);
+      }
+      if(req.method!=='POST')return json(res,405,{error:'Quest completion requires POST'},cookie);
+      if(!farmCommands.allow())return json(res,429,{error:'Quest actions are temporarily limited'},cookie);
+      const data=await body(req,8192);
+      const quest=questById(data.quest_id);
+      if(!quest)return json(res,404,{error:'Unknown quest',code:'UNKNOWN_QUEST'},cookie);
+      const evidence=verifyQuestEvidence(quest,data.evidence);
+      if(!evidence.ok)return json(res,409,{error:evidence.error,code:evidence.code},cookie);
+      const result=await worldFarm.awardQuest(identity,{quest_id:quest.id,request_id:data.request_id});
+      return json(res,200,{...result,quest},cookie);
     }
     if(route==='/api/treasury/public'){
       if(req.method!=='GET')return json(res,405,{error:'Treasury transparency endpoint is read-only'});
