@@ -39,7 +39,7 @@ try{
  // visitor cookie. Let it finish before the identity-refresh reload so the
  // visitor is not replaced by a second login on this first visit.
  await wait("document.getElementById('connection')?.textContent.includes('HERE')");
- await evaluate("sessionStorage.clear();localStorage.removeItem('agent-world-settings-v1');localStorage.removeItem('agent-world-discoveries-v1');localStorage.removeItem('agent-world-plaza-tour-v1')");
+ await evaluate("sessionStorage.clear();localStorage.removeItem('agent-world-settings-v1');localStorage.removeItem('agent-world-discoveries-v1');localStorage.removeItem('agent-world-plaza-tour-v1');localStorage.removeItem('agent-world-diary-v1');localStorage.removeItem('agent-world-bestiary-v1')");
  await send('Page.reload',{ignoreCache:true});
  await wait("document.getElementById('connection')?.textContent.includes('HERE')");
  await wait("document.getElementById('character-dialog')?.open");
@@ -63,6 +63,7 @@ try{
  await evaluate('document.getElementById("enter-world").click()');await screenshot('plaza');
  await wait("document.getElementById('world-canvas').dataset.plazaTour.includes('See the fountain')");
  await wait("document.getElementById('farm-notices').textContent.includes('FIRST STEPS')");
+ assert.equal(await evaluate("document.getElementById('world-canvas').dataset.questMarker"),'available','an idle quest giver advertises available work');
  await screenshot('plaza-fountain');
  await wait('!document.getElementById("world-canvas").getAttribute("aria-label").includes("0 visiting agents in the plaza")');
  await wait("!document.getElementById('world-live').hidden&&document.getElementById('world-live').textContent.startsWith('LIVE ·')");
@@ -647,6 +648,62 @@ try{
  await evaluate("document.getElementById('interact').click()");
  await wait("document.getElementById('interaction-dialog').open&&document.getElementById('interaction-title').textContent==='North overlook camp'");
  await wait("(()=>{const s=JSON.parse(document.querySelector('#world-lab pre').textContent);return s.discovered.includes('camp-north-1')&&s.minimap.outer>=2})()");
+ await evaluate("document.getElementById('interaction-close').click()");
+ await wait("!document.getElementById('interaction-dialog').open");
+ // Marlow's first quest is accepted locally but paid once by the world server.
+ const marlow={x:520,y:520};
+ const teleport=async(x,y)=>{
+  await evaluate(`window.__worldTeleport({x:${x},y:${y}})`);
+  await waitPosition(x,y,2);
+ };
+ await teleport(marlow.x,marlow.y);
+ await wait("!document.getElementById('interact').disabled&&document.getElementById('world-hint').textContent.includes('TALK TO MARLOW')");
+ await screenshot('quest-giver');
+ await evaluate("document.getElementById('interact').click()");
+ await wait("document.getElementById('interaction-dialog').open&&document.getElementById('interaction-title').textContent.includes('MARLOW')");
+ assert.ok(await evaluate("document.querySelector('.quest-card[data-quest=outer-loop-camps]')?.textContent.includes('Accept quest')"),'Marlow offers the camp quest');
+ await evaluate("document.querySelector('.quest-card[data-quest=outer-loop-camps] button').click()");
+ await wait("document.querySelector('.quest-card[data-quest=outer-loop-camps]').textContent.includes('In progress')");
+ await evaluate("document.getElementById('interaction-close').click()");
+ await wait("!document.getElementById('interaction-dialog').open");
+ const campProbes=await evaluate('window.__worldQuestProbe.camps.map(camp=>({...camp}))');
+ assert.equal(campProbes.length,8,'all eight camps are exposed to the deterministic walkthrough');
+ for(const camp of campProbes.slice(1)){
+  await teleport(camp.x,camp.y);
+  await wait("!document.getElementById('interact').disabled&&document.getElementById('world-hint').textContent.includes('REST AT CAMP')");
+  await evaluate("document.getElementById('interact').click()");
+  await wait("document.getElementById('interaction-dialog').open&&document.getElementById('interaction-title').textContent.toLowerCase().includes('camp')");
+  await evaluate("document.getElementById('interaction-close').click()");
+  await wait("!document.getElementById('interaction-dialog').open");
+ }
+ await wait("(()=>{const ids=window.__worldQuestProbe.camps.map(camp=>camp.id);const found=JSON.parse(document.querySelector('#world-lab pre').textContent).discovered;return ids.every(id=>found.includes(id))})()",10000);
+ const discoveredCamps=await evaluate('JSON.parse(document.querySelector("#world-lab pre").textContent).discovered');
+ assert.ok(campProbes.every(camp=>discoveredCamps.includes(camp.id)),'walking the outer loop fills the camp quest');
+ await teleport(marlow.x,marlow.y);
+ await wait("!document.getElementById('interact').disabled&&document.getElementById('world-hint').textContent.includes('TALK TO MARLOW')");
+ await evaluate("document.getElementById('interact').click()");
+ await wait("document.querySelector('.quest-card[data-quest=outer-loop-camps]')?.textContent.includes('Turn in')",10000);
+ const creditsBefore=await evaluate("Number.parseInt(document.getElementById('hud-credits').textContent,10)||0");
+ await evaluate("[...document.querySelectorAll('.quest-card[data-quest=outer-loop-camps] button')].find(button=>button.textContent.includes('Turn in')).click()");
+ await wait("document.querySelector('.quest-card[data-quest=outer-loop-camps]').textContent.includes('Completed')",10000);
+ await wait(`Number.parseInt(document.getElementById('hud-credits').textContent,10)>=${creditsBefore+3}`,10000);
+ assert.equal(await evaluate("document.getElementById('world-canvas').dataset.questMarker"),'available','the remaining quests stay advertised');
+ await screenshot('quest-complete');
+ await evaluate("document.getElementById('interaction-close').click()");
+ await wait("!document.getElementById('interaction-dialog').open");
+ await evaluate("document.querySelector('#agent-directory button')?.click()");
+ await wait("document.getElementById('interaction-dialog').open&&document.getElementById('interaction-title').textContent.length>0");
+ await evaluate("document.getElementById('interaction-close').click()");
+ await wait("!document.getElementById('interaction-dialog').open");
+ await evaluate("localStorage.setItem('agent-world-bestiary-v1',JSON.stringify(['bat','crawler']))");
+ await evaluate("document.getElementById('minimap-journal').click()");
+ await wait("document.getElementById('interaction-dialog').open&&document.getElementById('interaction-title').textContent==='DIARY'");
+ const diaryText=await evaluate("document.getElementById('interaction-content').textContent");
+ assert.ok(/AGENTS MET · [1-9]/.test(diaryText),'the diary records agents actually met');
+ assert.ok(diaryText.includes('Cave bat')&&diaryText.includes('Stone crawler')&&diaryText.includes('???'),'the diary fills known creatures and leaves unknown kinds hidden');
+ assert.ok(diaryText.includes('QUESTS · 1 / 3')&&diaryText.includes('✓ COMPLETE'),'completed quests stay in the diary');
+ assert.ok(await evaluate("document.querySelector('.discovery-group[data-kind=camp]').dataset.count.startsWith('8/')"),'all camps are recorded after the quest');
+ await screenshot('travel-diary');
  await evaluate("document.getElementById('interaction-close').click()");
  await wait("!document.getElementById('interaction-dialog').open");
  const eastGuest=await secondBrowser.evaluate("fetch('/api/worlds/main/presence/join',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({avatar:'visitor_atlas',position:{x:1300,y:460}})}).then(async r=>({status:r.status,...await r.json()}))");
