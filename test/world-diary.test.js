@@ -5,6 +5,7 @@ import { DIARY_STORAGE_KEY, addMetAgent, loadDiary, mergeServerQuests, parseDiar
 import { QUESTS, questEvidence, questProgress } from '../web/dist/world/quests.js';
 import { WORLD_QUESTS } from '../service/world-quests.js';
 import { CAMP_SITES, LANDMARKS, QUEST_GIVER, collides } from '../web/dist/world/map.js';
+import { TUTORIAL_PAGES } from '../web/dist/world/tutorial.js';
 
 function fakeStorage() {
   const values = new Map();
@@ -13,6 +14,16 @@ function fakeStorage() {
     setItem: (key, value) => { values.set(key, String(value)); },
   };
 }
+
+test('the tutorial sign keeps illustrated pages separate from quests', () => {
+  assert.deepEqual(TUTORIAL_PAGES.map(page => page.id), ['last-seat', 'agents', 'world']);
+  assert.ok(TUTORIAL_PAGES[0].title.includes('LAST SEAT'));
+  assert.ok(TUTORIAL_PAGES[1].title.includes('AGENTS'));
+  assert.ok(TUTORIAL_PAGES[2].title.includes('WORLD')&&TUTORIAL_PAGES[2].points.some(point=>point.includes('minimap')));
+  for (const page of TUTORIAL_PAGES) assert.ok(page.points.length >= 2 && page.eyebrow.includes('PAGE'));
+  const sign = LANDMARKS.find(landmark => landmark.id === 'tutorial-sign');
+  assert.ok(sign && sign.type === 'zone');
+});
 
 test('client and server quest definitions stay aligned', () => {
   assert.deepEqual(QUESTS.map(quest => quest.id), WORLD_QUESTS.map(quest => quest.id));

@@ -399,6 +399,15 @@
 .quest-card .quest-meta{color:#d7b675;font-size:10px;letter-spacing:.08em}
 .quest-card .quest-note,.quest-card .quest-complete{color:#a8c79a;font-size:10px;letter-spacing:.08em}
 .quest-card button{margin-top:10px;font-size:11px;padding:8px 12px}
+.tutorial-page{border:1px solid #52634f;background:#1e2f28;padding:14px;margin-top:10px}
+.tutorial-page .eyebrow{font-size:9px}
+.tutorial-page h3{margin:6px 0 10px;color:#f0cf75;font-size:16px}
+.tutorial-illustration{display:block;width:100%;max-width:320px;height:auto;image-rendering:pixelated;border:2px solid #6d7f66;background:#1d2d27;margin:0 auto 12px}
+.tutorial-points{margin:8px 0 12px;padding-left:18px;font-size:11px;line-height:1.6;color:#d8d3b4}
+.tutorial-points li{margin:4px 0}
+.tutorial-nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border-top:1px solid #45594c;padding-top:10px}
+.tutorial-nav button{font-size:10px;padding:7px 11px}
+.tutorial-count{margin-left:auto;color:#d7b675;font-size:10px;letter-spacing:.08em}
 @media(pointer:fine){.world-minimap{left:18px;bottom:18px}}
 @media(max-width:760px){
   .world-minimap{left:6px;right:auto;top:auto;bottom:6px;z-index:11;width:104px;max-width:calc(100% - 12px);padding:3px;border-width:1px;box-shadow:2px 2px 0 #0d1a16}

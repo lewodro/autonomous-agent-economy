@@ -708,6 +708,24 @@ try{
  await screenshot('travel-diary');
  await evaluate("document.getElementById('interaction-close').click()");
  await wait("!document.getElementById('interaction-dialog').open");
+ // The original tutorial sign still explains the game; it is not replaced by Marlow.
+ await evaluate('window.__worldTeleport({x:710,y:1120})');
+ await waitPosition(710,1120,2);
+ await wait("!document.getElementById('interact').disabled&&document.getElementById('world-hint').textContent.includes('READ THE GUIDE')");
+ await screenshot('tutorial-sign');
+ await evaluate("document.getElementById('interact').click()");
+ await wait("document.getElementById('interaction-dialog').open&&document.getElementById('interaction-title').textContent==='LAST SEAT · FIELD GUIDE'");
+ await screenshot('tutorial-guide-page-1');
+ const guideText=()=>evaluate("document.getElementById('interaction-content').textContent");
+ assert.ok((await guideText()).includes('LAST SEAT')&&(await guideText()).includes('Rust simulation'),'the guide explains Last Seat');
+ assert.ok(await evaluate("document.querySelector('.tutorial-illustration')?.getAttribute('aria-label')?.includes('LAST SEAT')"),'each guide page has a pixel illustration');
+ await evaluate("[...document.querySelectorAll('.tutorial-nav button')].find(button=>button.textContent==='NEXT PAGE').click()");
+ await wait("document.getElementById('interaction-content').textContent.includes('AUTONOMOUS AGENTS')");
+ await evaluate("[...document.querySelectorAll('.tutorial-nav button')].find(button=>button.textContent==='NEXT PAGE').click()");
+ await wait("document.getElementById('interaction-content').textContent.includes('WORLD MECHANICS')");
+ assert.ok((await guideText()).includes('Internal credits are not SOL'),'the guide states the credit/wallet boundary');
+ await evaluate("[...document.querySelectorAll('.tutorial-nav button')].find(button=>button.textContent==='CLOSE GUIDE').click()");
+ await wait("!document.getElementById('interaction-dialog').open");
  const eastGuest=await secondBrowser.evaluate("fetch('/api/worlds/main/presence/join',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({avatar:'visitor_atlas',position:{x:1300,y:460}})}).then(async r=>({status:r.status,...await r.json()}))");
  assert.equal(eastGuest.status,201,'a second visitor can enter the east road');
  await delay(80);

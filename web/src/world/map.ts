@@ -287,9 +287,9 @@ export const GROUND_DETAILS: GroundDetail[] = Array.from({length:260},(_,index)=
   return {x:area.x+8+seed%Math.max(1,area.width-16),y:area.y+8+((seed>>>9)+(index*37))%Math.max(1,area.height-16),
     kind:(['stone','crack','gravel'] as const)[index%3]!,tone:(index%3) as 0|1|2};
 });
-export interface MarketProp extends Position {kind:'well'|'statue'|'crates'|'barrels'}
+export interface MarketProp extends Position {kind:'well'|'sign'|'crates'|'barrels'}
 export const MARKET_PROPS: MarketProp[] = [
-  {x:900,y:1392,kind:'well'},{x:780,y:1090,kind:'statue'},{x:548,y:1268,kind:'crates'},
+  {x:900,y:1392,kind:'well'},{x:710,y:1090,kind:'sign'},{x:548,y:1268,kind:'crates'},
   {x:1190,y:1465,kind:'barrels'},{x:1080,y:1290,kind:'crates'},{x:665,y:1460,kind:'barrels'},
 ];
 /** Plaza furniture is authored, not generated: every piece has a reason to be there. */
@@ -706,12 +706,12 @@ export const WALLS: Rect[] = [...BUILDINGS,
   ...ROCKS.map(({x,y})=>({x:x-12,y:y-8,width:24,height:16})),
   ...CAMPFIRES.map(({x,y})=>({x:x-12,y:y-8,width:24,height:20})),
   ...MARKET_PROPS.filter(prop=>prop.kind==='well').map(({x,y})=>({x:x-22,y:y-14,width:44,height:28})),
-  ...MARKET_PROPS.filter(prop=>prop.kind==='statue').map(({x,y})=>({x:x-16,y:y-7,width:32,height:23})),
 ];
 export const LANDMARKS: Interactable[] = [
   { id: 'arena-door', type: 'arena', position: { x: 928, y: 674 }, radius: 72, label: 'Enter Arena' },
   { id: 'plaza-fountain', type: 'zone', position: { x: 556, y: 420 }, radius: 40, label: 'Inspect the fountain', prompt: 'Inspect the fountain' },
   { id: 'quest-giver', type: 'quest', position: { ...QUEST_GIVER.position }, radius: QUEST_GIVER.radius, label: 'Talk to Marlow · quests', prompt: 'Talk to Marlow' },
+  { id: 'tutorial-sign', type: 'zone', position: { ...MARKET_PROPS.find(prop=>prop.kind==='sign')! }, radius: 66, label: 'Read the Last Seat guide', prompt: 'Read the guide' },
   { id: 'plaza-table', type: 'table', position: { x: 224, y: 609 }, radius: 68, label: 'Sit · free Tic-Tac-Toe' },
   { id: 'archive', type: 'research', position: { x: 560, y: 790 }, radius: 64, label: 'Open arena statistics' },
   { id: 'forest-clearing', type: 'zone', position: { x: 1280, y: 500 }, radius: 86, label: 'Explore forest clearing' },
