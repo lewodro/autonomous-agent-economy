@@ -1,9 +1,12 @@
 import { KeyboardInput, TouchJoystickInput } from './input.js';
 import { CanvasWorldRenderer } from './renderer.js';
 import { moveActor, moveToward, followCamera } from './movement.js';
-import { EXPLORATION_PROBES, EXPLORATION_SITES, MAP, LANDMARKS, PLAZA_TOUR, WALLS, WORLD_BOUNDS, safePosition, CAMP_SITES } from './map.js';
+import { EXPLORATION_PROBES, EXPLORATION_SITES, MAP, LANDMARKS, PLAZA_TOUR, QUEST_GIVER, WALLS, WORLD_BOUNDS, safePosition, CAMP_SITES } from './map.js';
 import { nearestInteraction, normalizeInput, type WorldActor, type WorldEvent, type Interactable, type WorldSpeech, type WorldParticle, type WorldResource } from './model.js';
 import { DISCOVERY_SITES, REGIONS, discoveryGroups, loadDiscoveries, minimapMarkers, nearbyHumans, regionAt, saveDiscoveries } from './explore.js';
+import { CAVE_CREATURES, loadBestiary } from './bestiary.js';
+import { QUESTS, questById, questEvidence, questProgress, type QuestDefinition } from './quests.js';
+import { addMetAgent, loadDiary, mergeServerQuests, saveDiary, setQuestStatus, type DiaryState } from './diary.js';
 import { WorldMinimap } from './minimap.js';
 import { AVATARS, SPRITES, loadSettings, saveSettings } from './sprites.js';
 import { DEFAULT_APPEARANCE, appearanceSprites, layerParts, loadAppearanceCatalog, parseAppearance, type Appearance, type AppearanceCatalog } from './appearance.js';
@@ -38,6 +41,11 @@ const player:WorldActor={id:'visitor',type:'human',name:'You',position:settings.
 const renderer=new CanvasWorldRenderer(canvas),keyboard=new KeyboardInput(canvas,{holdDelayMs:QUICK_CHAT_HOLD_MS,onHold:openQuickChat,onHoldEnd:closeQuickChatFromHold}),touch=new TouchJoystickInput($('joystick'),$('joystick-knob'),$<HTMLButtonElement>('interact'));
 const minimap=new WorldMinimap($<HTMLCanvasElement>('minimap-canvas'),$<HTMLButtonElement>('minimap-toggle'),$('minimap-body'),$('minimap-region'),$<HTMLButtonElement>('minimap-journal'));
 const discoveries=new Set(loadDiscoveries());
+// The diary keeps agents and quest progress; discoveries and creatures live in
+// their own visitor-local stores but render in the same journal.
+let diary:DiaryState=loadDiary();
+let bestiaryKinds=new Set(loadBestiary());
+const questGiver:WorldActor={id:'quest-giver',type:'npc',name:QUEST_GIVER.name,position:{...QUEST_GIVER.position},facing:'down',movementState:'idle',spriteId:'mentor',activity:'Keeping watch over the plaza',activityState:'idle',recentWinner:false,idleAnimation:true};
 // The first-steps tour is deliberately small and local: it points at the
 // fountain, the Arena door and the Bazaar, then retires for good.
 const TOUR_KEY='agent-world-plaza-tour-v1';
@@ -93,7 +101,7 @@ async function signInAbove(source:HTMLDialogElement):Promise<boolean>{
 }
 function emit(event:WorldEvent):void {events.push(event);if(events.length>20)events.shift();}
 function persist():void {saveSettings({...settings,avatar:player.spriteId,appearance:player.appearance??null,position:player.position});savedProfileDirty=true;scheduleSavedProfile();}
-function updateDiscoverySummary():void {minimap.setSummary(`DISCOVERIES ${discoveries.size}/${DISCOVERY_SITES.length}`);}
+function updateDiscoverySummary():void {minimap.setSummary(`DIARY ${discoveries.size}/${DISCOVERY_SITES.length}`);}
 function showDiscoveryToast(label:string):void {
   const title=discoveryToast.querySelector('strong');
   if(title)title.textContent=label.toUpperCase();
@@ -128,12 +136,34 @@ function recordDiscovery(id:string):void {
   saveDiscoveries(discoveries);
   discoveryMarkers=minimapMarkers(discoveries);
   updateDiscoverySummary();
+  updateQuestGiverMarker();
   showDiscoveryToast(site.label);
 }
-function showDiscoveries():void {
-  show('DISCOVERIES');
-  text('p',`${discoveries.size} of ${DISCOVERY_SITES.length} landmarks recorded. Interact with caves, ruins, shrines, passes and camps to add them to this journal and the minimap.`);
-  const grid=document.createElement('div');grid.className='discovery-groups';content.append(grid);
+function diarySource(){return {discovered:discoveries,metAgents:diary.agents,creatures:[...bestiaryKinds]};}
+function recordMetAgent(agentId:string):void {
+  const result=addMetAgent(diary,agentId);
+  if(!result.added)return;
+  diary=result.state;saveDiary(diary);
+  updateQuestGiverMarker();
+}
+function questReadyCount():number {
+  const source=diarySource();
+  return QUESTS.filter(quest=>diary.quests[quest.id]?.status==='active'&&questProgress(quest,source).ready).length;
+}
+function updateQuestGiverMarker():void {
+  const source=diarySource();
+  const available=QUESTS.some(quest=>!diary.quests[quest.id]);
+  questGiver.questMarker=available?'available':QUESTS.some(quest=>diary.quests[quest.id]?.status==='active'&&questProgress(quest,source).ready)?'complete':undefined;
+}
+function showDiary():void {
+  bestiaryKinds=new Set(loadBestiary());
+  const completed=QUESTS.filter(quest=>diary.quests[quest.id]?.status==='complete').length;
+  show('DIARY');
+  text('p',`${discoveries.size} of ${DISCOVERY_SITES.length} places found · ${diary.agents.length} agents met · ${bestiaryKinds.size} of ${CAVE_CREATURES.length} creatures recorded · ${completed} of ${QUESTS.length} quests complete.`).className='diary-summary';
+  const places=document.createElement('section');places.className='diary-section';places.dataset.section='places';
+  text('h3','PLACES',places);
+  text('p','Interact with caves, ruins, shrines, passes and camps to add them here and to the minimap.',places).className='diary-note';
+  const grid=document.createElement('div');grid.className='discovery-groups';places.append(grid);
   for(const group of discoveryGroups(discoveries)){
     const section=document.createElement('section');section.className='discovery-group';
     section.dataset.kind=group.kind;section.dataset.count=`${group.discoveredCount}/${group.total}`;
@@ -144,7 +174,88 @@ function showDiscoveries():void {
     }
     grid.append(section);
   }
-  text('p','Discoveries are saved in this browser only. They are not yet linked to a signed-in world account.',content).className='world-discovery-note';
+  content.append(places);
+  const agents=document.createElement('section');agents.className='diary-section';agents.dataset.section='agents';
+  text('h3',`AGENTS MET · ${diary.agents.length}`,agents);
+  if(!diary.agents.length)text('p','Talk to a visiting agent in the plaza to record them here.',agents).className='diary-note';
+  for(const id of diary.agents){
+    const profile=profiles.find(value=>value.id===id);
+    text('p',profile?`✓ ${profile.name} · ${profile.strategy}`:`✓ Agent ${id}`,agents).className='diary-entry is-found';
+  }
+  content.append(agents);
+  const creatures=document.createElement('section');creatures.className='diary-section';creatures.dataset.section='creatures';
+  text('h3',`CREATURES · ${bestiaryKinds.size} / ${CAVE_CREATURES.length}`,creatures);
+  text('p','Enter a cave and meet its monsters. Sightings fill this page automatically.',creatures).className='diary-note';
+  for(const creature of CAVE_CREATURES){
+    const found=bestiaryKinds.has(creature.kind);
+    text('p',found?`✓ ${creature.label} — ${creature.note}`:'??? · not yet encountered',creatures).className=found?'diary-entry is-found':'diary-entry is-unknown';
+  }
+  content.append(creatures);
+  const quests=document.createElement('section');quests.className='diary-section';quests.dataset.section='quests';
+  text('h3',`QUESTS · ${completed} / ${QUESTS.length}`,quests);
+  text('p','Marlow in the plaza hands out harder work. Accepted quests stay here while you explore.',quests).className='diary-note';
+  const source=diarySource();
+  for(const quest of QUESTS){
+    const record=diary.quests[quest.id],progress=questProgress(quest,source);
+    const row=document.createElement('p');
+    const state=record?.status==='complete'?'✓ COMPLETE':record?.status==='active'?progress.ready?'◆ READY TO TURN IN':`ACTIVE · ${progress.label}`:'AVAILABLE FROM MARLOW';
+    row.textContent=`${quest.title} · ${state}`;
+    row.className=record?.status==='complete'?'diary-entry is-found quest-complete':record?.status==='active'?'diary-entry is-found':'diary-entry is-unknown';
+    quests.append(row);
+  }
+  content.append(quests);
+  text('p','Diary entries are saved in this browser only. Quest rewards are paid once by the world server.',content).className='world-discovery-note';
+}
+async function completeQuest(quest:QuestDefinition,version:number):Promise<void>{
+  const source=diarySource();
+  const progress=questProgress(quest,source);
+  if(!progress.ready)return;
+  try{
+    const response=await fetch('/api/world/quests/complete',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({quest_id:quest.id,evidence:questEvidence(quest,source),request_id:`quest-${quest.id}-${Date.now().toString(36)}`}),
+      credentials:'same-origin',signal:AbortSignal.timeout(6000)});
+    const result=await response.json().catch(()=>({})) as {error?:string;account?:FarmAccount};
+    if(!response.ok)throw new Error(result.error||'Quest reward unavailable');
+    mergeFarmAccount(result.account);
+    diary=setQuestStatus(diary,quest.id,'complete');saveDiary(diary);updateQuestGiverMarker();
+    farmHud.notice(`QUEST COMPLETE · ${quest.title.toUpperCase()} · +${quest.reward_credits} CR`,'good');
+    if(dialog.open&&version===interactionVersion)questGiverBody(version);
+  }catch(error){
+    farmHud.notice(error instanceof Error?error.message.toUpperCase():'QUEST REWARD FAILED','warn');
+    if(dialog.open&&version===interactionVersion)questGiverBody(version);
+  }
+}
+function questGiverBody(version:number):void{
+  content.replaceChildren();
+  text('p','Marlow keeps the plaza\'s quest board. The work is hard, the roads are long, and the credits are real internal game credits.');
+  const source=diarySource();
+  for(const quest of QUESTS){
+    const record=diary.quests[quest.id],progress=questProgress(quest,source);
+    const card=document.createElement('section');card.className='quest-card';card.dataset.quest=quest.id;
+    text('h3',quest.title,card);
+    text('p',quest.description,card);
+    text('p',quest.objective,card).className='quest-objective';
+    text('p',`${progress.label} · REWARD ${quest.reward_credits} CR`,card).className='quest-meta';
+    if(!record){
+      const accept=document.createElement('button');accept.type='button';accept.className='primary';accept.textContent='Accept quest';
+      accept.onclick=()=>{diary=setQuestStatus(diary,quest.id,'active');saveDiary(diary);updateQuestGiverMarker();questGiverBody(version);};
+      card.append(accept);
+    }else if(record.status==='active'&&progress.ready){
+      const turn=document.createElement('button');turn.type='button';turn.className='primary';turn.textContent=`Turn in · +${quest.reward_credits} CR`;
+      turn.onclick=()=>{turn.disabled=true;void completeQuest(quest,version);};
+      card.append(turn);
+    }else if(record.status==='active'){
+      text('p','In progress. Return when the diary records it.',card).className='quest-note';
+    }else{
+      text('p','✓ Completed',card).className='quest-complete';
+    }
+    content.append(card);
+  }
+  text('p','Rewards are paid once by the world server. Progress in the diary is saved in this browser.',content).className='world-discovery-note';
+}
+function showQuestGiver():void{
+  const version=show('MARLOW · QUEST GIVER');
+  questGiverBody(version);
 }
 async function flushSavedProfile():Promise<void>{
   if(!savedProfileDirty||!farmSnapshot?.account?.signed_in)return;
@@ -819,6 +930,7 @@ function burst(resource:WorldResource,time:number):void{const colors=resource.ki
 async function gatherResource(id:string):Promise<void>{const resource=worldResources.find(value=>value.id===id);if(!resource||!presenceClient?.player_id)return;try{const response=await fetch('/api/world/economy/gather',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({node_id:id})});const result=await response.json() as {error?:string;node?:WorldResource;profile?:{credits:number};receipt?:{amount_credits:number}};if(!response.ok)throw new Error(result.error||'Gathering failed');worldResources=worldResources.map(value=>value.id===id?result.node!:value);burst(resource,performance.now());const amount=result.receipt?.amount_credits||resource.reward;farmHud.notice(`+${amount} ${resource.kind} · ${result.profile?.credits||0} resource credits`,'good');}catch(error){farmHud.notice(error instanceof Error?error.message:'Gathering failed','warn');}}
 function showProfile(id:string,sharedThought?:WorldSpeech):void {
   const profile=profiles.find(a=>a.id===id);if(!profile)return;
+  recordMetAgent(id);
   show(profile.name);const head=text('div','');head.className='agent-profile-head';
   const image=document.createElement('img');image.src='/'+profile.sprite;image.alt=profile.name;head.append(image);text('p',profile.strategy,head);
   if(sharedThought){const thought=text('section','');thought.className='agent-shared-thought';text('span',sharedThought.synthetic?'CURRENT THOUGHT · WANTS TO SHARE':'CURRENT THOUGHT · PUBLIC RESEARCH',thought);text('p',`“${sharedThought.text}”`,thought);
@@ -908,7 +1020,7 @@ async function interact(target:Interactable|undefined=nearby):Promise<void> {
       actor.speech=undefined;
       showProfile(target.id,thought);
     }else showProfile(target.id);
-  }else if(target.type==='research')await showResearch();else if(target.type==='zone'){
+  }else if(target.type==='quest')showQuestGiver();else if(target.type==='research')await showResearch();else if(target.type==='zone'){
     if(target.id==='compound-entrance'){persist();resetInput();void leavePresence();document.body.classList.add('leaving');setTimeout(()=>location.assign('/compound'),220);return;}
     if(target.id==='treasury-house'){persist();resetInput();void leavePresence();document.body.classList.add('leaving');setTimeout(()=>location.assign('/treasury'),220);return;}
     if(target.id==='south-market'){await showBazaar();return;}
@@ -1141,7 +1253,7 @@ if(worldMenu){
     item.addEventListener('click',()=>{
       const action=item.dataset.worldMenu;closeWorldMenu();
       if(action==='directions'){if(legend)legend.open=true;}
-      else if(action==='discoveries')showDiscoveries();
+      else if(action==='diary'||action==='discoveries')showDiary();
       else if(action==='help')revealFooterPanel('world-help');
       else if(action==='directory')revealFooterPanel('world-directory');
       else if(action==='account')void showAccount();
@@ -1152,8 +1264,9 @@ if(worldMenu){
   document.addEventListener('keydown',event=>{if(event.key==='Escape')closeWorldMenu();});
 }
 $('hud-account').onclick=()=>{void showAccount();};
-$('minimap-journal').onclick=()=>{showDiscoveries();};
+$('minimap-journal').onclick=()=>{showDiary();};
 updateDiscoverySummary();
+updateQuestGiverMarker();
 syncRegion(false);
 character.addEventListener('cancel',event=>{if(!entered)event.preventDefault();});
 $('interaction-close').onclick=()=>dialog.close();dialog.addEventListener('close',()=>{
@@ -1179,11 +1292,13 @@ canvas.addEventListener('pointerdown',event=>{
   const rect=canvas.getBoundingClientRect(),view=renderer.viewport();
   const point={x:camera.x+(event.clientX-rect.left)*view.width/rect.width,y:camera.y+(event.clientY-rect.top)*view.height/rect.height};
   const time=performance.now();
-  const actor=npcs.find(a=>Math.hypot(point.x-a.position.x,point.y-a.position.y)<30);
+  const questHit=Math.hypot(point.x-questGiver.position.x,point.y-questGiver.position.y)<30;
+  const actor=questHit?questGiver:npcs.find(a=>Math.hypot(point.x-a.position.x,point.y-a.position.y)<30);
   if(actor&&Math.hypot(player.position.x-actor.position.x,player.position.y-actor.position.y)<=72){
     moveTarget=null;
     clickSparkle(point,time);
-    void interact({id:actor.agentId!,type:'agent',position:actor.position,radius:72,label:`Inspect ${actor.name}`});
+    if(actor===questGiver)void interact({id:'quest-giver',type:'quest',position:questGiver.position,radius:72,label:'Talk to Marlow'});
+    else void interact({id:actor.agentId!,type:'agent',position:actor.position,radius:72,label:`Inspect ${actor.name}`});
     return;
   }
   // Mouse and touch both walk to the tapped point, like a classic RPG.
@@ -1360,7 +1475,7 @@ function frame(time:number):void {
   const tourGuideTarget=plazaTourGuide();
   const tourKey=tourGuideTarget?`${tourGuideTarget.label}@${Math.round(tourGuideTarget.target.x)},${Math.round(tourGuideTarget.target.y)}`:'';
   if(canvas.dataset.plazaTour!==tourKey)canvas.dataset.plazaTour=tourKey;
-  renderer.render({actors:[player,...[...remotePlayers.values()].map(remote=>remote.actor),...npcs],camera,nearby,time,resources:worldResources,particles,farmTiles:farmSnapshot?.tiles||[],guide:farmGuideTarget??tourGuideTarget,moveTarget});raf=requestAnimationFrame(frame);
+  renderer.render({actors:[player,questGiver,...[...remotePlayers.values()].map(remote=>remote.actor),...npcs],camera,nearby,time,resources:worldResources,particles,farmTiles:farmSnapshot?.tiles||[],guide:farmGuideTarget??tourGuideTarget,moveTarget});raf=requestAnimationFrame(frame);
 }
 window.addEventListener('pagehide',()=>{stopped=true;persist();cancelAnimationFrame(raf);keyboard.destroy();touch.destroy();renderer.destroy();
   if(presenceHeartbeat)window.clearInterval(presenceHeartbeat);if(presenceReconnect)window.clearTimeout(presenceReconnect);if(worldLiveTimer)window.clearInterval(worldLiveTimer);presenceClient?.close();presenceClient=undefined;});

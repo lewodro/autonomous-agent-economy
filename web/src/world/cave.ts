@@ -11,6 +11,7 @@ import { appearanceKey, appearanceSprites } from './appearance.js';
 import { drawActorSprite } from './renderer.js';
 import { caveFloorCanvas, drawCaveChest, drawCaveMonster } from './cave-art.js';
 import { caveActionFor } from './cave-controls.js';
+import { loadBestiary, recordCreature } from './bestiary.js';
 
 interface RectLike extends Rect {}
 interface Torch { x: number; y: number; radius: number }
@@ -68,6 +69,9 @@ let attackTargetId: string | null = null;
 let interactTarget: { kind: 'chest' | 'exit' | 'descent'; id?: string } | null = null;
 let targetStuck = 0, targetDistance = Infinity;
 let playerHitUntil = 0, lastSeenHp: number | null = null;
+// The cave and plaza share browser storage, so a sighting on this page fills
+// the plaza diary without a second server record.
+const recordedKinds = new Set(loadBestiary());
 
 async function request<T>(path: string, body?: Record<string, unknown>): Promise<T> {
   const response = await fetch(path, {
@@ -109,6 +113,10 @@ function applyView(next: View): void {
   const changedLevel = !view || view.level !== next.level;
   const passageJustUnlocked = Boolean(view && view.level === next.level && !view.cleared && next.cleared && next.can_descend);
   view = next;
+  for (const monster of next.monsters) {
+    if (recordedKinds.has(monster.kind)) continue;
+    if (recordCreature(monster.kind)) recordedKinds.add(monster.kind);
+  }
   if (changedLevel) { local = { x: next.player.x, y: next.player.y }; camera = cameraFor(local); }
   depth.textContent = `CAVE · LEVEL ${next.level} · ${next.level_name}`;
   canvas.dataset.monsters = next.monsters.map(monster => monster.kind).join(',');

@@ -383,6 +383,20 @@
 .discovery-entry.is-found{color:#e8ddb8}
 .discovery-entry.is-unknown{opacity:.62;letter-spacing:.08em}
 .world-discovery-note{padding-top:10px;margin-top:14px;border-top:1px solid #506052;color:var(--muted);font-size:10px}
+.diary-summary{margin:0 0 4px;color:#d7b675;font-size:11px;letter-spacing:.04em}
+.diary-section{margin-top:16px;padding:12px;border:1px solid #45594c;background:#1e2f28}
+.diary-section h3{margin:0 0 8px;color:#d7b675;font-size:11px;letter-spacing:.14em}
+.diary-section .diary-note{margin:0 0 8px;color:var(--muted);font-size:10px}
+.diary-entry{margin:4px 0;font-size:11px;line-height:1.5;overflow-wrap:anywhere}
+.diary-entry.is-found{color:#e8ddb8}
+.diary-entry.is-unknown{opacity:.58;letter-spacing:.06em}
+.quest-card{padding:12px;margin:10px 0;border:2px solid #5d6c4c;background:#23352d;box-shadow:3px 3px 0 #142821}
+.quest-card h3{margin:0 0 6px;color:#f0cf75;font-size:13px}
+.quest-card p{margin:4px 0;font-size:11px;line-height:1.55}
+.quest-card .quest-objective{color:#e8ddb8}
+.quest-card .quest-meta{color:#d7b675;font-size:10px;letter-spacing:.08em}
+.quest-card .quest-note,.quest-card .quest-complete{color:#a8c79a;font-size:10px;letter-spacing:.08em}
+.quest-card button{margin-top:10px;font-size:11px;padding:8px 12px}
 @media(pointer:fine){.world-minimap{left:18px;bottom:18px}}
 @media(max-width:760px){
   .world-minimap{left:6px;right:auto;top:auto;bottom:6px;z-index:11;width:104px;max-width:calc(100% - 12px);padding:3px;border-width:1px;box-shadow:2px 2px 0 #0d1a16}

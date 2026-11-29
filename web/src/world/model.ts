@@ -17,6 +17,9 @@ export interface WorldActor {
   activityState?: WorldActivityState;
   speech?: WorldSpeech;
   recentWinner: boolean;
+  /** Quest givers breathe while idle and carry a floating marker. */
+  idleAnimation?: boolean;
+  questMarker?: 'available' | 'complete';
 }
 export interface WorldInput { x: number; y: number; interact: boolean }
 export interface InputSource { read(): WorldInput; reset(): void; destroy(): void }
@@ -27,7 +30,7 @@ export type WorldEvent =
 export interface Rect extends Position { width: number; height: number }
 export interface Interactable {
   id: string; position: Position; radius: number;
-  type: 'arena' | 'table' | 'agent' | 'research' | 'zone'; label: string;
+  type: 'arena' | 'table' | 'agent' | 'research' | 'zone' | 'quest'; label: string;
   /** Short action used by the contextual prompt, e.g. "Enter cave". */
   prompt?: string;
 }
