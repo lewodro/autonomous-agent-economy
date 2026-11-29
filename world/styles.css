@@ -899,7 +899,7 @@
   .cave-hint{font-size:8px;margin:8px 0}
 }
 @media(prefers-reduced-motion:reduce){
-  .cave-health__bar i{transition:none}
+  .cave-health__bar i,.snow-cold__bar i{transition:none}
 }
 .cave-entry-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 .snow-page{min-height:100vh;margin:0;background:#111d23;color:#e6f1f5;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
@@ -918,6 +918,16 @@
 .snow-vigor i{display:block;height:100%;width:100%;background:#b9eb69;transition:width .12s linear}
 .snow-vigor i[data-low="1"]{background:#ed6d65}
 .snow-return{color:#dff4ff!important;font-size:8px;letter-spacing:.1em;text-decoration:underline}
+.snow-cold{display:flex;align-items:center;gap:6px;color:#bfe6f2}
+.snow-cold[hidden]{display:none}
+.snow-cold__bar{display:block;width:120px;height:6px;border:1px solid #5f93a6;background:#11242c}
+.snow-cold__bar i{display:block;height:100%;width:0;background:#79c9e0;transition:width .12s linear}
+.snow-cold__bar i[data-high="1"]{background:#ed6d65}
+.snow-loot{display:flex;flex-wrap:wrap;gap:5px;min-height:0;margin-top:8px}
+.snow-loot[hidden]{display:none}
+.snow-loot__slot{display:flex;align-items:center;gap:3px;padding:2px 4px;border:1px solid #466b7a;background:#142832;image-rendering:pixelated}
+.snow-loot__slot canvas{width:22px;height:22px;image-rendering:pixelated}
+.snow-loot__slot b{color:#dff4ff;font-size:9px;letter-spacing:.04em}
 .snow-hint{margin:10px 0;color:#9fb8c1;font-size:9px;line-height:1.5;letter-spacing:.06em;text-align:center}
 .snow-controls{display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:56px}
 .snow-joystick{position:relative;width:72px;height:72px;flex:none;border:2px solid #6f93a2;border-radius:50%;background:#172a33;box-shadow:2px 2px 0 #091318;touch-action:none}

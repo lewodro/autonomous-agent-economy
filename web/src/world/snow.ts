@@ -10,13 +10,19 @@ import { SPRITES, loadSettings } from './sprites.js';
 import { appearanceKey, appearanceSprites } from './appearance.js';
 import { drawActorSprite } from './renderer.js';
 import { loadDiscoveries, saveDiscoveries } from './explore.js';
+import { itemIconCanvas } from './equipment-art.js';
+import {
+  loadLoot, saveLoot, applyChestLoot, markCaveVisited, lootEntries, lootTotal, openedChests, visitedCaves,
+  type LootState,
+} from './frostgate-loot.js';
 import {
   SNOW_WORLD, SNOW_SPAWN, SNOW_RETURN, SNOW_RETURN_RADIUS, SNOW_WALK_SPEED, SNOW_FOOT_RADIUS,
   TERRACES, CLIFFS, CLIMB_STEPS, SNOW_TRAIL, terraceAt, elevationAt, regionAtElevation, cliffBlocks, climbAt, cliffRoute,
   FROSTGATE_LANDMARKS, FROSTGATE_BUILDINGS, INTERIORS, SNOW_OBSTACLES,
   SNOW_PINES, SNOW_ROCKS, SNOW_SHRUBS, SNOW_ICE,
+  ICE_CAVES, caveAt, caveChestAt, caveBlocks, caveChestCount,
   interiorBlocks, buildingAt,
-  type Interior, type InteriorProp, type FrostgateLandmark,
+  type Interior, type InteriorProp, type FrostgateLandmark, type IceCave, type CaveChest,
 } from './frostgate.js';
 import {
   MOB_DEFINITIONS, MOB_WALK_FRAMES, PLAYER_MAX_HP, PLAYER_STRIKE_RANGE,
@@ -35,6 +41,12 @@ const mobText = $<HTMLElement>('snow-mobs');
 const vigorText = $<HTMLElement>('snow-vigor');
 const vigorFill = $<HTMLElement>('snow-vigor-fill');
 const regionText = $<HTMLElement>('snow-region');
+const cavesText = $<HTMLElement>('snow-caves');
+const chestsText = $<HTMLElement>('snow-chests');
+const lootBar = $<HTMLElement>('snow-loot');
+const coldRow = $<HTMLElement>('snow-cold');
+const coldText = $<HTMLElement>('snow-cold-text');
+const coldFill = $<HTMLElement>('snow-cold-fill');
 const actionButton = $<HTMLButtonElement>('snow-action');
 const keyboard = new KeyboardInput(canvas);
 const touch = new TouchJoystickInput($('snow-joystick'), $('snow-joystick-knob'), actionButton);
@@ -54,9 +66,11 @@ canvas.dataset.appearance = playerAppearance ? appearanceKey(playerAppearance) :
 
 const discovered = new Set(loadDiscoveries());
 const mobs: Mob[] = createMobs(performance.now());
-let mode: 'exterior' | 'interior' = 'exterior';
+let mode: 'exterior' | 'interior' | 'cave' = 'exterior';
 let activeInterior: Interior | null = null;
+let activeCave: IceCave | null = null;
 let exteriorReturn: Position | null = null;
+let caveReturn: Position | null = null;
 let activeDoor: string | null = null;
 let local: Position = { ...SNOW_SPAWN };
 let camera: Position = { x: 0, y: 0 };
@@ -64,12 +78,20 @@ let facing: 'up' | 'down' | 'left' | 'right' = 'up';
 let moving = false, stopped = false, lastFrame = performance.now();
 let moveTarget: Position | null = null, movePath: Position[] = [], toastUntil = 0;
 let snowfall: Array<{ x: number; y: number; speed: number; drift: number; size: number }> = [];
+let caveMotes: Array<{ x: number; y: number; speed: number; drift: number; size: number }> = [];
 let health = PLAYER_MAX_HP;
 let safeSpot: Position = { ...SNOW_SPAWN };
 let lastHurtAt = -Infinity, lastStrikeAt = -Infinity;
 let hurtFlashUntil = 0, strikeUntil = 0, mobRespawns = 0;
 let attackTargetId: string | null = null;
 let strikePoint: Position | null = null;
+let loot: LootState = loadLoot();
+let cold = 0;
+let lastColdDamageAt = -Infinity;
+let icicleHits = new Map<string, number>();
+let icicleBursts: Array<{ x: number; y: number; until: number }> = [];
+let footprints: Array<{ x: number; y: number; facing: 'up' | 'down' | 'left' | 'right'; born: number }> = [];
+let lastFootprintAt = -Infinity;
 
 function clamp(value: number, min: number, max: number): number { return Math.max(min, Math.min(max, value)); }
 function distance(a: Position, b: Position): number { return Math.hypot(a.x - b.x, a.y - b.y); }
@@ -99,16 +121,30 @@ function blockedExterior(x: number, y: number): boolean {
 }
 function walkable(x: number, y: number): boolean {
   if (mode === 'interior' && activeInterior) return !interiorBlocks(activeInterior, x, y, FOOT_RADIUS);
+  if (mode === 'cave' && activeCave) return !caveBlocks(activeCave, x, y, FOOT_RADIUS);
   return !blockedExterior(x, y);
 }
 function cameraFor(point: Position): Position {
   const bounds = mode === 'interior' && activeInterior
     ? { width: activeInterior.width, height: activeInterior.height }
-    : SNOW_WORLD;
+    : mode === 'cave' && activeCave
+      ? { width: activeCave.interior.width, height: activeCave.interior.height }
+      : SNOW_WORLD;
   return {
     x: clamp(point.x - VIEW_W / 2, 0, Math.max(0, bounds.width - VIEW_W)),
     y: clamp(point.y - VIEW_H / 2, 0, Math.max(0, bounds.height - VIEW_H)),
   };
+}
+function caveBrazierWarmth(cave: IceCave, point: Position): boolean {
+  return cave.interior.props.some(prop => prop.kind === 'brazier'
+    && distance(point, { x: prop.x + prop.width / 2, y: prop.y + prop.height / 2 }) <= 82);
+}
+function nearestCaveChest(): CaveChest | null {
+  if (mode !== 'cave' || !activeCave) return null;
+  return caveChestAt(activeCave, local.x, local.y);
+}
+function caveChestById(id: string): CaveChest | null {
+  return activeCave?.interior.chests.find(chest => chest.id === id) ?? null;
 }
 function nearestLandmark(): FrostgateLandmark | null {
   return FROSTGATE_LANDMARKS
@@ -122,20 +158,51 @@ function flash(text: string): void {
   toast.hidden = false;
   toastUntil = performance.now() + 4200;
 }
+let lootSignature = '';
+function renderLootHud(): void {
+  const entries = lootEntries(loot);
+  const signature = entries.map(entry => `${entry.item}:${entry.amount}`).join('|');
+  if (signature === lootSignature) return;
+  lootSignature = signature;
+  lootBar.replaceChildren();
+  lootBar.hidden = entries.length === 0;
+  for (const entry of entries) {
+    const slot = document.createElement('span');
+    slot.className = 'snow-loot__slot';
+    slot.title = `${entry.label} × ${entry.amount}`;
+    slot.setAttribute('aria-label', `${entry.label} × ${entry.amount}`);
+    slot.append(itemIconCanvas(entry.item, 2));
+    const count = document.createElement('b');
+    count.textContent = String(entry.amount);
+    slot.append(count);
+    lootBar.append(slot);
+  }
+}
 function updateHud(): void {
   const site = mode === 'exterior' ? nearestLandmark() : null;
   const door = mode === 'exterior' ? buildingAt(local.x, local.y) : null;
   const mob = mode === 'exterior' ? nearestMob(mobs, local) : null;
+  const chest = nearestCaveChest();
   const alive = aliveMobs(mobs);
   const aggro = alive.filter(value => value.aggro).length;
   positionText.textContent = `X ${Math.round(local.x)} · Y ${Math.round(local.y)}`;
   const found = FROSTGATE_LANDMARKS.filter(site => discovered.has(site.id)).length;
   landmarkText.textContent = `LANDMARKS ${found} / ${FROSTGATE_LANDMARKS.length}`;
   mobText.textContent = `MOBS ${alive.length}${aggro ? ` · ${aggro} ALERT` : ''}`;
+  cavesText.textContent = `CAVES ${visitedCaves(loot)} / ${ICE_CAVES.length}`;
+  chestsText.textContent = `CHESTS ${openedChests(loot)} / ${caveChestCount()}`;
   vigorText.textContent = `VIGOR ${Math.ceil(health)} / ${PLAYER_MAX_HP}`;
   vigorFill.style.width = `${Math.max(0, health / PLAYER_MAX_HP * 100)}%`;
   vigorFill.dataset.low = health <= 30 ? '1' : '0';
-  regionText.textContent = mode === 'interior' ? activeInterior?.label ?? 'INTERIOR' : regionAtElevation(local.y);
+  const cave = mode === 'cave' ? activeCave : null;
+  coldRow.hidden = !cave;
+  if (cave) {
+    coldText.textContent = `COLD ${Math.round(cold)}%`;
+    coldFill.style.width = `${Math.max(0, Math.min(100, cold))}%`;
+    coldFill.dataset.high = cold >= 70 ? '1' : '0';
+  }
+  regionText.textContent = mode === 'interior' ? activeInterior?.label ?? 'INTERIOR'
+    : cave ? cave.label : regionAtElevation(local.y);
   canvas.dataset.player = `${Math.round(local.x)},${Math.round(local.y)}`;
   canvas.dataset.landmarks = FROSTGATE_LANDMARKS.filter(site => discovered.has(site.id)).map(site => site.id).join(',');
   canvas.dataset.nearest = site?.id ?? '';
@@ -149,14 +216,28 @@ function updateHud(): void {
   canvas.dataset.mobFrame = String(Math.floor(performance.now() / 105) % MOB_WALK_FRAMES);
   canvas.dataset.health = String(Math.ceil(health));
   canvas.dataset.mode = mode;
-  canvas.dataset.elevation = String(mode === 'interior' ? 0 : elevationAt(local.y));
-  canvas.dataset.climb = String(mode === 'interior' ? 0 : climbAt(local.y));
+  canvas.dataset.elevation = String(mode === 'exterior' ? elevationAt(local.y) : 0);
+  canvas.dataset.climb = String(mode === 'exterior' ? climbAt(local.y) : 0);
   canvas.dataset.climbTotal = String(CLIMB_STEPS);
   canvas.dataset.fireplace = mode === 'interior' && activeInterior?.fireplace ? '1' : '0';
   canvas.dataset.region = regionText.textContent;
   canvas.dataset.return = inReturnGate() ? '1' : '0';
+  canvas.dataset.cave = cave ? cave.id : '';
+  canvas.dataset.caveChest = chest?.id ?? '';
+  canvas.dataset.chestsOpened = String(openedChests(loot));
+  canvas.dataset.lootTotal = String(lootTotal(loot));
+  canvas.dataset.cavesVisited = loot.caves.join(',');
+  canvas.dataset.cold = String(Math.round(cold));
+  canvas.dataset.warmth = cave && caveBrazierWarmth(cave, local) ? '1' : '0';
+  canvas.dataset.caveEntrance = mode === 'exterior' ? (caveAt(local.x, local.y)?.id ?? '') : '';
+  canvas.dataset.caveChests = String(caveChestCount());
+  renderLootHud();
   if (inInteriorExit()) actionButton.textContent = 'E · EXIT';
+  else if (cave && distance(local, cave.interior.exit) <= cave.interior.exitRadius) actionButton.textContent = 'E · LEAVE CAVE';
+  else if (cave && chest) actionButton.textContent = `E · OPEN ${chest.label}`;
+  else if (cave) actionButton.textContent = 'E · EXPLORE THE CAVE';
   else if (inReturnGate()) actionButton.textContent = 'E · RETURN TO WORLD';
+  else if (mode === 'exterior' && caveAt(local.x, local.y)) actionButton.textContent = `E · ENTER ${caveAt(local.x, local.y)!.label}`;
   else if (mob) actionButton.textContent = `E · STRIKE ${MOB_DEFINITIONS[mob.kind].label}`;
   else if (door) actionButton.textContent = door.enterable ? `E · ENTER ${door.label}` : 'E · INSPECT';
   else if (site) actionButton.textContent = 'E · INSPECT';
@@ -177,19 +258,66 @@ function strike(): void {
     ? `${MOB_DEFINITIONS[result.mob.kind].label} · DOWN`
     : `${MOB_DEFINITIONS[result.mob.kind].label} · ${Math.ceil(result.mob.hp)} / ${result.mob.maxHp}`);
 }
-function takeDamage(amount: number): void {
-  if (stopped || mode !== 'exterior') return;
+function takeDamage(amount: number, note = 'STRIKE BACK OR CLIMB AWAY'): void {
+  if (stopped) return;
   const now = performance.now();
   if (now - lastHurtAt < PLAYER_HURT_INVULNERABLE_MS) return;
   lastHurtAt = now;
   hurtFlashUntil = now + 220;
   health = Math.max(0, health - amount);
-  if (health > 0) { flash(`-${amount} VIGOR · STRIKE BACK OR CLIMB AWAY`); return; }
+  if (health > 0) { flash(`-${amount} VIGOR · ${note}`); return; }
   health = PLAYER_MAX_HP;
+  if (mode === 'cave') {
+    exitCave(true);
+    flash('THE COLD TAKES YOU · BACK AT THE CAVE MOUTH');
+    return;
+  }
   local = { ...safeSpot };
   camera = cameraFor(local);
   clearMove(); attackTargetId = null;
   flash('THE COLD TAKES YOU · BACK AT THE LAST HEARTH');
+}
+function persistLoot(): void { loot = saveLoot(loot); }
+function openChest(chest: CaveChest): void {
+  const result = applyChestLoot(loot, chest);
+  if (!result.opened) { flash(`${chest.label} · EMPTY`); return; }
+  loot = result.state;
+  persistLoot();
+  const summary = result.drops.map(drop => `${drop.label} ×${drop.amount}`).join(' · ');
+  flash(`${chest.label} OPENED · ${summary}`);
+  updateHud();
+}
+function enterCave(cave: IceCave): void {
+  if (stopped) return;
+  caveReturn = { ...local };
+  activeCave = cave;
+  mode = 'cave';
+  local = { ...cave.interior.entry };
+  clearMove();
+  attackTargetId = null;
+  cold = 0;
+  icicleHits.clear();
+  icicleBursts = [];
+  caveMotes = [];
+  loot = markCaveVisited(loot, cave.id);
+  persistLoot();
+  camera = cameraFor(local);
+  flash(`${cave.label} · ${cave.note}`);
+  updateHud();
+}
+function exitCave(ejected = false): void {
+  if (!activeCave) return;
+  if (caveReturn) local = { ...caveReturn };
+  mode = 'exterior';
+  activeCave = null;
+  caveReturn = null;
+  clearMove();
+  cold = 0;
+  icicleHits.clear();
+  icicleBursts = [];
+  camera = cameraFor(local);
+  if (!ejected) flash('BACK IN THE WIND · THE CAVE MOUTH BEHIND YOU');
+  updateHud();
 }
 function returnToWorld(): void {
   if (stopped) return;
@@ -227,8 +355,17 @@ function exitBuilding(): void {
 function interact(): void {
   if (stopped) return;
   if (inInteriorExit()) { exitBuilding(); return; }
+  if (mode === 'cave' && activeCave) {
+    if (distance(local, activeCave.interior.exit) <= activeCave.interior.exitRadius) { exitCave(); return; }
+    const chest = nearestCaveChest();
+    if (chest) { openChest(chest); return; }
+    flash('ONLY ICE AND OLD STONE · FOLLOW THE BRAZIERS FOR WARMTH');
+    return;
+  }
   if (mode === 'exterior' && inReturnGate()) { returnToWorld(); return; }
   if (mode === 'exterior') {
+    const cave = caveAt(local.x, local.y);
+    if (cave) { enterCave(cave); return; }
     if (nearestMob(mobs, local)) { strike(); return; }
     const door = buildingAt(local.x, local.y);
     if (door) {
@@ -407,6 +544,11 @@ function paintExteriorSurface(c: CanvasRenderingContext2D, bounds: Bounds): void
     paint(lx - 3, ly - 8, 24, 3, '#6b5846');
     paint(lx + 18, ly - 8, 3, 12, '#6b5846');
   }
+  for (const cave of ICE_CAVES) {
+    if (cave.entrance.x < bounds.x - 80 || cave.entrance.x > right + 80
+      || cave.entrance.y < bounds.y - 90 || cave.entrance.y > bottom + 50) continue;
+    paintCaveEntrance(paint, cave);
+  }
   for (const site of FROSTGATE_LANDMARKS) {
     if (site.position.x < bounds.x - 120 || site.position.x > right + 120
       || site.position.y < bounds.y - 100 || site.position.y > bottom + 80) continue;
@@ -456,6 +598,43 @@ function paintBuilding(paint: Painter, building: (typeof FROSTGATE_BUILDINGS)[nu
   if (building.enterable) {
     paint(building.door.x - 3, y + height - 6, 6, 5, '#d7a667');
   }
+}
+function paintCaveEntrance(paint: Painter, cave: IceCave): void {
+  const { x, y } = cave.entrance;
+  const terrace = terraceAt(y);
+  const stone = shade(terrace.stone, -4), ice = shade(terrace.accent, 10);
+  // Wind-packed drift, then the dark mouth cut into the ridge foot.
+  paint(x - 54, y - 4, 108, 30, shade(terrace.shadow, -2));
+  paint(x - 46, y - 12, 92, 22, shade(terrace.snow, 2));
+  paint(x - 34, y - 6, 68, 12, shade(terrace.snow, 10));
+  paint(x - 32, y - 48, 64, 52, '#0b171e');
+  paint(x - 26, y - 42, 52, 46, '#10242d');
+  // Ice-cut arch and jambs share the terrace stone instead of a flat grey.
+  paint(x - 44, y - 48, 15, 54, stone);
+  paint(x + 29, y - 48, 15, 54, stone);
+  paint(x - 46, y - 53, 19, 8, ice);
+  paint(x + 27, y - 53, 19, 8, ice);
+  paint(x - 42, y - 60, 84, 14, shade(stone, 4));
+  paint(x - 37, y - 64, 74, 6, ice);
+  paint(x - 28, y - 62, 24, 2, '#f1fbff');
+  paint(x + 18, y - 62, 14, 2, '#f1fbff');
+  for (let shard = 0; shard < 6; shard++) {
+    const sx = x - 27 + shard * 11;
+    const drop = 7 + (shard % 3) * 5;
+    paint(sx, y - 47, 4, drop, shade(ice, -6));
+    paint(sx + 1, y - 46, 2, Math.max(3, drop - 4), '#dff6fd');
+  }
+  // A faint blue breath from the opening, readable from the trail.
+  paint(x - 16, y - 28, 32, 9, '#1e5364');
+  paint(x - 10, y - 26, 20, 5, '#3d91a4');
+  paint(x - 4, y - 24, 8, 2, '#8fe0ee');
+  // Rune cairn marks the find without a floating label.
+  paint(x + 47, y + 1, 5, 22, '#5a6d78');
+  paint(x + 43, y - 9, 13, 11, '#294a57');
+  paint(x + 47, y - 6, 5, 5, '#9fe8f4');
+  paint(x + 48, y - 1, 3, 2, '#dffbff');
+  paint(x - 56, y - 66, 22, 6, shade(terrace.snow, 7));
+  paint(x + 34, y - 68, 18, 5, shade(terrace.snow, 7));
 }
 function paintLandmark(paint: Painter, id: string, point: Position): void {
   const { x, y } = point;
@@ -586,6 +765,91 @@ function paintProp(paint: Painter, prop: InteriorProp, interior: Interior): void
   } else if (kind === 'plant') {
     paint(x + 6, y + 12, width - 12, height - 12, '#5b6a42');
     paint(x + 2, y + 6, 8, 12, '#6f8450'); paint(x + width - 10, y + 2, 8, 14, '#7b9156');
+  }
+}
+
+const caveSurfaces = new Map<string, HTMLCanvasElement>();
+function caveSurface(cave: IceCave): HTMLCanvasElement {
+  const cached = caveSurfaces.get(cave.id);
+  if (cached) return cached;
+  const surface = document.createElement('canvas');
+  surface.width = cave.interior.width; surface.height = cave.interior.height;
+  const c = surface.getContext('2d')!;
+  c.imageSmoothingEnabled = false;
+  const paint = (x: number, y: number, w: number, h: number, color: string) => rect(c, x, y, w, h, color);
+  const { width, height, floor, wall, trim } = cave.interior;
+  paint(0, 0, width, height, wall);
+  paint(16, 54, width - 32, height - 70, floor);
+  for (let gy = 54; gy < height - 16; gy += 24) {
+    for (let gx = 16; gx < width - 16; gx += 24) {
+      const tone = hashUnit(gx, gy, 101);
+      paint(gx, gy, Math.min(24, width - 16 - gx), Math.min(24, height - 16 - gy), shade(floor, tone > .55 ? 5 : -5));
+      if (hashUnit(gx, gy, 131) > .76) paint(gx + 3, gy + 8, Math.min(12, width - 16 - gx - 3), 2, shade(trim, 2));
+      if (hashUnit(gx, gy, 151) > .88) paint(gx + 9, gy + 15, 6, 2, '#d7f4fb');
+    }
+  }
+  // Wall shelf, ceiling shadow and a border of packed ice blocks.
+  paint(0, 0, width, 54, wall);
+  paint(16, 54, width - 32, 7, trim);
+  paint(16, 54, width - 32, 20, '#0b1a2255');
+  paint(0, 0, 16, height, wall);
+  paint(width - 16, 0, 16, height, wall);
+  paint(0, height - 16, width, 16, wall);
+  for (let gx = 16; gx < width - 16; gx += 32) {
+    paint(gx, 0, 2, 54, shade(wall, 8));
+    if (hashUnit(gx, 54, 71) > .5) paint(gx + 4, 58, 20, 3, shade(trim, -8));
+  }
+  for (let gy = 54; gy < height - 16; gy += 30) {
+    if (hashUnit(16, gy, 83) > .55) paint(18, gy, 7, 2, shade(trim, -6));
+    if (hashUnit(width, gy, 97) > .55) paint(width - 25, gy, 7, 2, shade(trim, -6));
+  }
+  // Long frost cracks keep the floor from reading as flat tiles.
+  for (let crack = 0; crack < 7; crack++) {
+    const startX = 40 + hashUnit(crack, 3, 113) * (width - 80);
+    const startY = 90 + hashUnit(crack, 7, 127) * (height - 150);
+    for (let step = 0; step < 5; step++) {
+      paint(startX + step * 11, startY + Math.sin(step + crack) * 7, 9, 2, shade(trim, -12));
+    }
+  }
+  for (const prop of cave.interior.props) paintCaveProp(paint, prop, cave.interior);
+  caveSurfaces.set(cave.id, surface);
+  return surface;
+}
+function paintCaveProp(paint: Painter, prop: InteriorProp, interior: Interior): void {
+  const { x, y, width, height, kind } = prop;
+  if (kind === 'frozen-pool') {
+    paint(x, y, width, height, '#17323d');
+    paint(x + 4, y + 4, width - 8, height - 8, '#2f6172');
+    paint(x + 9, y + 8, width - 18, height - 16, '#5d9caf');
+    for (let line = x + 14; line < x + width - 14; line += 19) paint(line, y + 12, 11, 2, '#bfeaf5');
+    paint(x + 12, y + height - 14, width - 24, 2, '#17323d');
+  } else if (kind === 'icicle') {
+    paint(x, y, width, height, '#9ed3e3');
+    paint(x + 2, y, Math.max(2, width - 4), Math.max(4, height - 8), '#c9eef7');
+    paint(x + Math.floor(width / 2), y + height - 6, 2, 6, '#eafcff');
+    paint(x + 1, y + 2, 2, Math.max(3, height - 12), '#f2fdff');
+  } else if (kind === 'brazier') {
+    paint(x - 2, y + 8, width + 4, 5, '#6b737b');
+    paint(x, y + 10, width, height - 10, '#3a3f45');
+    paint(x + 2, y + 12, width - 4, height - 14, '#565d64');
+    paint(x + 4, y + 2, width - 8, 10, '#2a2f34');
+    paint(x + 6, y + 4, width - 12, 6, '#7b3a28');
+    paint(x + 9, y + 3, width - 18, 4, '#d27436');
+  } else if (kind === 'crystal') {
+    const cx = x + width / 2;
+    paint(cx - 3, y + 4, 6, height - 4, '#5fa9bd');
+    paint(cx - 8, y + 12, 5, height - 12, '#4a8fa3');
+    paint(cx + 4, y + 9, 5, height - 9, '#76c2d4');
+    paint(cx - 1, y + 6, 2, height - 10, '#d6f8ff');
+    paint(cx - 6, y + 14, 2, height - 16, '#a8e7f4');
+    paint(x, y + height - 4, width, 4, '#2b4a56');
+  } else if (kind === 'bones') {
+    paint(x, y + 4, width - 8, 4, '#d8d2c4');
+    paint(x + 4, y, width - 14, 3, '#e6e0d2');
+    paint(x + width - 10, y + 2, 6, 6, '#cfc8b8');
+    paint(x + 2, y + 9, 4, 3, '#b9b2a4');
+  } else {
+    paintProp(paint, prop, interior);
   }
 }
 
@@ -802,9 +1066,130 @@ function updateSnow(dt: number, time: number): void {
     if (flake.x < -4) flake.x = VIEW_W + 4;
   }
 }
+function drawBrazier(prop: InteriorProp, time: number): void {
+  const cx = prop.x + prop.width / 2, cy = prop.y + 12;
+  const glow = ctx.createRadialGradient(cx, cy, 3, cx, cy, 58);
+  glow.addColorStop(0, '#f6c06a55');
+  glow.addColorStop(.55, '#e8873c22');
+  glow.addColorStop(1, '#e8873c00');
+  ctx.fillStyle = glow;
+  ctx.beginPath(); ctx.arc(cx, cy, 58, 0, Math.PI * 2); ctx.fill();
+  const flicker = reduced.matches ? 0 : Math.floor(time / 120) % 3;
+  rect(ctx, cx - 9, cy - 14, 18, 10, '#f2a24a');
+  rect(ctx, cx - 6, cy - 18 + flicker, 12, 12, '#f8c766');
+  rect(ctx, cx - 3, cy - 21 - flicker, 6, 10, '#fff2b0');
+  rect(ctx, cx - 12, cy - 5, 24, 3, '#7b3a28');
+}
+function drawChest(chest: CaveChest, opened: boolean, time: number): void {
+  const cx = chest.x, cy = chest.y;
+  ctx.fillStyle = '#0b1a2266';
+  ctx.beginPath(); ctx.ellipse(cx, cy + 6, 18, 5, 0, 0, Math.PI * 2); ctx.fill();
+  if (opened) {
+    rect(ctx, cx - 14, cy - 8, 28, 16, '#3f2c20');
+    rect(ctx, cx - 12, cy - 6, 24, 12, '#241a14');
+    rect(ctx, cx - 15, cy - 20, 30, 6, '#5a3f2b');
+    rect(ctx, cx - 13, cy - 22, 26, 4, '#8a6238');
+    rect(ctx, cx - 10, cy - 4, 20, 2, '#6b4a2e');
+    if (!reduced.matches && time % 1600 < 380) rect(ctx, cx - 1, cy - 12, 2, 2, '#9fe8f4');
+    return;
+  }
+  rect(ctx, cx - 14, cy - 10, 28, 18, '#5a3f2b');
+  rect(ctx, cx - 12, cy - 8, 24, 14, '#8a6238');
+  rect(ctx, cx - 15, cy - 18, 30, 9, '#6b4a2e');
+  rect(ctx, cx - 13, cy - 20, 26, 5, '#a97948');
+  rect(ctx, cx - 14, cy - 6, 28, 3, '#3c2a1e');
+  rect(ctx, cx - 2, cy - 5, 5, 7, '#d8bd73');
+  rect(ctx, cx + 1, cy - 3, 2, 3, '#4a382b');
+  if (!reduced.matches) {
+    const glint = Math.floor(time / 460) % 3;
+    rect(ctx, cx + 11 + glint, cy - 19, 2, 2, '#bff3ff');
+    rect(ctx, cx + 13, cy - 23 + glint, 1, 3, '#eafcff');
+  }
+}
+function drawIcicles(time: number): void {
+  if (!activeCave) return;
+  for (const trap of activeCave.interior.icicles) {
+    const cycle = (time + trap.phaseMs) % trap.periodMs;
+    const warning = cycle > trap.periodMs - 760;
+    const strike = cycle <= 240;
+    rect(ctx, trap.x - 5, trap.y - 78, 10, 18, '#9ed3e3');
+    rect(ctx, trap.x - 2, trap.y - 60, 4, 10, '#d6f8ff');
+    if (warning) {
+      const pulse = Math.floor(cycle / 110) % 2;
+      rect(ctx, trap.x - 8, trap.y - 84 - pulse, 16, 2, '#8fe0ee');
+      rect(ctx, trap.x - 2, trap.y - 88 - pulse, 4, 4, '#eafcff');
+    }
+    if (strike) {
+      const sy = trap.y - 70 + (cycle / 240) * 70;
+      rect(ctx, trap.x - 4, sy, 8, 16, '#c9eef7');
+      rect(ctx, trap.x - 2, sy + 4, 4, 14, '#eafcff');
+      rect(ctx, trap.x - 12, trap.y - 6, 24, 3, '#8fe0ee');
+      rect(ctx, trap.x - 16, trap.y - 2, 32, 2, '#5d9caf');
+    }
+  }
+  for (const burst of icicleBursts) {
+    const fade = Math.max(0, (burst.until - time) / 340);
+    ctx.save();
+    ctx.globalAlpha = fade;
+    for (let shard = 0; shard < 6; shard++) {
+      const angle = shard * Math.PI / 3;
+      rect(ctx, burst.x + Math.cos(angle) * 14 - 1, burst.y - 2 + Math.sin(angle) * 8, 3, 2, '#dff6fd');
+    }
+    ctx.restore();
+  }
+}
+function drawCave(time: number): void {
+  if (!activeCave) return;
+  ctx.drawImage(caveSurface(activeCave), 0, 0);
+  for (const prop of activeCave.interior.props) if (prop.kind === 'brazier') drawBrazier(prop, time);
+  for (const chest of activeCave.interior.chests) drawChest(chest, loot.chests.includes(chest.id), time);
+  drawIcicles(time);
+  const exit = activeCave.interior.exit;
+  if (!reduced.matches) {
+    const pulse = Math.floor(time / 420) % 2;
+    rect(ctx, exit.x - 14, exit.y - 26 - pulse, 28, 3, '#f4d69a');
+    rect(ctx, exit.x - 3, exit.y - 32 - pulse, 6, 3, '#dff4ff');
+  }
+}
+function drawCaveVignette(): void {
+  const gradient = ctx.createRadialGradient(VIEW_W / 2, VIEW_H / 2, 84, VIEW_W / 2, VIEW_H / 2, 304);
+  gradient.addColorStop(0, 'rgba(4,12,18,0)');
+  gradient.addColorStop(.62, 'rgba(4,12,18,.18)');
+  gradient.addColorStop(1, 'rgba(3,9,14,.62)');
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+}
+function drawCaveMotes(): void {
+  if (reduced.matches) return;
+  for (const mote of caveMotes) rect(ctx, mote.x, mote.y, mote.size, mote.size, mote.size > 1 ? '#dff8ff' : '#a9dbe8');
+}
+function drawFootprints(time: number): void {
+  for (const print of footprints) {
+    const fade = Math.max(0, 1 - (time - print.born) / 4600);
+    ctx.save();
+    ctx.globalAlpha = fade * .42;
+    if (print.facing === 'left' || print.facing === 'right') {
+      rect(ctx, print.x - 2, print.y - 3, 4, 2, '#6f8b99');
+      rect(ctx, print.x + 2, print.y + 2, 4, 2, '#6f8b99');
+    } else {
+      rect(ctx, print.x - 3, print.y - 2, 2, 4, '#6f8b99');
+      rect(ctx, print.x + 2, print.y + 2, 2, 4, '#6f8b99');
+    }
+    ctx.restore();
+  }
+}
+function drawCaveEntranceGlow(time: number): void {
+  for (const cave of ICE_CAVES) {
+    if (cave.entrance.x < camera.x - 60 || cave.entrance.x > camera.x + VIEW_W + 60
+      || cave.entrance.y < camera.y - 60 || cave.entrance.y > camera.y + VIEW_H + 40) continue;
+    const pulse = reduced.matches ? 0 : Math.floor(time / 380) % 2;
+    rect(ctx, cave.entrance.x - 4, cave.entrance.y - 34 - pulse, 8, 3, '#7fd8e8');
+    rect(ctx, cave.entrance.x - 1, cave.entrance.y - 38 - pulse, 3, 3, '#dffbff');
+  }
+}
 function drawScene(time: number): void {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  rect(ctx, 0, 0, VIEW_W, VIEW_H, mode === 'interior' ? '#2b211c' : '#c8dbe5');
+  rect(ctx, 0, 0, VIEW_W, VIEW_H, mode === 'interior' ? '#2b211c' : mode === 'cave' ? '#0a151c' : '#c8dbe5');
   ctx.save();
   ctx.translate(-Math.round(camera.x), -Math.round(camera.y));
   if (mode === 'interior' && activeInterior) {
@@ -815,8 +1200,12 @@ function drawScene(time: number): void {
       const pulse = Math.floor(time / 420) % 2;
       rect(ctx, door.x - 12, door.y - 22 - pulse, 24, 3, '#f4d69a');
     }
+  } else if (mode === 'cave' && activeCave) {
+    drawCave(time);
   } else {
     drawExteriorChunks();
+    drawFootprints(time);
+    drawCaveEntranceGlow(time);
     if (!reduced.matches) {
       const pulse = Math.floor(time / 420) % 2;
       rect(ctx, SNOW_RETURN.x - 14, SNOW_RETURN.y - 30 - pulse, 28, 3, '#dff4ff');
@@ -842,6 +1231,10 @@ function drawScene(time: number): void {
     time, reduced.matches, 44, composed);
   if (mode === 'exterior') { drawMobs(time, true); drawStrike(time); }
   ctx.restore();
+  if (mode === 'cave') {
+    drawCaveVignette();
+    drawCaveMotes();
+  }
   if (time < hurtFlashUntil) rect(ctx, 0, 0, VIEW_W, VIEW_H, '#b93a2e16');
   if (mode === 'exterior') drawSnow(time);
 }
@@ -878,6 +1271,18 @@ function pointerTarget(event: PointerEvent): void {
     setMoveDestination(point);
     return;
   }
+  if (mode === 'cave' && activeCave) {
+    const exit = activeCave.interior.exit;
+    if (distance(point, exit) < 40) { setMoveDestination(exit); return; }
+    const chest = activeCave.interior.chests.find(value => distance(point, value) < 44);
+    if (chest) {
+      if (distance(local, chest) <= 42) openChest(chest);
+      else setMoveDestination({ x: chest.x, y: chest.y + 30 });
+      return;
+    }
+    setMoveDestination(point);
+    return;
+  }
   const mob = mobAt(mobs, point, 30);
   if (mob) {
     if (distance(local, mob.position) <= PLAYER_STRIKE_RANGE) strike();
@@ -885,6 +1290,12 @@ function pointerTarget(event: PointerEvent): void {
     return;
   }
   if (inReturnGate() || distance(point, SNOW_RETURN) < 46) { interact(); return; }
+  const cave = caveAt(point.x, point.y);
+  if (cave) {
+    if (caveAt(local.x, local.y)?.id === cave.id) enterCave(cave);
+    else setMoveDestination(cave.entrance);
+    return;
+  }
   const door = FROSTGATE_BUILDINGS.find(value => distance(point, value.door) < 42);
   if (door) { setMoveDestination(door.door); return; }
   const site = FROSTGATE_LANDMARKS
@@ -892,6 +1303,63 @@ function pointerTarget(event: PointerEvent): void {
     .sort((a, b) => distance(point, a.position) - distance(point, b.position))[0];
   setMoveDestination(site ? site.position : point);
 }
+/**
+ * Cave danger is local and readable: braziers stop the cold, icicles telegraph
+ * a warning and then strike, and the cold meter drains vigor only after it is
+ * full. There is no hidden server state to desync.
+ */
+function stepCave(dt: number, time: number): void {
+  if (!activeCave) return;
+  const warm = caveBrazierWarmth(activeCave, local);
+  if (warm) {
+    cold = Math.max(0, cold - 20 * dt);
+    health = Math.min(PLAYER_MAX_HP, health + 2.5 * dt);
+  } else {
+    cold = Math.min(100, cold + activeCave.interior.coldPerSecond * dt);
+  }
+  if (cold >= 100 && time - lastColdDamageAt > 1200) {
+    lastColdDamageAt = time;
+    takeDamage(6, 'FREEZING · FIND A BRAZIER');
+    if (mode !== 'cave') return;
+  }
+  for (const trap of activeCave.interior.icicles) {
+    const cycle = (time + trap.phaseMs) % trap.periodMs;
+    const index = Math.floor((time + trap.phaseMs) / trap.periodMs);
+    if (cycle > 240 || icicleHits.get(trap.id) === index) continue;
+    if (distance(local, { x: trap.x, y: trap.y }) > trap.radius) continue;
+    icicleHits.set(trap.id, index);
+    icicleBursts.push({ x: trap.x, y: trap.y, until: time + 340 });
+    takeDamage(trap.damage, 'ICICLES · KEEP MOVING');
+    if (mode !== 'cave') return;
+  }
+  icicleBursts = icicleBursts.filter(burst => burst.until > time);
+}
+function updateFootprints(time: number): void {
+  if (moving && mode === 'exterior' && time - lastFootprintAt > 170) {
+    lastFootprintAt = time;
+    const offset = facing === 'left' || facing === 'right' ? { x: 0, y: 7 } : { x: 7, y: 0 };
+    footprints.push({ x: local.x + offset.x, y: local.y + offset.y, facing, born: time });
+    if (footprints.length > 56) footprints.shift();
+  }
+  footprints = footprints.filter(print => time - print.born < 4600);
+}
+function updateCaveMotes(dt: number, time: number): void {
+  if (reduced.matches) return;
+  if (!caveMotes.length) {
+    for (let index = 0; index < 46; index++) caveMotes.push({
+      x: (index * 83 + 17) % VIEW_W, y: (index * 61 + 31) % VIEW_H,
+      speed: 7 + (index % 4) * 4, drift: 4 + (index % 3) * 3, size: index % 5 === 0 ? 2 : 1,
+    });
+  }
+  for (const mote of caveMotes) {
+    mote.y += mote.speed * dt;
+    mote.x += Math.sin(time / 1400 + mote.y / 120) * mote.drift * dt;
+    if (mote.y > VIEW_H + 3) { mote.y = -3; mote.x = (mote.x + 149) % VIEW_W; }
+    if (mote.x > VIEW_W + 3) mote.x = -3;
+    if (mote.x < -3) mote.x = VIEW_W + 3;
+  }
+}
+
 function frame(time: number): void {
   if (stopped) return;
   const dt = Math.min(.05, (time - lastFrame) / 1000); lastFrame = time;
@@ -928,10 +1396,14 @@ function frame(time: number): void {
     if (health < PLAYER_MAX_HP && time - lastHurtAt > PLAYER_REGEN_DELAY_MS) {
       health = Math.min(PLAYER_MAX_HP, health + PLAYER_REGEN_PER_SECOND * dt);
     }
+  } else if (mode === 'cave') {
+    stepCave(dt, time);
   }
+  updateFootprints(time);
   if (input.interact) interact();
   if (toastUntil && time > toastUntil) { toast.hidden = true; toastUntil = 0; }
-  updateSnow(dt, time);
+  if (mode === 'cave') updateCaveMotes(dt, time);
+  else updateSnow(dt, time);
   updateHud();
   drawScene(time);
   requestAnimationFrame(frame);
@@ -955,16 +1427,20 @@ window.addEventListener('pagehide', () => { stopped = true; keyboard.destroy(); 
 // the local visitor; it cannot change discoveries, server state or other plays.
 (window as Window & { __frostgateTeleport?: (x: number, y: number) => void }).__frostgateTeleport = (x, y) => {
   if (stopped) return;
-  mode = 'exterior'; activeInterior = null; exteriorReturn = null; activeDoor = null; clearMove(); attackTargetId = null;
+  mode = 'exterior'; activeInterior = null; exteriorReturn = null; activeDoor = null;
+  activeCave = null; caveReturn = null; cold = 0; clearMove(); attackTargetId = null;
   local = { x, y }; camera = cameraFor(local); updateHud();
 };
-// Mob inspection hooks for the browser regression journey. They can only touch
-// this browser's local mobs; no server, discovery or economy state is exposed.
+// Cave inspection hooks for the browser journey. They can only touch this
+// browser's local expedition; no server, discovery or economy state is exposed.
 const debugWindow = window as Window & {
   __frostgateMobs?: () => Array<Record<string, string | number | boolean>>;
   __frostgatePlaceMob?: (kind: MobKind, x: number, y: number) => string;
   __frostgateClearDebugMobs?: () => number;
   __frostgateStrike?: () => void;
+  __frostgateEnterCave?: (id: string) => boolean;
+  __frostgateCaveTeleport?: (x: number, y: number) => void;
+  __frostgateCaveState?: () => Record<string, string | number | boolean | Array<Record<string, string | number | boolean>>>;
 };
 debugWindow.__frostgateMobs = () => mobs.map(mob => ({
   id: mob.id, kind: mob.kind, x: Math.round(mob.position.x), y: Math.round(mob.position.y),
@@ -984,6 +1460,29 @@ debugWindow.__frostgateClearDebugMobs = () => {
   return before - mobs.length;
 };
 debugWindow.__frostgateStrike = () => strike();
+debugWindow.__frostgateEnterCave = id => {
+  const cave = ICE_CAVES.find(value => value.id === id);
+  if (!cave) return false;
+  if (mode !== 'exterior' || !caveAt(local.x, local.y)) {
+    // Lab-only: step to the mouth first so the real entry path is exercised.
+    local = { ...cave.entrance }; camera = cameraFor(local);
+  }
+  enterCave(cave);
+  return mode === 'cave';
+};
+debugWindow.__frostgateCaveTeleport = (x, y) => {
+  if (mode !== 'cave' || !activeCave) return;
+  clearMove();
+  local = { x, y }; camera = cameraFor(local); updateHud();
+};
+debugWindow.__frostgateCaveState = () => ({
+  mode, cave: activeCave?.id ?? '', x: Math.round(local.x), y: Math.round(local.y),
+  cold: Math.round(cold), warmth: activeCave ? caveBrazierWarmth(activeCave, local) : false,
+  health: Math.ceil(health), loot: lootTotal(loot), chests: openedChests(loot), visited: visitedCaves(loot),
+  chestsDetail: activeCave ? activeCave.interior.chests.map(chest => ({
+    id: chest.id, x: chest.x, y: chest.y, opened: loot.chests.includes(chest.id),
+  })) : [],
+});
 
 camera = cameraFor(local);
 updateHud();

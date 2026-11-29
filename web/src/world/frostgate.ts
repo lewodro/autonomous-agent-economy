@@ -243,11 +243,12 @@ export const SNOW_OBSTACLES: readonly Rect[] = [
 ];
 
 export interface InteriorProp {
-  kind: 'rug' | 'bed' | 'shelf' | 'table' | 'crate' | 'window' | 'lantern' | 'fireplace' | 'barrel' | 'sign' | 'counter' | 'stool' | 'plant';
+  kind: 'rug' | 'bed' | 'shelf' | 'table' | 'crate' | 'window' | 'lantern' | 'fireplace' | 'barrel' | 'sign' | 'counter' | 'stool' | 'plant'
+    | 'icicle' | 'brazier' | 'crystal' | 'bones' | 'frozen-pool';
   x: number; y: number; width: number; height: number; solid?: boolean;
 }
 export interface Interior {
-  id: string; label: string; width: number; height: number;
+  id: string; label: string; width: number; height: number; kind?: 'building' | 'cave';
   entry: Position; exit: Position; exitRadius: number;
   floor: string; wall: string; trim: string; fireplace: boolean; props: readonly InteriorProp[];
 }
@@ -330,10 +331,195 @@ export const INTERIORS: Readonly<Record<string, Interior>> = {
   },
 };
 
-export function interiorBlocks(interior: Interior, x: number, y: number, radius = SNOW_FOOT_RADIUS): boolean {
+export interface LootDrop { item: string; label: string; amount: number }
+export interface CaveChest {
+  id: string; label: string; x: number; y: number;
+  loot: readonly LootDrop[];
+}
+export interface IcicleTrap {
+  id: string; x: number; y: number; radius: number;
+  /** Full warning → drop → quiet cycle. */
+  periodMs: number; phaseMs: number; damage: number;
+}
+export interface CaveInterior extends Interior {
+  kind: 'cave';
+  /** Vigor lost per second away from a brazier. */
+  coldPerSecond: number;
+  chests: readonly CaveChest[];
+  icicles: readonly IcicleTrap[];
+}
+export interface IceCave {
+  id: string; label: string; note: string;
+  entrance: Position; entranceRadius: number;
+  interior: CaveInterior;
+}
+
+const loot = (item: string, label: string, amount: number): LootDrop => ({ item, label, amount });
+
+/**
+ * Three hand-authored ice caves. They are deliberately browser-local
+ * expeditions: chest loot is stored in Frostgate's own satchel and never mints
+ * server economy items or touches wallet state. Each cave has a warm brazier,
+ * falling-icicle traps and at least two caches, so exploring is risky but the
+ * route back to warmth is always readable.
+ */
+export const CAVE_INTERIORS: Readonly<Record<string, CaveInterior>> = {
+  'rime-hollow': {
+    id: 'rime-hollow', label: 'RIME HOLLOW', kind: 'cave', width: 540, height: 380,
+    entry: { x: 270, y: 338 }, exit: { x: 270, y: 344 }, exitRadius: 40,
+    floor: '#294652', wall: '#152a33', trim: '#7fb8ca', fireplace: false, coldPerSecond: 5,
+    props: [
+      { kind: 'frozen-pool', x: 40, y: 250, width: 96, height: 50 },
+      { kind: 'frozen-pool', x: 360, y: 256, width: 104, height: 52 },
+      { kind: 'icicle', x: 96, y: 20, width: 10, height: 38 },
+      { kind: 'icicle', x: 190, y: 20, width: 8, height: 46 },
+      { kind: 'icicle', x: 330, y: 20, width: 12, height: 32 },
+      { kind: 'icicle', x: 436, y: 20, width: 9, height: 42 },
+      { kind: 'brazier', x: 250, y: 224, width: 28, height: 28, solid: true },
+      { kind: 'crystal', x: 52, y: 118, width: 30, height: 38, solid: true },
+      { kind: 'crystal', x: 458, y: 132, width: 30, height: 36, solid: true },
+      { kind: 'bones', x: 112, y: 188, width: 34, height: 14 },
+      { kind: 'bones', x: 410, y: 300, width: 28, height: 12 },
+    ],
+    chests: [
+      { id: 'rime-cache', label: 'RIME CACHE', x: 92, y: 76, loot: [
+        loot('crystal', 'RIME CRYSTAL', 2), loot('iron_ore', 'IRON ORE', 2), loot('health_potion', 'HEALING TONIC', 1),
+      ] },
+      { id: 'vein-cache', label: 'VEIN CACHE', x: 450, y: 76, loot: [
+        loot('copper_ore', 'COPPER ORE', 3), loot('herb', 'FROST HERB', 2),
+      ] },
+    ],
+    icicles: [
+      { id: 'rime-1', x: 132, y: 146, radius: 34, periodMs: 5200, phaseMs: 0, damage: 9 },
+      { id: 'rime-2', x: 402, y: 172, radius: 32, periodMs: 6100, phaseMs: 1800, damage: 9 },
+      { id: 'rime-3', x: 270, y: 112, radius: 30, periodMs: 4700, phaseMs: 900, damage: 8 },
+    ],
+  },
+  'glacier-maw': {
+    id: 'glacier-maw', label: 'GLACIER MAW', kind: 'cave', width: 580, height: 400,
+    entry: { x: 290, y: 358 }, exit: { x: 290, y: 364 }, exitRadius: 42,
+    floor: '#24414e', wall: '#12252f', trim: '#8fc8d9', fireplace: false, coldPerSecond: 7,
+    props: [
+      { kind: 'frozen-pool', x: 210, y: 292, width: 160, height: 56 },
+      { kind: 'icicle', x: 88, y: 20, width: 11, height: 44 },
+      { kind: 'icicle', x: 170, y: 20, width: 9, height: 34 },
+      { kind: 'icicle', x: 286, y: 20, width: 13, height: 52 },
+      { kind: 'icicle', x: 402, y: 20, width: 9, height: 38 },
+      { kind: 'icicle', x: 488, y: 20, width: 11, height: 46 },
+      { kind: 'brazier', x: 168, y: 244, width: 28, height: 28, solid: true },
+      { kind: 'brazier', x: 384, y: 244, width: 28, height: 28, solid: true },
+      { kind: 'crystal', x: 54, y: 152, width: 30, height: 40, solid: true },
+      { kind: 'crystal', x: 496, y: 152, width: 30, height: 40, solid: true },
+      { kind: 'crystal', x: 146, y: 118, width: 26, height: 34, solid: true },
+      { kind: 'crystal', x: 408, y: 118, width: 26, height: 34, solid: true },
+      { kind: 'bones', x: 250, y: 176, width: 38, height: 14 },
+      { kind: 'bones', x: 330, y: 214, width: 26, height: 12 },
+    ],
+    chests: [
+      { id: 'maw-cache', label: 'MAW CACHE', x: 96, y: 86, loot: [
+        loot('crystal', 'RIME CRYSTAL', 3), loot('herb', 'FROST HERB', 2),
+      ] },
+      { id: 'glacier-vault', label: 'GLACIER VAULT', x: 468, y: 86, loot: [
+        loot('iron_shield', 'IRON SHIELD', 1), loot('iron_ore', 'IRON ORE', 3),
+      ] },
+      { id: 'deep-cache', label: 'DEEP CACHE', x: 280, y: 62, loot: [
+        loot('frostblade', 'FROSTBLADE RELIC', 1), loot('health_potion', 'HEALING TONIC', 2),
+      ] },
+    ],
+    icicles: [
+      { id: 'maw-1', x: 120, y: 188, radius: 34, periodMs: 5400, phaseMs: 600, damage: 10 },
+      { id: 'maw-2', x: 460, y: 188, radius: 34, periodMs: 6200, phaseMs: 2400, damage: 10 },
+      { id: 'maw-3', x: 290, y: 206, radius: 32, periodMs: 4900, phaseMs: 0, damage: 9 },
+      { id: 'maw-4', x: 198, y: 108, radius: 28, periodMs: 5800, phaseMs: 3100, damage: 9 },
+      { id: 'maw-5', x: 382, y: 108, radius: 28, periodMs: 6500, phaseMs: 1400, damage: 9 },
+    ],
+  },
+  'summit-fissure': {
+    id: 'summit-fissure', label: 'SUMMIT FISSURE', kind: 'cave', width: 600, height: 420,
+    entry: { x: 300, y: 378 }, exit: { x: 300, y: 384 }, exitRadius: 44,
+    floor: '#203b48', wall: '#0f2029', trim: '#9ed3e3', fireplace: false, coldPerSecond: 9,
+    props: [
+      { kind: 'frozen-pool', x: 220, y: 300, width: 180, height: 62 },
+      { kind: 'icicle', x: 72, y: 20, width: 12, height: 50 },
+      { kind: 'icicle', x: 164, y: 20, width: 9, height: 36 },
+      { kind: 'icicle', x: 266, y: 20, width: 14, height: 58 },
+      { kind: 'icicle', x: 344, y: 20, width: 10, height: 40 },
+      { kind: 'icicle', x: 448, y: 20, width: 12, height: 52 },
+      { kind: 'icicle', x: 528, y: 20, width: 9, height: 34 },
+      { kind: 'brazier', x: 196, y: 266, width: 28, height: 28, solid: true },
+      { kind: 'brazier', x: 376, y: 266, width: 28, height: 28, solid: true },
+      { kind: 'crystal', x: 58, y: 174, width: 32, height: 42, solid: true },
+      { kind: 'crystal', x: 510, y: 174, width: 32, height: 42, solid: true },
+      { kind: 'crystal', x: 160, y: 140, width: 26, height: 32, solid: true },
+      { kind: 'crystal', x: 414, y: 140, width: 26, height: 32, solid: true },
+      { kind: 'bones', x: 270, y: 206, width: 42, height: 16 },
+      { kind: 'bones', x: 120, y: 250, width: 30, height: 12 },
+      { kind: 'bones', x: 452, y: 246, width: 28, height: 12 },
+    ],
+    chests: [
+      { id: 'fissure-cache', label: 'FISSURE CACHE', x: 104, y: 102, loot: [
+        loot('crystal', 'RIME CRYSTAL', 4), loot('copper_ore', 'COPPER ORE', 3),
+      ] },
+      { id: 'summit-vault', label: 'SUMMIT VAULT', x: 472, y: 102, loot: [
+        loot('light_armor', 'FROSTWOVEN CLOTH', 1), loot('health_potion', 'HEALING TONIC', 3),
+      ] },
+      { id: 'rime-reliquary', label: 'RIME RELIQUARY', x: 288, y: 68, loot: [
+        loot('frostblade', 'FROSTBLADE RELIC', 1), loot('crystal', 'RIME CRYSTAL', 5), loot('iron_shield', 'IRON SHIELD', 1),
+      ] },
+    ],
+    icicles: [
+      { id: 'fissure-1', x: 112, y: 208, radius: 34, periodMs: 5000, phaseMs: 0, damage: 11 },
+      { id: 'fissure-2', x: 488, y: 208, radius: 34, periodMs: 5600, phaseMs: 2200, damage: 11 },
+      { id: 'fissure-3', x: 300, y: 230, radius: 32, periodMs: 4600, phaseMs: 800, damage: 10 },
+      { id: 'fissure-4', x: 200, y: 118, radius: 28, periodMs: 6100, phaseMs: 3400, damage: 10 },
+      { id: 'fissure-5', x: 400, y: 118, radius: 28, periodMs: 6800, phaseMs: 1200, damage: 10 },
+      { id: 'fissure-6', x: 300, y: 148, radius: 30, periodMs: 5200, phaseMs: 2600, damage: 9 },
+      { id: 'fissure-7', x: 148, y: 68, radius: 26, periodMs: 6400, phaseMs: 500, damage: 9 },
+      { id: 'fissure-8', x: 452, y: 68, radius: 26, periodMs: 5900, phaseMs: 2000, damage: 9 },
+    ],
+  },
+};
+
+export const ICE_CAVES: readonly IceCave[] = [
+  { id: 'rime-hollow', label: 'RIME HOLLOW', entrance: { x: 650, y: 11025 }, entranceRadius: 46,
+    note: 'A low ice mouth breathes cold. Crystals glint somewhere below.',
+    interior: CAVE_INTERIORS['rime-hollow']! },
+  { id: 'glacier-maw', label: 'GLACIER MAW', entrance: { x: 2900, y: 6500 }, entranceRadius: 48,
+    note: 'The glacier has split open. Warm light flickers far inside.',
+    interior: CAVE_INTERIORS['glacier-maw']! },
+  { id: 'summit-fissure', label: 'SUMMIT FISSURE', entrance: { x: 900, y: 1300 }, entranceRadius: 50,
+    note: 'A blue crack in the summit rock. The air inside is older and colder.',
+    interior: CAVE_INTERIORS['summit-fissure']! },
+];
+
+export function caveAt(x: number, y: number): IceCave | null {
+  return ICE_CAVES.find(cave => Math.hypot(cave.entrance.x - x, cave.entrance.y - y) <= cave.entranceRadius) ?? null;
+}
+export function caveChestAt(cave: IceCave, x: number, y: number): CaveChest | null {
+  return cave.interior.chests.find(chest => Math.hypot(chest.x - x, chest.y - y) <= 42) ?? null;
+}
+export function caveChestCount(): number {
+  return ICE_CAVES.reduce((total, cave) => total + cave.interior.chests.length, 0);
+}
+export function caveLootTotal(cave: IceCave): number {
+  return cave.interior.chests.reduce((total, chest) => total + chest.loot.reduce((sum, drop) => sum + drop.amount, 0), 0);
+}
+
+function layoutBlocks(interior: Interior, x: number, y: number, radius: number): boolean {
   if (x - radius < 16 || x + radius > interior.width - 16 || y - radius < 16 || y + radius > interior.height - 16) return true;
   return interior.props.some(prop => prop.solid && x + radius > prop.x && x - radius < prop.x + prop.width
     && y + radius > prop.y && y - radius < prop.y + prop.height);
+}
+export function interiorBlocks(interior: Interior, x: number, y: number, radius = SNOW_FOOT_RADIUS): boolean {
+  return layoutBlocks(interior, x, y, radius);
+}
+const CHEST_HALF_WIDTH = 14, CHEST_HALF_HEIGHT = 10;
+/** Cave walls, solid crystals and closed chests all stop the visitor. */
+export function caveBlocks(cave: IceCave, x: number, y: number, radius = SNOW_FOOT_RADIUS): boolean {
+  if (layoutBlocks(cave.interior, x, y, radius)) return true;
+  return cave.interior.chests.some(chest => x + radius > chest.x - CHEST_HALF_WIDTH
+    && x - radius < chest.x + CHEST_HALF_WIDTH && y + radius > chest.y - CHEST_HALF_HEIGHT
+    && y - radius < chest.y + CHEST_HALF_HEIGHT);
 }
 export function buildingAt(x: number, y: number): FrostgateBuilding | null {
   return FROSTGATE_BUILDINGS.find(building => Math.hypot(building.door.x - x, building.door.y - y) <= 58) ?? null;
