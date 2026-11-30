@@ -39,10 +39,15 @@ import { WorldStore } from './service/world-store.js';
 import { DurableStateDatabase } from './service/durable-state.js';
 import { createClerkVerifier, accountCookie, clearAccountCookie, accountSession } from './service/world-identity.js';
 import { TreasuryLedger } from './service/treasury.js';
+import { readPayoutConfig } from './service/payout-config.js';
+import { DevnetFileSigner, RemotePayoutSigner } from './service/solana-signer.js';
+import { SolanaRpc } from './service/solana-rpc.js';
+import { SolanaPayoutService } from './service/solana-payout-service.js';
 const root = fileURLToPath(new URL('.', import.meta.url));
 const avatarManifest = JSON.parse(await readFile(path.join(root, 'assets/avatars/index.json'), 'utf8'));
 const approvedAvatarIds = avatarManifest.avatars?.filter(avatar => avatar.approved === true).map(avatar => avatar.id) || [];
 const deployment = validateDeploymentConfig();
+const payoutConfig=readPayoutConfig();
 const { production, publicDevnet, publicOrigins, publicModelInferenceEnabled } = deployment;
 const walletVerificationDomain=process.env.WORLD_PUBLIC_DOMAIN||(production?'lastseat.ing':null);
 const fundedApiEnabled=!production||process.env.ECONOMY_LAB==='1'||publicDevnet;
@@ -82,8 +87,8 @@ const compoundGame=new CompoundGame(path.join(directory,'compound'),{profiles:()
 const worldEconomyStore=new WorldStore({directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'world-economy',fileName:'world-economy.json'});
 const worldEconomy=new WorldEconomy(path.join(directory,'world-economy'),{
   treasuryAddress:process.env.WORLD_TREASURY_ADDRESS||null,
-  payoutsEnabled:process.env.WORLD_SOL_PAYOUTS_ENABLED==='1',
-  lamportsPerCredit:Number(process.env.WORLD_LAMPORTS_PER_CREDIT||0),
+  payoutsEnabled:false,
+  lamportsPerCredit:0,
   store:worldEconomyStore,
 });
 const worldTable=new TableSession(path.join(directory,'world'));
@@ -99,10 +104,12 @@ const worldFarm=new WorldFarm(worldStore,{
   creditsPerMinute:Number(process.env.WORLD_CREDITS_PER_MINUTE||1),
   lamportsPerCredit:Number(process.env.WORLD_LAMPORTS_PER_CREDIT||0),
   minWithdrawalCredits:Number(process.env.WORLD_MIN_WITHDRAWAL_CREDITS||50),
+  maxWithdrawalCredits:payoutConfig.maxWithdrawalCredits||1_000_000,
   timeScale:process.env.WORLD_FARM_TIME_SCALE===undefined?1:Number(process.env.WORLD_FARM_TIME_SCALE),
   allowTimeScale:!production,
-  payoutsEnabled:process.env.WORLD_SOL_PAYOUTS_ENABLED==='1',
+  payoutsEnabled:payoutConfig.enabled,
 });
+let payoutService=null;
 const caveService=new CaveService({
   onDefeat: async({runId,credential})=>{
     const farm=await worldFarm.forfeitCredits(credential.farmIdentity,{reason:'cave_defeat',request_id:runId});
@@ -334,7 +341,9 @@ const server = http.createServer(async (req, res) => {
       const auth={provider:'clerk',configured:clerk.configured,signed_in:Boolean(accountKey)};
       if(route==='/api/world/farm'){
         if(req.method!=='GET')return json(res,405,{error:'Method not allowed'},cookie);
-        return json(res,200,{...worldFarm.snapshot(identity),auth},cookie);
+        const snapshot=worldFarm.snapshot(identity);
+        const withdrawals=accountKey&&payoutService?await payoutService.history(identity):[];
+        return json(res,200,{...snapshot,withdrawals,payouts_enabled:payoutConfig.enabled,auth},cookie);
       }
       if(req.method!=='POST')return json(res,405,{error:'Farm command requires POST'},cookie);
       if(!farmCommands.allow())return json(res,429,{error:'Farm actions are temporarily limited'},cookie);
@@ -347,7 +356,7 @@ const server = http.createServer(async (req, res) => {
       if(action==='wallet-address')return json(res,200,{...await worldFarm.setWalletAddress(identity,data),auth},cookie);
       if(action==='wallet-challenge')return json(res,200,{...await worldFarm.createWalletChallenge(identity,{...data,domain:walletVerificationDomain||req.headers.host}),auth},cookie);
       if(action==='wallet-verify')return json(res,200,{...await worldFarm.verifyWalletChallenge(identity,data,walletVerificationDomain||req.headers.host),auth},cookie);
-      if(action==='payout')return json(res,200,{...await worldFarm.requestPayout(identity,data),auth},cookie);
+      if(action==='payout')return json(res,200,{...await worldFarm.requestPayout(identity,data),account:worldFarm.view(identity),auth},cookie);
       const present=worldPresence.requireVisitor('main',visitor.id);
       if(action==='plant')return json(res,200,{...await worldFarm.plant(identity,data,present.position),auth},cookie);
       if(action==='harvest')return json(res,200,{...await worldFarm.harvest(identity,data,present.position),auth},cookie);
@@ -583,6 +592,16 @@ try{
   // the cumulative document before the live schedulers start.
   await worldStore.open();
   await worldFarm.restore();
+  if(payoutConfig.enabled){
+    const signer=payoutConfig.signer.mode==='devnet-file'
+      ?await new DevnetFileSigner({cluster:payoutConfig.cluster,keyFile:payoutConfig.signer.keyFile}).open()
+      :new RemotePayoutSigner(payoutConfig.signer);
+    const rpc=new SolanaRpc({url:payoutConfig.rpcUrl,genesisHash:payoutConfig.genesisHash});
+    payoutService=new SolanaPayoutService({store:worldStore,config:payoutConfig,signer,rpc,onState:state=>{worldFarm.state=state;}});
+    worldFarm.payoutService=payoutService;
+    await payoutService.open();
+    payoutService.start();
+  }
   await worldEconomyStore.open();
   await treasuryStore.open();
   await treasury.restore();
@@ -611,6 +630,7 @@ async function shutdown(signal){
   shuttingDown=true;
   shutdownTask=(async()=>{
     console.log(JSON.stringify({event:'server_shutdown_started',signal}));
+    await payoutService?.stop();
     liveEvents.close();
     const httpDrained=new Promise(resolve=>server.close(resolve));
     server.closeIdleConnections?.();
