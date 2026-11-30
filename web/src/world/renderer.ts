@@ -326,7 +326,7 @@ export class CanvasWorldRenderer implements WorldRenderer {
     for(const prop of MARKET_PROPS){
       const {x,y}=prop;
       if(prop.kind==='well'){rect(x-24,y+8,48,8,'#172a25');rect(x-22,y-8,44,25,'#777363');rect(x-16,y-4,32,15,'#263f3c');rect(x-24,y-13,6,23,'#554838');rect(x+18,y-13,6,23,'#554838');rect(x-27,y-18,54,7,'#76594a');}
-      else if(prop.kind==='sign'){rect(x-3,y-14,6,34,'#5b4938');rect(x-24,y-23,48,18,'#796047');rect(x-18,y-18,36,3,'#d2ba7c');rect(x-18,y-13,30,2,'#b7a06c');}
+      else if(prop.kind==='sign')this.paintTutorialSign(c,x,y);
       else if(prop.kind==='crates'){rect(x-18,y-12,22,20,'#76583d');rect(x+3,y-6,19,17,'#8b6946');rect(x-15,y-8,16,2,'#b08a5b');}
       else{rect(x-18,y-12,14,22,'#655044');rect(x+2,y-12,14,22,'#705548');rect(x-20,y-9,18,3,'#9a795b');rect(x,y-9,18,3,'#9a795b');}
     }
@@ -654,6 +654,26 @@ export class CanvasWorldRenderer implements WorldRenderer {
     rect(-5,-17,10,5,'#4d6b48');rect(-7,-18,5,4,'#5c7d50');rect(2,-19,5,4,'#56764a');
     rect(-3,-16,2,2,'#f2c982');rect(2,-19,2,2,'#d29dbb');rect(-6,-21,2,2,'#dce4a0');
   }
+  /**
+   * The tutorial sign reads as an open field guide rather than a market notice:
+   * two cream pages on a gold frame, a bookmark and a small reading lantern.
+   */
+  private paintTutorialSign(c:CanvasRenderingContext2D,x:number,y:number):void {
+    const rect=(dx:number,dy:number,w:number,h:number,color:string)=>{c.fillStyle=color;c.fillRect(x+dx,y+dy,w,h);};
+    c.fillStyle='#172a2555';c.beginPath();c.ellipse(x,y+17,27,7,0,0,Math.PI*2);c.fill();
+    rect(-14,12,28,5,'#6f6657');rect(-12,10,24,3,'#8a806d');rect(-9,14,18,2,'#4f483e');
+    rect(-3,-14,6,26,'#5b4938');rect(-2,-14,2,26,'#78604a');rect(-5,-8,10,2,'#4a3b2e');
+    rect(-31,-47,62,38,'#172a25');
+    rect(-29,-45,58,34,'#9a8050');rect(-27,-43,54,30,'#b89a5a');
+    rect(-26,-42,26,28,'#e8ddb8');rect(0,-42,26,28,'#f0e6c4');rect(-1,-42,3,28,'#b7a06c');
+    rect(-24,-38,18,2,'#b7a06c');rect(-24,-33,14,1,'#c8b383');rect(-24,-28,20,1,'#c8b383');rect(-24,-23,12,1,'#c8b383');
+    rect(4,-38,18,2,'#b7a06c');rect(4,-33,20,1,'#c8b383');rect(4,-28,14,1,'#c8b383');rect(4,-23,19,1,'#c8b383');
+    rect(18,-43,4,11,'#d98d6c');rect(19,-32,2,4,'#b76a4f');
+    rect(-29,-45,3,3,'#d7c48c');rect(26,-45,3,3,'#d7c48c');rect(-29,-16,3,3,'#d7c48c');rect(26,-16,3,3,'#d7c48c');
+    rect(22,-40,12,2,'#3a403d');rect(31,-39,2,6,'#59635c');
+    rect(27,-34,10,11,'#3a403d');rect(29,-32,6,7,'#f0c36f');rect(30,-31,4,5,'#fff0b8');
+    rect(-13,10,4,2,'#4c6548');rect(9,11,3,2,'#55704b');
+  }
   /** Inlaid compass rose at the Bazaar threshold; purely decorative floor art. */
   private paintPlazaCompass(c:CanvasRenderingContext2D,x:number,y:number):void {
     const rect=(dx:number,dy:number,w:number,h:number,color:string)=>{c.fillStyle=color;c.fillRect(x+dx,y+dy,w,h);};
@@ -838,6 +858,16 @@ export class CanvasWorldRenderer implements WorldRenderer {
       const glow=c.createRadialGradient(x,y-44,2,x,y-44,30+flicker);
       glow.addColorStop(0,'#f6d99a30');glow.addColorStop(0.5,'#f0c36f18');glow.addColorStop(1,'#f0c36f00');
       c.fillStyle=glow;c.fillRect(x-34,y-78,68,68);
+    }
+    // The tutorial sign carries its own reading lamp so a new visitor can spot
+    // the explanation without hunting for it.
+    for(const {x,y,kind} of MARKET_PROPS){
+      if(kind!=='sign')continue;
+      if(x<frame.camera.x-70||x>frame.camera.x+width+70||y<frame.camera.y-70||y>frame.camera.y+height+70)continue;
+      const flicker=reduced?0:Math.round(Math.sin((frame.time+x*5)/430)*2);
+      const glow=c.createRadialGradient(x+32,y-28,1,x+32,y-28,22+flicker);
+      glow.addColorStop(0,'#f6d99a3a');glow.addColorStop(0.6,'#f0c36f16');glow.addColorStop(1,'#f0c36f00');
+      c.fillStyle=glow;c.fillRect(x+8,y-52,48,48);
     }
     if(!reduced)for(const site of EXPLORATION_SITES){
       if(site.kind!=='cave')continue;
