@@ -25,6 +25,7 @@ export class WorldStore {
     this.continueAfterWriteFailure = continueAfterWriteFailure;
     this.pool = null;
     this.queue = Promise.resolve();
+    this.revision = null;
   }
 
   async open() {
@@ -43,8 +44,10 @@ export class WorldStore {
       await this.pool.query(`create table if not exists ${TABLE} (
         id text primary key,
         state jsonb not null,
-        updated_at timestamptz not null default now()
+        updated_at timestamptz not null default now(),
+        revision bigint not null default 0
       )`);
+      await this.pool.query(`alter table ${TABLE} add column if not exists revision bigint not null default 0`);
       return this;
     }
     await mkdir(this.directory, { recursive: true });
@@ -53,8 +56,8 @@ export class WorldStore {
 
   async load() {
     if (this.mode === 'postgres') {
-      const result = await this.pool.query(`select state from ${TABLE} where id = $1`, [this.rowId]);
-      if (result.rows[0]) return result.rows[0].state;
+      const result = await this.pool.query(`select state, revision from ${TABLE} where id = $1`, [this.rowId]);
+      if (result.rows[0]) { this.revision=Number(result.rows[0].revision);return result.rows[0].state; }
       let legacy;
       try {
         legacy = JSON.parse(await readFile(this.file, 'utf8'));
@@ -70,7 +73,8 @@ export class WorldStore {
          on conflict (id) do nothing`,
         [this.rowId, JSON.stringify(legacy)],
       );
-      const imported = await this.pool.query(`select state from ${TABLE} where id = $1`, [this.rowId]);
+      const imported = await this.pool.query(`select state, revision from ${TABLE} where id = $1`, [this.rowId]);
+      this.revision=Number(imported.rows[0]?.revision??0);
       return imported.rows[0]?.state ?? null;
     }
     try {
@@ -82,18 +86,24 @@ export class WorldStore {
   }
 
   save(state) {
-    const snapshot = structuredClone(state);
     // Some derived stores can reconstruct a missed write from their durable
     // source records. Let those stores resume after a reported transient
     // failure instead of leaving every later save chained to a rejected promise.
     const ready = this.continueAfterWriteFailure ? this.queue.catch(() => {}) : this.queue;
     this.queue = ready.then(async () => {
+      // Snapshot when this write reaches the queue. A transaction queued ahead
+      // of it may have updated the same in-memory document in the meantime.
+      const snapshot = structuredClone(state);
       if (this.mode === 'postgres') {
-        await this.pool.query(
-          `insert into ${TABLE} (id, state, updated_at) values ($1, $2::jsonb, now())
-           on conflict (id) do update set state = excluded.state, updated_at = now()`,
-          [this.rowId, JSON.stringify(snapshot)],
-        );
+        if(this.revision===null){
+          const inserted=await this.pool.query(`insert into ${TABLE}(id,state,updated_at,revision) values($1,$2::jsonb,now(),0) on conflict(id) do nothing returning revision`,[this.rowId,JSON.stringify(snapshot)]);
+          if(!inserted.rowCount)throw Object.assign(new Error('World state changed in another process; reload before writing'),{code:'STALE_WORLD_STATE'});
+          this.revision=0;
+        }else{
+          const updated=await this.pool.query(`update ${TABLE} set state=$2::jsonb,updated_at=now(),revision=revision+1 where id=$1 and revision=$3 returning revision`,[this.rowId,JSON.stringify(snapshot),this.revision]);
+          if(!updated.rowCount)throw Object.assign(new Error('World state changed in another process; reload before writing'),{code:'STALE_WORLD_STATE'});
+          this.revision=Number(updated.rows[0].revision);
+        }
         return;
       }
       const temp = `${this.file}.${randomUUID()}.tmp`;
@@ -101,6 +111,44 @@ export class WorldStore {
       await rename(temp, this.file);
     });
     return this.queue;
+  }
+
+  /**
+   * Mutate the authoritative world document and related SQL records in one
+   * Postgres transaction. Payout reservation/finalization use this so the
+   * credit balance and withdrawal state cannot commit independently.
+   */
+  transactionState(mutator, { initialState = null } = {}) {
+    if (this.mode !== 'postgres' || !this.pool) {
+      throw Object.assign(new Error('This operation requires durable Postgres storage'), { code: 'POSTGRES_REQUIRED' });
+    }
+    const task = this.queue.then(async () => {
+      const client = await this.pool.connect();
+      try {
+        await client.query('begin');
+        if (initialState) {
+          await client.query(
+            `insert into ${TABLE} (id, state, updated_at) values ($1, $2::jsonb, now()) on conflict (id) do nothing`,
+            [this.rowId, JSON.stringify(initialState)],
+          );
+        }
+        const selected = await client.query(`select state,revision from ${TABLE} where id = $1 for update`, [this.rowId]);
+        if (!selected.rows[0]) throw new Error('Durable world state is missing');
+        const state = selected.rows[0].state;
+        const result = await mutator(client, state);
+        const updated=await client.query(`update ${TABLE} set state=$2::jsonb,updated_at=now(),revision=revision+1 where id=$1 returning revision`,[this.rowId,JSON.stringify(state)]);
+        this.revision=Number(updated.rows[0].revision);
+        await client.query('commit');
+        return { state, result };
+      } catch (error) {
+        await client.query('rollback').catch(() => {});
+        throw error;
+      } finally {
+        client.release();
+      }
+    });
+    this.queue = task;
+    return task;
   }
 
   async close() {
