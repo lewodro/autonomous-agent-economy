@@ -80,7 +80,9 @@ test('region feedback uses the actual outer ring geography', () => {
   assert.equal(regionAt({ x: 500, y: -1000 }), 'north');
   assert.equal(regionAt({ x: 576, y: -2320 }), 'frostline');
   assert.equal(regionLabel({ x: 576, y: -2320 }), 'FROSTLINE PASS');
-  assert.equal(regionAt({ x: 500, y: 2100 }), 'south');
+  assert.equal(regionAt({ x: 1500, y: 2100 }), 'south');
+  assert.equal(regionAt({ x: 300, y: 2660 }), 'duskfall');
+  assert.equal(regionLabel({ x: 300, y: 2660 }), 'DUSKFALL VERGE');
   assert.equal(regionLabel({ x: 3000, y: 500 }), 'EAST INDUSTRIAL');
 });
 

@@ -10,6 +10,7 @@ import { DEFAULT_APPEARANCE } from '../web/dist/world/appearance.js';
 import { NpcController, npcSpawnPosition, selectPlazaAgents, MAX_PLAZA_AGENTS } from '../web/dist/world/npc.js';
 import { HttpArenaGateway } from '../web/dist/world/gateway.js';
 import { isActorNearVisitor } from '../web/dist/world/renderer.js';
+import { DUSKFALL_OBSTACLES, DUSKFALL_POND, DUSKFALL_PROPS, DUSKFALL_SCENES, DUSKFALL_VERGE, inDuskfallVerge } from '../web/dist/world/duskfall.js';
 const actor = position => ({ id:'visitor',type:'human',name:'Visitor',position,facing:'down',movementState:'idle',spriteId:'founder',activity:'Exploring',recentWinner:false });
 test('world input normalizes diagonal speed and rejects nonfinite movement', () => {
   assert.equal(Math.hypot(...Object.values(normalizeInput(1,1)).slice(0,2)),1);
@@ -284,6 +285,48 @@ test('the southern darklands gate is a sealed level-12 threshold with a clear ap
   // The shared placement rules keep the threshold itself free of scenery.
   for (const tree of TREES) assert.ok(Math.hypot(tree.x - gate.position.x, tree.y - gate.position.y) > gate.radius + 30);
   for (const rock of ROCKS) assert.ok(Math.hypot(rock.x - gate.position.x, rock.y - gate.position.y) > gate.radius + 30);
+});
+
+test('Duskfall has authored scenes, real solid architecture, and an open central approach', () => {
+  assert.equal(DUSKFALL_SCENES.length, 6);
+  for(const scene of DUSKFALL_SCENES)assert.equal(collides(scene.center),false,`${scene.title} has a walkable viewing point`);
+  assert.ok(new Set(DUSKFALL_PROPS.map(prop => prop.kind)).size >= 16, 'the regional sprite vocabulary is reusable');
+  assert.ok(DUSKFALL_PROPS.every(inDuskfallVerge), 'authored props stay in the verge');
+  assert.ok(TREES.every(tree => !inDuskfallVerge(tree)), 'random woodland gives authored scenes space');
+  assert.ok(ROCKS.every(rock => !inDuskfallVerge(rock)));
+  assert.ok(BUSHES.every(bush => !inDuskfallVerge(bush)));
+  assert.ok(FLOWER_BEDS.every(bed => !inDuskfallVerge({x:bed.x+bed.width/2,y:bed.y+bed.height/2})));
+  assert.ok(DUSKFALL_VERGE.y > OUTER_LOOP.bottom);
+  assert.ok(DUSKFALL_OBSTACLES.every(rect => collides({x:rect.x+rect.width/2,y:rect.y+rect.height/2})));
+  assert.ok(collides({x:DUSKFALL_POND.x+50,y:DUSKFALL_POND.y+50}), 'water blocks foot movement');
+  assert.ok(collides({x:300,y:2699}), 'the iron gate really blocks passage');
+  for(let y=2050;y<=2660;y+=20)assert.equal(collides({x:300,y}),false,`central road remains walkable at y=${y}`);
+  for(const point of [{x:-130,y:2310},{x:470,y:2330},{x:300,y:2660},{x:550,y:2600}]){
+    assert.equal(collides(point),false,`scene entrance ${JSON.stringify(point)} stays open`);
+  }
+  const grid={left:-350,top:2100,step:20,width:53,height:38};
+  const key=(x,y)=>`${x},${y}`;
+  const reachable=new Set([key(33,0)]),queue=[[33,0]];
+  for(let index=0;index<queue.length;index++){
+    const [cx,cy]=queue[index];
+    for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){
+      const nx=cx+dx,ny=cy+dy,token=key(nx,ny);
+      if(nx<0||ny<0||nx>=grid.width||ny>=grid.height||reachable.has(token))continue;
+      if(collides({x:grid.left+nx*grid.step,y:grid.top+ny*grid.step}))continue;
+      reachable.add(token);queue.push([nx,ny]);
+    }
+  }
+  for(const scene of DUSKFALL_SCENES){
+    const sx=Math.round((scene.center.x-grid.left)/grid.step),sy=Math.round((scene.center.y-grid.top)/grid.step);
+    assert.ok(reachable.has(key(sx,sy)),`${scene.title} can be reached on foot from the main approach`);
+  }
+  assert.equal(reachable.has(key(33,33)),false,'the barred courtyard remains inaccessible');
+  const actorAt=actor({x:300,y:2640});
+  moveActor(actorAt,{x:0,y:1,interact:false},1);
+  assert.ok(actorAt.position.y<2680,'keyboard and joystick movement stop at the barred gate');
+  const clicker=actor({x:300,y:2600});
+  for(let n=0;n<80;n++)moveToward(clicker,{x:300,y:2720},.05);
+  assert.ok(clicker.position.y<2680,'click-to-move cannot tunnel through the gate');
 });
 
 test('outer loop pushes toward the map edges and every landmark keeps a connecting trail', () => {
