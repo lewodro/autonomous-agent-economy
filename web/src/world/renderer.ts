@@ -1,4 +1,6 @@
-import { MAP, BUILDINGS, BUSHES, CAMPFIRES, EXPLORATION_SITES, FLOWER_BEDS, FOUNTAIN, GROUND_DETAILS, MARKET_PROPS, OUTER_LOOP, PATHS, PLAZA_BENCHES, PLAZA_BIRDS, PLAZA_BUNTING, PLAZA_COMPASS, PLAZA_FLOOR, PLAZA_LAMPS, PLAZA_PETALS, PLAZA_PLANTERS, PLAZA_URNS, ROCKS, TERRAIN_AREAS, TREES } from './map.js';
+import { MAP, BUILDINGS, BUSHES, CAMPFIRES, COLOSSEUM_WALLS, EXPLORATION_SITES, FLOWER_BEDS, FOUNTAIN, GROUND_DETAILS, GROUND_PROPS, MARKET_PROPS, OUTER_LOOP, PATHS, PLAZA_BENCHES, PLAZA_BIRDS, PLAZA_BUNTING, PLAZA_COMPASS, PLAZA_FLOOR, PLAZA_LAMPS, PLAZA_PETALS, PLAZA_PLANTERS, PLAZA_URNS, ROCKS, TERRAIN_AREAS, TREES } from './map.js';
+import { COLOSSEUM } from './colosseum.js';
+import { paintDuskfallEnclosure, paintDuskfallGate, paintDuskfallGround, paintDuskfallLights, paintDuskfallRoad, paintDuskfallScenes } from './duskfall-art.js';
 import { SPRITES, type SpriteDefinition } from './sprites.js';
 import { appearanceSprites } from './appearance.js';
 import type { Position, WorldActor, Interactable, WorldParticle, WorldResource } from './model.js';
@@ -237,8 +239,10 @@ export class CanvasWorldRenderer implements WorldRenderer {
       // noise-warped falloff turns each one into an irregular soft patch.
       ground(area.x,area.y,area.width,area.height,area.color,320);
     }
+    paintDuskfallGround(c);
     ground(1088,128,360,780,'#294b3a',320);ground(1160,220,350,780,'#294b3a',320);ground(1260,340,290,620,'#294b3a',320);
     for(const path of PATHS)rect(path.x,path.y,path.width,path.height,path.color||'#6b6150');
+    this.paintColosseum(c);
     // Widen the four city-to-loop junctions with a lighter gravel cap so the
     // connection reads as an intentional crossing rather than two path seams.
     for(const junction of [{x:576,y:OUTER_LOOP.top},{x:OUTER_LOOP.left,y:460},{x:1250,y:OUTER_LOOP.bottom},{x:OUTER_LOOP.right,y:900}]){
@@ -263,6 +267,7 @@ export class CanvasWorldRenderer implements WorldRenderer {
     // The plaza gets a designed stone floor after the roads so its borders,
     // medallion and thresholds sit on top of the shared path network.
     this.paintPlazaFloor(c);
+    paintDuskfallRoad(c);
     // Stable, visual-only texture. Coordinates are generated once from the
     // central map data rather than changing on every frame or browser. The
     // plaza carries its own authored wear, so random path specks skip it.
@@ -339,9 +344,13 @@ export class CanvasWorldRenderer implements WorldRenderer {
       const [dark,light]=treePalettes[tint]!;
       c.fillStyle='#172b2866';c.beginPath();c.ellipse(x+7*scale,y+50*scale,25*scale,8*scale,0,0,Math.PI*2);c.fill();
       rect(x,y+24*scale,12*scale,28*scale,'#675542');
+      rect(x+8*scale,y+30*scale,3*scale,18*scale,'#554634');
       rect(x-18*scale,y,48*scale,34*scale,dark!);
       rect(x-10*scale,y-12*scale,32*scale,26*scale,light!);
       rect(x+3*scale,y-8*scale,10*scale,6*scale,dark!);
+      rect(x-14*scale,y+20*scale,15*scale,5*scale,'#3f5a3e');
+      rect(x+14*scale,y+6*scale,11*scale,4*scale,'#3f5a3e');
+      rect(x-6*scale,y-8*scale,8*scale,3*scale,'#87a071');
     }
     const bushPalettes=[['#355940','#4e744b'],['#3d6045','#608052'],['#456040','#70814e']];
     for(const {x,y,size,tint=0} of BUSHES){
@@ -363,7 +372,55 @@ export class CanvasWorldRenderer implements WorldRenderer {
         rect(x,y+3,2,5,'#597d48');rect(x-2,y,5,4,flower);
       }
     }
-    for(const {x,y} of ROCKS){rect(x-12,y-8,24,16,'#696b60');rect(x-6,y-13,12,7,'#858474');}
+    // Small, non-blocking scenery fills the gaps between the large props. Every
+    // position is screened by the same exclusion rules as stones, so logs and
+    // mushrooms never sit on a road, trunk, plant bed or landmark.
+    for(const prop of GROUND_PROPS){
+      const {x,y,kind,tint=0,flip}=prop;
+      if(kind==='log'){
+        rect(x-16,y-3,32,8,'#3b3228');rect(x-16,y-5,32,5,'#6b5137');
+        rect(x-15,y-4,3,3,'#8a6a44');rect(x+12,y-4,3,3,'#8a6a44');
+        rect(x-9,y-5,7,2,'#4a6c42');rect(x+3,y-5,5,2,'#4a6c42');
+        rect(flip?x+8:x-15,y-3,7,8,'#2e2c26');rect(flip?x+10:x-13,y-1,3,3,'#8a6a44');
+      }else if(kind==='stump'){
+        rect(x-6,y-2,12,8,'#5a4430');rect(x-8,y-5,16,6,'#7b5c3c');
+        rect(x-4,y-4,8,3,'#9a7951');rect(x-1,y-3,2,1,'#6b5137');rect(x+5,y-5,3,2,'#4a6c42');
+      }else if(kind==='mushroom'){
+        const cap=['#b96a58','#c89d5a','#a884b6'][tint]!;
+        const spot=['#f0d7b0','#f3dfa8','#e2d3ee'][tint]!;
+        const cluster:[number,number,number][]=flip?[[7,2,3],[-6,-2,4],[0,3,2]]:[[-7,2,3],[6,-2,4],[0,3,2]];
+        for(const [dx,dy,size] of cluster){
+          rect(x+dx-1,y+dy,2,4,'#dcd0aa');rect(x+dx-size,y+dy-3,size*2,4,cap);rect(x+dx-1,y+dy-3,2,1,spot);
+        }
+      }else if(kind==='pebbles'){
+        const stone=['#6d7163','#78796a','#636a60'][tint]!;
+        rect(x-9,y,9,5,stone);rect(x-7,y-2,5,3,'#909086');
+        rect(x+1,y+1,7,4,stone);rect(x+3,y-1,4,2,'#909086');
+        rect(x+8,y-2,5,4,'#5d6359');
+      }else{
+        const leaf=['#477049','#3f6644','#53774b'][tint]!;
+        const lean=flip?-1:1;
+        for(let blade=-2;blade<=2;blade++){
+          const bx=x+blade*3;
+          c.fillStyle=leaf;c.beginPath();c.moveTo(bx,y+4);
+          c.lineTo(bx+lean*(2+Math.abs(blade)),y-7-Math.abs(blade));
+          c.lineTo(bx+lean,y+4);c.closePath();c.fill();
+        }
+        rect(x-2,y+3,5,2,'#35573b');
+      }
+    }
+    // Weathered stones keep the same 24x16 collision body, with a small mossy
+    // cap and shadow so they read as part of the scenery rather than grey boxes.
+    for(const [index,{x,y}] of ROCKS.entries()){
+      rect(x-12,y+6,24,3,'#26352c55');
+      rect(x-12,y-8,24,16,'#5f6359');
+      rect(x-12,y-8,24,4,'#777a6c');
+      rect(x-11,y-3,19,7,'#696b60');
+      rect(x-6,y-13,12,7,'#858474');
+      rect(x-4,y-12,7,2,'#9b998a');
+      if(index%3===0){rect(x-10,y-8,6,2,'#4c6a45');rect(x+5,y-6,5,2,'#4c6a45');}
+      if(index%5===2){rect(x+7,y-4,3,2,'#3f5c3b');}
+    }
     for(const {x,y} of CAMPFIRES){
       // A worn ash circle, stone ring and split-log seats make every seeded
       // clearing read as a deliberate rest point rather than a lone flame.
@@ -379,12 +436,14 @@ export class CanvasWorldRenderer implements WorldRenderer {
       this.paintBench(c,x-11,y+24,'down');
       rect(x-22,y-19,3,3,'#6a6f5c');rect(x+19,y-17,2,2,'#6a6f5c');
     }
+    paintDuskfallScenes(c);
+    paintDuskfallEnclosure(c);
     // Generated caves and stone landmarks are painted into the same static map;
     // only their small ambient glints animate per frame.
     for(const [index,site] of EXPLORATION_SITES.entries()){
       const {x,y}=site.position;
       if(site.kind==='cave')this.paintCave(c,x,y,index,site.facing);
-      else if(site.kind==='pass')this.paintPass(c,x,y,index);
+      else if(site.kind==='pass')site.requiredLevel?paintDuskfallGate(c,x,y):this.paintPass(c,x,y,index);
       else this.paintRuin(c,x,y,index,site.kind,site.accent);
     }
     // Junction signposts give the four city-to-loop connectors a readable
@@ -404,7 +463,7 @@ export class CanvasWorldRenderer implements WorldRenderer {
     // turning the map into a debug overlay.
     c.fillStyle='#96a486';c.font='bold 10px monospace';c.globalAlpha=.72;
     c.fillText('FROSTLINE PASS',576,MAP.minY+154);c.fillText('NORTH OUTCROP',-700,-1100);
-    c.fillText('SOUTH PERIMETER',1500,MAP.maxY-104);
+    c.fillText('DUSKFALL VERGE',300,2840);c.fillText('SOUTH PERIMETER',1500,MAP.maxY-104);
     c.fillText('WEST WOODS',MAP.minX+140,1200);c.fillText('EAST INDUSTRIAL',MAP.maxX-170,1100);
     c.globalAlpha=1;
     rect(MAP.minX+32,MAP.minY+56,MAP.width-64,8,'#77705b');rect(MAP.minX+32,MAP.minY+MAP.height-40,MAP.width-64,8,'#77705b');
@@ -755,6 +814,62 @@ export class CanvasWorldRenderer implements WorldRenderer {
     rect(-31,18,7,4,'#706f5d');rect(26,20,6,3,'#706f5d');
     rect(-33,-20,3,5,'#4c6548');rect(28,-18,3,4,'#4c6548');
   }
+  /** Original top-down pixel-art Colosseum: sand ring, weathered shell, columns and a single arched gate. */
+  private paintColosseum(c:CanvasRenderingContext2D):void {
+    const rect=(x:number,y:number,w:number,h:number,color:string)=>{c.fillStyle=color;c.fillRect(x,y,w,h);};
+    const {outer:o,inner:i,entrance:e,center}=COLOSSEUM;
+    // Cast plinth and a compacted gravel apron outside the west arch.
+    rect(o.x-8,o.y+10,o.width+16,o.height+6,'#16241f');
+    rect(e.x-48,e.y-18,64,e.height+36,'#756a56');
+    // Sand floor with deterministic dither, never a flat vector fill.
+    rect(i.x,i.y,i.width,i.height,'#9b825c');
+    const sand=['#a88e64','#a98f66','#a2875d','#b1976c','#9d835c'];
+    for(let y=i.y;y<i.y+i.height;y+=16)for(let x=i.x;x<i.x+i.width;x+=16){
+      const shade=((x/16)*7+(y/16)*11)%5;
+      rect(x+1,y+1,14,14,sand[shade]!);
+      if(shade===2){rect(x+4,y+9,3,2,'#8b7452');rect(x+10,y+4,2,2,'#c2a876');}
+    }
+    // Worn duelling ring and crossed-sword sigil, painted under the fighters.
+    c.strokeStyle='#715c3e';c.lineWidth=4;c.beginPath();c.arc(center.x,center.y,96,0,Math.PI*2);c.stroke();
+    c.strokeStyle='#c7ad7a';c.lineWidth=2;c.beginPath();c.arc(center.x,center.y,88,0,Math.PI*2);c.stroke();
+    c.strokeStyle='#8b7350';c.lineWidth=6;
+    c.beginPath();c.moveTo(center.x-40,center.y-40);c.lineTo(center.x+40,center.y+40);
+    c.moveTo(center.x+40,center.y-40);c.lineTo(center.x-40,center.y+40);c.stroke();
+    // Offset brick seams read as hand-laid stone rather than a solid border.
+    for(const wall of COLOSSEUM_WALLS){
+      rect(wall.x,wall.y,wall.width,wall.height,'#6d6a5c');
+      rect(wall.x,wall.y,wall.width,4,'#9a927d');
+      rect(wall.x,wall.y+wall.height-4,wall.width,4,'#4a483f');
+      const horizontal=wall.width>wall.height;
+      for(let step=0;step<(horizontal?wall.width:wall.height);step+=28){
+        if(horizontal){rect(wall.x+step+2,wall.y+5,24,wall.height-10,step%56===0?'#807a6a':'#75705f');rect(wall.x+step+2,wall.y+5,24,2,'#a49c85');}
+        else{rect(wall.x+5,wall.y+step+2,wall.width-10,24,step%56===0?'#807a6a':'#75705f');rect(wall.x+5,wall.y+step+2,2,24,'#a49c85');}
+      }
+    }
+    // Columns imply tiered stands without blocking the readable fighting space.
+    for(const x of [i.x+22,i.x+i.width-38])for(const y of [i.y+44,i.y+120,i.y+196]){
+      rect(x-8,y+18,22,6,'#4d493f');rect(x-5,y,16,20,'#b3a98e');
+      rect(x-3,y+2,4,16,'#d3c7a6');rect(x+5,y+2,3,16,'#8d846f');
+      rect(x-8,y-4,22,6,'#cdbf9c');rect(x-6,y+20,18,3,'#6f6857');
+    }
+    // One arched west entrance frames the approach and the challenge prompt.
+    rect(e.x-10,e.y-10,e.width+20,12,'#8c8574');
+    rect(e.x,e.y,e.width,e.height,'#333229');
+    for(let y=e.y;y<e.y+e.height;y+=10)rect(e.x+2,y,e.width-4,2,'#47433a');
+    c.fillStyle='#c9b68c';c.font='bold 8px monospace';c.textAlign='center';
+    c.fillText('COLOSSEUM',e.x+e.width/2,e.y-3);
+    // Banners and torches on the inner shell.
+    for(const [x,color] of [[o.x+54,'#7d3d3d'],[o.x+o.width-54,'#2f6070']] as Array<[number,string]>){
+      rect(x-12,o.y+12,24,44,color);rect(x-14,o.y+10,28,5,'#d8bd73');
+      c.fillStyle='#e8d8a6';c.beginPath();c.moveTo(x,o.y+22);c.lineTo(x+8,o.y+34);c.lineTo(x,o.y+46);c.lineTo(x-8,o.y+34);c.closePath();c.fill();
+    }
+    for(const [x,y] of [[o.x+26,o.y+72],[o.x+o.width-38,o.y+72]] as Array<[number,number]>){
+      rect(x-3,y,6,16,'#4b3b2c');rect(x-5,y-8,10,10,'#f0a253');rect(x-2,y-11,4,7,'#ffe0a0');
+    }
+    c.fillStyle='#f4dfaf';c.font='bold 12px monospace';c.textAlign='center';
+    c.fillText('COLOSSEUM',center.x,o.y-12);
+  }
+
   private paintSignpost(c:CanvasRenderingContext2D,x:number,y:number,direction:'left'|'right'):void {
     const rect=(dx:number,dy:number,w:number,h:number,color:string)=>{c.fillStyle=color;c.fillRect(x+dx,y+dy,w,h);};
     c.fillStyle='#172b2855';c.beginPath();c.ellipse(x,y+30,17,6,0,0,Math.PI*2);c.fill();
@@ -858,6 +973,20 @@ export class CanvasWorldRenderer implements WorldRenderer {
       if(sw>0&&sh>0)c.drawImage(chunk.canvas,sx,sy,sw,sh,chunk.x+sx,chunk.y+sy,sw,sh);
     }
     const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
+    paintDuskfallLights(c,frame.time,reduced);
+    // The sealed gate breathes a slow violet ward so it reads as locked even
+    // before the visitor is close enough to interact.
+    const lockedGate=EXPLORATION_SITES.find(site=>site.requiredLevel);
+    if(lockedGate){
+      const {x,y}=lockedGate.position;
+      if(x>frame.camera.x-120&&x<frame.camera.x+width+120&&y>frame.camera.y-120&&y<frame.camera.y+height+120){
+        const wave=reduced?0.5:0.5+0.5*Math.sin(frame.time/460);
+        const glow=c.createRadialGradient(x,y-48,3,x,y-48,54);
+        glow.addColorStop(0,`rgba(168,133,214,${0.16+wave*0.14})`);glow.addColorStop(1,'rgba(168,133,214,0)');
+        c.fillStyle=glow;c.fillRect(x-58,y-104,116,112);
+        c.fillStyle=`rgba(220,196,242,${0.3+wave*0.4})`;c.fillRect(x-5,y-66,10,3);
+      }
+    }
     const flameFrames:[number,number,number,number][]=[[-7,-12,14,18],[-9,-9,14,16],[-6,-16,13,22],[-5,-10,15,17]];
     const flame=flameFrames[reduced?0:Math.floor(frame.time/190)%flameFrames.length]!;
     for(const {x,y} of CAMPFIRES){

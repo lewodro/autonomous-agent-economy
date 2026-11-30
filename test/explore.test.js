@@ -44,6 +44,7 @@ test('cave, ruin, shrine, pass and camp prompts describe real contextual actions
   assert.equal(prompts.get('mossy-ruin'), 'Inspect ruins');
   assert.equal(prompts.get('sunken-shrine'), 'Visit shrine');
   assert.equal(prompts.get('frostgate-pass'), 'Cross the pass');
+  assert.equal(prompts.get('duskfall-gate'), 'Inspect the sealed gate');
   assert.equal(prompts.get('camp-west-1'), 'Rest at camp');
   assert.equal(prompts.get('plaza-fountain'), 'Inspect the fountain');
 });
@@ -80,7 +81,9 @@ test('region feedback uses the actual outer ring geography', () => {
   assert.equal(regionAt({ x: 500, y: -1000 }), 'north');
   assert.equal(regionAt({ x: 576, y: -2320 }), 'frostline');
   assert.equal(regionLabel({ x: 576, y: -2320 }), 'FROSTLINE PASS');
-  assert.equal(regionAt({ x: 500, y: 2100 }), 'south');
+  assert.equal(regionAt({ x: 1500, y: 2100 }), 'south');
+  assert.equal(regionAt({ x: 300, y: 2660 }), 'duskfall');
+  assert.equal(regionLabel({ x: 300, y: 2660 }), 'DUSKFALL VERGE');
   assert.equal(regionLabel({ x: 3000, y: 500 }), 'EAST INDUSTRIAL');
 });
 
@@ -103,11 +106,11 @@ test('minimap projection covers the world and hides undiscovered landmarks', () 
 
 test('compact minimap keeps public location names visible', () => {
   const markers = minimapMarkers(new Set());
-  assert.deepEqual(visibleMinimapLocationLabels(markers).map(marker => marker.label), ['ARENA', 'CMPD', 'MKT', 'LAB', 'AGY', 'VLT']);
+  assert.deepEqual(visibleMinimapLocationLabels(markers).map(marker => marker.label), ['ARENA', 'CMPD', 'MKT', 'LAB', 'AGY', 'VLT', 'COL']);
 });
 
 test('minimap keeps the expanded loop and its remote trails in projection', () => {
-  assert.equal(MINIMAP_TRAILS.length, 9);
+  assert.equal(MINIMAP_TRAILS.length, 10);
   for (const trail of MINIMAP_TRAILS) {
     assert.ok(trail.from.x === OUTER_LOOP.left || trail.from.x === OUTER_LOOP.right
       || trail.from.y === OUTER_LOOP.top || trail.from.y === OUTER_LOOP.bottom, 'a remote trail starts on the loop');

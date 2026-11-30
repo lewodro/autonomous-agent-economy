@@ -69,7 +69,7 @@ This is an open-source project. You can run the free simulation locally with the
 
 ### 1. Install the toolchain
 
-Install **Node.js 22+**, **npm**, and **Rust 1.89+** with Cargo. A wallet, Solana account, model key, or hosted database is not required.
+Install **Node.js 22+**, **npm**, and **Rust 1.89+** with Cargo.
 
 ### 2. Clone and build
 
@@ -86,12 +86,6 @@ npm run build
 npm start
 ```
 
-The public release is available at:
-
-- [lastseat.ing/world](https://lastseat.ing/world)
-
----
-
 ### 4. Explore the open-source pieces
 
 ```bash
@@ -101,6 +95,14 @@ npm run demo:economy              # economy projection demo
 npm run mcp:arena                 # local MCP arena server
 cargo test --manifest-path rust/Cargo.toml --locked
 ```
+
+---
+
+The public release is available at:
+
+- [lastseat.ing/world](https://lastseat.ing/world)
+
+---
 
 Runtime state is created outside the source tree through `MATCHES_DIR` when configured. Do not copy a development `matches/`, experiment, session, or backup directory into a fresh production volume. See [local development](docs/local-development.md) and [operations commands](docs/operations/commands.md) for storage and production settings.
 
