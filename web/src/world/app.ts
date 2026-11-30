@@ -215,6 +215,7 @@ function showTutorialSign():void{
   const from=document.createElement('canvas'),to=document.createElement('canvas');
   for(const surface of [from,to]){surface.width=TUTORIAL_CANVAS.width;surface.height=TUTORIAL_CANVAS.height;}
   const stage=document.createElement('div');stage.className='tutorial-stage';stage.dataset.step='1';
+  stage.setAttribute('role','group');stage.setAttribute('aria-label','Last Seat field guide slideshow');
   const frame=document.createElement('canvas');frame.width=TUTORIAL_CANVAS.width;frame.height=TUTORIAL_CANVAS.height;
   frame.className='tutorial-canvas';frame.tabIndex=0;frame.setAttribute('role','img');
   const controls=document.createElement('div');controls.className='tutorial-controls';
@@ -269,12 +270,23 @@ function showTutorialSign():void{
   };
   previous.onclick=()=>go(index-1);
   next.onclick=()=>{if(index===TUTORIAL_SLIDES.length-1){dialog.close();return;}go(index+1);};
+  let swipeStart:number|undefined;
+  frame.addEventListener('pointerdown',event=>{swipeStart=event.clientX;frame.setPointerCapture(event.pointerId);});
+  frame.addEventListener('pointercancel',()=>{swipeStart=undefined;});
+  frame.addEventListener('pointerup',event=>{
+    if(swipeStart===undefined)return;
+    const distance=event.clientX-swipeStart;swipeStart=undefined;
+    if(Math.abs(distance)<36)return;
+    if(distance<0){if(index===TUTORIAL_SLIDES.length-1)dialog.close();else go(index+1);}
+    else go(index-1);
+  });
   tutorialNavigate=directionChange=>{
     if(directionChange>0&&index===TUTORIAL_SLIDES.length-1)return;
     go(index+directionChange);
   };
   tutorialActive=true;
   paintCurrent(0);renderCaption();
+  window.requestAnimationFrame(()=>{if(dialog.open&&version===interactionVersion)frame.focus({preventScroll:true});});
   const loop=(now:number):void=>{
     if(version!==interactionVersion||!dialog.open)return;
     if(now-lastFrame>=32||animating){
@@ -743,6 +755,13 @@ window.addEventListener('keydown',event=>{
 });
 quickChatPageButton.addEventListener('click',()=>{if(quickChatOpen)switchQuickChatPage();});
 renderQuickChatOptions();
+// Arrow keys page the field guide while it is the active dialog. The world
+// stops reading movement input as soon as any interaction opens.
+window.addEventListener('keydown',event=>{
+  if(!dialog.open||!tutorialActive||!tutorialNavigate)return;
+  if(event.key==='ArrowRight'||event.key==='PageDown'){event.preventDefault();tutorialNavigate(1);}
+  else if(event.key==='ArrowLeft'||event.key==='PageUp'){event.preventDefault();tutorialNavigate(-1);}
+});
 function stopResearchLive():void {if(researchLiveTimer)window.clearInterval(researchLiveTimer);researchLiveTimer=0;}
 dialog.addEventListener('close',stopResearchLive);
 function show(title:string):number {stopResearchLive();resetInput();tutorialActive=false;tutorialNavigate=undefined;$('interaction-title').textContent=title;content.replaceChildren();if(!dialog.open)dialog.showModal();return ++interactionVersion;}
