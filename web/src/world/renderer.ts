@@ -1,4 +1,5 @@
 import { MAP, BUILDINGS, BUSHES, CAMPFIRES, EXPLORATION_SITES, FLOWER_BEDS, GROUND_DETAILS, MARKET_PROPS, OUTER_LOOP, PATHS, ROCKS, TERRAIN_AREAS, TREES } from './map.js';
+import { paintDuskfallEnclosure, paintDuskfallGate, paintDuskfallGround, paintDuskfallLights, paintDuskfallRoad, paintDuskfallScenes } from './duskfall-art.js';
 import { SPRITES, type SpriteDefinition } from './sprites.js';
 import { appearanceSprites } from './appearance.js';
 import type { Position, WorldActor, Interactable, WorldParticle, WorldResource } from './model.js';
@@ -218,6 +219,7 @@ export class CanvasWorldRenderer implements WorldRenderer {
       // noise-warped falloff turns each one into an irregular soft patch.
       ground(area.x,area.y,area.width,area.height,area.color,320);
     }
+    paintDuskfallGround(c);
     ground(1088,128,360,780,'#294b3a',320);ground(1160,220,350,780,'#294b3a',320);ground(1260,340,290,620,'#294b3a',320);
     for(const path of PATHS)rect(path.x,path.y,path.width,path.height,path.color||'#6b6150');
     // Widen the four city-to-loop junctions with a lighter gravel cap so the
@@ -241,6 +243,7 @@ export class CanvasWorldRenderer implements WorldRenderer {
         if(!onPath(path.x+path.width+1,y+2))rect(path.x+path.width-4,y,4,Math.min(edgeStep,path.y+path.height-y),'#504a40');
       }
     }
+    paintDuskfallRoad(c);
     // Stable, visual-only texture. Coordinates are generated once from the
     // central map data rather than changing on every frame or browser.
     const groundTones=['#5f574a','#807361','#91816a'];
@@ -347,12 +350,14 @@ export class CanvasWorldRenderer implements WorldRenderer {
       this.paintBench(c,x-11,y+24,'down');
       rect(x-22,y-19,3,3,'#6a6f5c');rect(x+19,y-17,2,2,'#6a6f5c');
     }
+    paintDuskfallScenes(c);
+    paintDuskfallEnclosure(c);
     // Generated caves and stone landmarks are painted into the same static map;
     // only their small ambient glints animate per frame.
     for(const [index,site] of EXPLORATION_SITES.entries()){
       const {x,y}=site.position;
       if(site.kind==='cave')this.paintCave(c,x,y,index,site.facing);
-      else if(site.kind==='pass')site.requiredLevel?this.paintLockedGate(c,x,y,index):this.paintPass(c,x,y,index);
+      else if(site.kind==='pass')site.requiredLevel?paintDuskfallGate(c,x,y):this.paintPass(c,x,y,index);
       else this.paintRuin(c,x,y,index,site.kind,site.accent);
     }
     // Junction signposts give the four city-to-loop connectors a readable
@@ -372,7 +377,7 @@ export class CanvasWorldRenderer implements WorldRenderer {
     // turning the map into a debug overlay.
     c.fillStyle='#96a486';c.font='bold 10px monospace';c.globalAlpha=.72;
     c.fillText('FROSTLINE PASS',576,MAP.minY+154);c.fillText('NORTH OUTCROP',-700,-1100);
-    c.fillText('SOUTH PERIMETER',1500,MAP.maxY-104);
+    c.fillText('DUSKFALL VERGE',300,2840);c.fillText('SOUTH PERIMETER',1500,MAP.maxY-104);
     c.fillText('WEST WOODS',MAP.minX+140,1200);c.fillText('EAST INDUSTRIAL',MAP.maxX-170,1100);
     c.globalAlpha=1;
     rect(MAP.minX+32,MAP.minY+56,MAP.width-64,8,'#77705b');rect(MAP.minX+32,MAP.minY+MAP.height-40,MAP.width-64,8,'#77705b');
@@ -493,42 +498,6 @@ export class CanvasWorldRenderer implements WorldRenderer {
     rect(-54,10,8,6,'#7d877c');rect(46,12,7,5,'#7d877c');
     rect(-42,-88,3,5,'#8fc8dd');rect(39,-84,3,4,'#8fc8dd');
   }
-  /**
-   * The southern threshold is deliberately hostile: black basalt, iron bars
-   * and a violet seal instead of Frostgate's pale snow-cut stone. The gate is
-   * closed from the far side, so the darklands beyond can open in a later PR.
-   */
-  private paintLockedGate(c:CanvasRenderingContext2D,x:number,y:number,index:number):void {
-    const rect=(dx:number,dy:number,w:number,h:number,color:string)=>{c.fillStyle=color;c.fillRect(x+dx,y+dy,w,h);};
-    c.fillStyle='#0d171666';c.beginPath();c.ellipse(x,y+34,94,22,0,0,Math.PI*2);c.fill();
-    // Basalt shoulders lean inward and swallow the light.
-    for(const side of [-1,1]){
-      const ox=side;
-      rect(ox*(side<0?94:40),-20,54,76,'#2f3a36');
-      rect(ox*(side<0?84:42),-48,42,42,'#37433e');
-      rect(ox*(side<0?74:44),-76,30,34,'#404b45');
-      rect(ox*(side<0?64:42),-100,22,28,'#49544d');
-      rect(ox*(side<0?90:40),-24,4,68,'#3d4842');
-      rect(ox*(side<0?80:42),-50,4,40,'#48534c');
-      rect(ox*(side<0?70:44),-78,4,32,'#525d55');
-      rect(ox*(side<0?86:44),-30,5,7,'#55704b');
-    }
-    // Iron gate: dark pillars, a heavy lintel and crossed bars.
-    rect(-40,-72,80,15,'#3a403d');rect(-38,-76,76,5,'#59635c');
-    rect(-34,-58,16,84,'#2c322f');rect(18,-58,16,84,'#2c322f');
-    rect(-32,-56,4,78,'#414843');rect(20,-56,4,78,'#414843');
-    c.beginPath();c.moveTo(-18,26);c.lineTo(-18,-28);c.quadraticCurveTo(0,-58,18,-28);c.lineTo(18,26);c.closePath();
-    c.fillStyle='#050a09';c.fill();
-    for(let bar=-14;bar<=14;bar+=7)rect(bar,-34,3,58,'#1b2220');
-    rect(-20,-12,40,3,'#232b28');rect(-18,4,36,3,'#232b28');
-    // Violet seal, warning rune and a barred chain across the threshold.
-    rect(-9,-68,18,11,'#5a4a70');rect(-5,-65,10,4,'#dcc4f2');
-    rect(-25,-16,4,7,'#a885d6');rect(22,-10,4,7,'#a885d6');
-    rect(-16,-44,4,4,index%2?'#dcc4f2':'#a885d6');rect(11,-38,3,5,'#a885d6');
-    rect(-48,22,96,7,'#3f4541');rect(-32,28,64,4,'#333a36');
-    for(const [dx,dy] of [[-56,10],[-50,2],[48,8],[54,0]] as [number,number][])rect(dx,dy,5,14,'#2c322f');
-    rect(-62,8,12,4,'#4a514b');rect(50,6,12,4,'#4a514b');
-  }
   render(frame:WorldFrame):void {
     const {width,height}=this.viewport();const ratio=Math.min(2,window.devicePixelRatio||1);
     const pixelWidth=Math.round(this.canvas.clientWidth*ratio),pixelHeight=Math.round(this.canvas.clientHeight*ratio);
@@ -541,6 +510,7 @@ export class CanvasWorldRenderer implements WorldRenderer {
       if(sw>0&&sh>0)c.drawImage(chunk.canvas,sx,sy,sw,sh,chunk.x+sx,chunk.y+sy,sw,sh);
     }
     const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
+    paintDuskfallLights(c,frame.time,reduced);
     // The sealed gate breathes a slow violet ward so it reads as locked even
     // before the visitor is close enough to interact.
     const lockedGate=EXPLORATION_SITES.find(site=>site.requiredLevel);

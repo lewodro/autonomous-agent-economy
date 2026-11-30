@@ -647,7 +647,7 @@ try{
  // The southern gate is deliberately sealed. It records a discovery, reports
  // the level-12 requirement, and never transfers the visitor into the darklands.
  await teleportProbe('duskfall',300,2660,'duskfall-gate');
- await wait("JSON.parse(document.querySelector('#world-lab pre').textContent).region==='SOUTH PERIMETER'");
+ await wait("JSON.parse(document.querySelector('#world-lab pre').textContent).region==='DUSKFALL VERGE'");
  await wait("document.getElementById('world-hint').textContent.includes('INSPECT THE SEALED GATE')");
  await evaluate("document.getElementById('interact').click()");
  await wait("document.getElementById('interaction-dialog').open&&document.getElementById('interaction-title').textContent==='DUSKFALL GATE'");
@@ -662,6 +662,15 @@ try{
  await wait("!document.getElementById('interaction-dialog').open");
  await wait('document.activeElement?.id==="world-canvas"');
  await screenshot('duskfall-gate-closed');
+ await holdWorldKey('s',420);
+ await holdWorldKey('ArrowDown',420);
+ assert.ok(await evaluate("JSON.parse(document.querySelector('#world-lab pre').textContent).player.y<2681"),'WASD and arrow movement stop at the iron gate');
+ await evaluate("(()=>{const c=document.getElementById('world-canvas'),r=c.getBoundingClientRect();c.dispatchEvent(new PointerEvent('pointerdown',{clientX:r.left+r.width/2,clientY:r.bottom-8,bubbles:true}))})()");
+ await delay(520);
+ assert.ok(await evaluate("JSON.parse(document.querySelector('#world-lab pre').textContent).player.y<2681"),'click-to-move cannot pass the sealed threshold');
+ await teleportProbe('duskRest',-130,2270,'duskfall-lantern-rest');
+ await teleportProbe('duskPool',-20,2530,'duskfall-mirror-pool');
+ await teleportProbe('duskGarden',570,2490,'duskfall-forgotten-garden');
  // The far-north pass is a real threshold: it records a discovery, then opens
  // a separate snow destination with its own landmarks and return path.
  await teleportProbe('frostgate',576,-2320,'frostgate-pass');

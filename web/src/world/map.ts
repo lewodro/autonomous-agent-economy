@@ -1,4 +1,5 @@
 import type { Interactable, Position, Rect } from './model.js';
+import { DUSKFALL_OBSTACLES, inDuskfallVerge } from './duskfall.js';
 // World coordinates retain the original plaza coordinates. The map extends
 // around them, so saved positions and every existing entrance remain valid.
 // The world is now roughly twice the old area. It is painted into four
@@ -55,8 +56,8 @@ export const EXPLORATION_SITES: ExplorationSite[] = [
     description:'The collapsed footing of an old watchpost blends into the northern trees.',
     discovery:'A weather-beaten marker still points back toward the plaza.'},
   {id:'old-watchtower',kind:'ruin',facing:'north',position:{x:560,y:OUTER_LOOP.bottom+202},radius:74,label:'Old watchtower',
-    description:'A wide stone footing is all that remains of a tower above the southern trail.',
-    discovery:'From the fallen lintel the whole outer trail is visible in both directions.'},
+    description:'A lantern keeper once watched the road to Duskfall from this now overgrown tower footing.',
+    discovery:'A worn lintel reads: LAST LIGHT BEFORE DUSKFALL. The keeper left an empty wick tray behind.'},
   {id:'whispering-grove',kind:'shrine',facing:'west',position:{x:OUTER_LOOP.right+192,y:1250},radius:74,label:'Whispering grove',accent:'amber',
     description:'A ring of old trees surrounds a small standing stone east of the loop.',
     discovery:'A wind chime of bone and tin hangs from a branch, moving without wind.'},
@@ -96,8 +97,8 @@ export const EXPLORATION_SITES: ExplorationSite[] = [
   // built yet: the gate only advertises the future region and its level band.
   {id:'duskfall-gate',kind:'pass',facing:'north',position:{x:300,y:2660},radius:94,label:'Duskfall Gate',accent:'violet',
     prompt:'Inspect the sealed gate',requiredLevel:DUSKFALL_REQUIRED_LEVEL,
-    description:'A black iron gate is set into a sunken throat of basalt. Warm air leaks through the bars and carries the smell of ash.',
-    discovery:'Violet runes pulse along the lintel. A worn plate reads: DUSKFALL — LEVEL 12. The gate is barred from the far side.'},
+    description:'The wardens built a basalt throat around this black iron gate. Amber lanterns still burn beside its mossy pillars.',
+    discovery:'Violet runes pulse along the lintel. A worn plate reads: DUSKFALL — LEVEL 12. Tool marks show the gate was barred from the far side.'},
 ];
 /** Small deterministic PRNG keeps generated content stable between sessions. */
 function seededRandom(seed:number):()=>number {
@@ -388,22 +389,22 @@ function clearsExploration(point:Position,extra=0):boolean {
 }
 /** Natural-ground placement rules keep decoration off roads, plazas, sites and camps. */
 export function canPlaceTree(point:Position):boolean {
-  return isNaturalGround(point,28)
+  return !inDuskfallVerge(point) && isNaturalGround(point,28)
     && WORLD_SITES.every(site=>Math.hypot(site.x-point.x,site.y-point.y)>WORLD_SITE_CLEARANCE)
     && CAMPFIRES.every(fire=>Math.hypot(fire.x-point.x,fire.y-point.y)>72)
     && NPC_WAYPOINTS.every(waypoint=>Math.hypot(waypoint.x-point.x,waypoint.y-point.y)>40)
     && clearsExploration(point,40);
 }
-export function canPlaceBush(point:Position):boolean { return isNaturalGround(point,12)&&clearsExploration(point,24); }
+export function canPlaceBush(point:Position):boolean { return !inDuskfallVerge(point)&&isNaturalGround(point,12)&&clearsExploration(point,24); }
 export function canPlaceFlower(point:Position):boolean {
-  return isNaturalGround(point,6)
+  return !inDuskfallVerge(point) && isNaturalGround(point,6)
     && TREES.every(tree=>{const scale=tree.scale||1;return Math.hypot(tree.x+6*scale-point.x,tree.y+38*scale-point.y)>46;})
     && ROCKS.every(rock=>Math.hypot(rock.x-point.x,rock.y-point.y)>44)
     && BUSHES.every(bush=>!bush.solid||Math.hypot(bush.x-point.x,bush.y-point.y)>bush.size/2+16)
     && CAMPFIRES.every(fire=>Math.hypot(fire.x-point.x,fire.y-point.y)>34)
     && clearsExploration(point,20);
 }
-export function canPlaceRock(point:Position):boolean { return isNaturalGround(point,10)&&clearsExploration(point,24); }
+export function canPlaceRock(point:Position):boolean { return !inDuskfallVerge(point)&&isNaturalGround(point,10)&&clearsExploration(point,24); }
 
 export interface WorldTree extends Position { scale?: number; tint?: 0|1|2 }
 export interface WorldBush extends Position { size: number; solid?: boolean; tint?: 0|1|2 }
@@ -655,6 +656,7 @@ export const EXPLORATION_PROBES = {
   campNorth:{x:OUTER_CAMPS[0]!.x,y:OUTER_CAMPS[0]!.y+64},
   frostgate:{x:576,y:-2320},passApproach:{x:576,y:-1500},
   duskfall:{x:300,y:2660},duskApproach:{x:300,y:OUTER_LOOP.bottom},
+  duskRest:{x:-130,y:2270},duskPool:{x:-20,y:2530},duskGarden:{x:570,y:2490},
   starfall:{x:-1820,y:-560},emberShrine:{x:3720,y:520},hollowArch:{x:900,y:2600},
 } satisfies Record<string,Position>;
 const TREE_TRUNKS: Rect[] = TREES.map(({x,y,scale=1})=>({x,y:y+24*scale,width:12*scale,height:28*scale}));
@@ -667,6 +669,7 @@ export const WALLS: Rect[] = [...BUILDINGS,
   ...ROCKS.map(({x,y})=>({x:x-12,y:y-8,width:24,height:16})),
   ...CAMPFIRES.map(({x,y})=>({x:x-12,y:y-8,width:24,height:20})),
   ...MARKET_PROPS.filter(prop=>prop.kind==='well').map(({x,y})=>({x:x-22,y:y-14,width:44,height:28})),
+  ...DUSKFALL_OBSTACLES,
 ];
 export const LANDMARKS: Interactable[] = [
   { id: 'arena-door', type: 'arena', position: { x: 928, y: 674 }, radius: 72, label: 'Enter Arena' },
