@@ -708,24 +708,48 @@ try{
  await screenshot('travel-diary');
  await evaluate("document.getElementById('interaction-close').click()");
  await wait("!document.getElementById('interaction-dialog').open");
- // The original tutorial sign still explains the game; it is not replaced by Marlow.
- await evaluate('window.__worldTeleport({x:710,y:1120})');
- await waitPosition(710,1120,2);
- await wait("!document.getElementById('interact').disabled&&document.getElementById('world-hint').textContent.includes('READ THE GUIDE')");
- await screenshot('tutorial-sign');
- await evaluate("document.getElementById('interact').click()");
- await wait("document.getElementById('interaction-dialog').open&&document.getElementById('interaction-title').textContent==='LAST SEAT · FIELD GUIDE'");
- await screenshot('tutorial-guide-page-1');
- const guideText=()=>evaluate("document.getElementById('interaction-content').textContent");
- assert.ok((await guideText()).includes('LAST SEAT')&&(await guideText()).includes('Rust simulation'),'the guide explains Last Seat');
- assert.ok(await evaluate("document.querySelector('.tutorial-illustration')?.getAttribute('aria-label')?.includes('LAST SEAT')"),'each guide page has a pixel illustration');
- await evaluate("[...document.querySelectorAll('.tutorial-nav button')].find(button=>button.textContent==='NEXT PAGE').click()");
- await wait("document.getElementById('interaction-content').textContent.includes('AUTONOMOUS AGENTS')");
- await evaluate("[...document.querySelectorAll('.tutorial-nav button')].find(button=>button.textContent==='NEXT PAGE').click()");
- await wait("document.getElementById('interaction-content').textContent.includes('WORLD MECHANICS')");
- assert.ok((await guideText()).includes('Internal credits are not SOL'),'the guide states the credit/wallet boundary');
- await evaluate("[...document.querySelectorAll('.tutorial-nav button')].find(button=>button.textContent==='CLOSE GUIDE').click()");
- await wait("!document.getElementById('interaction-dialog').open");
+  // The original tutorial sign is a step-by-step illustrated slideshow. Marlow
+  // remains a separate NPC and never replaces this explanation.
+  await evaluate('window.__worldTeleport({x:710,y:1120})');
+  await waitPosition(710,1120,2);
+  await wait("!document.getElementById('interact').disabled&&document.getElementById('world-hint').textContent.includes('READ THE GUIDE')");
+  await screenshot('tutorial-sign');
+  await evaluate("document.getElementById('interact').click()");
+  await wait("document.getElementById('interaction-dialog').open&&document.getElementById('interaction-title').textContent==='LAST SEAT · FIELD GUIDE'");
+  const guideText=()=>evaluate("document.getElementById('interaction-content').textContent");
+  await wait("document.querySelector('.tutorial-stage')?.dataset.step==='1'");
+  assert.ok((await guideText()).includes('WELCOME TO LAST SEAT')&&(await guideText()).includes('Rust simulation'),'step 1 explains Last Seat');
+  assert.equal(await evaluate("document.querySelector('.tutorial-canvas').width"),640,'the guide renders into its own pixel canvas');
+  assert.ok(await evaluate(`(()=>{const n=document.querySelector('.tutorial-arrow--next'),c=document.querySelector('.tutorial-canvas');if(!n||!c)return false;const a=n.getBoundingClientRect(),b=c.getBoundingClientRect();return a.top>=b.top-2&&a.bottom<b.top+b.height*.3&&a.left>b.left+b.width*.6;})()`),'the next arrow sits at the top-right of the canvas');
+  assert.equal(await evaluate("document.querySelector('.tutorial-arrow--prev').disabled"),true,'step 1 cannot go back');
+  assert.equal(await evaluate("document.querySelectorAll('.tutorial-dots i').length"),9,'the slideshow shows all nine steps');
+  await evaluate("window.__tutorialCanvas=document.querySelector('.tutorial-canvas');true");
+  await screenshot('tutorial-guide-step-1');
+  await evaluate("document.querySelector('.tutorial-arrow--next').click()");
+  await wait("document.querySelector('.tutorial-stage').dataset.step==='2'");
+  await wait("document.getElementById('interaction-content').textContent.includes('THE CENTRAL PLAZA')");
+  assert.ok(await evaluate("window.__tutorialCanvas===document.querySelector('.tutorial-canvas')"),'the next slide arrives in the same canvas');
+  assert.equal(await evaluate("document.querySelector('.tutorial-arrow--prev').disabled"),false,'step 2 can go back');
+  await evaluate("document.querySelector('.tutorial-arrow--next').click()");
+  await wait("document.querySelector('.tutorial-stage').dataset.step==='3'");
+  assert.ok((await guideText()).includes('WALK, LOOK, INTERACT'),'step 3 explains movement');
+  await delay(420);
+  await screenshot('tutorial-guide-step-3');
+  await evaluate("window.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight'}))");
+  await wait("document.querySelector('.tutorial-stage').dataset.step==='4'");
+  assert.ok((await guideText()).includes('AUTONOMOUS AGENTS'),'arrow keys page the guide');
+  await evaluate("document.querySelector('.tutorial-arrow--prev').click()");
+  await wait("document.querySelector('.tutorial-stage').dataset.step==='3'");
+  for(let step=4;step<=9;step++){
+    await evaluate("document.querySelector('.tutorial-arrow--next').click()");
+    await wait(`document.querySelector('.tutorial-stage').dataset.step==='${step}'`);
+  }
+  assert.ok((await guideText()).includes('CREDITS ARE NOT SOL')&&(await guideText()).includes('seed phrase'),'the final step states the credit/wallet boundary');
+  await delay(420);
+  await screenshot('tutorial-guide-step-9');
+  assert.equal(await evaluate("document.querySelector('.tutorial-arrow--next').getAttribute('aria-label')"),'Close guide');
+  await evaluate("document.querySelector('.tutorial-arrow--next').click()");
+  await wait("!document.getElementById('interaction-dialog').open");
  const eastGuest=await secondBrowser.evaluate("fetch('/api/worlds/main/presence/join',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({avatar:'visitor_atlas',position:{x:1300,y:460}})}).then(async r=>({status:r.status,...await r.json()}))");
  assert.equal(eastGuest.status,201,'a second visitor can enter the east road');
  await delay(80);
