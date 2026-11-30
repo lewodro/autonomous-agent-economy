@@ -74,3 +74,4 @@ a 260 ms dodge with a 1.4 s cooldown. Marketplace equipment is deliberately
 ignored inside a duel, so purchased gear cannot guarantee a win. Moves,
 attacks, knockback, health and the winner are resolved on the server; spectators
 receive the same read-only state.
+Attack request ids make hit retries idempotent while cooldown and dodge checks remain server-owned.
