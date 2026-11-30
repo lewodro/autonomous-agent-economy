@@ -1,4 +1,5 @@
 import type { Interactable, Position, Rect } from './model.js';
+import { DUSKFALL_OBSTACLES, inDuskfallVerge } from './duskfall.js';
 // World coordinates retain the original plaza coordinates. The map extends
 // around them, so saved positions and every existing entrance remain valid.
 // The world is now roughly twice the old area. It is painted into four
@@ -19,6 +20,10 @@ export interface ExplorationSite {
   label:string; description:string; discovery:string;
   /** Optional rune identity so neighbouring shrines never read as copies. */
   accent?:'moss'|'amber'|'violet'|'frost';
+  /** Optional action wording when the default kind prompt would be misleading. */
+  prompt?:string;
+  /** Locked thresholds show a level requirement and never transfer the visitor. */
+  requiredLevel?:number;
 }
 /** Action wording is intentionally literal: only interactions that exist. */
 export const EXPLORATION_PROMPTS = {
@@ -29,6 +34,8 @@ export const EXPLORATION_PROMPTS = {
  * interaction text without another map or a second renderer. The coordinates
  * are deterministic and remain outside every hand-authored path and building.
  */
+/** The southern darklands are teased now and stay sealed until their update. */
+export const DUSKFALL_REQUIRED_LEVEL = 12;
 export const EXPLORATION_SITES: ExplorationSite[] = [
   {id:'cave-north',kind:'cave',facing:'south',position:{x:-700,y:OUTER_LOOP.top},radius:78,label:'Northern cave',
     description:'A cold draft slips from a crack in the hillside. Stacked stones mark the entrance.',
@@ -49,8 +56,8 @@ export const EXPLORATION_SITES: ExplorationSite[] = [
     description:'The collapsed footing of an old watchpost blends into the northern trees.',
     discovery:'A weather-beaten marker still points back toward the plaza.'},
   {id:'old-watchtower',kind:'ruin',facing:'north',position:{x:560,y:OUTER_LOOP.bottom+202},radius:74,label:'Old watchtower',
-    description:'A wide stone footing is all that remains of a tower above the southern trail.',
-    discovery:'From the fallen lintel the whole outer trail is visible in both directions.'},
+    description:'A lantern keeper once watched the road to Duskfall from this now overgrown tower footing.',
+    discovery:'A worn lintel reads: LAST LIGHT BEFORE DUSKFALL. The keeper left an empty wick tray behind.'},
   {id:'whispering-grove',kind:'shrine',facing:'west',position:{x:OUTER_LOOP.right+192,y:1250},radius:74,label:'Whispering grove',accent:'amber',
     description:'A ring of old trees surrounds a small standing stone east of the loop.',
     discovery:'A wind chime of bone and tin hangs from a branch, moving without wind.'},
@@ -86,6 +93,12 @@ export const EXPLORATION_SITES: ExplorationSite[] = [
   {id:'hollow-arch',kind:'ruin',facing:'north',position:{x:900,y:2600},radius:82,label:'Hollow arch',accent:'moss',
     description:'A broken arch spans the southern meadow trail. Grass grows through the fallen lintel.',
     discovery:'The keystone is missing, but the arch still frames the old road back toward the city.'},
+  // A sealed southern threshold. The darklands beyond are intentionally not
+  // built yet: the gate only advertises the future region and its level band.
+  {id:'duskfall-gate',kind:'pass',facing:'north',position:{x:300,y:2660},radius:94,label:'Duskfall Gate',accent:'violet',
+    prompt:'Inspect the sealed gate',requiredLevel:DUSKFALL_REQUIRED_LEVEL,
+    description:'The wardens built a basalt throat around this black iron gate. Amber lanterns still burn beside its mossy pillars.',
+    discovery:'Violet runes pulse along the lintel. A worn plate reads: DUSKFALL — LEVEL 12. Tool marks show the gate was barred from the far side.'},
 ];
 /** Small deterministic PRNG keeps generated content stable between sessions. */
 function seededRandom(seed:number):()=>number {
@@ -218,6 +231,9 @@ export const OUTER_EXPLORATION_PATHS: WorldPath[] = [
   {x:3652,y:472,width:132,height:112,color:'#6f6553'},
   {x:872,y:2000,width:56,height:632,color:'#786b55'},
   {x:836,y:2540,width:132,height:112,color:'#6f6553'},
+  // The sealed southern approach: a darker spur from the loop to Duskfall.
+  {x:272,y:OUTER_LOOP.bottom-28,width:56,height:700,color:'#5d5850'},
+  {x:176,y:2628,width:248,height:84,color:'#55514b'},
 ];
 export const OUTER_LOOP_PATHS: WorldPath[] = [
   {x:OUTER_LOOP.left-28,y:OUTER_LOOP.top-28,width:OUTER_LOOP.right-OUTER_LOOP.left+56,height:56,color:'#786b55'},
@@ -410,14 +426,14 @@ function clearsExploration(point:Position,extra=0):boolean {
 }
 /** Natural-ground placement rules keep decoration off roads, plazas, sites and camps. */
 export function canPlaceTree(point:Position):boolean {
-  return isNaturalGround(point,28)
+  return !inDuskfallVerge(point) && isNaturalGround(point,28)
     && WORLD_SITES.every(site=>Math.hypot(site.x-point.x,site.y-point.y)>WORLD_SITE_CLEARANCE)
     && CAMPFIRES.every(fire=>Math.hypot(fire.x-point.x,fire.y-point.y)>72)
     && NPC_WAYPOINTS.every(waypoint=>Math.hypot(waypoint.x-point.x,waypoint.y-point.y)>40)
     && clearsExploration(point,40);
 }
 export function canPlaceBush(point:Position):boolean {
-  if(!isNaturalGround(point,16)||!clearsExploration(point,36))return false;
+  if(inDuskfallVerge(point)||!isNaturalGround(point,16)||!clearsExploration(point,36))return false;
   if(WORLD_SITES.some(site=>Math.hypot(site.x-point.x,site.y-point.y)<WORLD_SITE_CLEARANCE-16))return false;
   if(CAMPFIRES.some(fire=>Math.hypot(fire.x-point.x,fire.y-point.y)<60))return false;
   if(NPC_WAYPOINTS.some(waypoint=>Math.hypot(waypoint.x-point.x,waypoint.y-point.y)<30))return false;
@@ -425,7 +441,7 @@ export function canPlaceBush(point:Position):boolean {
   return !TREES.some(tree=>touchesTree(point,tree,{x:point.x-13,y:point.y-13,width:26,height:26},2));
 }
 export function canPlaceFlower(point:Position):boolean {
-  return isNaturalGround(point,10)
+  return !inDuskfallVerge(point) && isNaturalGround(point,10)
     && TREES.every(tree=>{const scale=tree.scale||1;return Math.hypot(tree.x+6*scale-point.x,tree.y+38*scale-point.y)>46;})
     && ROCKS.every(rock=>Math.hypot(rock.x-point.x,rock.y-point.y)>44)
     && BUSHES.every(bush=>!bush.solid||Math.hypot(bush.x-point.x,bush.y-point.y)>bush.size/2+16)
@@ -442,7 +458,7 @@ const ROCK_MIN_DISTANCE = 42;
  * does not exist yet while its own candidates are being filtered.
  */
 export function canPlaceRock(point:Position,placed:Position[]=[]):boolean {
-  if(!isNaturalGround(point,16)||!clearsExploration(point,44))return false;
+  if(inDuskfallVerge(point)||!isNaturalGround(point,16)||!clearsExploration(point,44))return false;
   if(WORLD_SITES.some(site=>Math.hypot(site.x-point.x,site.y-point.y)<WORLD_SITE_CLEARANCE-8))return false;
   if(CAMPFIRES.some(fire=>Math.hypot(fire.x-point.x,fire.y-point.y)<82))return false;
   if(NPC_WAYPOINTS.some(waypoint=>Math.hypot(waypoint.x-point.x,waypoint.y-point.y)<48))return false;
@@ -747,7 +763,7 @@ export type GroundPropKind = 'log'|'stump'|'mushroom'|'pebbles'|'fern';
 export interface GroundProp extends Position { kind:GroundPropKind; tint:0|1|2; flip:boolean }
 export function groundPropRect(point:Position):Rect { return {x:point.x-16,y:point.y-10,width:32,height:20}; }
 export function canPlaceGroundProp(point:Position,placed:Position[]=[]):boolean {
-  if(!isNaturalGround(point,20)||!clearsExploration(point,70))return false;
+  if(inDuskfallVerge(point)||!isNaturalGround(point,20)||!clearsExploration(point,70))return false;
   if(WORLD_SITES.some(site=>Math.hypot(site.x-point.x,site.y-point.y)<WORLD_SITE_CLEARANCE+10))return false;
   if(CAMPFIRES.some(fire=>Math.hypot(fire.x-point.x,fire.y-point.y)<84))return false;
   if(NPC_WAYPOINTS.some(waypoint=>Math.hypot(waypoint.x-point.x,waypoint.y-point.y)<52))return false;
@@ -791,6 +807,8 @@ export const EXPLORATION_PROBES = {
   shrineWest:{x:OUTER_LOOP.left-204,y:420},ruinEast:{x:OUTER_LOOP.right+192,y:1250},
   campNorth:{x:OUTER_CAMPS[0]!.x,y:OUTER_CAMPS[0]!.y+64},
   frostgate:{x:576,y:-2320},passApproach:{x:576,y:-1500},
+  duskfall:{x:300,y:2660},duskApproach:{x:300,y:OUTER_LOOP.bottom},
+  duskRest:{x:-130,y:2270},duskPool:{x:-20,y:2530},duskGarden:{x:570,y:2490},
   starfall:{x:-1820,y:-560},emberShrine:{x:3720,y:520},hollowArch:{x:900,y:2600},
 } satisfies Record<string,Position>;
 const TREE_TRUNKS: Rect[] = TREES.map(treeTrunkRect);
@@ -803,6 +821,7 @@ export const WALLS: Rect[] = [...BUILDINGS,
   ...ROCKS.map(({x,y})=>({x:x-12,y:y-8,width:24,height:16})),
   ...CAMPFIRES.map(({x,y})=>({x:x-12,y:y-8,width:24,height:20})),
   ...MARKET_PROPS.filter(prop=>prop.kind==='well').map(({x,y})=>({x:x-22,y:y-14,width:44,height:28})),
+  ...DUSKFALL_OBSTACLES,
 ];
 export const LANDMARKS: Interactable[] = [
   { id: 'arena-door', type: 'arena', position: { x: 928, y: 674 }, radius: 72, label: 'Enter Arena' },
@@ -815,7 +834,7 @@ export const LANDMARKS: Interactable[] = [
   { id: 'treasury-house', type: 'zone', position: { x: 1105, y: 1292 }, radius: 72, label: 'Enter Treasury House' },
   { id: 'compound-entrance', type: 'zone', position: { x: -220, y: 994 }, radius: 76, label: 'Enter detention compound' },
   ...EXPLORATION_SITES.map(site=>({ id:site.id, type:'zone' as const, position:{...site.position},
-    radius:site.radius, label:site.label, prompt:EXPLORATION_PROMPTS[site.kind] })),
+    radius:site.radius, label:site.label, prompt:site.prompt??EXPLORATION_PROMPTS[site.kind] })),
   ...CAMP_SITES.map(site=>({ id:site.id, type:'zone' as const, position:{...site.position},
     radius:site.radius, label:site.label, prompt:EXPLORATION_PROMPTS.camp })),
 ];
