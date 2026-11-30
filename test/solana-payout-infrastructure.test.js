@@ -48,13 +48,23 @@ test('payout config fails closed until every economic and network control is exp
   assert.equal(readPayoutConfig({WORLD_SOL_PAYOUTS_ENABLED:'0'}).enabled,false);
   assert.throws(()=>readPayoutConfig({WORLD_SOL_PAYOUTS_ENABLED:'1'}),/WORLD_SOL_PAYOUT_CLUSTER/);
   const payer=key().public,treasury=key().public;
-  const env={WORLD_SOL_PAYOUTS_ENABLED:'1',WORLD_SOL_PAYOUT_CLUSTER:'devnet',SOLANA_NETWORK:'devnet',WORLD_SOL_PAYOUT_ACK:'I_UNDERSTAND_TEST_SOL_ONLY',
+  const env={WORLD_SOL_PAYOUTS_ENABLED:'1',WORLD_PAYOUT_MODE:'automatic',WORLD_SOL_PAYOUT_CLUSTER:'devnet',SOLANA_NETWORK:'devnet',WORLD_SOL_PAYOUT_ACK:'I_UNDERSTAND_TEST_SOL_ONLY',
     WORLD_TREASURY_ADDRESS:treasury,WORLD_PAYOUT_OPERATIONAL_WALLET_ADDRESS:payer,WORLD_LAMPORTS_PER_CREDIT:'2',WORLD_MIN_WITHDRAWAL_CREDITS:'10',
-    WORLD_MAX_WITHDRAWAL_CREDITS:'100',WORLD_DAILY_PAYOUT_ACCOUNT_CAP_LAMPORTS:'1000',WORLD_GLOBAL_DAILY_PAYOUT_CAP_LAMPORTS:'5000',WORLD_MAX_PENDING_WITHDRAWALS:'20',
+    WORLD_MAX_WITHDRAWAL_CREDITS:'100',WORLD_DAILY_PAYOUT_ACCOUNT_CAP_LAMPORTS:'1000',WORLD_GLOBAL_DAILY_PAYOUT_CAP_LAMPORTS:'5000',WORLD_PAYOUT_GLOBAL_BUDGET_LAMPORTS:'10000',WORLD_MAX_PENDING_WITHDRAWALS:'20',
     WORLD_PAYOUT_RESERVE_FLOOR_LAMPORTS:'100',WORLD_PAYOUT_FEE_ALLOWANCE_LAMPORTS:'500',WORLD_AUTO_APPROVAL_MAX_LAMPORTS:'100',WORLD_PAYOUT_ACCOUNT_AGE_DAYS:'0',
     WORLD_PAYOUT_RPC_URL:'https://api.devnet.solana.com',WORLD_PAYOUT_GENESIS_HASH:'devnet-genesis-hash-0123456789',WORLD_PAYOUT_SIGNER_MODE:'remote-hsm',WORLD_PAYOUT_SIGNER_URL:'https://signer.example/v1',WORLD_PAYOUT_SIGNER_TOKEN:'x'.repeat(40)};
   assert.equal(readPayoutConfig(env).maxWithdrawalCredits,100);
+  assert.equal(readPayoutConfig(env).mode,'automatic');
   assert.throws(()=>readPayoutConfig({...env,WORLD_TREASURY_ADDRESS:payer}),/must be separate/);
   assert.throws(()=>readPayoutConfig({...env,WORLD_LAMPORTS_PER_CREDIT:'0'}),/outside the supported range/);
   assert.equal(decodeBase58(payer).length,32);
+});
+
+test('mainnet payout config defaults to reviewed manual mode and requires a separate automatic wallet only in auto mode',()=>{
+  const treasury=key().public;
+  const base={WORLD_SOL_PAYOUTS_ENABLED:'1',WORLD_SOL_PAYOUT_CLUSTER:'mainnet-beta',SOLANA_NETWORK:'mainnet-beta',WORLD_SOL_PAYOUT_ACK:'I_UNDERSTAND_REAL_SOL',WORLD_TREASURY_ADDRESS:treasury,
+    WORLD_LAMPORTS_PER_CREDIT:'1',WORLD_MIN_WITHDRAWAL_CREDITS:'1',WORLD_MAX_WITHDRAWAL_CREDITS:'100',WORLD_DAILY_PAYOUT_ACCOUNT_CAP_LAMPORTS:'100',WORLD_GLOBAL_DAILY_PAYOUT_CAP_LAMPORTS:'100',WORLD_PAYOUT_GLOBAL_BUDGET_LAMPORTS:'100',WORLD_MAX_PENDING_WITHDRAWALS:'5',WORLD_PAYOUT_RESERVE_FLOOR_LAMPORTS:'0',WORLD_PAYOUT_FEE_ALLOWANCE_LAMPORTS:'1',WORLD_AUTO_APPROVAL_MAX_LAMPORTS:'0',WORLD_PAYOUT_ACCOUNT_AGE_DAYS:'7',WORLD_PAYOUT_RPC_URL:'https://api.mainnet-beta.solana.com',WORLD_PAYOUT_GENESIS_HASH:'5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',NODE_ENV:'production'};
+  const manual=readPayoutConfig(base);assert.equal(manual.mode,'manual');assert.equal(manual.operationalAddress,treasury);assert.equal(manual.signer.mode,'manual-wallet');
+  assert.throws(()=>readPayoutConfig({...base,WORLD_PAYOUT_MODE:'automatic'}),/WORLD_PAYOUT_OPERATIONAL_WALLET_ADDRESS/);
+  assert.throws(()=>readPayoutConfig({...base,WORLD_PAYOUT_GLOBAL_BUDGET_LAMPORTS:'99'}),/lifetime budget/);
 });
