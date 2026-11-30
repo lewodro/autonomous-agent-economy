@@ -150,7 +150,9 @@ export class WorldStore {
         client.release();
       }
     });
-    this.queue = task;
+    // A rejected business transaction must reach its caller but must not poison
+    // the serial write queue and make every later payout impossible.
+    this.queue = task.catch(() => {});
     return task;
   }
 
