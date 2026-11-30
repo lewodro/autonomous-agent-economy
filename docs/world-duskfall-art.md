@@ -35,3 +35,4 @@ explicit authoritative unlock. This art pass does not infer access from a
 visual effect or remove collision to make the gate traversable.
 - Gate interaction records the landmark without moving the visitor through the barred threshold.
 - The six authored scenes are landmarks along one approach, not separate regions.
+- Route clearance takes precedence over prop placement near the central road and viewpoints.
