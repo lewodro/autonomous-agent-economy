@@ -800,6 +800,7 @@ function walletSection(payoutsEnabled:boolean|null,network:string,refresh:()=>Pr
     farmHud.notice('Wallet ownership verified','good');
   }).catch(error=>{status.textContent=error instanceof Error?error.message:'Wallet verification failed';}).finally(()=>connect.disabled=false);};
   if(walletAddress&&verified&&payoutsEnabled){
+    if(farmSnapshot?.payout_mode==='manual')text('p','Initial payouts are reviewed manually. Allow time for review and final confirmation.');
     const min=farmSnapshot?.rates.min_withdrawal_credits||50;
     const eligible=account.payout_eligible_credits||0;
     const amount=Math.min(eligible,farmSnapshot?.rates.max_withdrawal_credits||eligible);
@@ -817,7 +818,8 @@ function walletSection(payoutsEnabled:boolean|null,network:string,refresh:()=>Pr
     text('p',payoutsEnabled?'This wallet is unverified. A signed challenge is required before payout requests.':'Real payouts are disabled. Linking an address does not convert credits into SOL or create a payable balance.');
   }
   for(const withdrawal of farmSnapshot?.withdrawals||[]){
-    const label=withdrawal.status==='CONFIRMED'?'Paid':withdrawal.status==='REQUIRES_REVIEW'?'Requires review':['SUBMITTED','SIGNING','APPROVED','RESERVED','REQUESTED'].includes(withdrawal.status)?'Processing':withdrawal.status;
+    const labels:Record<string,string>={REQUESTED:'Pending review',RESERVED:'Credits reserved',REQUIRES_REVIEW:'Pending review',APPROVED:'Approved · awaiting signing',AWAITING_SIGNATURE:'Awaiting treasury signature',SUBMITTED:'Confirming on Solana',CONFIRMED:'Paid',REJECTED:'Rejected · credits released',REFUNDED:'Failed · credits returned',FAILED:'Failed'};
+    const label=labels[withdrawal.status]||withdrawal.status;
     text('p',`${withdrawal.credits} CR · ${(withdrawal.lamports/1_000_000_000).toFixed(6)} SOL · ${label} · ${new Date(withdrawal.created_at).toLocaleDateString()}`);
     if(withdrawal.explorer_url){const link=document.createElement('a');link.href=withdrawal.explorer_url;link.target='_blank';link.rel='noopener noreferrer';link.textContent='VIEW TRANSACTION';content.append(link);}
   }

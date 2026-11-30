@@ -10,7 +10,7 @@ export interface FarmPayout {
 }
 export interface FarmWithdrawal {
   id:string; credits:number; lamports:number; lamports_per_credit:number; network:string; status:string;
-  created_at:string; updated_at:string; tx_signature:string|null; explorer_url:string|null; review_reason:string|null;
+  created_at:string; updated_at:string; tx_signature:string|null; explorer_url:string|null; review_reason:string|null; payout_mode?:string;
 }
 export interface FarmProfile {
   avatar: string | null; appearance: unknown; position: FarmPosition | null; saved_at: string | null;
@@ -75,6 +75,7 @@ export interface FarmSnapshot {
   rates: { credits_per_minute: number; lamports_per_credit: number; min_withdrawal_credits: number; max_withdrawal_credits?:number };
   withdrawals?:FarmWithdrawal[];
   payouts_enabled?:boolean;
+  payout_mode?:'manual'|'automatic';
   auth: { provider: string; configured: boolean; signed_in: boolean };
   server_time: string;
 }
