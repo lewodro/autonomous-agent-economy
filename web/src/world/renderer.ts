@@ -1,4 +1,4 @@
-import { MAP, BUILDINGS, BUSHES, CAMPFIRES, EXPLORATION_SITES, FLOWER_BEDS, FOUNTAIN, GROUND_DETAILS, MARKET_PROPS, OUTER_LOOP, PATHS, PLAZA_BENCHES, PLAZA_BUNTING, PLAZA_COMPASS, PLAZA_FLOOR, PLAZA_LAMPS, PLAZA_PLANTERS, PLAZA_URNS, ROCKS, TERRAIN_AREAS, TREES } from './map.js';
+import { MAP, BUILDINGS, BUSHES, CAMPFIRES, EXPLORATION_SITES, FLOWER_BEDS, FOUNTAIN, GROUND_DETAILS, MARKET_PROPS, OUTER_LOOP, PATHS, PLAZA_BENCHES, PLAZA_BUNTING, PLAZA_COMPASS, PLAZA_FLOOR, PLAZA_LAMPS, PLAZA_PETALS, PLAZA_PLANTERS, PLAZA_URNS, ROCKS, TERRAIN_AREAS, TREES } from './map.js';
 import { SPRITES, type SpriteDefinition } from './sprites.js';
 import { appearanceSprites } from './appearance.js';
 import type { Position, WorldActor, Interactable, WorldParticle, WorldResource } from './model.js';
@@ -850,6 +850,21 @@ export class CanvasWorldRenderer implements WorldRenderer {
     if(FOUNTAIN.x+FOUNTAIN.width>frame.camera.x-48&&FOUNTAIN.x<frame.camera.x+width+48
       &&FOUNTAIN.y+FOUNTAIN.height>frame.camera.y-48&&FOUNTAIN.y<frame.camera.y+height+48)
       this.paintFountainWater(c,frame.time,reduced);
+    // Petals and leaf litter gathered on the plaza stone. They are drawn per
+    // frame so a few of them catch the light, but they never affect movement.
+    if(PLAZA_FLOOR.x+PLAZA_FLOOR.width>frame.camera.x-24&&PLAZA_FLOOR.x<frame.camera.x+width+24
+      &&PLAZA_FLOOR.y+PLAZA_FLOOR.height>frame.camera.y-24&&PLAZA_FLOOR.y<frame.camera.y+height+24){
+      const petalColors=['#e7b6a8','#f2d28c','#c9dc9d','#d29dbb'];
+      for(const [index,{x,y}] of PLAZA_PETALS.entries()){
+        const drift=reduced?0:Math.round(Math.sin(frame.time/1500+index*1.4)*2);
+        c.globalAlpha=index%4===0?0.5:0.78;
+        c.fillStyle=petalColors[index%petalColors.length]!;
+        c.fillRect(x+drift,y,2,1);
+        c.fillRect(x+1+drift,y-1,1,1);
+        if(index%3===0){c.fillStyle='#b7a06c';c.fillRect(x+4+drift,y+1,1,1);}
+      }
+      c.globalAlpha=1;
+    }
     // Lamps cast a soft warm pool of light. The body is baked into the chunk;
     // only the light and a slow flicker live here.
     for(const {x,y} of PLAZA_LAMPS){
@@ -858,6 +873,11 @@ export class CanvasWorldRenderer implements WorldRenderer {
       const glow=c.createRadialGradient(x,y-44,2,x,y-44,30+flicker);
       glow.addColorStop(0,'#f6d99a30');glow.addColorStop(0.5,'#f0c36f18');glow.addColorStop(1,'#f0c36f00');
       c.fillStyle=glow;c.fillRect(x-34,y-78,68,68);
+      // A low reflection breaks up the flat stone beneath each lamp.
+      const shimmer=reduced?0:Math.round(Math.sin((frame.time+x*3+y)/620));
+      c.globalAlpha=0.14;c.fillStyle='#f0c36f';c.fillRect(x-7+shimmer,y+2,14,3);
+      c.globalAlpha=0.07;c.fillRect(x-11-shimmer,y+5,22,5);
+      c.globalAlpha=1;
     }
     // The tutorial sign carries its own reading lamp so a new visitor can spot
     // the explanation without hunting for it.
