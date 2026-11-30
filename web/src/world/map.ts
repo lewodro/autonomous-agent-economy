@@ -329,6 +329,11 @@ export const PLAZA_PETALS: Position[] = [
   {x:760,y:470},{x:820,y:540},{x:900,y:640},{x:960,y:480},{x:1040,y:560},
   {x:640,y:800},{x:900,y:810},{x:1080,y:760},{x:520,y:760},
 ];
+export interface PlazaBird extends Position { facing:'left'|'right' }
+/** Small plaza sparrows. Visual only: no footprint, no collision, no loot. */
+export const PLAZA_BIRDS: PlazaBird[] = [
+  {x:648,y:430,facing:'right'},{x:714,y:462,facing:'left'},{x:556,y:416,facing:'right'},
+];
 /**
  * The first-visit route. It only points; it never gates movement or awards
  * anything. Steps complete when the visitor walks into their radius.

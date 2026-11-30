@@ -1,4 +1,4 @@
-import { MAP, BUILDINGS, BUSHES, CAMPFIRES, EXPLORATION_SITES, FLOWER_BEDS, FOUNTAIN, GROUND_DETAILS, MARKET_PROPS, OUTER_LOOP, PATHS, PLAZA_BENCHES, PLAZA_BUNTING, PLAZA_COMPASS, PLAZA_FLOOR, PLAZA_LAMPS, PLAZA_PETALS, PLAZA_PLANTERS, PLAZA_URNS, ROCKS, TERRAIN_AREAS, TREES } from './map.js';
+import { MAP, BUILDINGS, BUSHES, CAMPFIRES, EXPLORATION_SITES, FLOWER_BEDS, FOUNTAIN, GROUND_DETAILS, MARKET_PROPS, OUTER_LOOP, PATHS, PLAZA_BENCHES, PLAZA_BIRDS, PLAZA_BUNTING, PLAZA_COMPASS, PLAZA_FLOOR, PLAZA_LAMPS, PLAZA_PETALS, PLAZA_PLANTERS, PLAZA_URNS, ROCKS, TERRAIN_AREAS, TREES } from './map.js';
 import { SPRITES, type SpriteDefinition } from './sprites.js';
 import { appearanceSprites } from './appearance.js';
 import type { Position, WorldActor, Interactable, WorldParticle, WorldResource } from './model.js';
@@ -476,6 +476,15 @@ export class CanvasWorldRenderer implements WorldRenderer {
     for(const [mx,my] of [[430,340],[680,450],[470,470],[650,320]] as [number,number][]){
       c.fillStyle='#4c6548';c.fillRect(mx,my,4,2);c.fillRect(mx+2,my-1,2,2);
     }
+    // A gently worn walking line drifts from the fountain towards the Arena
+    // door. It is lighter stone, not a new path: collision stays identical.
+    for(let step=0;step<16;step++){
+      const t=step/15,wx=Math.round(604+t*300),wy=Math.round(440+t*230);
+      c.fillStyle=step%2===0?'#7b7160':'#746a5b';
+      c.fillRect(wx-7,wy,14,9);
+      c.fillStyle='#8a806d';c.fillRect(wx-6,wy,12,1);
+      if(step%4===0){c.fillStyle='#6a6153';c.fillRect(wx-2,wy+4,4,1);}
+    }
     // Raised curb. Road entries keep deliberate gaps so the plaza never reads
     // as a sealed box: north, west, east and the wide southern market road.
     const band=(bx:number,by:number,bw:number,bh:number)=>{
@@ -509,6 +518,12 @@ export class CanvasWorldRenderer implements WorldRenderer {
       fillDiamond(c,cx,cy,9,'#a99d83');fillDiamond(c,cx,cy,4,'#5c5549');
       c.fillStyle='#b89a5a';c.fillRect(cx-12,cy-12,2,2);c.fillRect(cx+10,cy-12,2,2);c.fillRect(cx-12,cy+10,2,2);c.fillRect(cx+10,cy+10,2,2);
     }
+    // A few chipped joints and mossy corners keep the raised edge from reading
+    // as a perfect rectangle.
+    for(const [cx,cy] of [[404,308],[1128,460],[466,848],[1076,852]] as [number,number][]){
+      c.fillStyle='#4a443a';c.fillRect(cx,cy,5,2);c.fillRect(cx+3,cy+2,2,3);
+    }
+    c.fillStyle='#4c6548';c.fillRect(398,824,4,3);c.fillRect(1140,780,3,4);
     c.restore();
   }
   /**
@@ -673,6 +688,23 @@ export class CanvasWorldRenderer implements WorldRenderer {
     rect(22,-40,12,2,'#3a403d');rect(31,-39,2,6,'#59635c');
     rect(27,-34,10,11,'#3a403d');rect(29,-32,6,7,'#f0c36f');rect(30,-31,4,5,'#fff0b8');
     rect(-13,10,4,2,'#4c6548');rect(9,11,3,2,'#55704b');
+  }
+  /** Three small sparrows on the plaza stone. Purely decorative. */
+  private paintPlazaBirds(c:CanvasRenderingContext2D,time:number,reduced:boolean):void {
+    for(const [index,{x,y,facing}] of PLAZA_BIRDS.entries()){
+      const hop=reduced?0:Math.max(0,Math.round(Math.sin(time/520+index*2.3)*2));
+      const peck=!reduced&&Math.floor((time+index*410)/760)%4===0;
+      const dir=facing==='left'?-1:1;
+      const headY=y-7-hop+(peck?2:0);
+      c.fillStyle='#172a2555';c.beginPath();c.ellipse(x,y+2,5,2,0,0,Math.PI*2);c.fill();
+      c.fillStyle='#8b8474';c.fillRect(x-3,y-4-hop,7,4);
+      c.fillStyle='#6f6a5d';c.fillRect(x-2,y-6-hop,4,3);
+      c.fillStyle='#8b8474';c.fillRect(x+dir*3-1,headY,3,3);
+      c.fillStyle='#d7b675';c.fillRect(x+dir*3+(dir>0?2:-1),headY+1,2,1);
+      c.fillStyle='#1b2a24';c.fillRect(x+dir*2,headY+1,1,1);
+      c.fillStyle='#6f6a5d';c.fillRect(x-dir*4,y-4-hop,2,1);
+      if(!reduced&&Math.floor((time+index*300)/900)%7===0){c.fillStyle='#e8ddb8';c.fillRect(x-1,y-10-hop,2,1);}
+    }
   }
   /** Inlaid compass rose at the Bazaar threshold; purely decorative floor art. */
   private paintPlazaCompass(c:CanvasRenderingContext2D,x:number,y:number):void {
@@ -864,6 +896,7 @@ export class CanvasWorldRenderer implements WorldRenderer {
         if(index%3===0){c.fillStyle='#b7a06c';c.fillRect(x+4+drift,y+1,1,1);}
       }
       c.globalAlpha=1;
+      this.paintPlazaBirds(c,frame.time,reduced);
     }
     // Lamps cast a soft warm pool of light. The body is baked into the chunk;
     // only the light and a slow flicker live here.
