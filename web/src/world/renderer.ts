@@ -1,4 +1,5 @@
 import { MAP, BUILDINGS, BUSHES, CAMPFIRES, EXPLORATION_SITES, FLOWER_BEDS, GROUND_DETAILS, GROUND_PROPS, MARKET_PROPS, OUTER_LOOP, PATHS, ROCKS, TERRAIN_AREAS, TREES } from './map.js';
+import { paintDuskfallEnclosure, paintDuskfallGate, paintDuskfallGround, paintDuskfallLights, paintDuskfallRoad, paintDuskfallScenes } from './duskfall-art.js';
 import { SPRITES, type SpriteDefinition } from './sprites.js';
 import { appearanceSprites } from './appearance.js';
 import type { Position, WorldActor, Interactable, WorldParticle, WorldResource } from './model.js';
@@ -218,6 +219,7 @@ export class CanvasWorldRenderer implements WorldRenderer {
       // noise-warped falloff turns each one into an irregular soft patch.
       ground(area.x,area.y,area.width,area.height,area.color,320);
     }
+    paintDuskfallGround(c);
     ground(1088,128,360,780,'#294b3a',320);ground(1160,220,350,780,'#294b3a',320);ground(1260,340,290,620,'#294b3a',320);
     for(const path of PATHS)rect(path.x,path.y,path.width,path.height,path.color||'#6b6150');
     // Widen the four city-to-loop junctions with a lighter gravel cap so the
@@ -241,6 +243,7 @@ export class CanvasWorldRenderer implements WorldRenderer {
         if(!onPath(path.x+path.width+1,y+2))rect(path.x+path.width-4,y,4,Math.min(edgeStep,path.y+path.height-y),'#504a40');
       }
     }
+    paintDuskfallRoad(c);
     // Stable, visual-only texture. Coordinates are generated once from the
     // central map data rather than changing on every frame or browser.
     const groundTones=['#5f574a','#807361','#91816a'];
@@ -399,12 +402,14 @@ export class CanvasWorldRenderer implements WorldRenderer {
       this.paintBench(c,x-11,y+24,'down');
       rect(x-22,y-19,3,3,'#6a6f5c');rect(x+19,y-17,2,2,'#6a6f5c');
     }
+    paintDuskfallScenes(c);
+    paintDuskfallEnclosure(c);
     // Generated caves and stone landmarks are painted into the same static map;
     // only their small ambient glints animate per frame.
     for(const [index,site] of EXPLORATION_SITES.entries()){
       const {x,y}=site.position;
       if(site.kind==='cave')this.paintCave(c,x,y,index,site.facing);
-      else if(site.kind==='pass')this.paintPass(c,x,y,index);
+      else if(site.kind==='pass')site.requiredLevel?paintDuskfallGate(c,x,y):this.paintPass(c,x,y,index);
       else this.paintRuin(c,x,y,index,site.kind,site.accent);
     }
     // Junction signposts give the four city-to-loop connectors a readable
@@ -424,7 +429,7 @@ export class CanvasWorldRenderer implements WorldRenderer {
     // turning the map into a debug overlay.
     c.fillStyle='#96a486';c.font='bold 10px monospace';c.globalAlpha=.72;
     c.fillText('FROSTLINE PASS',576,MAP.minY+154);c.fillText('NORTH OUTCROP',-700,-1100);
-    c.fillText('SOUTH PERIMETER',1500,MAP.maxY-104);
+    c.fillText('DUSKFALL VERGE',300,2840);c.fillText('SOUTH PERIMETER',1500,MAP.maxY-104);
     c.fillText('WEST WOODS',MAP.minX+140,1200);c.fillText('EAST INDUSTRIAL',MAP.maxX-170,1100);
     c.globalAlpha=1;
     rect(MAP.minX+32,MAP.minY+56,MAP.width-64,8,'#77705b');rect(MAP.minX+32,MAP.minY+MAP.height-40,MAP.width-64,8,'#77705b');
@@ -557,6 +562,20 @@ export class CanvasWorldRenderer implements WorldRenderer {
       if(sw>0&&sh>0)c.drawImage(chunk.canvas,sx,sy,sw,sh,chunk.x+sx,chunk.y+sy,sw,sh);
     }
     const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
+    paintDuskfallLights(c,frame.time,reduced);
+    // The sealed gate breathes a slow violet ward so it reads as locked even
+    // before the visitor is close enough to interact.
+    const lockedGate=EXPLORATION_SITES.find(site=>site.requiredLevel);
+    if(lockedGate){
+      const {x,y}=lockedGate.position;
+      if(x>frame.camera.x-120&&x<frame.camera.x+width+120&&y>frame.camera.y-120&&y<frame.camera.y+height+120){
+        const wave=reduced?0.5:0.5+0.5*Math.sin(frame.time/460);
+        const glow=c.createRadialGradient(x,y-48,3,x,y-48,54);
+        glow.addColorStop(0,`rgba(168,133,214,${0.16+wave*0.14})`);glow.addColorStop(1,'rgba(168,133,214,0)');
+        c.fillStyle=glow;c.fillRect(x-58,y-104,116,112);
+        c.fillStyle=`rgba(220,196,242,${0.3+wave*0.4})`;c.fillRect(x-5,y-66,10,3);
+      }
+    }
     const flameFrames:[number,number,number,number][]=[[-7,-12,14,18],[-9,-9,14,16],[-6,-16,13,22],[-5,-10,15,17]];
     const flame=flameFrames[reduced?0:Math.floor(frame.time/190)%flameFrames.length]!;
     for(const {x,y} of CAMPFIRES){
