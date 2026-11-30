@@ -5,7 +5,7 @@ import { DIARY_STORAGE_KEY, addMetAgent, loadDiary, mergeServerQuests, parseDiar
 import { QUESTS, questEvidence, questProgress } from '../web/dist/world/quests.js';
 import { WORLD_QUESTS } from '../service/world-quests.js';
 import { CAMP_SITES, LANDMARKS, QUEST_GIVER, collides } from '../web/dist/world/map.js';
-import { TUTORIAL_PAGES } from '../web/dist/world/tutorial.js';
+import { TUTORIAL_SLIDES, TUTORIAL_PAGES, tutorialStepLabel } from '../web/dist/world/tutorial.js';
 
 function fakeStorage() {
   const values = new Map();
@@ -15,12 +15,22 @@ function fakeStorage() {
   };
 }
 
-test('the tutorial sign keeps illustrated pages separate from quests', () => {
-  assert.deepEqual(TUTORIAL_PAGES.map(page => page.id), ['last-seat', 'agents', 'world']);
-  assert.ok(TUTORIAL_PAGES[0].title.includes('LAST SEAT'));
-  assert.ok(TUTORIAL_PAGES[1].title.includes('AGENTS'));
-  assert.ok(TUTORIAL_PAGES[2].title.includes('WORLD')&&TUTORIAL_PAGES[2].points.some(point=>point.includes('minimap')));
-  for (const page of TUTORIAL_PAGES) assert.ok(page.points.length >= 2 && page.eyebrow.includes('PAGE'));
+test('the tutorial sign keeps illustrated steps separate from quests', () => {
+  assert.equal(TUTORIAL_SLIDES.length, 9);
+  assert.deepEqual(TUTORIAL_SLIDES.map(slide => slide.step), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  assert.deepEqual(TUTORIAL_SLIDES.map(slide => slide.id), ['welcome', 'plaza', 'movement', 'agents', 'arena', 'bazaar', 'wilds', 'diary', 'wallet']);
+  assert.equal(new Set(TUTORIAL_SLIDES.map(slide => slide.id)).size, 9);
+  assert.equal(tutorialStepLabel(0), 'STEP 1 OF 9');
+  assert.equal(tutorialStepLabel(8), 'STEP 9 OF 9');
+  assert.equal(TUTORIAL_PAGES.length, TUTORIAL_SLIDES.length);
+  assert.ok(TUTORIAL_SLIDES[0].title.includes('LAST SEAT'));
+  assert.ok(TUTORIAL_SLIDES.find(slide => slide.id === 'agents')?.title.includes('AGENTS'));
+  assert.ok(TUTORIAL_SLIDES.find(slide => slide.id === 'wallet')?.title.includes('SOL'));
+  for (const slide of TUTORIAL_SLIDES) {
+    assert.ok(slide.points.length >= 2, `${slide.id} has supporting points`);
+    assert.ok(slide.summary.length > 16 && slide.body.length > 60, `${slide.id} is explained`);
+    assert.match(slide.accent, /^#[0-9a-f]{6}$/);
+  }
   const sign = LANDMARKS.find(landmark => landmark.id === 'tutorial-sign');
   assert.ok(sign && sign.type === 'zone');
 });
