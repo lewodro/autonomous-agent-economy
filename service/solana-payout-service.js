@@ -95,12 +95,13 @@ export class SolanaPayoutService {
   }
   async processOne() {
     if(this.running)return false; this.running=true;
-    const client=await this.store.pool.connect();let locked=false;
+    let client,locked=false;
     try {
+      client=await this.store.pool.connect();
       const result=await client.query('select pg_try_advisory_lock($1) locked',[724993520114]);locked=result.rows[0]?.locked===true;if(!locked)return false;
       const control=await client.query('select paused from world_payout_controls where id=1');if(control.rows[0]?.paused)return false;
       const row=await this.claim();if(!row)return false;await this.processClaim(row);return true;
-    } finally { if(locked)await client.query('select pg_advisory_unlock($1)',[724993520114]).catch(()=>{});client.release();this.running=false; }
+    } finally { if(locked)await client?.query('select pg_advisory_unlock($1)',[724993520114]).catch(()=>{});client?.release();this.running=false; }
   }
   async dailyExecutionCapacity(row,alreadySigned=false) {
     const usage=await this.store.pool.query(`select

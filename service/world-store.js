@@ -135,9 +135,12 @@ export class WorldStore {
         const selected = await client.query(`select state,revision from ${TABLE} where id = $1 for update`, [this.rowId]);
         if (!selected.rows[0]) throw new Error('Durable world state is missing');
         const state = selected.rows[0].state;
+        const before = JSON.stringify(state);
         const result = await mutator(client, state);
-        const updated=await client.query(`update ${TABLE} set state=$2::jsonb,updated_at=now(),revision=revision+1 where id=$1 returning revision`,[this.rowId,JSON.stringify(state)]);
-        this.revision=Number(updated.rows[0].revision);
+        if(JSON.stringify(state)!==before){
+          const updated=await client.query(`update ${TABLE} set state=$2::jsonb,updated_at=now(),revision=revision+1 where id=$1 returning revision`,[this.rowId,JSON.stringify(state)]);
+          this.revision=Number(updated.rows[0].revision);
+        }else this.revision=Number(selected.rows[0].revision);
         await client.query('commit');
         return { state, result };
       } catch (error) {

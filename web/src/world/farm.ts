@@ -27,7 +27,6 @@ export interface FarmAccount {
   wallet: { address: string | null; status: string; links: Array<{ id: string; chain: string; address: string; verified_at: string | null; created_at: string; primary: boolean }> };
   payouts: FarmPayout[];
   withdrawals?:FarmWithdrawal[];
-  payouts_enabled?:boolean;
 }
 
 interface WalletStandardAccount { address: string; publicKey: Uint8Array; features: readonly string[] }
@@ -75,6 +74,7 @@ export interface FarmSnapshot {
   crops: Record<CropKind, { label: string; sell: number; seed_cost: number; xp: number; unlock_level: number; grow_ms: [number, number]; production_grow_ms: number }>;
   rates: { credits_per_minute: number; lamports_per_credit: number; min_withdrawal_credits: number; max_withdrawal_credits?:number };
   withdrawals?:FarmWithdrawal[];
+  payouts_enabled?:boolean;
   auth: { provider: string; configured: boolean; signed_in: boolean };
   server_time: string;
 }
