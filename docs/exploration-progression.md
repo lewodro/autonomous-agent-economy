@@ -63,6 +63,7 @@ not overwrite that unfinished work. When mountain encounters become
 server-authoritative, they can reuse the cave loadout shape (`weapon`, `armor`,
 `potion`) and the same `WorldFarm` settlement commands instead of inventing a
 second inventory, currency or damage model.
+Until mountain combat is server-authoritative, its client-side encounters cannot settle account rewards.
 
 ## Sword Duel fairness
 
