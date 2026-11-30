@@ -550,21 +550,9 @@ export function drawTutorialSlide(canvas: HTMLCanvasElement, slide: TutorialSlid
   // than the scene labels keeps the card legible when a phone scales it down.
   c.textAlign = 'left';
   c.fillStyle = slide.accent; c.font = 'bold 24px ui-monospace, monospace';
-  c.fillText(slide.title, 20, 240);
-  c.fillStyle = '#b9c2b0'; c.font = '14px ui-monospace, monospace';
-  const words = slide.summary.split(' ');
-  const lines: string[] = [];
-  let line = '';
-  for (const word of words) {
-    const candidate = line ? `${line} ${word}` : word;
-    if (line && c.measureText(candidate).width > 596) {
-      lines.push(line);
-      line = word;
-      if (lines.length === 1) break;
-    } else line = candidate;
-  }
-  if (line && lines.length < 2) lines.push(line);
-  lines.forEach((value, index) => c.fillText(value, 20, 260 + index * 16));
+  c.fillText(slide.title, 20, 248);
+  // The full explanation lives in the readable caption directly below the
+  // canvas, where it also scales correctly on small screens.
   c.restore();
 }
 
