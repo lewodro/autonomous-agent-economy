@@ -105,7 +105,7 @@ try {
   await first.navigate(base + '/world');
   await enterWorld(first);
   await first.evaluate("document.getElementById('minimap-journal').click()");
-  await first.wait("document.getElementById('interaction-title').textContent==='DISCOVERIES'");
+  await first.wait("document.getElementById('interaction-title').textContent==='DIARY'");
   const journal = await first.evaluate("document.getElementById('interaction-content').textContent");
   assert.ok(journal.includes('WILDERNESS TRAILS') && journal.includes('FROSTGATE ASCENT'), 'both reward groups appear in the journal');
   assert.ok(journal.includes('5 CREDITS CLAIMED'), 'claimed groups are marked in the journal');

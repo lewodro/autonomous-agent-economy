@@ -183,13 +183,17 @@ async function reportDiscoveries():Promise<void> {
     for(const id of serverSites)if(!discoveries.has(id)){discoveries.add(id);changed=true;}
     if(changed){saveDiscoveries(discoveries);discoveryMarkers=minimapMarkers(discoveries);updateDiscoverySummary();}
     mergeFarmAccount(account);
+    if(dialog.open){
+      const title=$('interaction-title').textContent;
+      if(title==='DISCOVERIES')showDiscoveries();
+      else if(title==='DIARY')showDiary();
+    }
     const rewards=(result.rewards||[]) as Array<{group_id:string;label:string;credits:number}>;
     for(const reward of rewards){
       if(discoveryRewardSeen.has(reward.group_id))continue;
       discoveryRewardSeen.add(reward.group_id);
       showRewardToast(reward.label,reward.credits);
       farmHud.notice(`${reward.label} complete · +${reward.credits} credits`,'good');
-      if(dialog.open&&$('interaction-title').textContent==='DISCOVERIES')showDiscoveries();
     }
   }catch{/* the local journal still works; the next interaction retries */}
   finally{discoveryReporting=false;}
@@ -210,16 +214,41 @@ function updateQuestGiverMarker():void {
   const available=QUESTS.some(quest=>!diary.quests[quest.id]);
   questGiver.questMarker=available?'available':QUESTS.some(quest=>diary.quests[quest.id]?.status==='active'&&questProgress(quest,source).ready)?'complete':undefined;
 }
+function appendDiscoveryRewards(parent:HTMLElement,recorded:Set<string>):void {
+  const groups=(farmSnapshot?.discovery?.groups||[]) as DiscoveryGroupView[];
+  if(!groups.length)return;
+  const rewarded=new Set(farmSnapshot?.account?.discovery?.rewarded_groups||[]);
+  const rewards=document.createElement('div');rewards.className='discovery-reward-groups';parent.append(rewards);
+  text('h3','COMPLETION REWARDS',rewards);
+  for(const group of groups){
+    const found=group.sites.filter(id=>recorded.has(id)).length;
+    const section=document.createElement('section');section.className=`discovery-reward${rewarded.has(group.id)?' is-rewarded':''}`;
+    section.dataset.group=group.id;section.dataset.count=`${found}/${group.sites.length}`;
+    text('h3',`${group.label} · ${found} / ${group.sites.length}`,section);
+    text('p',rewarded.has(group.id)
+      ? `COMPLETE · ${group.reward} CREDITS CLAIMED`
+      : `${found}/${group.sites.length} DISCOVERED · REWARD: ${group.reward} CREDITS`,section).className='discovery-reward__progress';
+    const list=document.createElement('div');list.className='discovery-reward__sites';section.append(list);
+    for(const id of group.sites){
+      const label=DISCOVERY_SITES.find(site=>site.id===id)?.label||id.toUpperCase();
+      const row=text('span',recorded.has(id)?`✓ ${label}`:'???',list);
+      row.className=recorded.has(id)?'is-found':'is-unknown';
+    }
+    rewards.append(section);
+  }
+}
 function showDiary():void {
   bestiaryKinds=new Set(loadBestiary());
   const completed=QUESTS.filter(quest=>diary.quests[quest.id]?.status==='complete').length;
+  const recorded=new Set([...discoveries,...(farmSnapshot?.account?.discovery?.sites||[])]);
   show('DIARY');
-  text('p',`${discoveries.size} of ${DISCOVERY_SITES.length} places found · ${diary.agents.length} agents met · ${bestiaryKinds.size} of ${CAVE_CREATURES.length} creatures recorded · ${completed} of ${QUESTS.length} quests complete.`).className='diary-summary';
+  text('p',`${recorded.size} of ${DISCOVERY_SITES.length} places found · ${diary.agents.length} agents met · ${bestiaryKinds.size} of ${CAVE_CREATURES.length} creatures recorded · ${completed} of ${QUESTS.length} quests complete.`).className='diary-summary';
   const places=document.createElement('section');places.className='diary-section';places.dataset.section='places';
   text('h3','PLACES',places);
   text('p','Interact with caves, ruins, shrines, passes and camps to add them here and to the minimap.',places).className='diary-note';
+  appendDiscoveryRewards(places,recorded);
   const grid=document.createElement('div');grid.className='discovery-groups';places.append(grid);
-  for(const group of discoveryGroups(discoveries)){
+  for(const group of discoveryGroups(recorded)){
     const section=document.createElement('section');section.className='discovery-group';
     section.dataset.kind=group.kind;section.dataset.count=`${group.discoveredCount}/${group.total}`;
     text('h3',`${group.label} · ${group.discoveredCount} / ${group.total}`,section);
@@ -407,32 +436,10 @@ function showQuestGiver():void{
 function showDiscoveries():void {
   show('DISCOVERIES');
   text('p',`${discoveries.size} of ${DISCOVERY_SITES.length} landmarks recorded. Interact with caves, ruins, shrines, passes and camps to add them to this journal and the minimap.`);
-  const serverSites=farmSnapshot?.account?.discovery?.sites||[];
-  const recorded=new Set([...discoveries,...serverSites]);
-  const rewarded=new Set(farmSnapshot?.account?.discovery?.rewarded_groups||[]);
-  const groups=(farmSnapshot?.discovery?.groups||[]) as DiscoveryGroupView[];
-  if(groups.length){
-    const rewards=document.createElement('div');rewards.className='discovery-reward-groups';content.append(rewards);
-    text('h3','COMPLETION REWARDS',rewards);
-    for(const group of groups){
-      const found=group.sites.filter(id=>recorded.has(id)).length;
-      const section=document.createElement('section');section.className=`discovery-reward${rewarded.has(group.id)?' is-rewarded':''}`;
-      section.dataset.group=group.id;section.dataset.count=`${found}/${group.sites.length}`;
-      text('h3',`${group.label} · ${found} / ${group.sites.length}`,section);
-      text('p',rewarded.has(group.id)
-        ? `COMPLETE · ${group.reward} CREDITS CLAIMED`
-        : `${found}/${group.sites.length} DISCOVERED · REWARD: ${group.reward} CREDITS`,section).className='discovery-reward__progress';
-      const list=document.createElement('div');list.className='discovery-reward__sites';section.append(list);
-      for(const id of group.sites){
-        const label=DISCOVERY_SITES.find(site=>site.id===id)?.label||id.toUpperCase();
-        const row=text('span',recorded.has(id)?`✓ ${label}`:'???',list);
-        row.className=recorded.has(id)?'is-found':'is-unknown';
-      }
-      rewards.append(section);
-    }
-  }
+  const recorded=new Set([...discoveries,...(farmSnapshot?.account?.discovery?.sites||[])]);
+  appendDiscoveryRewards(content,recorded);
   const grid=document.createElement('div');grid.className='discovery-groups';content.append(grid);
-  for(const group of discoveryGroups(discoveries)){
+  for(const group of discoveryGroups(recorded)){
     const section=document.createElement('section');section.className='discovery-group';
     section.dataset.kind=group.kind;section.dataset.count=`${group.discoveredCount}/${group.total}`;
     text('h3',`${group.label} · ${group.discoveredCount} / ${group.total}`,section);
