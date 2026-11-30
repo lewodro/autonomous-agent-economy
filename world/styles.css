@@ -399,15 +399,24 @@
 .quest-card .quest-meta{color:#d7b675;font-size:10px;letter-spacing:.08em}
 .quest-card .quest-note,.quest-card .quest-complete{color:#a8c79a;font-size:10px;letter-spacing:.08em}
 .quest-card button{margin-top:10px;font-size:11px;padding:8px 12px}
-.tutorial-page{border:1px solid #52634f;background:#1e2f28;padding:14px;margin-top:10px}
-.tutorial-page .eyebrow{font-size:9px}
-.tutorial-page h3{margin:6px 0 10px;color:#f0cf75;font-size:16px}
-.tutorial-illustration{display:block;width:100%;max-width:320px;height:auto;image-rendering:pixelated;border:2px solid #6d7f66;background:#1d2d27;margin:0 auto 12px}
+.tutorial-stage{position:relative;margin:12px 0 14px;border:3px solid #6d7f66;background:#101d18;box-shadow:0 6px 0 #0b1512;overflow:hidden}
+.tutorial-canvas{display:block;width:100%;height:auto;aspect-ratio:640/280;image-rendering:pixelated;background:#101d18;touch-action:pan-y;cursor:grab}
+.tutorial-canvas:active{cursor:grabbing}
+.tutorial-controls{position:absolute;top:6px;right:6px;display:flex;align-items:center;gap:6px;padding:3px;border:1px solid #3f5445;background:#0b1512d9}
+.tutorial-arrow{display:grid;place-items:center;min-width:38px;min-height:30px;padding:0;border-width:1px;background:#22352c;color:#f0dfbb;font:700 16px/1 ui-monospace,monospace}
+.tutorial-arrow:hover:not(:disabled){background:#31483a;border-color:#8b967a}
+.tutorial-counter{min-width:44px;color:#d7b675;font:700 10px/1 ui-monospace,monospace;letter-spacing:.06em;text-align:center}
+.tutorial-dots{position:absolute;left:10px;bottom:8px;display:flex;gap:4px;padding:3px 5px;background:#0b1512b3}
+.tutorial-dots i{display:block;width:6px;height:6px;background:#43564a}
+.tutorial-dots i.is-past{background:#8b967a}
+.tutorial-dots i.is-current{width:14px;background:#f0cf75}
+.tutorial-caption{padding:0 2px}
+.tutorial-caption .eyebrow{margin:0 0 4px;font-size:9px}
+.tutorial-caption h3{margin:0 0 6px;color:#f0cf75;font-size:16px;letter-spacing:.04em}
+.tutorial-caption p{margin:6px 0;font-size:11px;line-height:1.6}
+.tutorial-caption .tutorial-summary{color:#d7b675;letter-spacing:.02em}
 .tutorial-points{margin:8px 0 12px;padding-left:18px;font-size:11px;line-height:1.6;color:#d8d3b4}
 .tutorial-points li{margin:4px 0}
-.tutorial-nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border-top:1px solid #45594c;padding-top:10px}
-.tutorial-nav button{font-size:10px;padding:7px 11px}
-.tutorial-count{margin-left:auto;color:#d7b675;font-size:10px;letter-spacing:.08em}
 @media(pointer:fine){.world-minimap{left:18px;bottom:18px}}
 @media(max-width:760px){
   .world-minimap{left:6px;right:auto;top:auto;bottom:6px;z-index:11;width:104px;max-width:calc(100% - 12px);padding:3px;border-width:1px;box-shadow:2px 2px 0 #0d1a16}
@@ -423,6 +432,14 @@
   .discovery-toast{bottom:calc(164px + env(safe-area-inset-bottom));padding:6px 10px;min-width:120px}
   .discovery-groups{grid-template-columns:1fr;gap:8px}
   .discovery-group{padding:8px}
+  .tutorial-stage{margin:8px 0 10px;border-width:2px;box-shadow:3px 3px 0 #0b1512}
+  .tutorial-controls{top:4px;right:4px;gap:5px;padding:2px}
+  .tutorial-arrow{min-width:44px;min-height:40px;font-size:18px}
+  .tutorial-counter{min-width:38px;font-size:9px}
+  .tutorial-dots{left:6px;bottom:5px;gap:3px;padding:2px 4px}
+  .tutorial-dots i{width:5px;height:5px}
+  .tutorial-dots i.is-current{width:12px}
+  .tutorial-caption h3{font-size:14px}
 }
 @media(max-width:760px) and (pointer:coarse){
   .world-minimap{bottom:calc(118px + env(safe-area-inset-bottom))}
