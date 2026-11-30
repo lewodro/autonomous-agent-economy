@@ -53,6 +53,7 @@ feed hit resolution, armor mitigates monster damage and raises max HP, and a
 potion is consumed through the farm ledger before the cave heals the player.
 Deeper caves reward stronger play but the lower village and all ordinary routes
 stay free to walk without gear.
+The loadout is derived from the account at route entry rather than trusted from the browser.
 
 ## Frostgate follow-up
 
