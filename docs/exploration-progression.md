@@ -21,6 +21,7 @@ persisted on the account, and settlement uses the existing farm ledger. A
 refresh, a duplicate request, a second browser or a guest-to-account migration
 cannot claim the same group twice. Adding a future group means adding one entry
 to the catalog; no new table or reward path is needed.
+Reward groups remain pending until every configured landmark is reported to the server.
 
 ## Equipment and prices
 
