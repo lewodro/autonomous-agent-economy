@@ -40,6 +40,26 @@ export class DevnetFileSigner {
   async close() { this.privateKey = null; }
 }
 
+/** Local operator-only signer. The server never constructs this signer; use a 0600 keypair file on the trusted admin machine. */
+export class OperatorKeypairSigner {
+  constructor({ keyFile }) {
+    if (typeof keyFile !== 'string' || !path.isAbsolute(keyFile)) throw new Error('Operator key file path must be absolute');
+    this.keyFile=keyFile;this.publicAddress=null;this.privateKey=null;
+  }
+  async open() {
+    const fileStat=await stat(this.keyFile);
+    if((fileStat.mode&0o077)!==0)throw new Error('Operator key file permissions must be 0600');
+    const parsed=JSON.parse(await readFile(this.keyFile,'utf8'));
+    if(!Array.isArray(parsed)||parsed.length!==64||parsed.some(value=>!Number.isInteger(value)||value<0||value>255))throw new Error('Operator key file must contain a Solana 64-byte keypair array');
+    const bytes=Buffer.from(parsed),privateKey=createPrivateKey({key:Buffer.concat([PKCS8_ED25519_PREFIX,bytes.subarray(0,32)]),format:'der',type:'pkcs8'});
+    const publicKey=createPublicKey(privateKey).export({format:'der',type:'spki'}).subarray(-32);
+    if(!publicKey.equals(bytes.subarray(32)))throw new Error('Operator keypair public key does not match its seed');
+    this.publicAddress=encodeBase58(publicKey);this.privateKey=privateKey;return this;
+  }
+  async signMessage(message){if(!this.privateKey)throw new Error('Operator signer is not open');return sign(null,Buffer.from(message),this.privateKey);}
+  async close(){this.privateKey=null;}
+}
+
 /** Production adapter for a remote HSM/KMS-backed Ed25519 signer. */
 export class RemotePayoutSigner {
   constructor({ url, token, publicAddress, fetchImpl = fetch, timeoutMs = 8_000 }) {

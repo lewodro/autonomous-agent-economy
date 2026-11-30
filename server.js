@@ -343,7 +343,7 @@ const server = http.createServer(async (req, res) => {
         if(req.method!=='GET')return json(res,405,{error:'Method not allowed'},cookie);
         const snapshot=worldFarm.snapshot(identity);
         const withdrawals=accountKey&&payoutService?await payoutService.history(identity):[];
-        return json(res,200,{...snapshot,withdrawals,payouts_enabled:payoutConfig.enabled,auth},cookie);
+        return json(res,200,{...snapshot,withdrawals,payouts_enabled:payoutConfig.enabled,payout_mode:payoutConfig.mode,auth},cookie);
       }
       if(req.method!=='POST')return json(res,405,{error:'Farm command requires POST'},cookie);
       if(!farmCommands.allow())return json(res,429,{error:'Farm actions are temporarily limited'},cookie);
@@ -593,7 +593,7 @@ try{
   await worldStore.open();
   await worldFarm.restore();
   if(payoutConfig.enabled){
-    const signer=payoutConfig.signer.mode==='devnet-file'
+    const signer=payoutConfig.mode==='manual'?null:payoutConfig.signer.mode==='devnet-file'
       ?await new DevnetFileSigner({cluster:payoutConfig.cluster,keyFile:payoutConfig.signer.keyFile}).open()
       :new RemotePayoutSigner(payoutConfig.signer);
     const rpc=new SolanaRpc({url:payoutConfig.rpcUrl,genesisHash:payoutConfig.genesisHash});

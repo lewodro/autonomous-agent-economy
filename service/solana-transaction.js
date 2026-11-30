@@ -64,6 +64,10 @@ export function serializeSignedTransaction(message, signature) {
   return Buffer.concat([shortVector(1), signed, Buffer.from(message)]);
 }
 
+export function serializeUnsignedTransaction(message) {
+  return Buffer.concat([shortVector(1), Buffer.alloc(64), Buffer.from(message)]);
+}
+
 export function verifySignedTransfer(encodedTransaction, expectedMessage, expectedSigner) {
   if (typeof encodedTransaction !== 'string' || encodedTransaction.length > 16_384) throw new Error('Invalid signed transaction');
   const raw = Buffer.from(encodedTransaction, 'base64');
