@@ -82,9 +82,11 @@ try{
  await evaluate("document.getElementById('character-close').click()");
  secondBrowser=await connectSecondBrowser();await secondBrowser.send('Runtime.enable');await secondBrowser.send('Page.enable');
  await secondBrowser.send('Page.navigate',{url:base+'/world'});
- await secondBrowser.wait("document.getElementById('connection')?.textContent.includes('HERE')");
- const secondWorldJoin=await secondBrowser.evaluate("fetch('/api/worlds/main/presence/join',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({avatar:'visitor_ember',position:{x:560,y:480},direction:'down',activity:'Exploring'})}).then(async response=>({status:response.status,...await response.json()}))");
- assert.equal(secondWorldJoin.status,201,'the independent browser should receive its own world actor');assert.notEqual(secondWorldJoin.presence_id,localPlayerId);
+ // The world joins on load. A manual second join races that first request and
+ // can leave a ghost visitor, so inspect the independent browser's live actor.
+ await secondBrowser.wait("document.getElementById('connection')?.textContent.includes('2 HERE')");
+ const secondWorldPlayer=await secondBrowser.evaluate(`fetch('/api/worlds/main/presence').then(r=>r.json()).then(s=>s.players.find(p=>p.player_id!==${JSON.stringify(localPlayerId)}))`);
+ assert.ok(secondWorldPlayer,'the independent browser should receive its own world actor');assert.notEqual(secondWorldPlayer.player_id,localPlayerId);
  await wait("document.getElementById('connection').textContent.includes('2 HERE')&&document.getElementById('world-canvas').getAttribute('aria-label').includes('1 other visitor online')");
  await secondBrowser.wait(`fetch('/api/worlds/main/presence').then(r=>r.json()).then(s=>{const p=s.players.find(p=>p.player_id===${JSON.stringify(localPlayerId)});return p?.appearance?.hair===${JSON.stringify(changedAppearance.hair)}&&p?.appearance?.body===${JSON.stringify(changedAppearance.body)}})`);
 
