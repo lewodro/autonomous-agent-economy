@@ -375,7 +375,7 @@ test('manual wallet links persist by Clerk account, allow unverified duplicates,
 
 test('guest adoption is idempotent and preserves one stable internal user', async()=>{
   const {farm,close}=await setup();const member={key:'clerk:user_merge',provider:'clerk',subject:'user_merge',name:'Miro'};
-  try{farm.account(guest).credits=7;const first=await farm.adopt(guest.key,member);const userId=first.account.user_id;const retry=await farm.adopt(guest.key,member);assert.equal(retry.already_merged,true);assert.equal(retry.account.credits,7);assert.equal(retry.account.user_id,userId);assert.equal(farm.state.merge_receipts.length,1);}finally{await close();}
+  try{const visitor=farm.account(guest);visitor.credits=7;visitor.payout_eligible_credits=7;visitor.payout_eligible_inventory.wheat=1;const first=await farm.adopt(guest.key,member);const userId=first.account.user_id;const retry=await farm.adopt(guest.key,member);assert.equal(retry.already_merged,true);assert.equal(retry.account.credits,7);assert.equal(retry.account.payout_eligible_credits,0,'guest credits never become redeemable through account adoption');assert.equal(retry.account.user_id,userId);assert.equal(farm.state.merge_receipts.length,1);}finally{await close();}
 });
 
 test('signing in merges guest progress, plots and inventory', async () => {
