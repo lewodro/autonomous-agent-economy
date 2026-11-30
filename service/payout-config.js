@@ -1,0 +1,114 @@
+import { validPublicKey } from './solana-transaction.js';
+
+function required(env, key) {
+  const value = env[key];
+  if (typeof value !== 'string' || !value.trim()) throw new Error(`${key} is required when SOL payouts are enabled`);
+  return value.trim();
+}
+
+function integer(env, key, { min = 0, max = Number.MAX_SAFE_INTEGER } = {}) {
+  const value = required(env, key);
+  if (!/^(0|[1-9][0-9]*)$/.test(value)) throw new Error(`${key} must be an integer`);
+  const number = Number(value);
+  if (!Number.isSafeInteger(number) || number < min || number > max) throw new Error(`${key} is outside the supported range`);
+  return number;
+}
+
+function secureUrl(env, key, cluster) {
+  const value = required(env, key);
+  let parsed;
+  try { parsed = new URL(value); } catch { throw new Error(`${key} must be a valid URL`); }
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.hash || parsed.href.length > 512) {
+    throw new Error(`${key} must use HTTPS without embedded credentials or fragments`);
+  }
+  if (cluster === 'devnet' && `${parsed.hostname}${parsed.pathname}`.toLowerCase().includes('mainnet')) throw new Error(`${key} must identify a Devnet endpoint`);
+  if (cluster === 'mainnet-beta' && `${parsed.hostname}${parsed.pathname}`.toLowerCase().includes('devnet')) throw new Error(`${key} must identify a Mainnet endpoint`);
+  return parsed.href;
+}
+
+/** Financial conversion and execution settings are deliberately absent unless explicitly configured. */
+export function readPayoutConfig(env = process.env) {
+  if (env.WORLD_SOL_PAYOUTS_ENABLED !== undefined && !['0','1'].includes(env.WORLD_SOL_PAYOUTS_ENABLED)) throw new Error('WORLD_SOL_PAYOUTS_ENABLED must be 0 or 1');
+  const enabled = env.WORLD_SOL_PAYOUTS_ENABLED === '1';
+  const cluster = env.WORLD_SOL_PAYOUT_CLUSTER || env.SOLANA_NETWORK || 'not_configured';
+  const configuredRate = env.WORLD_LAMPORTS_PER_CREDIT === undefined ? 0 : integer(env,'WORLD_LAMPORTS_PER_CREDIT',{min:0,max:2_147_483_647});
+  const configuredMinimum = env.WORLD_MIN_WITHDRAWAL_CREDITS === undefined ? 50 : integer(env,'WORLD_MIN_WITHDRAWAL_CREDITS',{min:1,max:2_147_483_647});
+  const base = {
+    enabled,
+    cluster,
+    publicTreasuryAddress: env.WORLD_TREASURY_ADDRESS || null,
+    operationalAddress: env.WORLD_PAYOUT_OPERATIONAL_WALLET_ADDRESS || null,
+    minWithdrawalCredits: configuredMinimum,
+    lamportsPerCredit: configuredRate,
+    emergencyPause: env.WORLD_PAYOUT_EMERGENCY_PAUSE === '1',
+    signer: null,
+    rpcUrl: null,
+    genesisHash: null,
+  };
+  if (!enabled) return base;
+
+  if (!['devnet', 'mainnet-beta'].includes(cluster)) throw new Error('WORLD_SOL_PAYOUT_CLUSTER must be explicitly set to devnet or mainnet-beta');
+  if (env.SOLANA_NETWORK !== cluster) throw new Error('SOLANA_NETWORK and WORLD_SOL_PAYOUT_CLUSTER must match');
+  const expectedAck = cluster === 'devnet' ? 'I_UNDERSTAND_TEST_SOL_ONLY' : 'I_UNDERSTAND_REAL_SOL';
+  if (env.WORLD_SOL_PAYOUT_ACK !== expectedAck) throw new Error(`Set WORLD_SOL_PAYOUT_ACK=${expectedAck} to acknowledge the payout network`);
+  if (env.DEPLOYMENT_MODE === 'EPHEMERAL_DEMO') throw new Error('SOL payouts require durable Postgres-backed storage');
+
+  const publicTreasuryAddress = required(env, 'WORLD_TREASURY_ADDRESS');
+  const operationalAddress = required(env, 'WORLD_PAYOUT_OPERATIONAL_WALLET_ADDRESS');
+  if (!validPublicKey(publicTreasuryAddress) || !validPublicKey(operationalAddress)) throw new Error('Treasury and operational wallet addresses must be valid Solana public keys');
+  if (publicTreasuryAddress === operationalAddress) throw new Error('The public reserve and operational payout wallet must be separate addresses');
+
+  const lamportsPerCredit = integer(env, 'WORLD_LAMPORTS_PER_CREDIT', { min: 1, max: 2_147_483_647 });
+  const minWithdrawalCredits = integer(env, 'WORLD_MIN_WITHDRAWAL_CREDITS', { min: 1, max: 2_147_483_647 });
+  const maxWithdrawalCredits = integer(env, 'WORLD_MAX_WITHDRAWAL_CREDITS', { min: minWithdrawalCredits, max: 2_147_483_647 });
+  const dailyAccountCapLamports = integer(env, 'WORLD_DAILY_PAYOUT_ACCOUNT_CAP_LAMPORTS', { min: 1 });
+  const globalDailyCapLamports = integer(env, 'WORLD_GLOBAL_DAILY_PAYOUT_CAP_LAMPORTS', { min: 1 });
+  const maxPending = integer(env, 'WORLD_MAX_PENDING_WITHDRAWALS', { min: 1, max: 100_000 });
+  const reserveFloorLamports = integer(env, 'WORLD_PAYOUT_RESERVE_FLOOR_LAMPORTS');
+  const feeAllowanceLamports = integer(env, 'WORLD_PAYOUT_FEE_ALLOWANCE_LAMPORTS', { min: 1 });
+  const autoApprovalMaxLamports = integer(env, 'WORLD_AUTO_APPROVAL_MAX_LAMPORTS');
+  const minAccountAgeDays = integer(env, 'WORLD_PAYOUT_ACCOUNT_AGE_DAYS', { min: cluster === 'mainnet-beta' ? 7 : 0, max: 3650 });
+  if (!Number.isSafeInteger(maxWithdrawalCredits * lamportsPerCredit)) throw new Error('Maximum conversion amount exceeds safe integer precision');
+  if (maxWithdrawalCredits * lamportsPerCredit > dailyAccountCapLamports) throw new Error('Per-request payout maximum exceeds the per-account daily cap');
+  if (maxWithdrawalCredits * lamportsPerCredit > globalDailyCapLamports) throw new Error('Per-request payout maximum exceeds the global daily cap');
+  if (autoApprovalMaxLamports > maxWithdrawalCredits * lamportsPerCredit) throw new Error('Automatic approval limit cannot exceed the per-request maximum');
+
+  const rpcUrl = secureUrl(env, 'WORLD_PAYOUT_RPC_URL', cluster);
+  const genesisHash = required(env, 'WORLD_PAYOUT_GENESIS_HASH');
+  if (genesisHash.length < 20 || genesisHash.length > 64) throw new Error('WORLD_PAYOUT_GENESIS_HASH is invalid');
+  const signerMode = required(env, 'WORLD_PAYOUT_SIGNER_MODE');
+  let signer;
+  if (signerMode === 'devnet-file') {
+    if (cluster !== 'devnet' || env.NODE_ENV === 'production') throw new Error('File-based signing is allowed only for local/non-production Devnet');
+    signer = { mode: signerMode, keyFile: required(env, 'WORLD_PAYOUT_DEVNET_KEYFILE'), publicAddress: operationalAddress };
+    if (!signer.keyFile.startsWith('/')) throw new Error('WORLD_PAYOUT_DEVNET_KEYFILE must be an absolute path');
+  } else if (signerMode === 'remote-hsm') {
+    signer = {
+      mode: signerMode,
+      url: secureUrl(env, 'WORLD_PAYOUT_SIGNER_URL', cluster),
+      token: required(env, 'WORLD_PAYOUT_SIGNER_TOKEN'),
+      publicAddress: operationalAddress,
+    };
+    if (signer.token.length < 32) throw new Error('WORLD_PAYOUT_SIGNER_TOKEN must contain at least 32 characters');
+  } else throw new Error('WORLD_PAYOUT_SIGNER_MODE must be devnet-file or remote-hsm');
+
+  return {
+    ...base,
+    enabled: true,
+    publicTreasuryAddress,
+    operationalAddress,
+    lamportsPerCredit,
+    minWithdrawalCredits,
+    maxWithdrawalCredits,
+    dailyAccountCapLamports,
+    globalDailyCapLamports,
+    maxPending,
+    reserveFloorLamports,
+    feeAllowanceLamports,
+    autoApprovalMaxLamports,
+    minAccountAgeDays,
+    rpcUrl,
+    genesisHash,
+    signer,
+  };
+}
