@@ -1,4 +1,6 @@
 import type { Interactable, Position, Rect } from './model.js';
+import { COLOSSEUM } from './colosseum.js';
+import { DUSKFALL_OBSTACLES, inDuskfallVerge } from './duskfall.js';
 // World coordinates retain the original plaza coordinates. The map extends
 // around them, so saved positions and every existing entrance remain valid.
 // The world is now roughly twice the old area. It is painted into four
@@ -19,6 +21,10 @@ export interface ExplorationSite {
   label:string; description:string; discovery:string;
   /** Optional rune identity so neighbouring shrines never read as copies. */
   accent?:'moss'|'amber'|'violet'|'frost';
+  /** Optional action wording when the default kind prompt would be misleading. */
+  prompt?:string;
+  /** Locked thresholds show a level requirement and never transfer the visitor. */
+  requiredLevel?:number;
 }
 /** Action wording is intentionally literal: only interactions that exist. */
 export const EXPLORATION_PROMPTS = {
@@ -29,6 +35,8 @@ export const EXPLORATION_PROMPTS = {
  * interaction text without another map or a second renderer. The coordinates
  * are deterministic and remain outside every hand-authored path and building.
  */
+/** The southern darklands are teased now and stay sealed until their update. */
+export const DUSKFALL_REQUIRED_LEVEL = 12;
 export const EXPLORATION_SITES: ExplorationSite[] = [
   {id:'cave-north',kind:'cave',facing:'south',position:{x:-700,y:OUTER_LOOP.top},radius:78,label:'Northern cave',
     description:'A cold draft slips from a crack in the hillside. Stacked stones mark the entrance.',
@@ -49,8 +57,8 @@ export const EXPLORATION_SITES: ExplorationSite[] = [
     description:'The collapsed footing of an old watchpost blends into the northern trees.',
     discovery:'A weather-beaten marker still points back toward the plaza.'},
   {id:'old-watchtower',kind:'ruin',facing:'north',position:{x:560,y:OUTER_LOOP.bottom+202},radius:74,label:'Old watchtower',
-    description:'A wide stone footing is all that remains of a tower above the southern trail.',
-    discovery:'From the fallen lintel the whole outer trail is visible in both directions.'},
+    description:'A lantern keeper once watched the road to Duskfall from this now overgrown tower footing.',
+    discovery:'A worn lintel reads: LAST LIGHT BEFORE DUSKFALL. The keeper left an empty wick tray behind.'},
   {id:'whispering-grove',kind:'shrine',facing:'west',position:{x:OUTER_LOOP.right+192,y:1250},radius:74,label:'Whispering grove',accent:'amber',
     description:'A ring of old trees surrounds a small standing stone east of the loop.',
     discovery:'A wind chime of bone and tin hangs from a branch, moving without wind.'},
@@ -86,6 +94,12 @@ export const EXPLORATION_SITES: ExplorationSite[] = [
   {id:'hollow-arch',kind:'ruin',facing:'north',position:{x:900,y:2600},radius:82,label:'Hollow arch',accent:'moss',
     description:'A broken arch spans the southern meadow trail. Grass grows through the fallen lintel.',
     discovery:'The keystone is missing, but the arch still frames the old road back toward the city.'},
+  // A sealed southern threshold. The darklands beyond are intentionally not
+  // built yet: the gate only advertises the future region and its level band.
+  {id:'duskfall-gate',kind:'pass',facing:'north',position:{x:300,y:2660},radius:94,label:'Duskfall Gate',accent:'violet',
+    prompt:'Inspect the sealed gate',requiredLevel:DUSKFALL_REQUIRED_LEVEL,
+    description:'The wardens built a basalt throat around this black iron gate. Amber lanterns still burn beside its mossy pillars.',
+    discovery:'Violet runes pulse along the lintel. A worn plate reads: DUSKFALL — LEVEL 12. Tool marks show the gate was barred from the far side.'},
 ];
 /** Small deterministic PRNG keeps generated content stable between sessions. */
 function seededRandom(seed:number):()=>number {
@@ -140,6 +154,22 @@ export const BUILDINGS: Building[] = [
   {x:1210,y:1308,width:142,height:90,name:'TOOLS',color:'#6f6659',roof:'#4e5352',accent:'#c7a86f',kind:'stall'},
   {x:470,y:1490,width:150,height:90,name:'GOODS',color:'#77634f',roof:'#59624b',accent:'#d7c38b',kind:'stall'},
 ];
+/** The Colosseum is a real walled structure, not just a painted landmark. */
+export const COLOSSEUM_FOOTPRINT: Rect = { ...COLOSSEUM.outer };
+const { outer: co, inner: ci, entrance: ce } = COLOSSEUM;
+export const COLOSSEUM_WALLS: Rect[] = [
+  { x: co.x, y: co.y, width: co.width, height: ci.y - co.y },
+  { x: co.x, y: ci.y + ci.height, width: co.width, height: co.y + co.height - (ci.y + ci.height) },
+  { x: ci.x + ci.width, y: ci.y, width: co.x + co.width - (ci.x + ci.width), height: ci.height },
+  { x: co.x, y: ci.y, width: ci.x - co.x, height: ce.y - ci.y },
+  { x: co.x, y: ce.y + ce.height, width: ci.x - co.x, height: ci.y + ci.height - (ce.y + ce.height) },
+];
+export function insideColosseumFootprint(point: Position, radius = 0): boolean {
+  return point.x + radius > COLOSSEUM_FOOTPRINT.x
+    && point.x - radius < COLOSSEUM_FOOTPRINT.x + COLOSSEUM_FOOTPRINT.width
+    && point.y + radius > COLOSSEUM_FOOTPRINT.y
+    && point.y - radius < COLOSSEUM_FOOTPRINT.y + COLOSSEUM_FOOTPRINT.height;
+}
 export interface GroundArea extends Rect {color:string}
 // Blocky overlapping terrain areas replace the old long polygon diagonals.
 // The hand-authored central palette is restored exactly: this is the plaza
@@ -226,6 +256,9 @@ export const OUTER_EXPLORATION_PATHS: WorldPath[] = [
   {x:3652,y:472,width:132,height:112,color:'#6f6553'},
   {x:872,y:2000,width:56,height:632,color:'#786b55'},
   {x:836,y:2540,width:132,height:112,color:'#6f6553'},
+  // The sealed southern approach: a darker spur from the loop to Duskfall.
+  {x:272,y:OUTER_LOOP.bottom-28,width:56,height:700,color:'#5d5850'},
+  {x:176,y:2628,width:248,height:84,color:'#55514b'},
 ];
 export const OUTER_LOOP_PATHS: WorldPath[] = [
   {x:OUTER_LOOP.left-28,y:OUTER_LOOP.top-28,width:OUTER_LOOP.right-OUTER_LOOP.left+56,height:56,color:'#786b55'},
@@ -259,6 +292,8 @@ export const PATHS: WorldPath[] = [
   {x:300,y:1490,width:1150,height:72},{x:1378,y:1100,width:72,height:462},{x:760,y:1172,width:92,height:318},
   {x:372,y:1360,width:1006,height:72},{x:980,y:1172,width:68,height:188},
   {x:836,y:1490,width:96,height:128},
+  // A short paved spur leaves the market road for the Colosseum's west arch.
+  { ...COLOSSEUM.approach, color: '#6f6657' },
   // The narrower garden trail branches from that junction and steps east.
   {x:1744,y:636,width:152,height:64,color:'#786b55'},{x:1832,y:636,width:64,height:230,color:'#786b55'},
   {x:1832,y:802,width:210,height:64,color:'#786b55'},{x:1978,y:802,width:64,height:178,color:'#786b55'},
@@ -357,6 +392,43 @@ export function isNaturalGround(point:Position,radius=0):boolean {
   return !PATHS.some(path=>overlaps(path,point,radius))&&!BUILDINGS.some(building=>overlaps(building,point,radius));
 }
 /**
+ * Decoration geometry lives in one place so placement rules, the renderer and
+ * the collision masks cannot drift apart. The numbers mirror the painted
+ * footprints exactly: a tree crown is the dense 48x46 block, a rock is the
+ * 24x21 body plus highlight.
+ */
+export function treeTrunkRect(tree:Position&{scale?:number}):Rect {
+  const scale=tree.scale||1;
+  return {x:tree.x,y:tree.y+24*scale,width:12*scale,height:28*scale};
+}
+export function treeCanopyRect(tree:Position&{scale?:number}):Rect {
+  const scale=tree.scale||1;
+  return {x:tree.x-18*scale,y:tree.y-12*scale,width:48*scale,height:46*scale};
+}
+export function rockRect(point:Position):Rect { return {x:point.x-12,y:point.y-13,width:24,height:21}; }
+function rectsIntersect(a:Rect,b:Rect):boolean {
+  return a.x<b.x+b.width&&a.x+a.width>b.x&&a.y<b.y+b.height&&a.y+a.height>b.y;
+}
+function inflate(rect:Rect,pad:number):Rect {
+  return {x:rect.x-pad,y:rect.y-pad,width:rect.width+pad*2,height:rect.height+pad*2};
+}
+/** Distance from a point to the polyline the NPCs actually walk, not just its waypoints. */
+export function distanceToNpcRoute(point:Position):number {
+  let closest=Infinity;
+  for(let index=0;index<NPC_WAYPOINTS.length;index++){
+    const from=NPC_WAYPOINTS[index]!,to=NPC_WAYPOINTS[(index+1)%NPC_WAYPOINTS.length]!;
+    const dx=to.x-from.x,dy=to.y-from.y;
+    const t=Math.max(0,Math.min(1,((point.x-from.x)*dx+(point.y-from.y)*dy)/(dx*dx+dy*dy)));
+    closest=Math.min(closest,Math.hypot(point.x-from.x-t*dx,point.y-from.y-t*dy));
+  }
+  return closest;
+}
+/** True when a decoration footprint touches a tree trunk or its dense crown. */
+export function touchesTree(point:Position,tree:Position&{scale?:number},footprint:Rect,pad=0):boolean {
+  const rock=inflate(footprint,pad);
+  return rectsIntersect(rock,inflate(treeTrunkRect(tree),pad))||rectsIntersect(rock,treeCanopyRect(tree));
+}
+/**
  * Authoritative sites for farm plots and resource nodes. Trees keep a clearing
  * around every one so soil and ore grow beside a trunk, never underneath it.
  * Kept in sync with service/world-farm.js and service/world-economy.js by
@@ -437,22 +509,48 @@ function clearsExploration(point:Position,extra=0):boolean {
 }
 /** Natural-ground placement rules keep decoration off roads, plazas, sites and camps. */
 export function canPlaceTree(point:Position):boolean {
-  return isNaturalGround(point,28)
+  return !insideColosseumFootprint(point,36)&&!inDuskfallVerge(point)&&isNaturalGround(point,28)
     && WORLD_SITES.every(site=>Math.hypot(site.x-point.x,site.y-point.y)>WORLD_SITE_CLEARANCE)
     && CAMPFIRES.every(fire=>Math.hypot(fire.x-point.x,fire.y-point.y)>72)
     && NPC_WAYPOINTS.every(waypoint=>Math.hypot(waypoint.x-point.x,waypoint.y-point.y)>40)
     && clearsExploration(point,40);
 }
-export function canPlaceBush(point:Position):boolean { return isNaturalGround(point,12)&&clearsExploration(point,24); }
+export function canPlaceBush(point:Position):boolean {
+  if(insideColosseumFootprint(point,16)||inDuskfallVerge(point)||!isNaturalGround(point,16)||!clearsExploration(point,36))return false;
+  if(WORLD_SITES.some(site=>Math.hypot(site.x-point.x,site.y-point.y)<WORLD_SITE_CLEARANCE-16))return false;
+  if(CAMPFIRES.some(fire=>Math.hypot(fire.x-point.x,fire.y-point.y)<60))return false;
+  if(NPC_WAYPOINTS.some(waypoint=>Math.hypot(waypoint.x-point.x,waypoint.y-point.y)<30))return false;
+  if(distanceToNpcRoute(point)<26)return false;
+  return !TREES.some(tree=>touchesTree(point,tree,{x:point.x-13,y:point.y-13,width:26,height:26},2));
+}
 export function canPlaceFlower(point:Position):boolean {
-  return isNaturalGround(point,6)
+  return !insideColosseumFootprint(point,8)&&!inDuskfallVerge(point)&&isNaturalGround(point,10)
     && TREES.every(tree=>{const scale=tree.scale||1;return Math.hypot(tree.x+6*scale-point.x,tree.y+38*scale-point.y)>46;})
     && ROCKS.every(rock=>Math.hypot(rock.x-point.x,rock.y-point.y)>44)
     && BUSHES.every(bush=>!bush.solid||Math.hypot(bush.x-point.x,bush.y-point.y)>bush.size/2+16)
-    && CAMPFIRES.every(fire=>Math.hypot(fire.x-point.x,fire.y-point.y)>34)
-    && clearsExploration(point,20);
+    && WORLD_SITES.every(site=>Math.hypot(site.x-point.x,site.y-point.y)>WORLD_SITE_CLEARANCE)
+    && CAMPFIRES.every(fire=>Math.hypot(fire.x-point.x,fire.y-point.y)>38)
+    && clearsExploration(point,28);
 }
-export function canPlaceRock(point:Position):boolean { return isNaturalGround(point,10)&&clearsExploration(point,24); }
+/** Stones stay apart unless deliberately grouped by the authored town data. */
+const ROCK_MIN_DISTANCE = 42;
+/**
+ * Rocks are solid scenery, so they need a full exclusion pass: ground surface,
+ * landmarks, farm/resource sites, camps, routes, trunks, crowns, other rocks
+ * and soft planting. `placed` carries the rocks accepted so far because ROCKS
+ * does not exist yet while its own candidates are being filtered.
+ */
+export function canPlaceRock(point:Position,placed:Position[]=[]):boolean {
+  if(insideColosseumFootprint(point,14)||inDuskfallVerge(point)||!isNaturalGround(point,16)||!clearsExploration(point,44))return false;
+  if(WORLD_SITES.some(site=>Math.hypot(site.x-point.x,site.y-point.y)<WORLD_SITE_CLEARANCE-8))return false;
+  if(CAMPFIRES.some(fire=>Math.hypot(fire.x-point.x,fire.y-point.y)<82))return false;
+  if(NPC_WAYPOINTS.some(waypoint=>Math.hypot(waypoint.x-point.x,waypoint.y-point.y)<48))return false;
+  if(distanceToNpcRoute(point)<30)return false;
+  if(MARKET_PROPS.some(prop=>Math.hypot(prop.x-point.x,prop.y-point.y)<42))return false;
+  if(TREES.some(tree=>touchesTree(point,tree,rockRect(point),3)))return false;
+  if(BUSHES.some(bush=>Math.hypot(bush.x-point.x,bush.y-point.y)<bush.size/2+16))return false;
+  return placed.every(other=>Math.hypot(other.x-point.x,other.y-point.y)>=ROCK_MIN_DISTANCE);
+}
 
 export interface WorldTree extends Position { scale?: number; tint?: 0|1|2 }
 export interface WorldBush extends Position { size: number; solid?: boolean; tint?: 0|1|2 }
@@ -490,8 +588,9 @@ export const NPC_WAYPOINTS: Position[] = [
   {x:430,y:310},{x:640,y:320},{x:740,y:350},{x:660,y:430},{x:430,y:510},
   {x:340,y:430},{x:0,y:430},{x:-300,y:430},{x:-650,y:430},{x:-650,y:760},
   {x:-400,y:900},{x:-352,y:1184},{x:-200,y:1300},{x:176,y:1360},{x:200,y:1370},
-  {x:700,y:1450},{x:700,y:1320},{x:1000,y:1320},{x:1000,y:1100},{x:1660,y:1100},
-  {x:1660,y:1052},{x:1780,y:1052},{x:1780,y:820},{x:2050,y:820},{x:2300,y:820},
+  {x:700,y:1450},{x:700,y:1320},{x:1000,y:1320},{x:1000,y:1100},{x:1500,y:1100},
+  // The Colosseum is walled: NPC patrols skirt its north and east walls.
+  {x:1500,y:860},{x:1880,y:860},{x:1880,y:820},{x:2050,y:820},{x:2300,y:820},
   {x:2448,y:820},{x:2448,y:608},{x:2450,y:600},{x:2420,y:100},{x:2096,y:96},
   {x:2100,y:100},{x:1900,y:200},{x:1888,y:304},{x:1888,y:368},{x:1900,y:400},
   {x:1702,y:460},{x:1568,y:365},{x:1568,y:320},{x:1568,y:365},{x:1702,y:460},
@@ -503,7 +602,7 @@ export const NPC_WAYPOINTS: Position[] = [
   {x:-528,y:240},{x:-528,y:304},{x:-580,y:350},{x:-350,y:350},{x:-208,y:640},
   {x:-210,y:780},{x:-100,y:680},{x:224,y:752},{x:220,y:1120},{x:368,y:1280},
   {x:384,y:1312},{x:420,y:1390},{x:700,y:1390},{x:820,y:1280},{x:980,y:1390},
-  {x:1160,y:1410},{x:1184,y:1296},{x:1500,y:1230},{x:1552,y:1008},{x:1552,y:864},
+  {x:1160,y:1410},{x:1184,y:1296},{x:1500,y:1230},{x:1500,y:1100},{x:1500,y:900},{x:1500,y:864},
   {x:1568,y:340},{x:1702,y:460},{x:1872,y:496},{x:1870,y:668},{x:1344,y:624},
   {x:1072,y:432},{x:432,y:416}
 ];
@@ -526,12 +625,20 @@ function generateOuterVegetation():OuterVegetation {
   ];
   const clusters:Position[]=[];
   const acceptable=(point:Position,clearance:number):boolean=>
-    isNaturalGround(point,clearance)
+    !insideColosseumFootprint(point,clearance)&&isNaturalGround(point,clearance)
     && WORLD_SITES.every(site=>Math.hypot(site.x-point.x,site.y-point.y)>WORLD_SITE_CLEARANCE+18)
     && CAMPFIRES.every(fire=>Math.hypot(fire.x-point.x,fire.y-point.y)>110)
     && NPC_WAYPOINTS.every(waypoint=>Math.hypot(waypoint.x-point.x,waypoint.y-point.y)>80)
     && clearsExploration(point,92)
     && clusters.every(cluster=>Math.hypot(cluster.x-point.x,cluster.y-point.y)>140);
+  /** Site/camp/route clearances for an individual plant or stone, not a whole cluster. */
+  const localClear=(point:Position,extra=0):boolean=>
+    isNaturalGround(point,18+extra)
+    && WORLD_SITES.every(site=>Math.hypot(site.x-point.x,site.y-point.y)>WORLD_SITE_CLEARANCE+18+extra)
+    && CAMPFIRES.every(fire=>Math.hypot(fire.x-point.x,fire.y-point.y)>110+extra)
+    && NPC_WAYPOINTS.every(waypoint=>Math.hypot(waypoint.x-point.x,waypoint.y-point.y)>80+extra)
+    && distanceToNpcRoute(point)>72+extra
+    && clearsExploration(point,92+extra);
   for(const band of bands){
     for(let index=0;index<band.count;index++){
       for(let attempt=0;attempt<32;attempt++){
@@ -542,22 +649,45 @@ function generateOuterVegetation():OuterVegetation {
   }
   for(const [index,center] of clusters.entries()){
     const tint=(index%3) as 0|1|2;
-    result.trees.push({x:center.x+Math.round((rand()-.5)*24),y:center.y+Math.round((rand()-.5)*22),
-      scale:.85+Math.round(rand()*30)/100,tint});
-    if(rand()>.58)result.trees.push({x:center.x+Math.round((rand()-.5)*92),y:center.y+Math.round((rand()-.5)*80),
-      scale:.8+Math.round(rand()*25)/100,tint:((index+1)%3) as 0|1|2});
+    const localTrees:WorldTree[]=[];
+    const firstTree:WorldTree={x:center.x+Math.round((rand()-.5)*24),y:center.y+Math.round((rand()-.5)*22),
+      scale:.85+Math.round(rand()*30)/100,tint};
+    localTrees.push(firstTree);result.trees.push(firstTree);
+    if(rand()>.58){
+      const companion:WorldTree={x:center.x+Math.round((rand()-.5)*92),y:center.y+Math.round((rand()-.5)*80),
+        scale:.8+Math.round(rand()*25)/100,tint:((index+1)%3) as 0|1|2};
+      localTrees.push(companion);result.trees.push(companion);
+    }
     const bushCount=2+Math.floor(rand()*3);
     for(let bush=0;bush<bushCount;bush++){
-      const angle=rand()*Math.PI*2,distance=24+rand()*54;
-      result.bushes.push({x:center.x+Math.round(Math.cos(angle)*distance),y:center.y+Math.round(Math.sin(angle)*distance),
-        size:17+Math.round(rand()*12),tint:((index+bush)%3) as 0|1|2,solid:rand()>.76});
+      let chosen:Position|undefined;
+      for(let attempt=0;attempt<14;attempt++){
+        const angle=rand()*Math.PI*2,distance=34+rand()*60;
+        const point={x:center.x+Math.round(Math.cos(angle)*distance),y:center.y+Math.round(Math.sin(angle)*distance)};
+        if(!localClear(point))continue;
+        if(localTrees.some(tree=>touchesTree(point,tree,{x:point.x-13,y:point.y-13,width:26,height:26},2)))continue;
+        if(result.bushes.some(other=>Math.hypot(other.x-point.x,other.y-point.y)<22+other.size/2))continue;
+        chosen=point;break;
+      }
+      if(chosen)result.bushes.push({...chosen,size:17+Math.round(rand()*12),tint:((index+bush)%3) as 0|1|2,solid:rand()>.76});
     }
-    if(rand()>.3)result.flowers.push({x:center.x-24-Math.round(rand()*30),y:center.y+18+Math.round(rand()*24),
-      width:44+Math.round(rand()*26),height:20+Math.round(rand()*10)});
+    if(rand()>.3){
+      const flower={x:center.x-24-Math.round(rand()*30),y:center.y+18+Math.round(rand()*24)};
+      if(localClear(flower))result.flowers.push({...flower,width:44+Math.round(rand()*26),height:20+Math.round(rand()*10)});
+    }
+    // Stones circle the grove rather than sitting on its trunks or under its
+    // crowns: the old 30-76px band overlapped nearly every planted tree.
     const rockCount=1+(rand()>.55?1:0);
     for(let rock=0;rock<rockCount;rock++){
-      const angle=rand()*Math.PI*2,distance=30+rand()*46;
-      result.rocks.push({x:center.x+Math.round(Math.cos(angle)*distance),y:center.y+Math.round(Math.sin(angle)*distance)});
+      for(let attempt=0;attempt<28;attempt++){
+        const angle=rand()*Math.PI*2,distance=68+rand()*58;
+        const point={x:center.x+Math.round(Math.cos(angle)*distance),y:center.y+Math.round(Math.sin(angle)*distance)};
+        if(!localClear(point,6))continue;
+        if(localTrees.some(tree=>touchesTree(point,tree,rockRect(point),3)))continue;
+        if(result.bushes.some(bush=>Math.hypot(bush.x-point.x,bush.y-point.y)<bush.size/2+18))continue;
+        if(result.rocks.some(other=>Math.hypot(other.x-point.x,other.y-point.y)<ROCK_MIN_DISTANCE))continue;
+        result.rocks.push(point);break;
+      }
     }
   }
   // Low planting and stones fill the fringe between the loop and the old town.
@@ -571,14 +701,23 @@ function generateOuterVegetation():OuterVegetation {
       ?{x0:MAP.minX+120,x1:CORE_BOUNDS.minX-40,y0:MAP.minY+120,y1:MAP.maxY-120,count:1}
       :{x0:CORE_BOUNDS.maxX+40,x1:MAP.maxX-120,y0:MAP.minY+120,y1:MAP.maxY-120,count:1};
     const sample={x:Math.round(point.x0+rand()*(point.x1-point.x0)),y:Math.round(point.y0+rand()*(point.y1-point.y0))};
-    if(!isNaturalGround(sample,18)||!clearsExploration(sample,55))continue;
+    if(insideColosseumFootprint(sample,20)||!isNaturalGround(sample,18)||!clearsExploration(sample,55))continue;
     if(CAMPFIRES.some(fire=>Math.hypot(fire.x-sample.x,fire.y-sample.y)<90))continue;
     if(WORLD_SITES.some(site=>Math.hypot(site.x-sample.x,site.y-sample.y)<80))continue;
     if(clusters.some(cluster=>Math.hypot(cluster.x-sample.x,cluster.y-sample.y)<20))continue;
     result.bushes.push({x:sample.x,y:sample.y,size:16+Math.round(rand()*12),tint:(index%3) as 0|1|2,solid:rand()>.86});
     if(rand()>.62)result.flowers.push({x:sample.x-16-Math.round(rand()*24),y:sample.y+16+Math.round(rand()*18),
       width:38+Math.round(rand()*22),height:18+Math.round(rand()*10)});
-    if(rand()>.58)result.rocks.push({x:sample.x+Math.round((rand()-.5)*46),y:sample.y+Math.round((rand()-.5)*34)});
+    if(rand()>.58){
+      for(let attempt=0;attempt<8;attempt++){
+        const point={x:sample.x+Math.round((rand()-.5)*46),y:sample.y+Math.round((rand()-.5)*34)};
+        if(!localClear(point,4))continue;
+        if(result.trees.some(tree=>touchesTree(point,tree,rockRect(point),3)))continue;
+        if(result.bushes.some(bush=>Math.hypot(bush.x-point.x,bush.y-point.y)<bush.size/2+16))continue;
+        if(result.rocks.some(other=>Math.hypot(other.x-point.x,other.y-point.y)<ROCK_MIN_DISTANCE))continue;
+        result.rocks.push(point);break;
+      }
+    }
   }
   return result;
 }
@@ -676,12 +815,19 @@ const BUSH_CANDIDATES: WorldBush[] = [
   ...VEGETATION_GROUPS.flatMap(group=>group.bushes),
   ...OUTER_VEGETATION.bushes,
 ];
-export const BUSHES: WorldBush[] = BUSH_CANDIDATES.filter(canPlaceBush);
+const BUSH_MIN_DISTANCE = 24;
+export const BUSHES: WorldBush[] = BUSH_CANDIDATES.reduce<WorldBush[]>((placed,bush)=>{
+  if(canPlaceBush(bush)&&placed.every(other=>Math.hypot(other.x-bush.x,other.y-bush.y)>=BUSH_MIN_DISTANCE))placed.push(bush);
+  return placed;
+},[]);
 const ROCK_CANDIDATES: Position[] = [{x:1210,y:260},{x:1360,y:320},{x:1250,y:520},{x:1390,y:650},{x:2240,y:540},{x:-620,y:1180},{x:-760,y:720},{x:1760,y:1200},{x:2380,y:1420},
   // Weathered stones gather at the far-north gate and the remote sites.
   {x:390,y:-2200},{x:770,y:-2200},{x:-1980,y:-420},{x:3840,y:680},{x:760,y:2470},
   ...VEGETATION_GROUPS.flatMap(group=>group.rocks),...OUTER_VEGETATION.rocks];
-export const ROCKS: Position[] = ROCK_CANDIDATES.filter(canPlaceRock);
+export const ROCKS: Position[] = ROCK_CANDIDATES.reduce<Position[]>((placed,rock)=>{
+  if(canPlaceRock(rock,placed))placed.push(rock);
+  return placed;
+},[]);
 const FLOWER_CANDIDATES: Rect[] = [
   {x:1510,y:600,width:90,height:42},{x:1620,y:830,width:98,height:46},{x:1770,y:570,width:96,height:40},
   {x:1900,y:845,width:102,height:44},{x:2050,y:970,width:94,height:40},
@@ -692,21 +838,67 @@ const FLOWER_CANDIDATES: Rect[] = [
   ...OUTER_VEGETATION.flowers,
 ];
 export const FLOWER_BEDS: Rect[] = FLOWER_CANDIDATES.filter(bed=>canPlaceFlower({x:bed.x+bed.width/2,y:bed.y+bed.height/2}));
+/**
+ * Small non-blocking scenery fills the empty ground between the major props.
+ * Logs, stumps, mushrooms, pebbles and ferns share the same exclusion rules as
+ * rocks, but never enter WALLS: they decorate pathsides without changing routes.
+ */
+export type GroundPropKind = 'log'|'stump'|'mushroom'|'pebbles'|'fern';
+export interface GroundProp extends Position { kind:GroundPropKind; tint:0|1|2; flip:boolean }
+export function groundPropRect(point:Position):Rect { return {x:point.x-16,y:point.y-10,width:32,height:20}; }
+export function canPlaceGroundProp(point:Position,placed:Position[]=[]):boolean {
+  if(inDuskfallVerge(point)||!isNaturalGround(point,20)||!clearsExploration(point,70))return false;
+  if(WORLD_SITES.some(site=>Math.hypot(site.x-point.x,site.y-point.y)<WORLD_SITE_CLEARANCE+10))return false;
+  if(CAMPFIRES.some(fire=>Math.hypot(fire.x-point.x,fire.y-point.y)<84))return false;
+  if(NPC_WAYPOINTS.some(waypoint=>Math.hypot(waypoint.x-point.x,waypoint.y-point.y)<52))return false;
+  if(distanceToNpcRoute(point)<32)return false;
+  const footprint=inflate(groundPropRect(point),2);
+  if(TREES.some(tree=>rectsIntersect(footprint,inflate(treeTrunkRect(tree),6))))return false;
+  if(ROCKS.some(rock=>rectsIntersect(inflate(groundPropRect(point),4),rockRect(rock))))return false;
+  if(BUSHES.some(bush=>Math.hypot(bush.x-point.x,bush.y-point.y)<bush.size/2+20))return false;
+  if(FLOWER_BEDS.some(bed=>rectsIntersect(footprint,bed)))return false;
+  return placed.every(other=>Math.hypot(other.x-point.x,other.y-point.y)>=64);
+}
+function generateGroundProps():GroundProp[] {
+  const rand=seededRandom(0x0a3e5c1);
+  const kinds:GroundPropKind[]=['log','stump','mushroom','pebbles','fern'];
+  const bands:RingBand[]=[
+    {x0:MAP.minX+150,x1:MAP.maxX-150,y0:MAP.minY+150,y1:CORE_BOUNDS.minY-60,count:70},
+    {x0:MAP.minX+150,x1:MAP.maxX-150,y0:CORE_BOUNDS.maxY+60,y1:MAP.maxY-150,count:70},
+    {x0:MAP.minX+150,x1:CORE_BOUNDS.minX-60,y0:CORE_BOUNDS.minY-60,y1:CORE_BOUNDS.maxY+60,count:36},
+    {x0:CORE_BOUNDS.maxX+60,x1:MAP.maxX-150,y0:CORE_BOUNDS.minY-60,y1:CORE_BOUNDS.maxY+60,count:36},
+  ];
+  const placed:GroundProp[]=[];
+  for(const band of bands)for(let index=0;index<band.count;index++){
+    for(let attempt=0;attempt<18;attempt++){
+      const point={x:Math.round(band.x0+rand()*(band.x1-band.x0)),y:Math.round(band.y0+rand()*(band.y1-band.y0))};
+      if(!canPlaceGroundProp(point,placed))continue;
+      placed.push({...point,kind:kinds[placed.length%kinds.length]!,tint:(placed.length%3) as 0|1|2,flip:rand()>.5});
+      break;
+    }
+  }
+  return placed;
+}
+export const GROUND_PROPS: GroundProp[] = generateGroundProps();
 export const ARENA_LOUNGE_WAYPOINT = NPC_WAYPOINTS.findIndex(point=>point.x===900&&point.y===760);
 /** Developer-only browser probes start just inside the former map edges. */
 export const EXPLORATION_PROBES = {
   west:{x:90,y:430},east:{x:1702,y:460},north:{x:576,y:-250},south:{x:700,y:1060},
   garden:{x:1870,y:668},campfire:{x:1702,y:740},market:{x:820,y:1320},agency:{x:1568,y:340},eastRoad:{x:1300,y:460},
+  colosseum:{x:COLOSSEUM.center.x,y:COLOSSEUM.center.y},
   caveNorth:{x:-700,y:OUTER_LOOP.top},caveEast:{x:OUTER_LOOP.right,y:300},
   caveSouth:{x:1250,y:OUTER_LOOP.bottom},caveWest:{x:OUTER_LOOP.left,y:900},
   outerNorth:{x:-300,y:OUTER_LOOP.top},outerSouth:{x:1850,y:OUTER_LOOP.bottom},
   shrineWest:{x:OUTER_LOOP.left-204,y:420},ruinEast:{x:OUTER_LOOP.right+192,y:1250},
   campNorth:{x:OUTER_CAMPS[0]!.x,y:OUTER_CAMPS[0]!.y+64},
   frostgate:{x:576,y:-2320},passApproach:{x:576,y:-1500},
+  duskfall:{x:300,y:2660},duskApproach:{x:300,y:OUTER_LOOP.bottom},
+  duskRest:{x:-130,y:2270},duskPool:{x:-20,y:2530},duskGarden:{x:570,y:2490},
   starfall:{x:-1820,y:-560},emberShrine:{x:3720,y:520},hollowArch:{x:900,y:2600},
 } satisfies Record<string,Position>;
-const TREE_TRUNKS: Rect[] = TREES.map(({x,y,scale=1})=>({x,y:y+24*scale,width:12*scale,height:28*scale}));
+const TREE_TRUNKS: Rect[] = TREES.map(treeTrunkRect);
 export const WALLS: Rect[] = [...BUILDINGS,
+  ...COLOSSEUM_WALLS, // solid stone shell with a single west entrance gap
   { ...FOUNTAIN }, // plaza fountain
   { x: 184, y: 530, width: 80, height: 48 }, // free table
   { x: 480, y: 720, width: 160, height: 32 }, // archive terminal
@@ -720,6 +912,7 @@ export const WALLS: Rect[] = [...BUILDINGS,
   ...ROCKS.map(({x,y})=>({x:x-12,y:y-8,width:24,height:16})),
   ...CAMPFIRES.map(({x,y})=>({x:x-12,y:y-8,width:24,height:20})),
   ...MARKET_PROPS.filter(prop=>prop.kind==='well').map(({x,y})=>({x:x-22,y:y-14,width:44,height:28})),
+  ...DUSKFALL_OBSTACLES,
 ];
 export const LANDMARKS: Interactable[] = [
   { id: 'arena-door', type: 'arena', position: { x: 928, y: 674 }, radius: 72, label: 'Enter Arena' },
@@ -732,10 +925,12 @@ export const LANDMARKS: Interactable[] = [
   { id: 'botanical-garden', type: 'zone', position: { x: 1702, y:620 }, radius: 86, label: 'Explore botanical garden' },
   { id: 'agent-agency', type: 'zone', position: { x: 1568, y: 318 }, radius: 76, label: 'Visit agent agency' },
   { id: 'south-market', type: 'zone', position: { x: 681, y: 1292 }, radius: 76, label: 'Open Bazaar profile terminal' },
+  { id: 'colosseum', type: 'zone', position: { ...COLOSSEUM.center }, radius: COLOSSEUM.interaction_radius,
+    label: COLOSSEUM.label, prompt: COLOSSEUM.prompt },
   { id: 'treasury-house', type: 'zone', position: { x: 1105, y: 1292 }, radius: 72, label: 'Enter Treasury House' },
   { id: 'compound-entrance', type: 'zone', position: { x: -220, y: 994 }, radius: 76, label: 'Enter detention compound' },
   ...EXPLORATION_SITES.map(site=>({ id:site.id, type:'zone' as const, position:{...site.position},
-    radius:site.radius, label:site.label, prompt:EXPLORATION_PROMPTS[site.kind] })),
+    radius:site.radius, label:site.label, prompt:site.prompt??EXPLORATION_PROMPTS[site.kind] })),
   ...CAMP_SITES.map(site=>({ id:site.id, type:'zone' as const, position:{...site.position},
     radius:site.radius, label:site.label, prompt:EXPLORATION_PROMPTS.camp })),
 ];

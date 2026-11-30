@@ -74,6 +74,13 @@ try{
  assert.ok((await evaluate("document.getElementById('minimap-journal').textContent")).includes('DIARY 0/'),'fresh visitors start with an empty diary count');
  assert.equal(await evaluate("document.getElementById('minimap-region').textContent"),'CITY CENTER');
  assert.ok(await evaluate("document.getElementById('minimap-canvas').dataset.player.includes(',')"),'minimap publishes the current player marker position');
+ // Visual item HUD replaces the WH/CA/PU text chips under the account strip.
+ await wait("document.getElementById('item-hud')&&!document.getElementById('item-hud').hidden&&document.querySelectorAll('#item-hud-resources .item-slot canvas').length===6");
+ assert.ok(await evaluate("!/\\b(WH|CA|PU)\\b/.test(document.getElementById('world-hud').textContent)"),'account strip no longer shows abbreviated resource counters');
+ assert.ok(await evaluate("[...document.querySelectorAll('#item-hud canvas')].every(c=>{const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let n=0;for(let i=3;i<d.length;i+=4)if(d[i])n++;return n>8})"),'every HUD slot draws real pixel artwork');
+ assert.equal(await evaluate("document.querySelectorAll('#hotbar .hotbar__slot').length"),3,'three equipment slots live inside the item HUD');
+ assert.ok(await evaluate("(()=>{const h=document.getElementById('world-hint').getBoundingClientRect(),i=document.getElementById('item-hud').getBoundingClientRect(),m=document.getElementById('world-minimap').getBoundingClientRect();const overlap=!(m.right<i.left||m.left>i.right||m.bottom<i.top||m.top>i.bottom);return h.bottom<=i.top+1&&i.right<=innerWidth+1&&i.bottom<=innerHeight+1&&!overlap})()"),'the item strip sits below the movement hint and clear of the minimap');
+ await screenshot('item-hud');
  await evaluate("document.getElementById('minimap-toggle').click()");
  await wait("document.getElementById('minimap-toggle').getAttribute('aria-expanded')==='false'&&document.getElementById('world-minimap').classList.contains('is-collapsed')");
  await evaluate("document.getElementById('minimap-toggle').click()");
@@ -88,9 +95,11 @@ try{
  await evaluate("document.getElementById('character-close').click()");
  secondBrowser=await connectSecondBrowser();await secondBrowser.send('Runtime.enable');await secondBrowser.send('Page.enable');
  await secondBrowser.send('Page.navigate',{url:base+'/world'});
- await secondBrowser.wait("document.getElementById('connection')?.textContent.includes('HERE')");
- const secondWorldJoin=await secondBrowser.evaluate("fetch('/api/worlds/main/presence/join',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({avatar:'visitor_ember',position:{x:560,y:480},direction:'down',activity:'Exploring'})}).then(async response=>({status:response.status,...await response.json()}))");
- assert.equal(secondWorldJoin.status,201,'the independent browser should receive its own world actor');assert.notEqual(secondWorldJoin.presence_id,localPlayerId);
+ // The world joins on load. A manual second join races that first request and
+ // can leave a ghost visitor, so inspect the independent browser's live actor.
+ await secondBrowser.wait("document.getElementById('connection')?.textContent.includes('2 HERE')");
+ const secondWorldPlayer=await secondBrowser.evaluate(`fetch('/api/worlds/main/presence').then(r=>r.json()).then(s=>s.players.find(p=>p.player_id!==${JSON.stringify(localPlayerId)}))`);
+ assert.ok(secondWorldPlayer,'the independent browser should receive its own world actor');assert.notEqual(secondWorldPlayer.player_id,localPlayerId);
  await wait("document.getElementById('connection').textContent.includes('2 HERE')&&document.getElementById('world-canvas').getAttribute('aria-label').includes('1 other visitor online')");
  await secondBrowser.wait(`fetch('/api/worlds/main/presence').then(r=>r.json()).then(s=>{const p=s.players.find(p=>p.player_id===${JSON.stringify(localPlayerId)});return p?.appearance?.hair===${JSON.stringify(changedAppearance.hair)}&&p?.appearance?.body===${JSON.stringify(changedAppearance.body)}})`);
 
@@ -123,7 +132,7 @@ try{
  // the challenge phrases. Switching back restores the social page.
  await evaluate("window.dispatchEvent(new KeyboardEvent('keydown',{key:'q',bubbles:true}))");
  await wait('document.querySelector(".quick-chat__option[data-phrase=\\"ttt\\"]")');
- assert.deepEqual(await evaluate('[...document.querySelectorAll(".quick-chat__option")].map(option=>[option.dataset.phrase,option.dataset.direction])'),[['ttt','up'],['rps','right'],['arena','down'],['explore','left']],'the game page keeps the four approved directions');
+ assert.deepEqual(await evaluate('[...document.querySelectorAll(".quick-chat__option")].map(option=>[option.dataset.phrase,option.dataset.direction])'),[['ttt','up'],['rps','right'],['explore','left']],'Sword Duel is issued at the Colosseum, not from the quick-chat wheel');
  assert.equal(await evaluate('document.getElementById("quick-chat-page").textContent'),'GAME ▸');
  await evaluate("window.dispatchEvent(new KeyboardEvent('keydown',{key:'q',bubbles:true}))");
  await wait('document.querySelector(".quick-chat__option[data-phrase=\\"hi\\"]")');
@@ -419,9 +428,9 @@ try{
  await wait('document.getElementById("connection").textContent.includes("WORLD ONLINE")');
  assert.ok(await evaluate('(()=>{const r=document.getElementById("world-minimap").getBoundingClientRect();return r.width>0&&r.width<=160})()'),'the desktop local map must stay compact');
  await wait("document.getElementById('minimap-canvas').dataset.locationLabels?.includes('ARENA')");
- assert.deepEqual((await evaluate("document.getElementById('minimap-canvas').dataset.locationLabels.split(',')")),['ARENA','CMPD','MKT','LAB','AGY','VLT'],'the compact map must keep its public location names');
- await wait('document.querySelectorAll(".world-minimap__label").length===6');
- assert.deepEqual(await evaluate('[...document.querySelectorAll(".world-minimap__label")].map(node=>node.textContent)'),['ARENA','CMPD','MKT','LAB','AGY','VLT'],'the compact map renders all six destination labels');
+ assert.deepEqual((await evaluate("document.getElementById('minimap-canvas').dataset.locationLabels.split(',')")),['ARENA','CMPD','MKT','LAB','AGY','VLT','COL'],'the compact map must keep its public location names');
+ await wait('document.querySelectorAll(".world-minimap__label").length===7');
+ assert.deepEqual(await evaluate('[...document.querySelectorAll(".world-minimap__label")].map(node=>node.textContent)'),['ARENA','CMPD','MKT','LAB','AGY','VLT','COL'],'the compact map renders every public destination label');
  assert.ok(await evaluate('(()=>{const m=document.getElementById("world-minimap").getBoundingClientRect();return [...document.querySelectorAll(".world-minimap__label")].every(node=>{const r=node.getBoundingClientRect();return r.width>0&&r.left>=m.left-1&&r.right<=m.right+1&&r.top>=m.top-1&&r.bottom<=m.bottom+1&&getComputedStyle(node).fontSize!=="0px"})})()'),'destination labels stay inside the compact map with readable text');
  assert.deepEqual(await evaluate('JSON.parse(localStorage.getItem("agent-world-settings-v1")).position'),{x:928,y:674},'returning from Arena must restore the saved world position');
  await wait("fetch('/api/arena/statistics').then(r=>r.json()).then(s=>s.totals.matches>0)");
@@ -563,12 +572,12 @@ try{
  await waitCaveReady();
  await wait("document.getElementById('cave-health-text').textContent.includes('100 / 100')");
  assert.equal(await evaluate('document.getElementById("cave-canvas").width'),480,'cave keeps a bounded pixel canvas');
- assert.ok(await evaluate("fetch('/api/world/cave').then(r=>r.json()).then(s=>s.run&&s.run.monsters.length===4&&s.run.required===4&&s.run.weapon.id==='rusted')"),'the entrance level has its own authoritative monsters, floor target and starter weapon');
+ assert.ok(await evaluate("fetch('/api/world/cave').then(r=>r.json()).then(s=>s.run&&s.run.monsters.length===4&&s.run.required===4&&s.run.weapon.id==='wooden_sword')"),'the entrance level has its own authoritative monsters, floor target and starter equipment');
  await wait("JSON.parse(localStorage.getItem('agent-world-bestiary-v1')||'[]').includes('bat')");
  assert.ok((await evaluate("JSON.parse(localStorage.getItem('agent-world-bestiary-v1')||'[]')")).includes('bat'),'meeting cave bats fills the shared bestiary once');
  assert.equal(await evaluate("fetch('/api/world/cave/config').then(r=>r.json()).then(c=>c.interact_radius)"),96,'the cave shares a wider interaction reach for passages and chests');
  assert.equal(await evaluate("document.getElementById('cave-monsters').textContent"),'MONSTERS 0 / 4','the cave HUD shows the floor objective');
- assert.equal(await evaluate("document.getElementById('cave-weapon').textContent"),'RUSTED BLADE','the cave HUD names the cave-only weapon');
+ assert.equal(await evaluate("document.getElementById('cave-weapon').textContent"),'WOODEN SWORD','the cave HUD names the equipped starter weapon');
  assert.equal(await evaluate("getComputedStyle(document.getElementById('cave-joystick')).display"),'none','desktop hides the mobile joystick');
  assert.equal(await evaluate("getComputedStyle(document.querySelector('.cave-buttons')).display"),'none','desktop hides the large touch buttons');
  assert.ok(await evaluate("document.getElementById('cave-hint').textContent.includes('E')&&document.getElementById('cave-hint').textContent.includes('click')"),'desktop hint teaches WASD/click/E');
@@ -638,7 +647,7 @@ try{
  await wait("document.getElementById('interaction-dialog').open&&document.getElementById('interaction-title').textContent==='DIARY'");
  const journalText=await evaluate("document.getElementById('interaction-content').textContent");
  assert.ok(journalText.includes('CAVES')&&journalText.includes('Northern cave')&&journalText.includes('???')&&journalText.includes('PASSES')&&journalText.includes('CAMPS'),'discovery journal must group found and unknown landmarks');
- assert.ok(journalText.includes('saved in this browser only'),'the visitor-local persistence limitation must be documented in the journal');
+ assert.ok(journalText.includes('Browser journal history stays in this browser'),'the journal documents browser-local history alongside account-backed rewards');
  assert.ok(await evaluate("document.querySelectorAll('.discovery-group').length===5&&document.querySelector('.discovery-group[data-kind=cave]').dataset.count==='1/5'"),'journal keeps one compact group per landmark kind');
  await screenshot('discovery-journal');
  await evaluate("document.getElementById('interaction-close').click()");
@@ -763,6 +772,33 @@ try{
  await delay(80);
  assert.equal(await secondBrowser.evaluate("fetch('/api/worlds/main/presence/move',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({position:{x:-108,y:430},direction:'right',animation_state:'walk'})}).then(r=>r.status)"),200,'second visitor moves beyond the former west boundary');
  assert.equal(await secondBrowser.evaluate("fetch('/api/worlds/main/presence/leave',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).then(r=>r.status)"),200);
+ // The southern gate is deliberately sealed. It records a discovery, reports
+ // the level-12 requirement, and never transfers the visitor into the darklands.
+ await teleportProbe('duskfall',300,2660,'duskfall-gate');
+ await wait("JSON.parse(document.querySelector('#world-lab pre').textContent).region==='DUSKFALL VERGE'");
+ await wait("document.getElementById('world-hint').textContent.includes('INSPECT THE SEALED GATE')");
+ await evaluate("document.getElementById('interact').click()");
+ await wait("document.getElementById('interaction-dialog').open&&document.getElementById('interaction-title').textContent==='DUSKFALL GATE'");
+ await wait("document.getElementById('interaction-content').textContent.includes('You have not reached level 12 yet')");
+ await wait("document.getElementById('interaction-content').textContent.includes('Required level 12')");
+ await wait("(()=>{const s=JSON.parse(document.querySelector('#world-lab pre').textContent);return s.discovered.includes('duskfall-gate')&&s.minimap.outer>=1})()");
+ await wait("!document.getElementById('discovery-toast').hidden&&document.getElementById('discovery-toast').textContent.includes('DUSKFALL GATE')");
+ assert.equal(await evaluate("['/world','/labs/world'].includes(location.pathname)"),true,'the sealed gate never leaves the overworld');
+ assert.equal(await evaluate("[...document.querySelectorAll('#interaction-content button')].map(button=>button.textContent).join(',')"),'NOT YET','the sealed gate offers no entry action');
+ await screenshot('duskfall-gate');
+ await evaluate("document.getElementById('interaction-close').click()");
+ await wait("!document.getElementById('interaction-dialog').open");
+ await wait('document.activeElement?.id==="world-canvas"');
+ await screenshot('duskfall-gate-closed');
+ await holdWorldKey('s',420);
+ await holdWorldKey('ArrowDown',420);
+ assert.ok(await evaluate("JSON.parse(document.querySelector('#world-lab pre').textContent).player.y<2681"),'WASD and arrow movement stop at the iron gate');
+ await evaluate("(()=>{const c=document.getElementById('world-canvas'),r=c.getBoundingClientRect();c.dispatchEvent(new PointerEvent('pointerdown',{clientX:r.left+r.width/2,clientY:r.bottom-8,bubbles:true}))})()");
+ await delay(520);
+ assert.ok(await evaluate("JSON.parse(document.querySelector('#world-lab pre').textContent).player.y<2681"),'click-to-move cannot pass the sealed threshold');
+ await teleportProbe('duskRest',-130,2270,'duskfall-lantern-rest');
+ await teleportProbe('duskPool',-20,2530,'duskfall-mirror-pool');
+ await teleportProbe('duskGarden',570,2490,'duskfall-forgotten-garden');
  // The far-north pass is a real threshold: it records a discovery, then opens
  // a separate snow destination with its own landmarks and return path.
  await teleportProbe('frostgate',576,-2320,'frostgate-pass');
@@ -784,8 +820,8 @@ try{
  assert.equal(await evaluate("document.getElementById('snow-region').textContent"),'LOWER FROSTGATE');
  assert.ok(await evaluate("document.getElementById('snow-canvas').dataset.appearance.length>0"),'the snow destination keeps the saved visitor appearance');
  await screenshot('snow-gate');
- // Mountain journey helpers. Teleports place the visitor near a climb; each
- // elevation change is still walked through the real ridge collision.
+ // Regression: the gate spawn must not begin inside the first ridge collision
+ // band. Every movement mode has to make progress before any teleport.
  const snowTeleport=async(x,y)=>{await evaluate(`window.__frostgateTeleport(${x},${y})`);await delay(140);};
  const snowWalk=async(key,ms)=>{
   await evaluate(`document.getElementById('snow-canvas').dispatchEvent(new KeyboardEvent('keydown',{key:'${key}',bubbles:true}))`);
@@ -799,6 +835,29 @@ try{
   await evaluate("window.dispatchEvent(new KeyboardEvent('keyup',{key:'e',bubbles:true}))");
   await delay(160);
  };
+ const snowPos=()=>evaluate("document.getElementById('snow-canvas').dataset.player.split(',').map(Number)");
+ const gateStart=await snowPos();
+ assert.ok(Math.abs(gateStart[0]-1500)<=1&&Math.abs(gateStart[1]-19720)<=1,`gate spawn is walkable ground (was ${gateStart})`);
+ await snowWalk('w',700);
+ const walkedNorth=await snowPos();
+ assert.ok(walkedNorth[1]<gateStart[1]-40,'W walks north out of the gate');
+ await snowWalk('ArrowDown',500);
+ const walkedSouth=await snowPos();
+ assert.ok(walkedSouth[1]>walkedNorth[1]+25,'arrow keys walk back south');
+ await snowWalk('a',450);
+ const walkedWest=await snowPos();
+ assert.ok(walkedWest[0]<walkedSouth[0]-25,'A strafes west at the gate');
+ await snowWalk('ArrowRight',450);
+ const walkedEast=await snowPos();
+ assert.ok(walkedEast[0]>walkedWest[0]+25,'arrow keys strafe east at the gate');
+ // Click-to-move targets a point on the same terrace and walks there.
+ await evaluate(`(()=>{const c=document.getElementById('snow-canvas'),r=c.getBoundingClientRect();const p=${JSON.stringify(walkedEast)},camX=Math.max(0,Math.min(3600-480,p[0]-240)),camY=Math.max(0,Math.min(20000-540,p[1]-270));const target={x:p[0]+90,y:p[1]-30};c.dispatchEvent(new PointerEvent('pointerdown',{button:0,bubbles:true,clientX:r.left+(target.x-camX)*r.width/480,clientY:r.top+(target.y-camY)*r.height/540}))})()`);
+ await delay(900);
+ const clicked=await snowPos();
+ assert.ok(Math.hypot(clicked[0]-walkedEast[0],clicked[1]-walkedEast[1])>35,'click-to-move walks toward the clicked tile');
+ await screenshot('snow-gate-walk');
+ // Mountain journey helpers. Teleports place the visitor near a climb; each
+ // elevation change is still walked through the real ridge collision.
  // Mountain mobs: the population is spread across the whole region, the gait
  // advances, goats stay neutral until struck, and barbarians attack on sight.
  assert.equal(await evaluate("document.getElementById('snow-canvas').dataset.mobs"),'27');
@@ -877,6 +936,56 @@ try{
  await wait("document.getElementById('snow-canvas').dataset.nearest==='high-pass'");
  await snowPress();
  await wait("document.getElementById('snow-canvas').dataset.landmarks.includes('high-pass')");
+ // Ice caves: enter from the mouth, brave the cold and icicles, open a chest.
+ assert.equal(await evaluate("document.getElementById('snow-caves').textContent"),'CAVES 0 / 3');
+ assert.equal(await evaluate("document.getElementById('snow-chests').textContent"),'CHESTS 0 / 8');
+ await snowTeleport(2900,6500);
+ await wait("document.getElementById('snow-canvas').dataset.caveEntrance==='glacier-maw'");
+ assert.ok((await evaluate("document.getElementById('snow-action').textContent")).includes('ENTER GLACIER MAW'),'the cave mouth offers an entrance');
+ await screenshot('snow-cave-mouth');
+ await snowPress();
+ await wait("document.getElementById('snow-canvas').dataset.mode==='cave'");
+ assert.equal(await evaluate("document.getElementById('snow-region').textContent"),'GLACIER MAW');
+ assert.equal(await evaluate("document.getElementById('snow-canvas').dataset.cave"),'glacier-maw');
+ assert.equal(await evaluate("document.getElementById('snow-caves').textContent"),'CAVES 1 / 3');
+ assert.equal(await evaluate("document.getElementById('snow-cold').hidden"),false,'the cold meter appears inside a cave');
+ assert.ok(await evaluate("window.__frostgateCaveState().chestsDetail.length===3"),'the cave contains three caches');
+ await screenshot('snow-cave-inside');
+ // The cold meter climbs in open ice and falls beside a brazier.
+ await evaluate("window.__frostgateCaveTeleport(280,90)");
+ await delay(1300);
+ const caveCold=Number(await evaluate("document.getElementById('snow-canvas').dataset.cold"));
+ assert.ok(caveCold>0,`standing in the cold raises the meter (was ${caveCold})`);
+ await evaluate("window.__frostgateCaveTeleport(182,272)");
+ await wait("document.getElementById('snow-canvas').dataset.warmth==='1'",3000);
+ await wait(`Number(document.getElementById('snow-canvas').dataset.cold)<${caveCold}`,3000);
+ assert.ok(Number(await evaluate("document.getElementById('snow-canvas').dataset.cold"))<caveCold,'a brazier reverses the cold');
+ // An icicle strike is telegraphed and can hurt an explorer who stands under it.
+ const beforeHazard=Number(await evaluate("document.getElementById('snow-canvas').dataset.health"));
+ await evaluate("window.__frostgateCaveTeleport(290,206)");
+ await wait("Number(document.getElementById('snow-canvas').dataset.health)<100",6500);
+ assert.ok(Number(await evaluate("document.getElementById('snow-canvas').dataset.health"))<beforeHazard,'falling icicles make the cave dangerous');
+ // Walk to a cache and open it with E; loot is local and cannot duplicate.
+ await evaluate("window.__frostgateCaveTeleport(96,118)");
+ await wait("document.getElementById('snow-canvas').dataset.caveChest==='maw-cache'");
+ assert.ok((await evaluate("document.getElementById('snow-action').textContent")).includes('OPEN MAW CACHE'));
+ const beforeLoot=Number(await evaluate("document.getElementById('snow-canvas').dataset.lootTotal"));
+ await snowPress();
+ await wait("Number(document.getElementById('snow-canvas').dataset.lootTotal)>0");
+ const afterLoot=Number(await evaluate("document.getElementById('snow-canvas').dataset.lootTotal"));
+ assert.equal(afterLoot-beforeLoot,5,'the cache grants its authored loot once');
+ assert.equal(await evaluate("document.getElementById('snow-chests').textContent"),'CHESTS 1 / 8');
+ assert.ok(await evaluate("document.querySelectorAll('#snow-loot .snow-loot__slot').length>=2"),'the satchel renders pixel-art loot icons');
+ await screenshot('snow-cave-chest');
+ await snowPress();
+ assert.equal(Number(await evaluate("document.getElementById('snow-canvas').dataset.lootTotal")),afterLoot,'an emptied chest cannot be farmed');
+ // Leaving returns to the exact mouth and the cold meter disappears.
+ await evaluate("window.__frostgateCaveTeleport(290,364)");
+ await snowPress();
+ await wait("document.getElementById('snow-canvas').dataset.mode==='exterior'");
+ const frostCaveReturn=await snowPos();
+ assert.ok(Math.abs(frostCaveReturn[0]-2900)<2&&Math.abs(frostCaveReturn[1]-6500)<2,'leaving a cave returns to its mouth');
+ assert.equal(await evaluate("document.getElementById('snow-cold').hidden"),true,'the cold meter hides outside caves');
  await screenshot('snow-upper-mountain');
  await snowTeleport(1500,3560);
  await wait("document.getElementById('snow-canvas').dataset.nearest==='frost-watchtower'");
@@ -897,6 +1006,12 @@ try{
  assert.ok(await evaluate('document.documentElement.scrollWidth<=390'),'the snow destination must fit a 390px viewport');
  assert.ok(await evaluate('(()=>{const c=document.getElementById("snow-canvas").getBoundingClientRect(),a=document.getElementById("snow-action").getBoundingClientRect();return c.width>0&&a.width>=44&&a.height>=44&&a.right<=390})()'),'snow touch controls stay usable at 390px');
  assert.notEqual(await evaluate("getComputedStyle(document.getElementById('snow-joystick')).display"),'none','the snow destination keeps its joystick on touch sizes');
+ const snowTouchBefore=await snowPos();
+ const snowPad=await evaluate('(()=>{const r=document.getElementById("snow-joystick").getBoundingClientRect();return {x:r.x+r.width/2+28,y:r.y+r.height/2}})()');
+ await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[snowPad]});await delay(650);
+ await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await delay(200);
+ const snowTouchAfter=await snowPos();
+ assert.ok(snowTouchAfter[0]>snowTouchBefore[0]+15,'the mobile joystick walks right inside Frostgate');
  await screenshot('snow-mobile');
  await send('Emulation.setDeviceMetricsOverride',{width:430,height:932,deviceScaleFactor:1,mobile:true});
  await delay(200);
@@ -929,7 +1044,8 @@ try{
  assert.ok(await evaluate('document.documentElement.scrollWidth<=390'));
 
  assert.ok(await evaluate('(()=>{const m=document.getElementById("world-minimap"),r=m.getBoundingClientRect(),v=document.querySelector(".world-viewport").getBoundingClientRect(),c=document.getElementById("minimap-canvas").getBoundingClientRect(),s=getComputedStyle(m);return r.width<=112&&r.right<=390&&r.left>=0&&c.width>=90&&c.height>45&&s.left==="6px"&&s.bottom==="118px"&&r.left-v.left<=12&&v.bottom-r.bottom<=124})()'),'mobile minimap stays compact at the bottom-left of the viewport above touch controls');
- await wait('document.querySelectorAll(".world-minimap__label").length===6');
+ assert.ok(await evaluate('(()=>{const rect=id=>document.getElementById(id).getBoundingClientRect(),i=rect("item-hud"),j=rect("joystick"),b=rect("interact"),h=rect("world-hint"),m=rect("world-minimap");const hit=(a,c)=>!(a.right<c.left||a.left>c.right||a.bottom<c.top||a.top>c.bottom);return !hit(i,j)&&!hit(i,b)&&!hit(i,h)&&!hit(i,m)&&i.left>=0&&i.right<=390})()'),'touch item HUD clears the joystick, interact, hint and minimap');
+ await wait('document.querySelectorAll(".world-minimap__label").length===7');
  assert.ok(await evaluate('(()=>{const m=document.getElementById("world-minimap").getBoundingClientRect();return [...document.querySelectorAll(".world-minimap__label")].every(node=>{const r=node.getBoundingClientRect();return r.width>0&&r.left>=m.left-1&&r.right<=m.right+1&&r.top>=m.top-1&&r.bottom<=m.bottom+1&&parseFloat(getComputedStyle(node).fontSize)>=5})})()'),'all six labels stay inside a 390px compact map');
  await evaluate("document.getElementById('avatar-change').click()");await wait("document.getElementById('character-dialog').open");
  assert.ok(await evaluate('(()=>{const d=document.getElementById("character-dialog");return d.scrollWidth<=d.clientWidth+1&&document.documentElement.scrollWidth<=390})()'),'the character creator must not overflow a 390px viewport');
@@ -968,7 +1084,7 @@ try{
  assert.equal(await evaluate('document.getElementById("quick-chat-page").textContent'),'SOCIAL ▸');
  await evaluate('document.getElementById("quick-chat-page").click()');
  await wait('document.querySelector(".quick-chat__option[data-phrase=ttt]")');
- assert.deepEqual(await evaluate('[...document.querySelectorAll(".quick-chat__option")].map(option=>option.dataset.phrase)'),['ttt','rps','arena','explore']);
+ assert.deepEqual(await evaluate('[...document.querySelectorAll(".quick-chat__option")].map(option=>option.dataset.phrase)'),['ttt','rps','explore']);
  assert.equal(await evaluate('document.getElementById("quick-chat-page").textContent'),'GAME ▸');
  await evaluate('document.querySelector(".quick-chat__option[data-phrase=ttt]").click()');
  await wait('!document.getElementById("challenge-outgoing").hidden',5000);
@@ -996,7 +1112,7 @@ try{
  await delay(240);
  assert.ok(await evaluate('document.documentElement.scrollWidth<=430'),'the exploration UI must fit a 430px viewport');
  assert.ok(await evaluate('(()=>{const m=document.getElementById("world-minimap").getBoundingClientRect(),h=document.getElementById("world-hint").getBoundingClientRect();return m.right<=430&&m.left>=0&&m.bottom<=932&&h.right<=430})()'),'minimap and contextual hint stay inside a 430×932 viewport');
- assert.deepEqual(await evaluate('[...document.querySelectorAll(".world-minimap__label")].map(node=>node.textContent)'),['ARENA','CMPD','MKT','LAB','AGY','VLT'],'the 430px map keeps every public destination label');
+ assert.deepEqual(await evaluate('[...document.querySelectorAll(".world-minimap__label")].map(node=>node.textContent)'),['ARENA','CMPD','MKT','LAB','AGY','VLT','COL'],'the 430px map keeps every public destination label');
  assert.ok(await evaluate('(()=>{const m=document.getElementById("world-minimap").getBoundingClientRect();return [...document.querySelectorAll(".world-minimap__label")].every(node=>{const r=node.getBoundingClientRect();return r.width>0&&r.left>=m.left-1&&r.right<=m.right+1&&r.top>=m.top-1&&r.bottom<=m.bottom+1})})()'),'no label escapes the 430px compact map');
  const position430=await evaluate('JSON.parse(localStorage.getItem("agent-world-settings-v1")).position');
  const guest430=await secondBrowser.evaluate(`fetch('/api/worlds/main/presence/join',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({avatar:'visitor_ember',position:{x:${position430.x+36},y:${position430.y}},direction:'left',activity:'Exploring'})}).then(async response=>({status:response.status,...await response.json()}))`);
