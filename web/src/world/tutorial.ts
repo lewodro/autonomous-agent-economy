@@ -525,7 +525,7 @@ export function drawTutorialSlide(canvas: HTMLCanvasElement, slide: TutorialSlid
     r(cx - 18, base - 70, 36, 8, '#6b4f36'); r(cx - 14, base - 62, 8, 18, '#5a402b'); r(cx + 6, base - 62, 8, 18, '#5a402b');
     r(cx - 18, base - 98, 8, 30, '#493828'); r(cx - 10, base - 92, 20, 24, '#8a6847'); r(cx - 8, base - 90, 16, 20, '#a17b4f');
     r(cx - 4, base - 96, 8, 8, '#d7b675');
-    for (let row = 0; row < 3; row++) for (let seat = 0; seat < 7; seat++) r(220 + seat * 30 - row * 6, 196 + row * 14, 18, 8, row % 2 === 0 ? '#263a30' : '#22352c');
+    for (let row = 0; row < 2; row++) for (let seat = 0; seat < 7; seat++) r(220 + seat * 30 - row * 6, 176 + row * 12, 18, 7, row % 2 === 0 ? '#263a30' : '#22352c');
     const sparkle = Math.floor(time / 450) % 3;
     if (sparkle === 0) r(cx + 26, base - 106, 2, 2, '#fff0b8');
     if (sparkle === 1) r(cx - 30, base - 100, 2, 2, '#f0cf75');
@@ -546,12 +546,25 @@ export function drawTutorialSlide(canvas: HTMLCanvasElement, slide: TutorialSlid
   } else {
     paintWallet(c, r, time);
   }
-  // Footer: title and one-line summary.
+  // Footer: title and a summary that wraps to at most two lines. Larger type
+  // than the scene labels keeps the card legible when a phone scales it down.
   c.textAlign = 'left';
-  c.fillStyle = slide.accent; c.font = 'bold 20px ui-monospace, monospace';
-  c.fillText(slide.title, 20, 244);
-  c.fillStyle = '#b9c2b0'; c.font = '12px ui-monospace, monospace';
-  c.fillText(slide.summary.length > 92 ? `${slide.summary.slice(0, 89)}...` : slide.summary, 20, 265);
+  c.fillStyle = slide.accent; c.font = 'bold 24px ui-monospace, monospace';
+  c.fillText(slide.title, 20, 240);
+  c.fillStyle = '#b9c2b0'; c.font = '14px ui-monospace, monospace';
+  const words = slide.summary.split(' ');
+  const lines: string[] = [];
+  let line = '';
+  for (const word of words) {
+    const candidate = line ? `${line} ${word}` : word;
+    if (line && c.measureText(candidate).width > 596) {
+      lines.push(line);
+      line = word;
+      if (lines.length === 1) break;
+    } else line = candidate;
+  }
+  if (line && lines.length < 2) lines.push(line);
+  lines.forEach((value, index) => c.fillText(value, 20, 260 + index * 16));
   c.restore();
 }
 
