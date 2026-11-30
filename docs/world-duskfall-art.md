@@ -37,3 +37,4 @@ visual effect or remove collision to make the gate traversable.
 - The six authored scenes are landmarks along one approach, not separate regions.
 - Route clearance takes precedence over prop placement near the central road and viewpoints.
 - Small plants remain passable while trees, ruins and water use shared map collision data.
+- Any future gate unlock must authorize entry separately from the gate's visual state.
