@@ -89,9 +89,11 @@ try{
  await evaluate("document.getElementById('character-close').click()");
  secondBrowser=await connectSecondBrowser();await secondBrowser.send('Runtime.enable');await secondBrowser.send('Page.enable');
  await secondBrowser.send('Page.navigate',{url:base+'/world'});
- await secondBrowser.wait("document.getElementById('connection')?.textContent.includes('HERE')");
- const secondWorldJoin=await secondBrowser.evaluate("fetch('/api/worlds/main/presence/join',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({avatar:'visitor_ember',position:{x:560,y:480},direction:'down',activity:'Exploring'})}).then(async response=>({status:response.status,...await response.json()}))");
- assert.equal(secondWorldJoin.status,201,'the independent browser should receive its own world actor');assert.notEqual(secondWorldJoin.presence_id,localPlayerId);
+ // The world joins on load. A manual second join races that first request and
+ // can leave a ghost visitor, so inspect the independent browser's live actor.
+ await secondBrowser.wait("document.getElementById('connection')?.textContent.includes('2 HERE')");
+ const secondWorldPlayer=await secondBrowser.evaluate(`fetch('/api/worlds/main/presence').then(r=>r.json()).then(s=>s.players.find(p=>p.player_id!==${JSON.stringify(localPlayerId)}))`);
+ assert.ok(secondWorldPlayer,'the independent browser should receive its own world actor');assert.notEqual(secondWorldPlayer.player_id,localPlayerId);
  await wait("document.getElementById('connection').textContent.includes('2 HERE')&&document.getElementById('world-canvas').getAttribute('aria-label').includes('1 other visitor online')");
  await secondBrowser.wait(`fetch('/api/worlds/main/presence').then(r=>r.json()).then(s=>{const p=s.players.find(p=>p.player_id===${JSON.stringify(localPlayerId)});return p?.appearance?.hair===${JSON.stringify(changedAppearance.hair)}&&p?.appearance?.body===${JSON.stringify(changedAppearance.body)}})`);
 
@@ -651,6 +653,33 @@ try{
  await delay(80);
  assert.equal(await secondBrowser.evaluate("fetch('/api/worlds/main/presence/move',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({position:{x:-108,y:430},direction:'right',animation_state:'walk'})}).then(r=>r.status)"),200,'second visitor moves beyond the former west boundary');
  assert.equal(await secondBrowser.evaluate("fetch('/api/worlds/main/presence/leave',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).then(r=>r.status)"),200);
+ // The southern gate is deliberately sealed. It records a discovery, reports
+ // the level-12 requirement, and never transfers the visitor into the darklands.
+ await teleportProbe('duskfall',300,2660,'duskfall-gate');
+ await wait("JSON.parse(document.querySelector('#world-lab pre').textContent).region==='DUSKFALL VERGE'");
+ await wait("document.getElementById('world-hint').textContent.includes('INSPECT THE SEALED GATE')");
+ await evaluate("document.getElementById('interact').click()");
+ await wait("document.getElementById('interaction-dialog').open&&document.getElementById('interaction-title').textContent==='DUSKFALL GATE'");
+ await wait("document.getElementById('interaction-content').textContent.includes('You have not reached level 12 yet')");
+ await wait("document.getElementById('interaction-content').textContent.includes('Required level 12')");
+ await wait("(()=>{const s=JSON.parse(document.querySelector('#world-lab pre').textContent);return s.discovered.includes('duskfall-gate')&&s.minimap.outer>=1})()");
+ await wait("!document.getElementById('discovery-toast').hidden&&document.getElementById('discovery-toast').textContent.includes('DUSKFALL GATE')");
+ assert.equal(await evaluate("['/world','/labs/world'].includes(location.pathname)"),true,'the sealed gate never leaves the overworld');
+ assert.equal(await evaluate("[...document.querySelectorAll('#interaction-content button')].map(button=>button.textContent).join(',')"),'NOT YET','the sealed gate offers no entry action');
+ await screenshot('duskfall-gate');
+ await evaluate("document.getElementById('interaction-close').click()");
+ await wait("!document.getElementById('interaction-dialog').open");
+ await wait('document.activeElement?.id==="world-canvas"');
+ await screenshot('duskfall-gate-closed');
+ await holdWorldKey('s',420);
+ await holdWorldKey('ArrowDown',420);
+ assert.ok(await evaluate("JSON.parse(document.querySelector('#world-lab pre').textContent).player.y<2681"),'WASD and arrow movement stop at the iron gate');
+ await evaluate("(()=>{const c=document.getElementById('world-canvas'),r=c.getBoundingClientRect();c.dispatchEvent(new PointerEvent('pointerdown',{clientX:r.left+r.width/2,clientY:r.bottom-8,bubbles:true}))})()");
+ await delay(520);
+ assert.ok(await evaluate("JSON.parse(document.querySelector('#world-lab pre').textContent).player.y<2681"),'click-to-move cannot pass the sealed threshold');
+ await teleportProbe('duskRest',-130,2270,'duskfall-lantern-rest');
+ await teleportProbe('duskPool',-20,2530,'duskfall-mirror-pool');
+ await teleportProbe('duskGarden',570,2490,'duskfall-forgotten-garden');
  // The far-north pass is a real threshold: it records a discovery, then opens
  // a separate snow destination with its own landmarks and return path.
  await teleportProbe('frostgate',576,-2320,'frostgate-pass');
