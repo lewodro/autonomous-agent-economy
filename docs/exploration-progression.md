@@ -43,6 +43,7 @@ Completing both discovery groups yields exactly enough credits for the first Iro
 
 Purchases, equips and potion use are server-authoritative idempotent commands.
 The browser never supplies prices, ownership or stats.
+Purchases resolve catalog item ids on the server before any inventory change is settled.
 
 ## Cave combat integration
 
