@@ -1,0 +1,217 @@
+import { distance } from '../world/vec.js';
+import { poseOf } from '../world/lookup.js';
+import { internalsOf } from '../internals.js';
+import { Feature } from './Feature.js';
+function inRegion(shape, point) {
+    if ('radius' in shape) {
+        return distance(point, shape.center) <= shape.radius;
+    }
+    return shape.from.every((a, i) => point[i] >= Math.min(a, shape.to[i]) && point[i] <= Math.max(a, shape.to[i]));
+}
+/** Where `shape` is now, with `pointOf` placing the entity a ball is on; none while that entity has no point. */
+function extentOf(shape, pointOf) {
+    if ('from' in shape) {
+        return shape;
+    }
+    const center = typeof shape.center === 'string' ? pointOf(shape.center) : shape.center;
+    return center && { center, radius: shape.radius };
+}
+/** From this many region × character checks a tick up, a sweep along the first axis picks who each region tests. */
+const SWEEP_FROM = 2000;
+/**
+ * Regions, and who is in each: places that inject memories or run callbacks while characters are in them
+ * (`addRegions({ Crypt: { from, to, memory } })`). Needs `withWorld` with `find` and `getPose`. A memory's id
+ * is the region's and the character's. The first time a character is ticked, any region memory a save brought back for
+ * it is dropped, and the regions it stands in pin theirs again on that tick.
+ *
+ * Regions are often the simplest way to give a mind what it needs, just when it needs it. Goals and pinned memories stay
+ * in a mind for good; a region's memory reaches the right characters at the right time and goes away once it is beside
+ * the point: a room's atmosphere, the dread at a monster's lair, a character's presence and aura, an item's instruction
+ * manual, one character's own take on a place, a pep talk as a journey begins. The prompt stays short, and minds stay on
+ * what matters. Cheap to have many of: with many regions and characters the check sweeps and prunes, so it grows as
+ * `n log n` rather than `n²`.
+ */
+export class RegionsFeature extends Feature {
+    constructor() {
+        super(...arguments);
+        this._regions = new Map();
+        /** Characters `forgetRegions` already ran for. */
+        this._seen = new WeakSet();
+        this.order = 10;
+    }
+    /** Add each of `regions` by its name ({@link add}). */
+    configure(regions) {
+        Object.entries(regions).forEach(([name, spec]) => this.add(name, spec));
+        return this;
+    }
+    /** Region `name` ({@link RegionSpec}). The same name again replaces it: everyone in the old one leaves first. */
+    add(name, spec) {
+        this.remove(name);
+        const on = 'radius' in spec && typeof spec.center === 'string' ? spec.center : undefined;
+        const region = { name, spec, on, extent: undefined, lo: Infinity, hi: -Infinity, inside: new Map() };
+        place(region, extentOf(spec, () => undefined));
+        this._regions.set(name, region);
+        this._byLo = undefined;
+        return this;
+    }
+    /** Remove regions by name: everyone `who` counted as inside leaves, its memory unpinned and `onExit` called. Unknown names are ignored. */
+    remove(...names) {
+        for (const name of names) {
+            const region = this._regions.get(name);
+            this._regions.delete(name);
+            this._byLo = undefined;
+            for (const [character, pinned] of region?.inside ?? []) {
+                this.leave(region, character, pinned, this.director.time);
+            }
+        }
+        return this;
+    }
+    /** Enter, stay or leave, for each character where the world puts it now, and each region on an entity where it puts that. One with no point is nowhere. */
+    beforeWatches({ dt, now }) {
+        const world = this.director.world;
+        if (!world) {
+            return;
+        }
+        const pointOf = (id) => poseOf(world, id)?.point;
+        for (const region of [...this._regions.values()].filter((r) => r.spec.until?.())) {
+            this.remove(region.name);
+        }
+        if (this._regions.size === 0) {
+            return;
+        }
+        for (const region of this._regions.values()) {
+            if (region.on !== undefined) {
+                place(region, extentOf(region.spec, pointOf));
+                this._byLo = undefined;
+            }
+        }
+        const characters = this.director.characters();
+        const placed = [];
+        for (const character of characters) {
+            if (!this._seen.has(character)) {
+                this._seen.add(character);
+                forgetRegions(character);
+            }
+            const point = pointOf(character.id);
+            if (point) {
+                placed.push([character, point]);
+            }
+        }
+        const present = new Set(characters);
+        const near = this._regions.size * placed.length >= SWEEP_FROM ? sweep(this._byLo ??= [...this._regions.values()].sort((a, b) => a.lo - b.lo), placed) : undefined;
+        for (const region of this._regions.values()) {
+            const { spec, extent, inside } = region;
+            const admitted = new Map();
+            for (const [character, point] of near ? near.get(region) ?? [] : placed) {
+                const ctx = extent && inRegion(extent, point) ? character.context() : undefined;
+                if (ctx !== undefined && this.admits(spec, character, ctx)) {
+                    admitted.set(character, ctx);
+                }
+            }
+            for (const [character, pinned] of inside) {
+                if (!present.has(character)) {
+                    // Gone from the cast, or rebuilt by a restore: dropped quietly.
+                    inside.delete(character);
+                }
+                else if (!admitted.has(character)) {
+                    this.leave(region, character, pinned, now);
+                }
+            }
+            for (const [character, ctx] of admitted) {
+                const pinned = inside.get(character);
+                if (pinned) {
+                    pinned.ctx = ctx;
+                    this.pin(region, character, pinned, now);
+                    spec.onStay?.(ctx, now - pinned.since, dt);
+                }
+                else {
+                    this.enter(region, character, ctx, now);
+                }
+            }
+        }
+    }
+    admits({ who }, character, ctx) {
+        return who === undefined || (typeof who === 'string' ? this.director.isMet(character.id, who) : who(ctx));
+    }
+    enter(region, character, ctx, now) {
+        const pinned = { since: now, ctx };
+        this.pin(region, character, pinned, now);
+        region.inside.set(character, pinned);
+        region.spec.onEnter?.(ctx);
+    }
+    /**
+     * Pin the memory as `spec.memory` reads now (once): added, replaced when it or who knows it changed, dropped when it
+     * is empty. It is the character's note, known by it and the collective that thinks for it, which reads it with the
+     * character's name in front (`Tom: This room smells of flowers.`); a move pins it again for the new one.
+     */
+    pin({ name, spec }, character, pinned, now) {
+        const read = spec.memory;
+        const text = typeof read === 'function' ? read(pinned.ctx) : read;
+        const group = character.collective?.id;
+        if (text === pinned.text && group === pinned.group) {
+            return;
+        }
+        const id = memoryID(name, character);
+        internalsOf(character.persona.memory).drop(id);
+        if (text) {
+            character.persona.memory.add({ id, category: 'semantic', text, knownBy: [character.id, ...group ? [group] : []], writer: character.id, tags: ['region', name], pinned: true }, now);
+        }
+        Object.assign(pinned, { text, group });
+    }
+    leave({ name, spec, inside }, character, { since, ctx }, now) {
+        internalsOf(character.persona.memory).drop(memoryID(name, character));
+        inside.delete(character);
+        spec.onExit?.(ctx, now - since);
+    }
+}
+/** Put `region` at `extent`, and its span on the first axis with it; one with no extent spans nothing. */
+function place(region, extent) {
+    region.extent = extent;
+    [region.lo, region.hi] = !extent ? [Infinity, -Infinity]
+        : 'radius' in extent ? [extent.center[0] - extent.radius, extent.center[0] + extent.radius]
+            : [Math.min(extent.from[0], extent.to[0]), Math.max(extent.from[0], extent.to[0])];
+}
+/**
+ * For each region, the characters within its extent on the first axis: regions sorted by where they start, characters
+ * by where they stand, and one sweep across both keeping the regions open at each character.
+ */
+function sweep(byLo, placed) {
+    const near = new Map();
+    let open = [];
+    let next = 0;
+    for (const body of [...placed].sort((a, b) => a[1][0] - b[1][0])) {
+        const x = body[1][0];
+        while (next < byLo.length && byLo[next].lo <= x) {
+            open.push(byLo[next++]);
+        }
+        open = open.filter((region) => region.hi >= x);
+        for (const region of open) {
+            const bodies = near.get(region);
+            if (bodies) {
+                bodies.push(body);
+            }
+            else {
+                near.set(region, [body]);
+            }
+        }
+    }
+    return near;
+}
+/**
+ * Called when a `character` gets added and before it gets memories pinned from regions it stands in.
+ * This makes sure a character restored from a save drops the region lines its save kept and re-pins the right ones.
+ */
+function forgetRegions(character) {
+    const { memory } = character.persona;
+    const suffix = `:${character.id}`;
+    for (const record of memory.all().filter((r) => r.id.startsWith('region:') && r.id.endsWith(suffix))) {
+        internalsOf(memory).drop(record.id);
+    }
+}
+function memoryID(name, character) {
+    return `region:${name}:${character.id}`;
+}
+export function addRegions(regions) {
+    return this.configureFeature((RegionsFeature), () => new RegionsFeature(), (feature) => feature.configure(regions));
+}
+//# sourceMappingURL=RegionsFeature.js.map

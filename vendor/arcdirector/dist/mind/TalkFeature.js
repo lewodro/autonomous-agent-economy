@@ -1,0 +1,727 @@
+import { firstStep } from '../arc/arc-types.js';
+import { argBase, groupTargets } from '../arc/stock-verbs.js';
+import { sayToOf } from '../character/arc-runner.js';
+import { callEach } from '../director/director-types.js';
+import { Feature } from '../director/Feature.js';
+import { isRecord } from '../json.js';
+import { idsIn, namedText, personOf, showNamingText, textSegments, parseTextWithIDs, showTextWithIDs, voiceOf } from '../character/text-with-ids.js';
+import { personSegments, showInPerson } from '../character/person.js';
+import { wayBlocked } from '../world/geometry-kernels.js';
+import { poseOf } from '../world/lookup.js';
+import { noWayTo } from '../world/route.js';
+import { cosToward, distance, showsFace } from '../world/vec.js';
+import { Knows } from '../character/NameBook.js';
+import { hand, internalsOf } from '../internals.js';
+import { blockedAgainHint, sayRangeHint } from './prompt.js';
+import { addressees, DEFAULT_TALK_CONFIG, heardLine, isNamed, SAY_TONES, listenerNames, saidBy, saysLine, speechMentionsName, talkLine, uniqueNames, wordsOf, } from './talk.js';
+/** Lines kept to tell a repeat from something new. */
+const SAID_CAP = 6;
+/** Share of a new line's content words an earlier line already had that makes the new line old news. */
+const REPEAT_OVERLAP = 0.8;
+/** Content words a line needs before it can be old news: one with fewer is never turned down. */
+const REPEAT_MIN_WORDS = 2;
+/** How squarely two characters must face each other to be talking face to face: within 45° of each other. */
+const FACING = Math.SQRT1_2;
+/** Long words that carry no content of their own. */
+const FILLER = new Set(['about', 'again', 'already', 'could', 'excuse', 'hello', 'might', 'perhaps', 'please', 'really', 'should', 'sorry', 'still', 'thank', 'thanks', 'their', 'there', 'these', 'those', 'where', 'which', 'while', 'would']);
+/**
+ * The content words of a line, to tell a repeat from something new however it is reworded. Each word is cut
+ * to its first five letters, a crude stem that makes "lowering" and "lower" the same word.
+ */
+function gistOf(text) {
+    return new Set(text.toLowerCase().split(/[^a-z0-9]+/)
+        .filter((w) => w.length >= 5 && !FILLER.has(w))
+        .map((w) => w.slice(0, 5)));
+}
+/** `text` as `mind` reads it, in its own names. */
+function shown(mind, text) {
+    return showNamingText(text, (id) => mind.nameOf(id));
+}
+/** {@link TalkOptions.labelAloud}'s default. */
+function labelAloud({ kind, addressed }) {
+    return addressed ? (kind === 'stranger' ? 'stranger' : 'you there') : `that ${kind}`;
+}
+/**
+ * NPC-to-NPC talk (`withTalk({ inRange, others, onSpoke })`): `say` reaches whoever the host says is in range, as a
+ * `HeardSpeech` event for the mind that listens through them, and speakers and listeners face and approach (`face`, `approach`).
+ * Every mind gets the `earshot` sense and tool, the sense ending in how its voice talks unasked (its spec's `talk`, else
+ * `withTalk({ instructions })`; `TalkInstructions`); a reply's `say` to someone out of earshot with no way there, or a verb
+ * toward someone it found no way to while the way is still blocked, goes back to it. Added to a director it listens
+ * through the cast's minds; on its own, through the solo characters handed it ({@link TalkFields.listen}). The rules:
+ * the README's Talk and map.
+ */
+export class TalkFeature extends Feature {
+    constructor(options) {
+        super();
+        /** The solo characters it listens through while on no director, by id. */
+        this._listeners = new Map();
+        this._muffled = new Map();
+        /** Each speaker's last line, by {@link wordsOf}. */
+        this._lastSaid = new Map();
+        /** The last line each character made out, by {@link wordsOf}, who said it, and when. */
+        this._lastHeard = new Map();
+        /** When a line to no one in particular last woke each listener. */
+        this._wokeAt = new WeakMap();
+        this._minds = new WeakMap();
+        this._onSpoke = [];
+        this._onHeard = [];
+        this._labelAloud = labelAloud;
+        this._tones = new Map(Object.entries(SAY_TONES));
+        this.config = { ...DEFAULT_TALK_CONFIG };
+        this.order = 40;
+        // ---- Each mind's half ----
+        /** Who a mind's voice can talk to now. */
+        this.earshot = (ctx, mind) => (mind.voice.embodied ? [this.earshotText(mind), this.talkOf(mind)].filter(Boolean).join('\n') : undefined);
+        this._sense = options;
+        this.configure(options);
+        hand(this, {
+            listen: (runner) => {
+                this._listeners.set(runner.id, runner);
+            },
+        });
+    }
+    /** Who is in range, and how speakers and listeners face and approach (`TalkSense`). */
+    get sense() {
+        return this._sense;
+    }
+    /** Talk through this sense from now on; the config it names is set, its tones added, and its listener added once. */
+    configure({ onSpoke, onHeard, tones, labelAloud, ...options }) {
+        this._labelAloud = labelAloud ?? this._labelAloud;
+        const config = Object.keys(DEFAULT_TALK_CONFIG);
+        // A second call adds to the first, as every `with*` does: `withTalk({ onSpoke })` keeps the range given before.
+        this._sense = { ...this._sense, ...Object.fromEntries(Object.entries(options).filter(([key, value]) => !config.includes(key) && value !== undefined)) };
+        Object.assign(this.config, Object.fromEntries(Object.entries(options).filter(([key, value]) => config.includes(key) && value !== undefined)));
+        if (onSpoke && !this._onSpoke.includes(onSpoke)) {
+            this._onSpoke.push(onSpoke);
+        }
+        if (onHeard && !this._onHeard.includes(onHeard)) {
+            this._onHeard.push(onHeard);
+        }
+        Object.entries(tones ?? {}).forEach(([name, tone]) => this._tones.set(name, tone));
+        if (tones && this.attached) {
+            this.verbsChanged();
+        }
+        return this;
+    }
+    install() {
+        this.director.withSenses((s) => s.add('earshot', this.earshot)).withTools((t) => t.add('earshot', this.tool));
+    }
+    /** `say`'s `as` is one of the tones registered, stock and the host's, in its help and its reply schema alike. */
+    verbsChanged() {
+        this.director.verbs.argNames('say', 'as', [...this._tones.keys()]);
+    }
+    /** What the tone `as` names is, plainly (none) without one or for a name no tone has. */
+    toneOf(as) {
+        return as === undefined ? undefined : this._tones.get(as);
+    }
+    /** The feeling character `id` shows as it speaks, where there are feelings. */
+    feelingOf(id) {
+        return this.attached ? this.director.getFeelings()?.of(id) : undefined;
+    }
+    /** How a line said `how` is said, in every feature's words (`Feature.manner`): `shouts angrily`; none said plainly. */
+    mannerOf(how) {
+        return (this.attached ? internalsOf(this.director).features : [this]).map((feature) => feature.manner(how)).filter(Boolean).join(' ') || undefined;
+    }
+    /** A line said in a tone, said so: `Wolf (growls, to you): …`. */
+    manner(turn) {
+        return this.toneOf(turn.as)?.says;
+    }
+    afterMoves({ now }) {
+        this.tick(now);
+    }
+    /**
+     * Each listener by a character it listens through: on a director, the runner whose mind thinks for each in the cast
+     * (`ArcRunner.owner`). A collective listens through each of its characters, and hears each line once, from whichever
+     * heard it best.
+     */
+    listeners() {
+        if (!this.attached) {
+            return [...this._listeners];
+        }
+        return [...this.director.characters(), ...this.director.collectives()].flatMap((runner) => (runner.owner ? [[runner.id, runner.owner]] : []));
+    }
+    /** A character it listens through, or a host-facing name that `names()` maps back to one (`Herbalist` for Fern). */
+    listenerFor(id) {
+        const listeners = this.listeners();
+        const want = id.trim().toLowerCase();
+        return listeners.find(([key]) => key === id)?.[1]
+            ?? (want ? listeners.find(([key]) => key.toLowerCase() === want || listenerNames(this.sense, key).some((n) => n.trim().toLowerCase() === want))?.[1] : undefined);
+    }
+    /** `id` as `observerID`'s mind names it. */
+    label(observerID, id) {
+        return this.listenerFor(observerID)?.mind?.nameOf(id) ?? id;
+    }
+    /** Ids currently close enough to talk to `speakerID`. */
+    nearby(speakerID) {
+        return this.sense.others(speakerID).filter((id) => id && id !== speakerID && this.sense.inRange(speakerID, id));
+    }
+    /** Whether `listenerID` would make out `speakerID`'s words said `as` a tone, not just hear them muffled. */
+    clear(speakerID, listenerID, as) {
+        return this.heardAs(speakerID, listenerID, as) === 'words';
+    }
+    /** How `listenerID` hears a line `speakerID` says `as` a tone: the host's `heardAs`, else hearing's, else every word. */
+    heardAs(speakerID, listenerID, as) {
+        const hearing = this.hearing();
+        return this.sense.heardAs ? this.sense.heardAs(speakerID, listenerID, as) : hearing ? hearing.speech(speakerID, listenerID, this.toneOf(as)) : 'words';
+    }
+    /** Hearing, where there is a world for it to measure lines in. */
+    hearing() {
+        return this.attached && this.director.world ? this.director.getHearing() : undefined;
+    }
+    /**
+     * Whether character `from` can tell who `id` is: it makes them out by sight now (or nothing sees), or they spoke
+     * within hearing of its `mind` lately, a voice it can answer by its name for that voice ({@link NameBook.hear}).
+     */
+    canTell(from, id, mind) {
+        return this.sees(from, id) || !!mind?.memory.heardFrom(id);
+    }
+    /** Whether `from` makes `id` out by sight now; where nothing sees, yes. */
+    sees(from, id) {
+        return !this.attached || this.director.getSight()?.sees(from, id) !== false;
+    }
+    /** `id` in talking range of `mind`'s voice, as it names them: by sight while it makes them out, else by their voice. */
+    nameIn(mind, id) {
+        return mind.nameOf(this.sees(mind.thinkThread(), id) ? id : voiceOf(id));
+    }
+    /**
+     * `spoken` with each label of `book`'s (the speaker's) as it is said aloud ({@link TalkOptions.labelAloud}): no one else
+     * knows it. `StrangerA, meet Joe.` said to StrangerA is `Stranger, meet Joe.`; capitalized where a sentence starts.
+     */
+    aloud(speakerID, spoken, book, targets) {
+        return spoken.replace(/[A-Za-z_][A-Za-z0-9_]*/g, (word, at) => {
+            const label = book.labelOf(word);
+            if (!label) {
+                return word;
+            }
+            const said = this._labelAloud({ ...label, addressed: targets.includes(label.id), speakerID });
+            return /(^|[.!?])\s*$/.test(spoken.slice(0, at)) ? said.charAt(0).toUpperCase() + said.slice(1) : said;
+        });
+    }
+    /** `line`, by id from the words of the speaker whose book is `book`, as `listener` takes it (`AcquaintanceFields.hearsay`). */
+    saidTo(listener, line, book) {
+        const acquaintance = this.attached ? this.director.getAcquaintance() : undefined;
+        const hears = listener.mind?.persona.names;
+        return acquaintance && hears && book ? internalsOf(acquaintance).hearsay(line, book, hears) : line;
+    }
+    /**
+     * Whether `from` sees `id`'s face: makes them out by sight while they face it (or which way they face is unknown).
+     * Where nothing sees, yes.
+     */
+    seesFace(from, id) {
+        const world = this.attached && this.director.getSight() ? this.director.world : undefined;
+        const [them, me] = world ? [poseOf(world, id), poseOf(world, from)] : [];
+        return this.sees(from, id) && (!them || !me || showsFace(them.facing, them.point, me.point));
+    }
+    /**
+     * What each mind that hears `speakerID` (through `heardBy`), and each of its characters that does, makes of the voice
+     * ({@link NameBook.hear}): its own character's, always theirs; another's, tied to their look where it sees their face,
+     * and to their name where the line introduces them (`introduced`) and that one made out the words (`clear`); others the
+     * line introduces, it learns by name where it also sees their face. What each mind is to be told of a name it learned,
+     * once, after the line (`AcquaintanceFields.learning`).
+     */
+    place(speakerID, heardBy, clear = () => false, introduced = []) {
+        const acquaintance = this.attached ? this.director.getAcquaintance() : undefined;
+        const tells = [];
+        const hear = (book, by, own, learner) => {
+            const heard = by.filter(clear);
+            const learn = () => book.hear(speakerID, { face: own || by.some((id) => this.seesFace(id, speakerID)), named: !own && heard.length > 0 && introduced.includes(speakerID) });
+            if (!acquaintance) {
+                learn();
+                return [];
+            }
+            // Others it introduces: whoever made out the words, and sees their face, learns their name, tied to it.
+            const others = introduced.filter((other) => other !== speakerID && !by.includes(other) && heard.some((id) => this.seesFace(id, other)));
+            return [
+                internalsOf(acquaintance).learning(learner, book, speakerID, learn),
+                ...others.map((other) => internalsOf(acquaintance).learning(learner, book, other, () => book.learn(other, [Knows.Name, Knows.Look]))),
+            ].filter((tell) => tell !== undefined);
+        };
+        for (const listener of new Set(heardBy.map((id) => this.listenerFor(id)))) {
+            const its = heardBy.filter((id) => this.listenerFor(id) === listener);
+            // A character no mind listens through is no one's own.
+            const own = !!listener && this.listenerFor(speakerID) === listener;
+            if (listener?.mind) {
+                tells.push(...hear(listener.mind.persona.names, its, own, listener.id));
+            }
+            for (const id of its) {
+                const persona = (this.attached ? this.director.character(id) : this._listeners.get(id))?.persona;
+                if (persona && persona !== listener?.mind?.persona) {
+                    hear(persona.names, [id], own, id);
+                }
+            }
+        }
+        return tells;
+    }
+    /** Who of `nearby` (in talking range of `mind`'s voice) it can tell, and how many more it cannot make out, in words. */
+    named(mind, nearby) {
+        const known = nearby.filter((id) => !this.attached || this.canTell(mind.thinkThread(), id, mind));
+        const n = nearby.length - known.length;
+        return { known, strangers: n === 0 ? [] : [n === 1 ? 'someone you cannot make out' : `${n} people you cannot make out`] };
+    }
+    /** Whether `say` would deliver, without speaking: whoever it is `to` in range, or for a line to all, someone. */
+    canSay(speakerID, to) {
+        const check = this.sayCheck(speakerID, to);
+        return { ...check, reason: check.reason && showNamingText(check.reason, (id) => this.label(speakerID, id)) };
+    }
+    /** As {@link canSay}, its reason naming by id. */
+    sayCheck(speakerID, to) {
+        const nearby = this.nearby(speakerID);
+        const targets = addressees(to);
+        if (targets.includes(speakerID)) {
+            return { ok: false, reason: 'talking to yourself', nearby };
+        }
+        if (targets.length === 0) {
+            if (nearby.length === 0) {
+                return { ok: false, reason: 'no one in earshot', nearby };
+            }
+            return { ok: true, nearby };
+        }
+        const mind = this.attached ? this.director.character(speakerID)?.mind : undefined;
+        for (const name of targets) {
+            if (!this.sense.inRange(speakerID, name)) {
+                return { ok: false, reason: (named) => `${named(name)} is not in earshot`, nearby };
+            }
+            if (mind && !this.canTell(mind.thinkThread(), name, mind)) {
+                return { ok: false, reason: `no one you can make out here answers to ${mind.persona.names.peek(name) ?? name}; get closer first`, nearby };
+            }
+        }
+        return { ok: true, nearby };
+    }
+    say(speakerID, text, to, timestamp = 0, as) {
+        const spoken = text.trim();
+        if (!spoken) {
+            return { status: 'failed', verb: 'say', reason: 'nothing to say' };
+        }
+        const check = this.sayCheck(speakerID, to);
+        if (!check.ok) {
+            return { status: 'failed', verb: 'say', reason: check.reason };
+        }
+        const parrot = this.parrot(speakerID, spoken);
+        if (parrot) {
+            return { status: 'failed', verb: 'say', reason: parrot };
+        }
+        const targets = addressees(to ?? this.addressee(speakerID, timestamp));
+        const heardBy = this.hearers(speakerID, targets, as);
+        // Asked before anyone turns to anyone for this line.
+        const facing = heardBy.filter((id) => this.faceToFace(speakerID, id));
+        const tone = this.toneOf(as);
+        const feeling = this.feelingOf(speakerID);
+        const how = { ...tone ? { as } : {}, ...feeling ? { feeling } : {} };
+        // Kept by id from the speaker's words once: each listener hears its own names, a screen the speaker's.
+        const book = this.attached ? this.director.character(speakerID)?.mind?.persona.names : undefined;
+        // A voice's name stays a word: said aloud, it names no one the listener could tell.
+        const line = book ? parseTextWithIDs(this.aloud(speakerID, spoken, book, targets), (word) => [book.idOf(word)].find((id) => id === undefined || personOf(id) === id)) : [spoken];
+        const display = (id) => book?.display(id) ?? id;
+        const utterance = {
+            speakerID, text: showTextWithIDs(line, display), segments: () => textSegments(line, display), to: targets.length > 1 ? targets : targets[0], heardBy, timestamp, ...how,
+        };
+        this.attend(utterance);
+        const clearness = new Map(heardBy.map((id) => [id, this.clear(speakerID, id, as)]));
+        // Whom the line introduces, its speaker or others it points out: whoever makes out the words learns their names.
+        const acquaintance = this.attached ? this.director.getAcquaintance() : undefined;
+        const introduced = acquaintance ? internalsOf(acquaintance).introduced(speakerID, spoken, targets) : [];
+        const tells = this.place(speakerID, heardBy, (id) => clearness.get(id) === true, introduced);
+        callEach('onSpoke', this._onSpoke, [utterance], this.attached ? (entry) => this.director.log(entry) : undefined);
+        const clearly = [];
+        const reached = new Set();
+        // Clear hearers first, so a mind listening through several characters takes the clearest.
+        for (const id of [...heardBy].sort((a, b) => Number(clearness.get(b)) - Number(clearness.get(a)))) {
+            const clear = clearness.get(id) === true;
+            if (clear && id !== speakerID) {
+                clearly.push(id);
+            }
+            if (this._onHeard.length > 0 && id !== speakerID) {
+                this.tellHeard(id, utterance, line, spoken, clear);
+            }
+            const listener = this.listenerFor(id);
+            if (!listener || reached.has(listener) || saidBy(listener, speakerID)) {
+                continue;
+            }
+            reached.add(listener);
+            const names = this.namesFor(listener);
+            const mentioned = speechMentionsName(spoken, names.ours);
+            const addressed = isNamed(targets, names.you);
+            const said = this.saidTo(listener, line, book);
+            const heard = heardLine(voiceOf(speakerID), said, addressed, targets, clear, mentioned, this.mannerOf(how));
+            // Said to any of its characters, it is meant for this mind, though only its voice is "you".
+            const meant = addressed || mentioned || isNamed(targets, names.ours) || !!tone?.wakes || facing.includes(id);
+            // Its characters that heard it as this one did, clearly or muffled, and its speaker, when it is one of them and the
+            // line is clear: what others caught of it muffled is never what it said.
+            const knownBy = [...clear && this.listenerFor(speakerID) === listener ? [speakerID] : [], ...heardBy.filter((other) => other !== speakerID && clearness.get(other) === clear && this.listenerFor(other) === listener)];
+            this.hear(listener, knownBy, speakerID, targets, heard, this.wakes(listener, meant, targets, clear, timestamp), timestamp, clear ? { speakerID, to: targets, text: said, ...how } : undefined);
+            if (!clear && this.config.rehear > 0) {
+                const list = this._muffled.get(id) ?? [];
+                list.push({ speakerID, spoken, said: line, targets, until: timestamp + this.config.rehear, ...how });
+                this._muffled.set(id, list);
+            }
+        }
+        // Told after the line that taught it.
+        tells.forEach((tell) => tell());
+        this.hearing()?.spoke(speakerID, spoken, tone);
+        const words = wordsOf(spoken);
+        this._lastSaid.set(speakerID, words);
+        for (const id of clearly) {
+            this._lastHeard.set(id, { speakerID, words, at: timestamp });
+        }
+        // Who it was for and could not make out the words, so the speaker knows the line did not land.
+        const muffled = (targets.length > 0 ? targets : heardBy.filter((id) => this.sense.addresses?.(speakerID, id) ?? true)).filter((id) => id !== speakerID && heardBy.includes(id) && !clearly.includes(id));
+        const reason = (name) => {
+            const names = (ids) => ids.map(name).join(', ');
+            const said = targets.length > 0 ? `to ${names(targets)}` : clearly.length > 0 ? `heard by ${names(clearly)}` : 'no one made out the words';
+            return muffled.length > 0 ? `${said}; too far for ${names(muffled)} to make out the words: get closer` : said;
+        };
+        return { status: 'ok', verb: 'say', reason, heard: clearly, to: targets };
+    }
+    /**
+     * An offer `speakerID` makes aloud (`offer`), told as `event`: to whom it is `to`, else to everyone who makes out its
+     * words. It wakes them as a line would ({@link wakes}): one to them at once, an open one at most once a cooldown.
+     */
+    offered(speakerID, to, event, timestamp = 0) {
+        const targets = to === undefined ? [] : [to];
+        const reached = new Set();
+        const hearers = to === undefined ? this.hearers(speakerID, []).filter((id) => this.clear(speakerID, id)) : targets;
+        // Said aloud: its speaker by voice, as a line names them; whom it is about stays who they are.
+        const tells = this.place(speakerID, hearers);
+        const text = (name) => showNamingText(event.text, (id) => name(id === speakerID ? voiceOf(id) : id));
+        const who = event.who ?? [...new Set(idsIn(namedText(event.text)))];
+        for (const id of hearers) {
+            const listener = this.listenerFor(id);
+            if (listener?.mind && !reached.has(listener) && !saidBy(listener, speakerID)) {
+                reached.add(listener);
+                // Every character of its that heard it.
+                const knownBy = hearers.filter((other) => this.listenerFor(other) === listener);
+                listener.mind.pushEvent({ ...event, text, who, knownBy, timestamp, major: this.wakes(listener, targets.length > 0, targets, true, timestamp) });
+            }
+        }
+        tells.forEach((tell) => tell());
+    }
+    /**
+     * Whom `speakerID`'s line to no one in particular is said to (`TalkConfig.replyWindow`): whoever it last heard say
+     * something lately, still in earshot, else the only one in earshot; no one when neither, or it could not say it to them.
+     */
+    addressee(speakerID, now) {
+        const nearby = this.nearby(speakerID);
+        const last = this._lastHeard.get(speakerID);
+        const to = last && now - last.at < this.config.replyWindow && nearby.includes(last.speakerID) ? last.speakerID : nearby.length === 1 ? nearby[0] : undefined;
+        return to && this.sayCheck(speakerID, to).ok ? to : undefined;
+    }
+    /**
+     * Whether a line wakes `listener` (`TalkConfig`): at once when it is `meant` for it (to it, naming it, in a tone that
+     * wakes, or face to face); one to no one in particular, heard `clear`ly, at most once a cooldown; one to others, never.
+     */
+    wakes(listener, meant, targets, clear, now) {
+        if (meant) {
+            return true;
+        }
+        if (targets.length > 0 || !clear || now - (this._wokeAt.get(listener) ?? -Infinity) < this.config.untargetedWakeCooldown) {
+            return false;
+        }
+        this._wokeAt.set(listener, now);
+        return true;
+    }
+    /** Whether `a` and `b` stand within `TalkConfig.faceToFaceRange` of each other, each facing the other: talking to each other. */
+    faceToFace(a, b) {
+        const world = this.attached && this.config.faceToFaceRange > 0 ? this.director.world : undefined;
+        const [pa, pb] = world ? [poseOf(world, a), poseOf(world, b)] : [];
+        return !!pa?.facing && !!pb?.facing && distance(pa.point, pb.point) <= this.config.faceToFaceRange
+            && cosToward(pa.facing, pa.point, pb.point) >= FACING && cosToward(pb.facing, pb.point, pa.point) >= FACING;
+    }
+    /**
+     * `onHeard` for character `id`, if the library knows it: `utterance` as it made it out, in its names, `line` (what
+     * was `spoken`, by id) told as it heard it, clearly or not, as its mind is told.
+     */
+    tellHeard(id, { heardBy, ...said }, line, spoken, clear) {
+        const runner = this.attached ? this.director.character(id) : this._listeners.get(id);
+        if (!runner) {
+            return;
+        }
+        const { speakerID } = said;
+        const targets = addressees(said.to);
+        const own = this.namesOf([id]);
+        const heard = heardLine(voiceOf(speakerID), line, isNamed(targets, own), targets, clear, speechMentionsName(spoken, own), this.mannerOf(said));
+        const thinker = runner.owner ?? runner;
+        // A mind's book names the voice; with none, a voice is someone unless it sees them.
+        const shown = (who) => (thinker.mind || personOf(who) === who ? who : this.sees(id, speakerID) ? speakerID : undefined);
+        const name = (who, start) => {
+            const as = shown(who);
+            return as === undefined ? (start ? 'Someone' : 'someone') : thinker.persona.names.display(as);
+        };
+        const made = { ...said, text: showInPerson(heard, (who) => who === id, name), segments: () => personSegments(heard, (who) => who === id, name), clarity: clear ? 'clear' : 'muffled' };
+        callEach('onHeard', this._onHeard, [id, made], this.attached ? (entry) => this.director.log(entry) : undefined);
+    }
+    /** Deliver muffled lines in full to listeners who came close enough. On a director, every tick does. */
+    tick(now) {
+        for (const [id, list] of this._muffled) {
+            const keep = list.filter((row) => {
+                if (now >= row.until) {
+                    return false;
+                }
+                const listener = this.listenerFor(id);
+                if (listener && saidBy(listener, row.speakerID)) {
+                    return false;
+                }
+                if (!listener || !this.clear(row.speakerID, id, row.as)) {
+                    return !!listener;
+                }
+                const names = this.namesFor(listener);
+                const addressed = isNamed(row.targets, names.you);
+                const meant = addressed || isNamed(row.targets, names.ours) || speechMentionsName(row.spoken, names.ours) || !!this.toneOf(row.as)?.wakes || this.faceToFace(row.speakerID, id);
+                this._lastHeard.set(id, { speakerID: row.speakerID, words: wordsOf(row.spoken), at: now });
+                const acquaintance = this.attached ? this.director.getAcquaintance() : undefined;
+                const book = this.attached ? this.director.character(row.speakerID)?.mind?.persona.names : undefined;
+                const tells = this.place(row.speakerID, [id], () => true, acquaintance ? internalsOf(acquaintance).introduced(row.speakerID, row.spoken, row.targets) : []);
+                const said = this.saidTo(listener, row.said, book);
+                const text = saysLine(voiceOf(row.speakerID), said, row.targets, ', now clear', this.mannerOf(row));
+                this.hear(listener, [id], row.speakerID, row.targets, text, this.wakes(listener, meant, row.targets, true, now), now, { speakerID: row.speakerID, to: row.targets, text: said, ...row.as ? { as: row.as } : {}, ...row.feeling ? { feeling: row.feeling } : {} });
+                tells.forEach((tell) => tell());
+                return false;
+            });
+            if (keep.length > 0) {
+                this._muffled.set(id, keep);
+            }
+            else {
+                this._muffled.delete(id);
+            }
+        }
+    }
+    /** Why `spoken` would only parrot: `speakerID`'s own last line again, or the last line it heard. None while `repeats`. */
+    parrot(speakerID, spoken) {
+        const rule = this.config.repeats;
+        if (rule === true) {
+            return undefined;
+        }
+        const words = wordsOf(spoken);
+        const heard = this._lastHeard.get(speakerID);
+        const flagged = !words
+            ? undefined
+            : this._lastSaid.get(speakerID) === words
+                ? 'you already said this, and it was heard: saying it again changes nothing, it was not wrong. You are not a parrot: say something new, or nothing. Remember, actions speak louder than words.'
+                : heard?.words === words && heard.speakerID !== speakerID
+                    ? (name) => `${name(heard.speakerID)} just said this, and it was heard: saying it again changes nothing, it was not wrong. You are not a parrot: say something of your own, or nothing. Remember, actions speak louder than words.`
+                    : undefined;
+        const verdict = flagged && typeof rule === 'function' ? rule(speakerID, spoken) : false;
+        return verdict === true ? undefined : typeof verdict === 'string' ? verdict : flagged;
+    }
+    /** The names a line uses when it is for `listener`: any character it listens through (`ours`), or its voice (`you`). */
+    namesFor(listener) {
+        const listening = this.listeners().filter(([, m]) => m === listener).map(([id]) => id);
+        return { ours: this.namesOf([listener.id, ...listening]), you: this.namesOf([listener.voice.id, listener.id]) };
+    }
+    /** `ids` and every name the host gives them (`names`). */
+    namesOf(ids) {
+        return uniqueNames(ids.flatMap((id) => [id, ...listenerNames(this.sense, id)]));
+    }
+    /** Tell `listener`'s mind a line its characters `knownBy` heard, kept by id as the library keeps it. */
+    hear(listener, knownBy, speakerID, targets, text, major, timestamp, turn) {
+        if (listener.mind) {
+            internalsOf(listener.mind).hold({ kind: 'HeardSpeech', text, who: [speakerID, ...targets], knownBy, tags: ['speech'], major, timestamp, remember: true, turn });
+        }
+    }
+    /** Who hears a line `speakerID` says `as` a tone: in range, let by the host's `hears`, and not drowned or out of earshot. */
+    hearers(speakerID, targets, as) {
+        const nearby = this.nearby(speakerID);
+        const allow = this.sense.hears;
+        return [...nearby, ...targets.filter((name) => !nearby.includes(name))]
+            .filter((id) => (!allow || allow(speakerID, id)) && (id === speakerID || this.heardAs(speakerID, id, as) !== undefined));
+    }
+    /** Whom a line is to (everyone who heard it, when to no one) and its speaker turn to each other; others who heard it, to the speaker. */
+    attend({ speakerID, to, heardBy }) {
+        const targets = addressees(to);
+        for (const id of targets.length > 0 ? targets : heardBy) {
+            this.oneWay(speakerID, id);
+            this.oneWay(id, speakerID);
+        }
+        for (const id of targets.length > 0 ? heardBy.filter((other) => !targets.includes(other)) : []) {
+            this.oneWay(id, speakerID);
+        }
+    }
+    oneWay(who, toward) {
+        if (!who || !toward || who === toward) {
+            return;
+        }
+        this.sense.face?.(who, toward);
+        this.sense.approach?.(who, toward);
+    }
+    /** How its voice talks unasked: its own {@link TalkStyle}, else the director's instructions; none without either. */
+    talkOf(mind) {
+        return talkLine(this.attached ? internalsOf(this.director).cast.specs.get(mind.thinkThread())?.talk : undefined, this.config.instructions);
+    }
+    get tool() {
+        return {
+            description: 'Who is in range right now. Who you can say(to) is this list. Pass to to check one name before you arc a say. Out of range: error, no speech; get closer first. Omit to to list everyone in range.',
+            parameters: { type: 'object', additionalProperties: false, properties: { to: { type: 'string' } } },
+            offered: (mind) => mind.voice.embodied,
+            handler: (ctx, args, mind) => {
+                const to = isRecord(args) && typeof args.to === 'string' ? args.to.trim() : '';
+                const { known, strangers } = this.named(mind, this.nearby(mind.thinkThread()));
+                const nearby = [...known.map((id) => this.nameIn(mind, id)), ...strangers];
+                if (!to) {
+                    return nearby.length > 0 ? nearby : 'No one in talking range.';
+                }
+                const check = this.canSay(mind.thinkThread(), mind.persona.names.resolve(to));
+                return check.ok ? { ok: true, inRange: true, nearby } : { error: check.reason, inRange: false, nearby };
+            },
+        };
+    }
+    /** Its last verb found no way: the same verb toward the same one is refused while the way stays blocked. */
+    promptPart(mind) {
+        const { verb, unreachable } = mind.lastResult ?? {};
+        if (verb && unreachable) {
+            this.spoken(mind).noWay.add(`${verb} ${unreachable}`);
+        }
+        return undefined;
+    }
+    replyCheck(mind, arc, format) {
+        const say = this.unreachableSay(mind, arc);
+        const again = say ? undefined : this.blockedAgain(mind, arc);
+        return say ? { reason: say.reason, hint: sayRangeHint(say.reason, say.nearby, format) } : again === undefined ? undefined : { reason: again, hint: blockedAgainHint(again, format) };
+    }
+    /**
+     * `step`, a `say`, as `runner` says it (`ArcRunner.speak`). A voice does not say again what everyone it is meant for
+     * (the addressees, or everyone in earshot) heard clearly, which telling someone new or adding something is not; its
+     * mind keeps the line in its conversation.
+     */
+    async speak(runner, step) {
+        const mind = runner.isVoice ? runner.mind : undefined;
+        const text = String(step.args.text ?? '').trim();
+        const gist = gistOf(text);
+        const meantFor = mind && gist.size >= REPEAT_MIN_WORDS ? [sayToOf(step.args) ?? this.nearby(mind.thinkThread())].flat() : [];
+        const echo = mind && this.spoken(mind).said.find((line) => [...gist].filter((w) => line.gist.has(w)).length / gist.size >= REPEAT_OVERLAP
+            && meantFor.length > 0 && meantFor.every((id) => line.heard.has(id)))?.text;
+        if (echo) {
+            return { status: 'failed', verb: 'say', reason: `they already heard you say that ("${echo}"). Saying it again changes nothing: act on it, or say something new` };
+        }
+        const result = await runner.speak(step);
+        if (mind && result.status === 'ok' && text) {
+            const spoken = this.spoken(mind);
+            spoken.said = [...spoken.said, { gist, text, heard: new Set(result.heard ?? []) }].slice(-SAID_CAP);
+            const as = typeof step.args.as === 'string' ? step.args.as : undefined;
+            const feeling = this.feelingOf(mind.thinkThread());
+            mind.memory.noteConversation({ speakerID: mind.thinkThread(), to: result.to ?? [], text, ...as ? { as } : {}, ...feeling ? { feeling } : {} });
+        }
+        return result;
+    }
+    /** A finished step of `voice`'s that asks other characters something (`VerbDef.reply`): its arc's end waits for their answer. */
+    noteReply(voice, step) {
+        // A line to a group, like one to no one, waits for no answer.
+        if (!voice.verbs.get(step.verb)?.reply || groupTargets(step, voice.verbs)) {
+            return;
+        }
+        const replyTo = this.spoken(voice.mind).replyTo;
+        const people = otherCharacters(voice, this);
+        for (const [key, arg] of Object.entries(voice.verbs.get(step.verb)?.args ?? {})) {
+            const id = step.args[key];
+            if (argBase(arg.kind) === 'id' && typeof id === 'string' && id !== voice.id && people.has(id) && !replyTo.includes(id)) {
+                replyTo.push(id);
+            }
+        }
+    }
+    /** `voice`'s arc waits for no answer: a new one began, or what asked ran beside its program. */
+    forgetReplies(voice) {
+        this.spoken(voice.mind).replyTo = [];
+    }
+    /** After `voice`'s arc, unless it was stopped, it waits for whoever it asked something of and is still in earshot. */
+    async awaitReplies(voice, result) {
+        const spoken = this.spoken(voice.mind);
+        const asked = result.status === 'stopped' ? [] : spoken.replyTo;
+        const near = asked.length > 0 ? new Set(this.nearby(voice.id)) : undefined;
+        const who = asked.filter((id) => near.has(id));
+        spoken.replyTo = [];
+        if (who.length > 0 && voice.execute) {
+            await voice.execute({ verb: 'wait', args: { seconds: 20, reply: who.length === 1 ? who[0] : who } }, voice.context());
+        }
+    }
+    /** In earshot is not in reach (across a river) or clear (a mumble); unmarked, the voice walks into the river or talks to no avail. */
+    earshotText(mind) {
+        const voiceID = mind.thinkThread();
+        const { known, strangers } = this.named(mind, this.nearby(voiceID));
+        const ways = this.ways(voiceID, known);
+        const names = [...known.map((id, i) => {
+                const blocked = ways?.[i];
+                const marks = [
+                    !this.clear(voiceID, id) && 'too far to make out your words',
+                    blocked !== undefined && (blocked ? `unreachable, blocked on the way: ${shown(mind, blocked)}` : 'unreachable'),
+                ].filter(Boolean);
+                return marks.length > 0 ? `${this.nameIn(mind, id)} (${marks.join('; ')})` : this.nameIn(mind, id);
+            }), ...strangers];
+        // Where the world can tell whether there is a way, say(to) walks up to them first.
+        const walks = ways !== undefined;
+        if (mind.compact) {
+            // Only what this host does differently: say(to) cannot walk up to anyone.
+            const range = names.length > 0 ? `In talking range: ${names.join(', ')}.` : 'No one in talking range.';
+            return walks ? range : `${range} say(to) only those names.`;
+        }
+        if (names.length === 0) {
+            return walks ? 'No one in talking range. say(to) walks up to them first.' : 'No one in talking range. say(to) will fail until you are closer.';
+        }
+        return walks
+            ? `In talking range: ${names.join(', ')}. say(to) walks up to them first. Far-off speech is muffled.`
+            : `In talking range: ${names.join(', ')}. say(to) only those names; get closer to anyone else first. Far-off speech is muffled.`;
+    }
+    /** Why the arc's first step would fail again: the same verb toward someone it found no way to, asked of the live world, so a lowered bridge lets it through. */
+    blockedAgain(mind, arc) {
+        const head = firstStep(arc);
+        const noWay = this.spoken(mind).noWay;
+        for (const arg of Object.values(head?.args ?? {})) {
+            const id = typeof arg === 'string' ? arg : '';
+            const key = `${head?.verb} ${id}`;
+            if (!noWay.has(key)) {
+                continue;
+            }
+            const [why] = this.ways(mind.thinkThread(), [id]) ?? [];
+            if (why === undefined) {
+                noWay.delete(key);
+                continue;
+            }
+            return shown(mind, noWayTo((name) => name(id), why));
+        }
+        return undefined;
+    }
+    /** Why the arc's first step, a `say` to someone, cannot reach them, with who is in earshot: out of earshot is only a walk away, unless there is no way there. */
+    unreachableSay(mind, arc) {
+        const head = firstStep(arc);
+        if (head?.verb !== 'say') {
+            return undefined;
+        }
+        const aimed = mind.voice.aimGroup(head);
+        // A group is not refused here: running, it speaks to whoever of them it can, or says why it cannot.
+        if ('status' in aimed || groupTargets(aimed, mind.voice.verbs)) {
+            return undefined;
+        }
+        const voiceID = mind.thinkThread();
+        const to = sayToOf(aimed.args);
+        const check = this.canSay(voiceID, to);
+        if (check.ok) {
+            return undefined;
+        }
+        const { known, strangers } = this.named(mind, check.nearby);
+        const nearby = [...known.map((id) => this.nameIn(mind, id)), ...strangers];
+        const ids = [to ?? []].flat();
+        const ways = to !== undefined && !ids.includes(voiceID) ? this.ways(voiceID, ids) : undefined;
+        if (ways) {
+            const i = ways.findIndex((why) => why !== undefined);
+            return i < 0 ? undefined : { reason: shown(mind, noWayTo((name) => name(ids[i]), ways[i])), nearby };
+        }
+        return { reason: check.reason ?? 'not in earshot', nearby };
+    }
+    /** Why there is no way from `from` to each of `ids` (`wayBlocked`), one look for all; unknown while it is on no director. */
+    ways(from, ids) {
+        const world = this.attached ? this.director.world : undefined;
+        return !this.attached ? undefined : world ? wayBlocked(world, from, ids) : ids.map(() => undefined);
+    }
+    spoken(mind) {
+        const spoken = this._minds.get(mind) ?? { said: [], replyTo: [], noWay: new Set() };
+        this._minds.set(mind, spoken);
+        return spoken;
+    }
+}
+/** Living characters besides the one acting: the catalog's `others`, and anyone talk can address. */
+function otherCharacters(voice, talk) {
+    const listed = voice.catalog?.()?.names.get('others');
+    const seen = listed?.kind === 'list' ? listed.value.flatMap((row) => (row.kind === 'entity' ? [row.value.id] : [])) : [];
+    return new Set([...seen, ...talk.sense.others(voice.id)].filter((id) => id && id !== voice.id));
+}
+export function withTalk(options) {
+    return this.configureFeature((TalkFeature), () => new TalkFeature(options), (talk) => talk.configure(options));
+}
+//# sourceMappingURL=TalkFeature.js.map

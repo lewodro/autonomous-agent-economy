@@ -1,5 +1,6 @@
 import {HttpModelAdapter,InferenceBudget,fallback} from './model-adapter.js';
 // Mock decisions stay in Rust. The registry is the extension seam for other providers.
+// The experimental ArcDirector provider is registered by server.js only when opted in.
 export const adapterFactories=new Map([
   ['http',(profile,budget)=>new HttpModelAdapter(profile,budget)],
   ['openai-compatible',(profile,budget)=>new HttpModelAdapter(profile,budget)],

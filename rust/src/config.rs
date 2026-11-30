@@ -87,7 +87,7 @@ pub fn validate(config: &Config) -> Result<(), String> {
         }
         if !["aggressive", "conservative", "opportunist", "cooperative"]
             .contains(&a.strategy.as_str())
-            || !["mock", "http", "recorded", "openai-compatible"].contains(&a.provider.as_str())
+            || !["mock", "http", "recorded", "openai-compatible", "arcdirector"].contains(&a.provider.as_str())
         {
             return Err("Unknown strategy or provider".into());
         }

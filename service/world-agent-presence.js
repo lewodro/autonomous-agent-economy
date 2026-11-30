@@ -58,8 +58,26 @@ export class WorldAgentPresenceService {
   }
 
   publicAgent(agent) {
-    const { waypoint, routeDirection, speed, pauseUntil, ...value } = agent;
+    const { waypoint, routeDirection, speed, pauseUntil, targetWaypoint, ...value } = agent;
     return value;
+  }
+
+  /**
+   * Experimental, server-authoritative intent override. Accepts only a bounded route
+   * index, a short activity string and a pause; nothing here teleports an agent or
+   * changes credits, inventory or a human visitor's position.
+   */
+  setIntent(agentId, { waypoint, activity, pauseMs } = {}) {
+    const agent = this.agents.get(agentId);
+    if (!agent) return false;
+    if (Number.isInteger(waypoint)) {
+      agent.targetWaypoint = ((waypoint % WORLD_AGENT_ROUTE.length) + WORLD_AGENT_ROUTE.length) % WORLD_AGENT_ROUTE.length;
+    }
+    if (activity !== undefined) agent.activity = String(activity).replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (Number.isFinite(pauseMs)) agent.pauseUntil = this.now() + Math.min(10_000, Math.max(0, pauseMs));
+    agent.updated_at = new Date(this.now()).toISOString();
+    this.emit('AgentUpdated', { agent: this.publicAgent(agent) });
+    return true;
   }
 
   snapshot() {
@@ -131,7 +149,17 @@ export class WorldAgentPresenceService {
         }
         continue;
       }
-      const nextIndex = (agent.waypoint + agent.routeDirection + WORLD_AGENT_ROUTE.length) % WORLD_AGENT_ROUTE.length;
+      const length = WORLD_AGENT_ROUTE.length;
+      let nextIndex;
+      if (Number.isInteger(agent.targetWaypoint) && agent.targetWaypoint !== agent.waypoint) {
+        const forward = (agent.targetWaypoint - agent.waypoint + length) % length;
+        const backward = (agent.waypoint - agent.targetWaypoint + length) % length;
+        agent.routeDirection = forward <= backward ? 1 : -1;
+        nextIndex = (agent.waypoint + agent.routeDirection + length) % length;
+      } else {
+        agent.targetWaypoint = undefined;
+        nextIndex = (agent.waypoint + agent.routeDirection + length) % length;
+      }
       const target = WORLD_AGENT_ROUTE[nextIndex];
       const dx = target.x - agent.position.x;
       const dy = target.y - agent.position.y;

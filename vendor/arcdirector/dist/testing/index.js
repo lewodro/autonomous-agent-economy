@@ -1,0 +1,11 @@
+/**
+ * `arc-director/testing`: what tests, scripts and benches drive the library with. A fake model, a character wired
+ * without a director, and the scenario simulator (a small text world with fights, trades and an RTS). Not for a host.
+ */
+export { Fake, FakeProvider, goToNamedInteractable, hashEmbed } from '../inference/fake.js';
+export { soloCharacter } from './solo.js';
+export { sceneKinds, SceneWorld, THEM, US } from '../scenario/scene-world.js';
+export { ABILITIES, abilityHelp, FIGHTERS } from '../scenario/combat.js';
+export { acceptOffer, answerSpeech, idleScenario, playScenario, SCENE_TICK, sceneSearch } from '../scenario/play.js';
+export { SceneRTS } from '../scenario/SceneRTS.js';
+//# sourceMappingURL=index.js.map
