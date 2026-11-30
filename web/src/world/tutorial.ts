@@ -204,6 +204,8 @@ export function drawTutorialIllustration(canvas: HTMLCanvasElement, id: string):
 
 /** The internal pixel resolution of the guide canvas; CSS scales it up. */
 export const TUTORIAL_CANVAS = Object.freeze({ width: 640, height: 280 });
+/** How long a forward or backward slide change takes. */
+export const TUTORIAL_TRANSITION_MS = 380;
 
 type FillRect = (x: number, y: number, width: number, height: number, color: string) => void;
 

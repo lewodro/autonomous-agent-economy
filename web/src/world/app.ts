@@ -7,7 +7,7 @@ import { DISCOVERY_SITES, REGIONS, discoveryGroups, loadDiscoveries, minimapMark
 import { CAVE_CREATURES, loadBestiary } from './bestiary.js';
 import { QUESTS, questById, questEvidence, questProgress, type QuestDefinition } from './quests.js';
 import { addMetAgent, loadDiary, mergeServerQuests, saveDiary, setQuestStatus, type DiaryState } from './diary.js';
-import { TUTORIAL_PAGES, drawTutorialIllustration } from './tutorial.js';
+import { TUTORIAL_CANVAS, TUTORIAL_SLIDES, TUTORIAL_TRANSITION_MS, drawTutorialSlide, drawTutorialTransition, tutorialStepLabel, type TutorialDirection } from './tutorial.js';
 import { WorldMinimap } from './minimap.js';
 import { AVATARS, SPRITES, loadSettings, saveSettings } from './sprites.js';
 import { DEFAULT_APPEARANCE, appearanceSprites, layerParts, loadAppearanceCatalog, parseAppearance, type Appearance, type AppearanceCatalog } from './appearance.js';
@@ -82,6 +82,7 @@ let nearby:Interactable|undefined,entered=false,stopped=false,raf=0,previous=per
 let restoreWorldFocus=false;
 const events:WorldEvent[]=[];
 let interactionVersion=0;
+let tutorialActive=false,tutorialNavigate:((direction:number)=>void)|undefined;
 let researchLiveTimer=0,worldLiveTimer=0,worldLiveIndex=0;
 let worldResources:WorldResource[]=[],resourceRefresh=0;const particles:WorldParticle[]=[];
 let moveTarget:{x:number;y:number}|null=null,lastFootstepAt=0,targetStuckMs=0,targetLastPosition={x:0,y:0};
@@ -210,32 +211,83 @@ function showDiary():void {
 }
 function showTutorialSign():void{
   const version=show('LAST SEAT · FIELD GUIDE');
-  let page=0;
+  let index=0,animating=false,direction:TutorialDirection=1,transitionStarted=0,lastFrame=0;
+  const from=document.createElement('canvas'),to=document.createElement('canvas');
+  for(const surface of [from,to]){surface.width=TUTORIAL_CANVAS.width;surface.height=TUTORIAL_CANVAS.height;}
+  const stage=document.createElement('div');stage.className='tutorial-stage';stage.dataset.step='1';
+  const frame=document.createElement('canvas');frame.width=TUTORIAL_CANVAS.width;frame.height=TUTORIAL_CANVAS.height;
+  frame.className='tutorial-canvas';frame.tabIndex=0;frame.setAttribute('role','img');
+  const controls=document.createElement('div');controls.className='tutorial-controls';
+  const previous=document.createElement('button');previous.type='button';previous.className='tutorial-arrow tutorial-arrow--prev';
+  previous.textContent='←';previous.setAttribute('aria-label','Previous step');
+  const counter=document.createElement('span');counter.className='tutorial-counter';
+  const next=document.createElement('button');next.type='button';next.className='tutorial-arrow tutorial-arrow--next';
+  next.textContent='→';
+  controls.append(previous,counter,next);stage.append(frame,controls);
+  const dots=document.createElement('div');dots.className='tutorial-dots';dots.setAttribute('aria-hidden','true');stage.append(dots);
+  content.append(stage);
+  const caption=document.createElement('div');caption.className='tutorial-caption';caption.setAttribute('aria-live','polite');content.append(caption);
   text('p','The market sign explains the game. Marlow by the fountain only hands out quests.').className='world-discovery-note';
-  const body=document.createElement('div');body.className='tutorial-page';content.append(body);
-  const draw=():void=>{
-    if(!dialog.open||version!==interactionVersion)return;
-    body.replaceChildren();
-    const current=TUTORIAL_PAGES[page]!;
-    text('p',current.eyebrow,body).className='eyebrow';
-    text('h3',current.title,body);
-    const illustration=document.createElement('canvas');illustration.width=240;illustration.height=120;
-    illustration.className='tutorial-illustration';illustration.setAttribute('aria-label',`${current.title} pixel illustration`);
-    body.append(illustration);drawTutorialIllustration(illustration,current.id);
-    text('p',current.body,body);
+  const renderCaption=():void=>{
+    const slide=TUTORIAL_SLIDES[index]!;
+    caption.replaceChildren();
+    text('p',`${tutorialStepLabel(index)} · ${slide.eyebrow}`,caption).className='eyebrow';
+    text('h3',slide.title,caption);
+    text('p',slide.summary,caption).className='tutorial-summary';
+    text('p',slide.body,caption);
     const points=document.createElement('ul');points.className='tutorial-points';
-    for(const point of current.points)text('li',point,points);
-    body.append(points);
-    const nav=document.createElement('div');nav.className='tutorial-nav';
-    const previous=document.createElement('button');previous.type='button';previous.textContent='PREVIOUS';previous.disabled=page===0;
-    previous.onclick=()=>{page=Math.max(0,page-1);draw();};
-    const next=document.createElement('button');next.type='button';next.className='primary';
-    next.textContent=page===TUTORIAL_PAGES.length-1?'CLOSE GUIDE':'NEXT PAGE';
-    next.onclick=()=>{if(page===TUTORIAL_PAGES.length-1){dialog.close();return;}page=Math.min(TUTORIAL_PAGES.length-1,page+1);draw();};
-    const count=text('span',`${page+1} / ${TUTORIAL_PAGES.length}`,nav);count.className='tutorial-count';
-    nav.prepend(previous,next);body.append(nav);
+    for(const point of slide.points)text('li',point,points);
+    caption.append(points);
+    counter.textContent=`${index+1} / ${TUTORIAL_SLIDES.length}`;
+    previous.disabled=index===0;
+    next.setAttribute('aria-label',index===TUTORIAL_SLIDES.length-1?'Close guide':'Next step');
+    stage.dataset.step=String(index+1);
+    frame.setAttribute('aria-label',`Illustrated ${tutorialStepLabel(index).toLowerCase()}: ${slide.title}`);
+    dots.replaceChildren();
+    for(let dotIndex=0;dotIndex<TUTORIAL_SLIDES.length;dotIndex++){
+      const dot=document.createElement('i');
+      if(dotIndex===index)dot.className='is-current';else if(dotIndex<index)dot.className='is-past';
+      dots.append(dot);
+    }
   };
-  draw();
+  const paint=(target:HTMLCanvasElement,targetIndex:number,time:number):void=>drawTutorialSlide(target,TUTORIAL_SLIDES[targetIndex]!,time);
+  const paintCurrent=(time:number):void=>paint(frame,index,reducedMotion?0:time);
+  const go=(target:number):void=>{
+    const destination=Math.max(0,Math.min(TUTORIAL_SLIDES.length-1,target));
+    if(destination===index)return;
+    const fromContext=from.getContext('2d'),toContext=to.getContext('2d');
+    if(!fromContext||!toContext)return;
+    fromContext.clearRect(0,0,TUTORIAL_CANVAS.width,TUTORIAL_CANVAS.height);
+    fromContext.drawImage(frame,0,0);
+    direction=destination>index?1:-1;
+    index=destination;
+    toContext.clearRect(0,0,TUTORIAL_CANVAS.width,TUTORIAL_CANVAS.height);
+    paint(to,index,reducedMotion?0:performance.now());
+    renderCaption();
+    if(reducedMotion){const context=frame.getContext('2d');if(context){context.clearRect(0,0,frame.width,frame.height);context.drawImage(to,0,0);}return;}
+    transitionStarted=performance.now();animating=true;
+  };
+  previous.onclick=()=>go(index-1);
+  next.onclick=()=>{if(index===TUTORIAL_SLIDES.length-1){dialog.close();return;}go(index+1);};
+  tutorialNavigate=directionChange=>{
+    if(directionChange>0&&index===TUTORIAL_SLIDES.length-1)return;
+    go(index+directionChange);
+  };
+  tutorialActive=true;
+  paintCurrent(0);renderCaption();
+  const loop=(now:number):void=>{
+    if(version!==interactionVersion||!dialog.open)return;
+    if(now-lastFrame>=32||animating){
+      lastFrame=now;
+      if(animating){
+        const progress=Math.min(1,(now-transitionStarted)/TUTORIAL_TRANSITION_MS);
+        drawTutorialTransition(frame,from,to,progress,direction);
+        if(progress>=1){animating=false;paintCurrent(now);}
+      }else paintCurrent(now);
+    }
+    window.requestAnimationFrame(loop);
+  };
+  window.requestAnimationFrame(loop);
 }
 async function completeQuest(quest:QuestDefinition,version:number):Promise<void>{
   const source=diarySource();
@@ -693,7 +745,7 @@ quickChatPageButton.addEventListener('click',()=>{if(quickChatOpen)switchQuickCh
 renderQuickChatOptions();
 function stopResearchLive():void {if(researchLiveTimer)window.clearInterval(researchLiveTimer);researchLiveTimer=0;}
 dialog.addEventListener('close',stopResearchLive);
-function show(title:string):number {stopResearchLive();resetInput();$('interaction-title').textContent=title;content.replaceChildren();if(!dialog.open)dialog.showModal();return ++interactionVersion;}
+function show(title:string):number {stopResearchLive();resetInput();tutorialActive=false;tutorialNavigate=undefined;$('interaction-title').textContent=title;content.replaceChildren();if(!dialog.open)dialog.showModal();return ++interactionVersion;}
 function text(tag:string,value:string,parent:HTMLElement=content):HTMLElement {const node=document.createElement(tag);node.textContent=value;parent.append(node);return node;}
 function link(label:string,url:string,parent:HTMLElement=content):void {const a=document.createElement('a');a.textContent=label;a.href=url;a.className='button';parent.append(a);}
 interface WorldEconomySnapshot {mode:'test_credits';nodes:WorldResource[];profile:{nickname:string;credits:number};treasury:{public_address:string|null;payouts_enabled:boolean;signing:string};receipts:Array<{reward_id:string;source_action:string;amount_credits:number;status:string;timestamp:string}>}
