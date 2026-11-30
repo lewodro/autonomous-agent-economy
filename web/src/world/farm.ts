@@ -8,12 +8,16 @@ export interface FarmPayout {
   id: string; amount_credits: number; amount_lamports: number; status: string;
   requested_at: string; wallet_address: string; note: string;
 }
+export interface FarmWithdrawal {
+  id:string; credits:number; lamports:number; lamports_per_credit:number; network:string; status:string;
+  created_at:string; updated_at:string; tx_signature:string|null; explorer_url:string|null; review_reason:string|null;
+}
 export interface FarmProfile {
   avatar: string | null; appearance: unknown; position: FarmPosition | null; saved_at: string | null;
 }
 export interface FarmAccount {
   id: string; user_id: string; temporary: boolean; signed_in: boolean; provider: string; display_name: string;
-  credits: number; xp: number; level: number; level_progress: number; xp_next: number;
+  credits: number; payout_eligible_credits:number; payout_reserved_credits:number; xp: number; level: number; level_progress: number; xp_next: number;
   seconds_played: number; time_credits: number;
   inventory: Record<CropKind, number>;
   stats: { planted: number; harvested: number; sold: number; credits_from_sales: number };
@@ -22,6 +26,8 @@ export interface FarmAccount {
   ledger: Array<{ id: string; type: string; timestamp: string; details: Record<string, unknown> }>;
   wallet: { address: string | null; status: string; links: Array<{ id: string; chain: string; address: string; verified_at: string | null; created_at: string; primary: boolean }> };
   payouts: FarmPayout[];
+  withdrawals?:FarmWithdrawal[];
+  payouts_enabled?:boolean;
 }
 
 interface WalletStandardAccount { address: string; publicKey: Uint8Array; features: readonly string[] }
@@ -67,7 +73,8 @@ export interface FarmSnapshot {
   tiles: FarmTile[];
   bazaar: { position: FarmPosition; radius: number; prices: Record<CropKind, number> };
   crops: Record<CropKind, { label: string; sell: number; seed_cost: number; xp: number; unlock_level: number; grow_ms: [number, number]; production_grow_ms: number }>;
-  rates: { credits_per_minute: number; lamports_per_credit: number; min_withdrawal_credits: number };
+  rates: { credits_per_minute: number; lamports_per_credit: number; min_withdrawal_credits: number; max_withdrawal_credits?:number };
+  withdrawals?:FarmWithdrawal[];
   auth: { provider: string; configured: boolean; signed_in: boolean };
   server_time: string;
 }
