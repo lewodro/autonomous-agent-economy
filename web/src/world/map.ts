@@ -321,6 +321,15 @@ export const PLAZA_BUNTING: PlazaBunting[] = [
 /** A small inlaid compass rose marks the Bazaar-facing threshold. */
 export const PLAZA_COMPASS: Position = {x:556,y:820};
 /**
+ * Petals and leaf litter settle on the plaza stone. They are visual only: no
+ * footprint, no collision, and no effect on the authored walking routes.
+ */
+export const PLAZA_PETALS: Position[] = [
+  {x:430,y:382},{x:470,y:610},{x:590,y:660},{x:642,y:590},{x:700,y:640},
+  {x:760,y:470},{x:820,y:540},{x:900,y:640},{x:960,y:480},{x:1040,y:560},
+  {x:640,y:800},{x:900,y:810},{x:1080,y:760},{x:520,y:760},
+];
+/**
  * The first-visit route. It only points; it never gates movement or awards
  * anything. Steps complete when the visitor walks into their radius.
  */
