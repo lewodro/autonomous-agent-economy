@@ -203,6 +203,25 @@ test('plant and harvest request IDs replay without duplicating crop value', asyn
   } finally { await close(); }
 });
 
+test('redeemable credits require crops harvested after signed-in wallet verification', async()=>{
+  const {farm,advance,close}=await setup();
+  const member={key:'clerk:eligible_farm',provider:'clerk',subject:'eligible_farm'};
+  try{
+    const account=farm.account(member);account.credits=20;account.inventory.wheat=1;
+    const tile=farm.snapshot(member).tiles[0];
+    await farm.plant(member,{tile_id:tile.id,crop:'wheat',request_id:'eligible-plant-01'},tile.position);advance(CROPS.wheat.growMs+1);
+    await farm.harvest(member,{tile_id:tile.id,request_id:'eligible-harvest-old'},tile.position);
+    assert.equal(account.payout_eligible_inventory.wheat,0,'unverified harvest inventory stays ineligible');
+    const pair=generateKeyPairSync('ed25519');const publicKey=pair.publicKey.export({format:'der',type:'spki'}).subarray(-32);const address=base58(publicKey);
+    account.wallet_address=address;account.wallet_status='verified';account.wallet_links=[{id:'wallet-test',user_id:account.user_id,chain:'solana',address,verified_at:new Date().toISOString(),created_at:new Date().toISOString(),primary:true}];
+    const next=farm.snapshot(member).tiles[0];await farm.plant(member,{tile_id:next.id,crop:'wheat',request_id:'eligible-plant-02'},next.position);advance(CROPS.wheat.growMs+1);
+    await farm.harvest(member,{tile_id:next.id,request_id:'eligible-harvest-new'},next.position);
+    await farm.sell(member,{crop:'wheat',quantity:3,request_id:'eligible-sale'},BAZAAR.position);
+    assert.equal(account.inventory.wheat,0);assert.equal(account.credits,32);assert.equal(account.payout_eligible_credits,CROPS.wheat.sell);
+    assert.equal(account.payout_eligible_inventory.wheat,0);
+  }finally{await close();}
+});
+
 test('only the owner can harvest a growing plot', async () => {
   const { farm, advance, close } = await setup();
   try {
@@ -257,7 +276,7 @@ test('market sale is atomic, idempotent and records one internal-credit ledger e
     assert.equal(account.credits, CROPS.wheat.sell * 2);
     const sales = farm.state.ledger.filter(event => event.type === 'market_sale');
     assert.equal(sales.length, 1);
-    assert.deepEqual(sales[0].details, { crop: 'wheat', quantity: 2, unit_price: CROPS.wheat.sell, credits: CROPS.wheat.sell * 2, credits_before: 0, credits_after: CROPS.wheat.sell * 2 });
+    assert.deepEqual(sales[0].details, { crop: 'wheat', quantity: 2, unit_price: CROPS.wheat.sell, credits: CROPS.wheat.sell * 2, payout_eligible_credits: 0, credits_before: 0, credits_after: CROPS.wheat.sell * 2 });
     await assert.rejects(() => farm.sell(guest, { crop: 'wheat', quantity: 1, request_id: 'sale-new-000001' }, BAZAAR.position), { code: 'INVENTORY_TOO_LOW' });
   } finally { await close(); }
 });
