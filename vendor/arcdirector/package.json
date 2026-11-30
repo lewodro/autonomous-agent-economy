@@ -1,0 +1,7 @@
+{
+  "name": "arc-director-vendored",
+  "version": "0.7.0",
+  "private": true,
+  "type": "module",
+  "description": "Pinned compiled ArcDirector core (MIT). See PROVENANCE.md."
+}
