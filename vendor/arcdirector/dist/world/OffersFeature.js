@@ -1,0 +1,134 @@
+import { isCountMap } from '../arc/arc-types.js';
+import { Collective } from '../collective/Collective.js';
+import { Feature } from '../director/Feature.js';
+import { isRecord } from '../json.js';
+import { SightFeature } from '../perception/SightFeature.js';
+import { inLineOfSight } from './lookup.js';
+import { isEmpty, lots, offerText, sameGoods, times } from './offers.js';
+/**
+ * Every open offer in the scene (`director.offers`, saved with the cast). Characters make them with the `offer` verb, a
+ * character spec's `offers` stand from the start, and the host may post its own. Each mind is shown every standing
+ * offer and each one by or to a character it thinks for.
+ */
+export class OffersFeature extends Feature {
+    constructor() {
+        super(...arguments);
+        this._offers = [];
+        this.saveKey = 'offers';
+    }
+    /** Every offer, standing ones and ones to someone. */
+    get all() {
+        return this._offers;
+    }
+    /**
+     * Make `offer`, in place of what its maker offered the same one before: an offer to someone replaces the last one
+     * to them, and a standing offer replaces the standing one of the same goods. Giving and getting nothing withdraws
+     * every such offer: to `to`, or each standing one.
+     */
+    post(offer) {
+        const withdraw = isEmpty(offer.give) && isEmpty(offer.get);
+        this._offers = this._offers.filter((old) => old.from !== offer.from || old.to !== offer.to
+            || (offer.to === undefined && !withdraw && !sameGoods(old, offer)));
+        if (!withdraw) {
+            this._offers.push({ ...offer, give: { ...offer.give }, get: { ...offer.get } });
+        }
+    }
+    /**
+     * `maker`'s offer that a taker who gives `give` for `get` agrees to: the one it made to `taker`, else a standing one.
+     * Undefined when none does.
+     */
+    match(taker, maker, give, get) {
+        const theirs = this._offers.filter((offer) => offer.from === maker && (offer.to === taker || offer.to === undefined));
+        theirs.sort((a, b) => Number(a.to === undefined) - Number(b.to === undefined));
+        for (const offer of theirs) {
+            const n = lots(offer, give, get);
+            if (n > 0) {
+                return { offer, pay: times(offer.get, n), receive: times(offer.give, n) };
+            }
+        }
+        return undefined;
+    }
+    /** `taker` took `match`: an offer made to them is used up, and so is theirs back. A standing offer stays. */
+    settle(taker, match) {
+        const maker = match.offer.from;
+        this._offers = this._offers.filter((offer) => offer !== match.offer || offer.to === undefined)
+            .filter((offer) => offer.from !== taker || offer.to !== maker);
+    }
+    /** Keep only the offers `live` passes. */
+    prune(live) {
+        this._offers = this._offers.filter(live);
+    }
+    toJSON() {
+        return this._offers.map((offer) => ({ ...offer, give: { ...offer.give }, get: { ...offer.get } }));
+    }
+    /** Every well-formed offer in `json` (a list of {@link Offer}), and no other. */
+    load(json) {
+        this._offers = [];
+        for (const offer of Array.isArray(json) ? json : []) {
+            if (!isRecord(offer) || typeof offer.from !== 'string' || (offer.to !== undefined && typeof offer.to !== 'string') || !isCountMap(offer.give) || !isCountMap(offer.get)) {
+                continue;
+            }
+            this.post({ from: offer.from, ...offer.to === undefined ? {} : { to: offer.to }, give: offer.give, get: offer.get });
+        }
+    }
+    /**
+     * Whether character `fromID` may make an offer to `toID`: the host's `canOffer`; else, a deal being spoken, `toID` makes
+     * out its words, in talk's range (`withTalk`) or by hearing's measure (`withHearing`); else it is in its sight, else
+     * in its line of sight, else yes.
+     */
+    canOffer(fromID, toID) {
+        const director = this.director;
+        const world = director.world;
+        const canOffer = world?.transfers?.canOffer;
+        if (world && canOffer) {
+            const from = world.find(fromID);
+            const to = world.find(toID);
+            return from !== undefined && to !== undefined && canOffer(from, to);
+        }
+        const talk = director.getTalk();
+        if (talk) {
+            return talk.sense.inRange(fromID, toID) && talk.clear(fromID, toID);
+        }
+        const hearing = director.getHearing();
+        if (hearing) {
+            return hearing.speech(fromID, toID) === 'words';
+        }
+        return director.getFeature(SightFeature)?.sees(fromID, toID) ?? inLineOfSight(world, fromID, toID);
+    }
+    /** Why an offer to `name` cannot be made where {@link canOffer} says no: out of earshot where words decide it, else out of sight. */
+    outOfRange(name) {
+        const director = this.director;
+        const spoken = !director.world?.transfers?.canOffer && (director.getTalk() ?? director.getHearing());
+        return `${name} is out of ${spoken ? 'earshot' : 'sight'}`;
+    }
+    /** The offers, without those to someone their maker may no longer make. */
+    live() {
+        this.prune((offer) => offer.to === undefined || this.canOffer(offer.from, offer.to));
+        return this;
+    }
+    /** Its offers go with a character that left the scene. */
+    runnerRemoved(runner) {
+        this.prune((offer) => offer.from !== runner.id && offer.to !== runner.id);
+    }
+    /** A collective with no body of its own does not have `offer` (its units do), and it still has to see the prices to send them. */
+    promptPart(mind) {
+        const owner = mind.owner;
+        const traders = owner instanceof Collective ? [owner, ...owner.characters] : [owner];
+        if (!traders.some((runner) => runner.activeVerbs().has('offer'))) {
+            return {};
+        }
+        const mine = new Set(traders.map((runner) => runner.id));
+        const voice = mind.voice.id;
+        const name = (id) => (id === voice ? 'you' : mind.nameOf(id));
+        const offers = this.live().all
+            .filter((offer) => offer.to === undefined || mine.has(offer.from) || mine.has(offer.to))
+            .map((offer) => {
+            const who = offer.from === voice ? 'You offer' : `${name(offer.from)} offers`;
+            return offer.to === undefined
+                ? `- ${who} ${offerText(offer)} to anyone`
+                : `- ${who} ${name(offer.to)} ${offerText(offer)}`;
+        });
+        return { offers: offers.join('\n') };
+    }
+}
+//# sourceMappingURL=OffersFeature.js.map

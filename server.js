@@ -39,6 +39,11 @@ import { WorldStore } from './service/world-store.js';
 import { DurableStateDatabase } from './service/durable-state.js';
 import { createClerkVerifier, accountCookie, clearAccountCookie, accountSession } from './service/world-identity.js';
 import { TreasuryLedger } from './service/treasury.js';
+// Experimental ArcDirector provider: registered only with an explicit opt-in.
+if (process.env.ENABLE_ARCDIRECTOR === '1') {
+  const { registerArcDirectorProvider } = await import('./service/arcdirector-integration.js');
+  registerArcDirectorProvider();
+}
 const root = fileURLToPath(new URL('.', import.meta.url));
 const avatarManifest = JSON.parse(await readFile(path.join(root, 'assets/avatars/index.json'), 'utf8'));
 const approvedAvatarIds = avatarManifest.avatars?.filter(avatar => avatar.approved === true).map(avatar => avatar.id) || [];
@@ -126,6 +131,15 @@ const worldChallenges=new WorldChallengeService({
 });
 worldAgents.setEmitter((type,payload)=>worldPresence.emit('main',type,payload));
 worldAgents.start();
+// Experimental ArcDirector world controller: opt-in, dev-only, never enabled in production.
+let arcdirectorController=null;
+if(process.env.ENABLE_ARCDIRECTOR==='1'&&process.env.ENABLE_ARCDIRECTOR_WORLD==='1'&&!production){
+  const {ArcDirectorWorldController}=await import('./service/arcdirector-integration.js');
+  arcdirectorController=new ArcDirectorWorldController({worldAgents,worldEconomy,
+    agentIds:String(process.env.ARC_DIRECTOR_WORLD_AGENTS||'agent-1,agent-2,agent-3').split(','),
+    intervalMs:Number(process.env.ARC_DIRECTOR_WORLD_INTERVAL_MS||4_000)});
+  arcdirectorController.start();
+}
 const roomSpectators=new RoomSpectators();
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.json': 'application/json' };
 const json = (res, status, data, headers = {}) => res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...headers }).end(JSON.stringify(data));
@@ -133,7 +147,7 @@ let experimentAdmission=Promise.resolve();
 const deletingExperiments=new Set();
 async function createSession(command, data) {
   const config=command==='start'?data.config:data.replay?.config;
-  if(production&&config?.agents?.some(agent=>['http','openai-compatible'].includes(agent.provider))&&!publicModelInferenceEnabled)throw Object.assign(new Error('Server-paid model inference is disabled for public experiments'),{status:403,code:'PUBLIC_MODEL_INFERENCE_DISABLED'});
+  if(production&&config?.agents?.some(agent=>['http','openai-compatible','arcdirector'].includes(agent.provider))&&!publicModelInferenceEnabled)throw Object.assign(new Error('Server-paid model inference is disabled for public experiments'),{status:403,code:'PUBLIC_MODEL_INFERENCE_DISABLED'});
   if (sessions.size >= 100) throw new Error('Local session limit reached; restart the service to clear sessions');
   const session = randomUUID();
   sessions.set(session, true);
@@ -435,6 +449,13 @@ const server = http.createServer(async (req, res) => {
       if(process.env.MACHINE_PAYMENTS_DEMO!=='1')return json(res,404,{error:'Machine payment demo disabled'});
       const data=await body(req);const receipt=payments.pay(data.challenge_id,data.payer);return json(res,200,{receipt,events:payments.events.slice(-2),mode:'mock'});
     }
+    if(req.method==='GET'&&route==='/api/arcdirector/status'){
+      if(process.env.ENABLE_ARCDIRECTOR!=='1'||production)return json(res,404,{error:'ArcDirector diagnostics disabled'});
+      const remote=req.socket.remoteAddress||'';
+      if(!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(remote))return json(res,403,{error:'Loopback only'});
+      const {sharedRuntime}=await import('./service/arcdirector-runtime.js');
+      return json(res,200,{runtime:sharedRuntime().status(),world:arcdirectorController?.status()||null});
+    }
     if (route === '/api/health') {
       const metadata=await core.request({command:'metadata'});
       await mkdir(directory,{recursive:true});
@@ -612,6 +633,7 @@ async function shutdown(signal){
   shutdownTask=(async()=>{
     console.log(JSON.stringify({event:'server_shutdown_started',signal}));
     liveEvents.close();
+    arcdirectorController?.close();
     const httpDrained=new Promise(resolve=>server.close(resolve));
     server.closeIdleConnections?.();
     let timeout;
