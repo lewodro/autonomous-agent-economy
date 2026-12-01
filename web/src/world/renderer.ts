@@ -1,4 +1,4 @@
-import { MAP, BUILDINGS, BUSHES, CAMPFIRES, COLOSSEUM_WALLS, EXPLORATION_SITES, FLOWER_BEDS, GROUND_DETAILS, GROUND_PROPS, MARKET_PROPS, OUTER_LOOP, PATHS, ROCKS, TERRAIN_AREAS, TREES } from './map.js';
+import { MAP, BUILDINGS, BUSHES, CAMPFIRES, COLOSSEUM_WALLS, EXPLORATION_SITES, FLOWER_BEDS, FOUNTAIN, GROUND_DETAILS, GROUND_PROPS, MARKET_PROPS, OUTER_LOOP, PATHS, PLAZA_BENCHES, PLAZA_BIRDS, PLAZA_BUNTING, PLAZA_COMPASS, PLAZA_FLOOR, PLAZA_LAMPS, PLAZA_PETALS, PLAZA_PLANTERS, PLAZA_URNS, ROCKS, TERRAIN_AREAS, TREES } from './map.js';
 import { COLOSSEUM } from './colosseum.js';
 import { paintDuskfallEnclosure, paintDuskfallGate, paintDuskfallGround, paintDuskfallLights, paintDuskfallRoad, paintDuskfallScenes } from './duskfall-art.js';
 import { SPRITES, type SpriteDefinition } from './sprites.js';
@@ -45,6 +45,25 @@ function grassNoise(x:number,y:number,scale:number,seed:number):number {
   return (a+(b-a)*sx)*(1-sy)+(c+(d-c)*sx)*sy;
 }
 function clamp01(value:number):number { return Math.max(0,Math.min(1,value)); }
+/** Crisp, pixel-stepped ellipse fill. Canvas path ellipses anti-alias; this keeps
+ * the plaza medallion and fountain water in the same hard-edged pixel language
+ * as the rest of the world. */
+function fillPixelEllipse(c:CanvasRenderingContext2D,cx:number,cy:number,rx:number,ry:number,color:string,step=2):void {
+  c.fillStyle=color;
+  for(let y=-ry;y<ry;y+=step){
+    const t=Math.max(0,1-(y/ry)*(y/ry));
+    const half=Math.round(rx*Math.sqrt(t));
+    if(half>0)c.fillRect(Math.round(cx-half),Math.round(cy+y),half*2,Math.min(step,ry-y));
+  }
+}
+/** A hard-edged diamond used for inlaid floor tiles and corner ornaments. */
+function fillDiamond(c:CanvasRenderingContext2D,cx:number,cy:number,radius:number,color:string):void {
+  c.fillStyle=color;
+  for(let y=-radius;y<=radius;y++){
+    const half=radius-Math.abs(y);
+    if(half>=0)c.fillRect(Math.round(cx-half),Math.round(cy+y),half*2+1,1);
+  }
+}
 /** Broad, softly blended tint field: a large region plus a smaller detail wave. */
 function tintField(x:number,y:number):number {
   return grassNoise(x,y,460,11)*0.62 + grassNoise(x,y,190,29)*0.38;
@@ -90,11 +109,11 @@ export function isActorNearVisitor(actor:WorldActor,visitor:WorldActor|undefined
   return actor.type==='human'||!!visitor&&Math.hypot(actor.position.x-visitor.position.x,actor.position.y-visitor.position.y)<distance;
 }
 /** Shared world sprite frame selection for the plaza and the read-only Arena. */
-export function drawActorSprite(c:CanvasRenderingContext2D,sprite:SpriteDefinition|undefined,image:HTMLImageElement|undefined,actor:Pick<WorldActor,'position'|'facing'|'movementState'>,time:number,reduced:boolean,size=48,composed?:HTMLCanvasElement):number {
+export function drawActorSprite(c:CanvasRenderingContext2D,sprite:SpriteDefinition|undefined,image:HTMLImageElement|undefined,actor:Pick<WorldActor,'position'|'facing'|'movementState'|'idleAnimation'>,time:number,reduced:boolean,size=48,composed?:HTMLCanvasElement):number {
   const {x,y}=actor.position;
   const animation=sprite?.animations[`${actor.movementState==='walking'?'walk':'idle'}_${actor.facing}`]||[0];
   const frame=animation[Math.floor(time/150)%animation.length]||0;
-  const bob=actor.movementState==='walking'&&!reduced?Math.floor(time/140)%2*2:0;
+  const bob=(actor.movementState==='walking'||actor.idleAnimation)&&!reduced?Math.floor(time/140)%2*2:0;
   if(composed){
     const column=((frame%3)+3)%3,row=Math.max(0,Math.floor(frame/3))%4;
     c.drawImage(composed,column*32,row*32,32,32,Math.round(x-size/2),Math.round(y-size*5/6-bob),size,size);
@@ -245,11 +264,17 @@ export class CanvasWorldRenderer implements WorldRenderer {
         if(!onPath(path.x+path.width+1,y+2))rect(path.x+path.width-4,y,4,Math.min(edgeStep,path.y+path.height-y),'#504a40');
       }
     }
+    // The plaza gets a designed stone floor after the roads so its borders,
+    // medallion and thresholds sit on top of the shared path network.
+    this.paintPlazaFloor(c);
     paintDuskfallRoad(c);
     // Stable, visual-only texture. Coordinates are generated once from the
-    // central map data rather than changing on every frame or browser.
+    // central map data rather than changing on every frame or browser. The
+    // plaza carries its own authored wear, so random path specks skip it.
     const groundTones=['#5f574a','#807361','#91816a'];
+    const plazaRight=PLAZA_FLOOR.x+PLAZA_FLOOR.width,plazaBottom=PLAZA_FLOOR.y+PLAZA_FLOOR.height;
     for(const detail of GROUND_DETAILS){
+      if(detail.x>=PLAZA_FLOOR.x&&detail.x<plazaRight&&detail.y>=PLAZA_FLOOR.y&&detail.y<plazaBottom)continue;
       const color=groundTones[detail.tone]!;
       if(detail.kind==='stone'){rect(detail.x,detail.y,3,2,color);rect(detail.x+3,detail.y+1,2,2,'#514c42');}
       else if(detail.kind==='crack'){rect(detail.x,detail.y,5,1,color);rect(detail.x+3,detail.y+1,1,3,color);}
@@ -292,7 +317,13 @@ export class CanvasWorldRenderer implements WorldRenderer {
       }
     }
     // Fountain, table and archive use the same footprint as collision rectangles.
-    rect(500,340,112,64,'#8e8b6d');rect(508,348,96,48,'#416c6b');rect(542,330,28,44,'#aca37f');
+    this.paintFountainBase(c);
+    for(const lamp of PLAZA_LAMPS)this.paintLamp(c,lamp.x,lamp.y);
+    for(const bench of PLAZA_BENCHES)this.paintPlazaBench(c,bench.x,bench.y,bench.facing);
+    for(const planter of PLAZA_PLANTERS)this.paintPlanter(c,planter);
+    for(const urn of PLAZA_URNS)this.paintPlazaUrn(c,urn.x,urn.y);
+    this.paintPlazaCompass(c,PLAZA_COMPASS.x,PLAZA_COMPASS.y);
+    this.paintBunting(c);
     rect(184,530,80,48,'#916d4e');rect(192,538,64,32,'#b29261');
     for(let n=1;n<3;n++){rect(204+n*12,542,2,24,'#493f38');rect(200,538+n*10,44,2,'#493f38');}
     rect(208,590,30,10,'#946f52');rect(208,511,30,10,'#946f52');
@@ -300,12 +331,13 @@ export class CanvasWorldRenderer implements WorldRenderer {
     for(const prop of MARKET_PROPS){
       const {x,y}=prop;
       if(prop.kind==='well'){rect(x-24,y+8,48,8,'#172a25');rect(x-22,y-8,44,25,'#777363');rect(x-16,y-4,32,15,'#263f3c');rect(x-24,y-13,6,23,'#554838');rect(x+18,y-13,6,23,'#554838');rect(x-27,y-18,54,7,'#76594a');}
-      else if(prop.kind==='sign'){rect(x-3,y-14,6,34,'#5b4938');rect(x-24,y-23,48,18,'#796047');rect(x-18,y-18,36,3,'#d2ba7c');}
+      else if(prop.kind==='sign')this.paintTutorialSign(c,x,y);
       else if(prop.kind==='crates'){rect(x-18,y-12,22,20,'#76583d');rect(x+3,y-6,19,17,'#8b6946');rect(x-15,y-8,16,2,'#b08a5b');}
       else{rect(x-18,y-12,14,22,'#655044');rect(x+2,y-12,14,22,'#705548');rect(x-20,y-9,18,3,'#9a795b');rect(x,y-9,18,3,'#9a795b');}
     }
     c.fillStyle='#e5dfab';c.font='bold 12px monospace';c.textAlign='center';c.fillText('ARENA STATISTICS',560,770);
     c.fillText('FREE TABLE',224,655);c.fillText('PLAZA',558,415);
+    c.fillStyle='#b89a5a';c.fillRect(534,419,44,2);
     // Trees share trunk collision; varied crowns keep the garden organic.
     const treePalettes=[['#496345','#56734b'],['#3e6145','#638052'],['#4d6440','#71804c']];
     for(const {x,y,scale=1,tint=0} of TREES){
@@ -436,6 +468,327 @@ export class CanvasWorldRenderer implements WorldRenderer {
     c.globalAlpha=1;
     rect(MAP.minX+32,MAP.minY+56,MAP.width-64,8,'#77705b');rect(MAP.minX+32,MAP.minY+MAP.height-40,MAP.width-64,8,'#77705b');
     rect(MAP.minX+32,MAP.minY+56,8,MAP.height-88,'#77705b');rect(MAP.minX+MAP.width-40,MAP.minY+56,8,MAP.height-88,'#77705b');
+  }
+  /**
+   * The plaza is the first constructed surface every visitor sees, so it gets
+   * authored stonework instead of one flat path fill: a running-bond flagstone
+   * field, a wide fountain medallion, a raised curb with road thresholds, and
+   * three decorative corner tiles. Everything is deterministic in world space.
+   */
+  private paintPlazaFloor(c:CanvasRenderingContext2D):void {
+    const {x,y,width,height}=PLAZA_FLOOR,right=x+width,bottom=y+height;
+    // A soft drop shadow outside the slab communicates a low raised platform.
+    c.fillStyle='#172a2544';
+    c.fillRect(x-4,y-4,width+8,4);c.fillRect(x-4,y-4,4,height+8);
+    c.fillRect(right,y-4,4,height+8);c.fillRect(x-4,bottom,width+8,4);
+    c.save();c.beginPath();c.rect(x,y,width,height);c.clip();
+    // Dark joints sit under every flagstone.
+    c.fillStyle='#4b453b';c.fillRect(x,y,width,height);
+    const tw=48,th=32,joint=2;
+    const tones=['#6b6254','#72695a','#665d50','#776d5e','#6e6556'];
+    for(let row=0;row<Math.ceil(height/th);row++){
+      const offset=(row%2)*tw/2;
+      for(let col=-1;col<Math.ceil(width/tw)+1;col++){
+        const tx=x+col*tw+offset,ty=y+row*th;
+        const left=Math.max(x,tx),top=Math.max(y,ty);
+        const edgeRight=Math.min(right,tx+tw),edgeBottom=Math.min(bottom,ty+th);
+        if(edgeRight<=left||edgeBottom<=top)continue;
+        const seed=hashUnit(col,row,101);
+        const base=tones[Math.floor(seed*tones.length)%tones.length]!;
+        c.fillStyle=base;c.fillRect(left+joint/2,top+joint/2,edgeRight-left-joint,edgeBottom-top-joint);
+        // A one-pixel bevel keeps every stone readable without adding noise.
+        c.fillStyle=shiftColor(base,12);
+        c.fillRect(left+joint/2,top+joint/2,edgeRight-left-joint,1);
+        c.fillRect(left+joint/2,top+joint/2,1,edgeBottom-top-joint);
+        c.fillStyle=shiftColor(base,-14);
+        c.fillRect(left+joint/2,edgeBottom-joint,edgeRight-left-joint,1);
+        c.fillRect(edgeRight-joint,top+joint/2,1,edgeBottom-top-joint);
+        const wear=hashUnit(col,row,131);
+        if(wear>0.9){
+          const wx=left+6+Math.floor(hashUnit(col,row,151)*Math.max(1,edgeRight-left-14));
+          const wy=top+6+Math.floor(hashUnit(col,row,167)*Math.max(1,edgeBottom-top-14));
+          c.fillStyle=shiftColor(base,8);c.fillRect(wx,wy,7,2);c.fillRect(wx+3,wy+2,5,1);
+        }else if(wear<0.06){
+          const cx2=left+8+Math.floor(hashUnit(col,row,181)*Math.max(1,edgeRight-left-18));
+          const cy2=top+7+Math.floor(hashUnit(col,row,193)*Math.max(1,edgeBottom-top-16));
+          c.fillStyle='#4a443a';c.fillRect(cx2,cy2,5,1);c.fillRect(cx2+4,cy2+1,1,3);c.fillRect(cx2+5,cy2+4,3,1);
+        }
+      }
+    }
+    // A wide architectural medallion centred on the fountain. Filled rings keep
+    // the edge hard and pixel-stepped instead of a smooth vector ellipse.
+    const mcx=FOUNTAIN.x+FOUNTAIN.width/2,mcy=FOUNTAIN.y+52;
+    for(const [rx,ry,color] of [[158,92,'#514b40'],[152,87,'#7b7160'],[146,82,'#5c5549'],
+      [132,74,'#6a6153'],[124,68,'#7b7160'],[116,62,'#61594c']] as [number,number,string][])fillPixelEllipse(c,mcx,mcy,rx,ry,color,2);
+    // Gold cardinal inlays and eight alternating diamonds mark the approaches.
+    c.fillStyle='#b89a5a';
+    for(const [dx,dy] of [[0,-84],[0,84],[-140,0],[140,0]] as [number,number][]){c.fillRect(mcx+dx-3,mcy+dy-1,6,3);c.fillRect(mcx+dx-1,mcy+dy-3,3,6);}
+    for(let i=0;i<8;i++){
+      const angle=i*Math.PI/4;
+      fillDiamond(c,Math.round(mcx+Math.cos(angle)*138),Math.round(mcy+Math.sin(angle)*84),5,i%2?'#a99d83':'#4e483d');
+      for(let r=82;r<=126;r+=11){
+        const px=Math.round(mcx+Math.cos(angle)*r),py=Math.round(mcy+Math.sin(angle)*(r*0.6));
+        c.fillStyle=i%2?'#857a66':'#6d6455';c.fillRect(px-1,py-1,3,3);
+      }
+    }
+    // Moss gathers in a few sheltered joints at the medallion edge.
+    for(const [mx,my] of [[430,340],[680,450],[470,470],[650,320]] as [number,number][]){
+      c.fillStyle='#4c6548';c.fillRect(mx,my,4,2);c.fillRect(mx+2,my-1,2,2);
+    }
+    // A gently worn walking line drifts from the fountain towards the Arena
+    // door. It is lighter stone, not a new path: collision stays identical.
+    for(let step=0;step<16;step++){
+      const t=step/15,wx=Math.round(604+t*300),wy=Math.round(440+t*230);
+      c.fillStyle=step%2===0?'#7b7160':'#746a5b';
+      c.fillRect(wx-7,wy,14,9);
+      c.fillStyle='#8a806d';c.fillRect(wx-6,wy,12,1);
+      if(step%4===0){c.fillStyle='#6a6153';c.fillRect(wx-2,wy+4,4,1);}
+    }
+    // Raised curb. Road entries keep deliberate gaps so the plaza never reads
+    // as a sealed box: north, west, east and the wide southern market road.
+    const band=(bx:number,by:number,bw:number,bh:number)=>{
+      if(bw<=0||bh<=0)return;
+      c.fillStyle='#3f3a33';c.fillRect(bx,by,bw,bh);
+      c.fillStyle='#857a66';c.fillRect(bx+2,by+2,Math.max(0,bw-4),Math.max(0,bh-4));
+      c.fillStyle='#575044';c.fillRect(bx+4,by+4,Math.max(0,bw-8),Math.max(0,bh-8));
+      c.fillStyle='#3f3a33';
+      if(bw>=bh)for(let jx=bx+24;jx<bx+bw;jx+=24)c.fillRect(jx,by+1,1,bh-2);
+      else for(let jy=by+24;jy<by+bh;jy+=24)c.fillRect(bx+1,jy,bw-2,1);
+    };
+    const topGap=[520,632] as const,sideGap=[420,504] as const,bottomGapEnd=756;
+    band(x,y,topGap[0]-x,10);band(topGap[1],y,right-topGap[1],10);
+    band(x,y,10,sideGap[0]-y);band(x,sideGap[1],10,bottom-sideGap[1]);
+    band(right-10,y,10,sideGap[0]-y);band(right-10,sideGap[1],10,bottom-sideGap[1]);
+    band(bottomGapEnd,bottom-10,right-bottomGapEnd,10);
+    // Cobbled thresholds soften the change from dirt road to plaza stone.
+    const cobble=(bx:number,by:number,bw:number,bh:number)=>{
+      c.fillStyle='#544d42';c.fillRect(bx,by,bw,bh);
+      for(let jy=0;jy<bh;jy+=8)for(let jx=0;jx<bw;jx+=8){
+        const tone=['#6e6556','#776d5e','#655c4f'][(jx/8+jy/8)%3]!;
+        c.fillStyle=tone;c.fillRect(bx+jx+1,by+jy+1,Math.max(0,Math.min(6,bw-jx-1)),Math.max(0,Math.min(6,bh-jy-1)));
+      }
+    };
+    cobble(520,300,112,12);cobble(392,420,12,84);cobble(1140,420,12,84);cobble(392,848,364,12);
+    // Three decorated corner tiles. The south-west corner is the market road
+    // mouth, so it stays open instead of growing a decorative block.
+    for(const [cx,cy] of [[x+16,y+16],[right-16,y+16],[right-16,bottom-16]] as [number,number][]){
+      c.fillStyle='#4b453b';c.fillRect(cx-16,cy-16,32,32);
+      c.fillStyle='#7b7160';c.fillRect(cx-13,cy-13,26,26);
+      fillDiamond(c,cx,cy,9,'#a99d83');fillDiamond(c,cx,cy,4,'#5c5549');
+      c.fillStyle='#b89a5a';c.fillRect(cx-12,cy-12,2,2);c.fillRect(cx+10,cy-12,2,2);c.fillRect(cx-12,cy+10,2,2);c.fillRect(cx+10,cy+10,2,2);
+    }
+    // A few chipped joints and mossy corners keep the raised edge from reading
+    // as a perfect rectangle.
+    for(const [cx,cy] of [[404,308],[1128,460],[466,848],[1076,852]] as [number,number][]){
+      c.fillStyle='#4a443a';c.fillRect(cx,cy,5,2);c.fillRect(cx+3,cy+2,2,3);
+    }
+    c.fillStyle='#4c6548';c.fillRect(398,824,4,3);c.fillRect(1140,780,3,4);
+    c.restore();
+  }
+  /**
+   * A three-tier stone fountain inside the original 112x64 collision footprint.
+   * The static body is painted once; falling water, ripples and glints animate
+   * in render() only while the fountain is on screen.
+   */
+  private paintFountainBase(c:CanvasRenderingContext2D):void {
+    const {x,y,width,height}=FOUNTAIN;
+    const rect=(dx:number,dy:number,w:number,h:number,color:string)=>{c.fillStyle=color;c.fillRect(x+dx,y+dy,w,h);};
+    c.fillStyle='#172a2555';c.beginPath();c.ellipse(x+width/2,y+height+6,66,13,0,0,Math.PI*2);c.fill();
+    // Octagonal basin: top, shoulders, sides and a shadowed bottom lip.
+    rect(8,0,96,8,'#7d7361');rect(4,4,4,4,'#746b5b');rect(104,4,4,4,'#746b5b');
+    rect(0,8,8,48,'#6f6657');rect(104,8,8,48,'#6f6657');
+    rect(4,56,4,4,'#655c4f');rect(104,56,4,4,'#655c4f');rect(8,56,96,8,'#5f574a');
+    // Rim light and underside shadow.
+    rect(8,0,96,2,'#9a907b');rect(0,8,3,48,'#8a806d');rect(105,8,3,48,'#5a5347');rect(8,59,96,3,'#4a443a');
+    // Cut stone joints around the rim.
+    for(let bx=12;bx<104;bx+=12){rect(bx,2,1,5,'#5c5549');rect(bx+1,1,10,1,'#8f8570');}
+    for(let by=12;by<56;by+=10){rect(1,by,4,1,'#5c5549');rect(107,by,4,1,'#4e483d');}
+    // Inner shadow and the basin water.
+    rect(10,10,92,44,'#4b453b');
+    rect(12,12,88,40,'#2f5557');rect(14,14,84,36,'#356164');
+    rect(16,18,80,3,'#3f7273');rect(16,30,80,2,'#3f7273');rect(16,40,80,3,'#4d8583');
+    rect(22,16,30,1,'#5d9690');rect(58,26,34,1,'#5d9690');
+    rect(52,14,8,36,'#4d8583');
+    // Moss on the sheltered north-west rim and the south-east foot.
+    rect(10,4,10,3,'#4c6548');rect(14,2,6,2,'#55704b');rect(98,50,8,3,'#4c6548');rect(6,34,2,6,'#55704b');rect(104,22,2,5,'#55704b');
+    // Middle tier: pedestal, bowl and the shadow it throws into the water.
+    rect(34,48,44,6,'#24484a');
+    rect(38,30,36,22,'#6f6657');rect(36,28,40,4,'#8a806d');rect(38,26,36,3,'#9a907b');
+    rect(40,32,32,16,'#7a7161');
+    rect(44,34,2,12,'#5a5347');rect(54,34,2,12,'#5a5347');rect(64,34,2,12,'#5a5347');
+    rect(36,20,40,8,'#7d7361');rect(38,19,36,3,'#9a907b');
+    rect(40,23,32,5,'#3f7273');rect(42,24,28,2,'#4d8583');
+    // Upper tier: narrower pedestal, bowl and carved finial.
+    rect(44,14,24,6,'#2c4c4d');
+    rect(46,12,20,12,'#7a7161');rect(44,10,24,3,'#948a75');
+    rect(50,14,2,8,'#5a5347');rect(58,14,2,8,'#5a5347');
+    rect(44,6,24,7,'#8a806d');rect(46,4,20,3,'#a99d83');
+    rect(48,7,16,4,'#3f7273');rect(50,8,12,2,'#5d9690');
+    rect(52,0,8,5,'#948a75');rect(50,-1,12,2,'#a99d83');rect(54,1,4,2,'#d8b865');
+    // Carved gold inlay and small stone studs around the base.
+    rect(30,1,6,2,'#b89a5a');rect(76,1,6,2,'#b89a5a');
+    for(const [dx,dy] of [[14,54],[26,54],[74,54],[86,54]] as [number,number][])rect(dx,dy,6,4,'#857a66');
+    // Fine weathering and cracks keep the stone from reading as a clean box.
+    rect(18,46,4,1,'#4b453b');rect(21,47,1,3,'#4b453b');rect(90,14,3,1,'#4b453b');
+  }
+  /** Animated fountain water: four falling sheets, expanding ripples, glints. */
+  private paintFountainWater(c:CanvasRenderingContext2D,time:number,reduced:boolean):void {
+    const cx=FOUNTAIN.x+FOUNTAIN.width/2,top=FOUNTAIN.y;
+    const phase=reduced?0:Math.floor(time/90)%8;
+    const streams:Array<[number,number,number,string]>=[
+      [cx-12,top+10,top+22,'#7fc0b7'],[cx+12,top+10,top+22,'#5d9690'],
+      [cx-18,top+30,top+50,'#7fc0b7'],[cx+18,top+30,top+50,'#5d9690'],
+    ];
+    for(const [sx,sy,ey,color] of streams){
+      for(let sy2=sy;sy2<ey;sy2+=4){
+        c.fillStyle=(sy2+phase*3)%8<4?color:'#3f7273';
+        c.fillRect(sx,Math.round(sy2),2,3);
+      }
+      c.fillStyle='#cfe9df';c.fillRect(sx-1,ey,4,1);
+      if(!reduced){c.fillStyle='#8fc4bb';c.fillRect(sx+(phase%3)-1,ey+1,1,1);}
+    }
+    // Slow, low-alpha ripples on the basin surface.
+    const ripples=reduced?[0.5]:[0,0.33,0.66];
+    c.strokeStyle='#9fd6cb';c.lineWidth=1;
+    for(const ripple of ripples){
+      const t=((time/2600)+ripple)%1,r=8+t*34;
+      c.globalAlpha=Math.max(0,0.28*(1-t));
+      c.beginPath();c.ellipse(cx,FOUNTAIN.y+40,r,r*0.3,0,0,Math.PI*2);c.stroke();
+    }
+    c.globalAlpha=1;
+    // Small reflections and glints that move a little more slowly than the water.
+    const glint=reduced?0:Math.floor(time/420)%3;
+    c.fillStyle='#cfe9df';c.fillRect(cx-22+glint*7,FOUNTAIN.y+38,2,1);c.fillRect(cx+12-glint*5,FOUNTAIN.y+30,3,1);
+    c.fillStyle='#8fc4bb';c.fillRect(cx-4,FOUNTAIN.y+46,2,2);
+    if(!reduced){
+      const jet=Math.floor(time/120)%4;
+      c.fillStyle='#cfe9df';c.fillRect(cx-1,top-2-jet,2,2);
+      c.fillStyle='#8fc4bb';c.fillRect(cx-3,top-4-jet,1,1);c.fillRect(cx+2,top-3-jet,1,1);
+    }
+  }
+  /** Decorative iron lamp with a warm lantern and a mossy stone foot. */
+  private paintLamp(c:CanvasRenderingContext2D,x:number,y:number):void {
+    const rect=(dx:number,dy:number,w:number,h:number,color:string)=>{c.fillStyle=color;c.fillRect(x+dx,y+dy,w,h);};
+    c.fillStyle='#172a2555';c.beginPath();c.ellipse(x,y+4,10,4,0,0,Math.PI*2);c.fill();
+    rect(-7,-2,14,6,'#6f6657');rect(-5,-5,10,4,'#857a66');rect(-6,-4,12,2,'#9a907b');
+    rect(-2,-34,4,30,'#3a403d');rect(-1,-34,2,30,'#59635c');rect(-4,-36,8,3,'#4a514b');
+    rect(-7,-50,14,14,'#3a403d');rect(-5,-48,10,10,'#f0c36f');rect(-4,-47,8,8,'#f6d99a');
+    rect(-6,-52,12,3,'#59635c');rect(-3,-54,6,2,'#857a66');rect(-2,-45,4,4,'#fff0b8');
+    rect(-1,-57,2,3,'#b89a5a');rect(-8,-40,2,5,'#4a514b');rect(6,-40,2,5,'#4a514b');
+    rect(-7,-1,4,2,'#4c6548');rect(4,-2,3,2,'#55704b');
+  }
+  /** Plaza bench with slatted wood, iron legs and a backrest facing the plaza. */
+  private paintPlazaBench(c:CanvasRenderingContext2D,x:number,y:number,facing:'left'|'right'|'down'):void {
+    const rect=(dx:number,dy:number,w:number,h:number,color:string)=>{c.fillStyle=color;c.fillRect(x+dx,y+dy,w,h);};
+    c.fillStyle='#172a2555';c.beginPath();c.ellipse(x,y+6,16,5,0,0,Math.PI*2);c.fill();
+    if(facing==='down'){
+      rect(-13,-6,26,8,'#6b4f36');rect(-11,-7,22,3,'#8a6847');
+      rect(-13,2,3,5,'#3d3c30');rect(10,2,3,5,'#3d3c30');
+      rect(-13,-12,26,3,'#5a402b');rect(-11,-14,22,3,'#7d5c40');
+      rect(-9,-4,4,2,'#a17b4f');rect(0,-4,4,2,'#a17b4f');rect(8,-4,3,2,'#a17b4f');
+    }else{
+      const back=facing==='left'?1:-1;
+      rect(-14,-5,28,8,'#6b4f36');rect(-12,-6,24,3,'#8a6847');
+      rect(-14,3,3,4,'#3d3c30');rect(11,3,3,4,'#3d3c30');
+      rect(back*13,-14,3,14,'#5a402b');rect(back*13,-14,3,3,'#7d5c40');
+      rect(-12,-11,24,3,'#7d5c40');
+      rect(back*13,-2,3,4,'#3d3c30');
+      rect(-10,-4,4,2,'#a17b4f');rect(-2,-4,4,2,'#a17b4f');rect(6,-4,3,2,'#a17b4f');
+    }
+  }
+  /** Stone flower planter with a soil bed and a small, deterministic bloom. */
+  private paintPlanter(c:CanvasRenderingContext2D,planter:{x:number;y:number;width:number;height:number;tone:0|1|2}):void {
+    const {x,y,width,height,tone}=planter;
+    const rect=(dx:number,dy:number,w:number,h:number,color:string)=>{c.fillStyle=color;c.fillRect(x+dx,y+dy,w,h);};
+    c.fillStyle='#172a2555';c.beginPath();c.ellipse(x+width/2,y+height+2,width/2+3,4,0,0,Math.PI*2);c.fill();
+    const stone=['#6f6657','#756b5b','#685f51'][tone]!;
+    rect(0,0,width,height,stone);
+    rect(0,0,width,3,'#8a806d');rect(0,height-2,width,2,'#4f483e');
+    rect(2,3,width-4,height-5,'#4a3a2c');
+    for(let i=0;i<5;i++){
+      const fx=4+i*4,fy=5+(i%2)*3;
+      rect(fx,fy,2,4,'#597d48');
+      rect(fx-1,fy-2,4,3,['#f2c982','#d29dbb','#dce4a0'][(i+tone)%3]!);
+      if(i%2===0)rect(fx+1,fy+1,1,1,'#f6e6b0');
+    }
+    rect(2,0,2,2,'#9a907b');rect(width-4,0,2,2,'#9a907b');
+    // Fallen petals gather on the paving around each bed.
+    for(let petal=0;petal<6;petal++){
+      const px=x+(petal*7+tone*3)%Math.max(1,width)-3,py=y+height+2+(petal%3);
+      rect(px,py,2,1,['#e7b6a8','#f2d28c','#c9dc9d'][(petal+tone)%3]!);
+    }
+  }
+  /** Corner urn: an planted terracotta pot with a pale stone foot. */
+  private paintPlazaUrn(c:CanvasRenderingContext2D,x:number,y:number):void {
+    const rect=(dx:number,dy:number,w:number,h:number,color:string)=>{c.fillStyle=color;c.fillRect(x+dx,y+dy,w,h);};
+    c.fillStyle='#172a2555';c.beginPath();c.ellipse(x,y+7,11,4,0,0,Math.PI*2);c.fill();
+    rect(-8,3,16,5,'#7d7261');rect(-9,1,18,3,'#a39a82');
+    rect(-7,-8,14,10,'#a06b4a');rect(-5,-7,10,7,'#b37e56');
+    rect(-8,-11,16,4,'#c08a5e');rect(-6,-13,12,2,'#d39a68');
+    rect(-5,-17,10,5,'#4d6b48');rect(-7,-18,5,4,'#5c7d50');rect(2,-19,5,4,'#56764a');
+    rect(-3,-16,2,2,'#f2c982');rect(2,-19,2,2,'#d29dbb');rect(-6,-21,2,2,'#dce4a0');
+  }
+  /**
+   * The tutorial sign reads as an open field guide rather than a market notice:
+   * two cream pages on a gold frame, a bookmark and a small reading lantern.
+   */
+  private paintTutorialSign(c:CanvasRenderingContext2D,x:number,y:number):void {
+    const rect=(dx:number,dy:number,w:number,h:number,color:string)=>{c.fillStyle=color;c.fillRect(x+dx,y+dy,w,h);};
+    c.fillStyle='#172a2555';c.beginPath();c.ellipse(x,y+17,27,7,0,0,Math.PI*2);c.fill();
+    rect(-14,12,28,5,'#6f6657');rect(-12,10,24,3,'#8a806d');rect(-9,14,18,2,'#4f483e');
+    rect(-3,-14,6,26,'#5b4938');rect(-2,-14,2,26,'#78604a');rect(-5,-8,10,2,'#4a3b2e');
+    rect(-31,-47,62,38,'#172a25');
+    rect(-29,-45,58,34,'#9a8050');rect(-27,-43,54,30,'#b89a5a');
+    rect(-26,-42,26,28,'#e8ddb8');rect(0,-42,26,28,'#f0e6c4');rect(-1,-42,3,28,'#b7a06c');
+    rect(-24,-38,18,2,'#b7a06c');rect(-24,-33,14,1,'#c8b383');rect(-24,-28,20,1,'#c8b383');rect(-24,-23,12,1,'#c8b383');
+    rect(4,-38,18,2,'#b7a06c');rect(4,-33,20,1,'#c8b383');rect(4,-28,14,1,'#c8b383');rect(4,-23,19,1,'#c8b383');
+    rect(18,-43,4,11,'#d98d6c');rect(19,-32,2,4,'#b76a4f');
+    rect(-29,-45,3,3,'#d7c48c');rect(26,-45,3,3,'#d7c48c');rect(-29,-16,3,3,'#d7c48c');rect(26,-16,3,3,'#d7c48c');
+    rect(22,-40,12,2,'#3a403d');rect(31,-39,2,6,'#59635c');
+    rect(27,-34,10,11,'#3a403d');rect(29,-32,6,7,'#f0c36f');rect(30,-31,4,5,'#fff0b8');
+    rect(-13,10,4,2,'#4c6548');rect(9,11,3,2,'#55704b');
+  }
+  /** Three small sparrows on the plaza stone. Purely decorative. */
+  private paintPlazaBirds(c:CanvasRenderingContext2D,time:number,reduced:boolean):void {
+    for(const [index,{x,y,facing}] of PLAZA_BIRDS.entries()){
+      const hop=reduced?0:Math.max(0,Math.round(Math.sin(time/520+index*2.3)*2));
+      const peck=!reduced&&Math.floor((time+index*410)/760)%4===0;
+      const dir=facing==='left'?-1:1;
+      const headY=y-7-hop+(peck?2:0);
+      c.fillStyle='#172a2555';c.beginPath();c.ellipse(x,y+2,5,2,0,0,Math.PI*2);c.fill();
+      c.fillStyle='#8b8474';c.fillRect(x-3,y-4-hop,7,4);
+      c.fillStyle='#6f6a5d';c.fillRect(x-2,y-6-hop,4,3);
+      c.fillStyle='#8b8474';c.fillRect(x+dir*3-1,headY,3,3);
+      c.fillStyle='#d7b675';c.fillRect(x+dir*3+(dir>0?2:-1),headY+1,2,1);
+      c.fillStyle='#1b2a24';c.fillRect(x+dir*2,headY+1,1,1);
+      c.fillStyle='#6f6a5d';c.fillRect(x-dir*4,y-4-hop,2,1);
+      if(!reduced&&Math.floor((time+index*300)/900)%7===0){c.fillStyle='#e8ddb8';c.fillRect(x-1,y-10-hop,2,1);}
+    }
+  }
+  /** Inlaid compass rose at the Bazaar threshold; purely decorative floor art. */
+  private paintPlazaCompass(c:CanvasRenderingContext2D,x:number,y:number):void {
+    const rect=(dx:number,dy:number,w:number,h:number,color:string)=>{c.fillStyle=color;c.fillRect(x+dx,y+dy,w,h);};
+    c.fillStyle='#172a2540';c.beginPath();c.ellipse(x,y+2,22,11,0,0,Math.PI*2);c.fill();
+    rect(-20,-1,40,3,'#5f5747');rect(-2,-19,4,38,'#5f5747');
+    const point=(dx:number,dy:number,color:string)=>{c.fillStyle=color;c.beginPath();c.moveTo(x+dx,y+dy);c.lineTo(x-3,y);c.lineTo(x+3,y);c.closePath();c.fill();};
+    point(0,-16,'#d7c48c');point(0,16,'#a89a73');point(-16,0,'#b9a97d');point(16,0,'#b9a97d');
+    rect(-2,-2,4,4,'#e5cf8c');rect(-3,-3,1,1,'#8d7d5d');rect(2,2,1,1,'#8d7d5d');
+  }
+  /** Small paper garlands strung between lamps. Baked once with the map. */
+  private paintBunting(c:CanvasRenderingContext2D):void {
+    const palettes=[['#d98d6c','#e8c878','#8fb17a'],['#d7b675','#b8876e','#7f9f8f'],['#e2a36f','#c4d18c','#a98fb8']];
+    for(const {from,to,tone} of PLAZA_BUNTING){
+      const colors=palettes[tone]!;const steps=24,sag=12;
+      for(let index=0;index<=steps;index++){
+        const t=index/steps,x=from.x+(to.x-from.x)*t,y=from.y+(to.y-from.y)*t+Math.sin(Math.PI*t)*sag;
+        c.fillStyle=index%2?'#b9ab88':'#d8c79d';c.fillRect(Math.round(x)-1,Math.round(y),3,1);
+        if(index>1&&index<steps-1&&index%3===0){
+          const color=colors[(index/3|0)%colors.length]!;
+          c.fillStyle=color;c.fillRect(Math.round(x)-1,Math.round(y)+1,4,4);
+          c.fillRect(Math.round(x),Math.round(y)+5,2,2);
+        }
+      }
+    }
   }
   private paintCave(c:CanvasRenderingContext2D,x:number,y:number,index:number,facing:'north'|'south'|'east'|'west'):void {
     const rect=(dx:number,dy:number,w:number,h:number,color:string)=>{c.fillStyle=color;c.fillRect(x+dx,y+dy,w,h);};
@@ -653,6 +1006,51 @@ export class CanvasWorldRenderer implements WorldRenderer {
         }
       }
     }
+    // Fountain water is painted per frame so the fall, ripples and glints can
+    // move without repainting the whole offscreen surface.
+    if(FOUNTAIN.x+FOUNTAIN.width>frame.camera.x-48&&FOUNTAIN.x<frame.camera.x+width+48
+      &&FOUNTAIN.y+FOUNTAIN.height>frame.camera.y-48&&FOUNTAIN.y<frame.camera.y+height+48)
+      this.paintFountainWater(c,frame.time,reduced);
+    // Petals and leaf litter gathered on the plaza stone. They are drawn per
+    // frame so a few of them catch the light, but they never affect movement.
+    if(PLAZA_FLOOR.x+PLAZA_FLOOR.width>frame.camera.x-24&&PLAZA_FLOOR.x<frame.camera.x+width+24
+      &&PLAZA_FLOOR.y+PLAZA_FLOOR.height>frame.camera.y-24&&PLAZA_FLOOR.y<frame.camera.y+height+24){
+      const petalColors=['#e7b6a8','#f2d28c','#c9dc9d','#d29dbb'];
+      for(const [index,{x,y}] of PLAZA_PETALS.entries()){
+        const drift=reduced?0:Math.round(Math.sin(frame.time/1500+index*1.4)*2);
+        c.globalAlpha=index%4===0?0.5:0.78;
+        c.fillStyle=petalColors[index%petalColors.length]!;
+        c.fillRect(x+drift,y,2,1);
+        c.fillRect(x+1+drift,y-1,1,1);
+        if(index%3===0){c.fillStyle='#b7a06c';c.fillRect(x+4+drift,y+1,1,1);}
+      }
+      c.globalAlpha=1;
+      this.paintPlazaBirds(c,frame.time,reduced);
+    }
+    // Lamps cast a soft warm pool of light. The body is baked into the chunk;
+    // only the light and a slow flicker live here.
+    for(const {x,y} of PLAZA_LAMPS){
+      if(x<frame.camera.x-70||x>frame.camera.x+width+70||y<frame.camera.y-70||y>frame.camera.y+height+70)continue;
+      const flicker=reduced?0:Math.round(Math.sin((frame.time+x*7+y*3)/520)*2);
+      const glow=c.createRadialGradient(x,y-44,2,x,y-44,30+flicker);
+      glow.addColorStop(0,'#f6d99a30');glow.addColorStop(0.5,'#f0c36f18');glow.addColorStop(1,'#f0c36f00');
+      c.fillStyle=glow;c.fillRect(x-34,y-78,68,68);
+      // A low reflection breaks up the flat stone beneath each lamp.
+      const shimmer=reduced?0:Math.round(Math.sin((frame.time+x*3+y)/620));
+      c.globalAlpha=0.14;c.fillStyle='#f0c36f';c.fillRect(x-7+shimmer,y+2,14,3);
+      c.globalAlpha=0.07;c.fillRect(x-11-shimmer,y+5,22,5);
+      c.globalAlpha=1;
+    }
+    // The tutorial sign carries its own reading lamp so a new visitor can spot
+    // the explanation without hunting for it.
+    for(const {x,y,kind} of MARKET_PROPS){
+      if(kind!=='sign')continue;
+      if(x<frame.camera.x-70||x>frame.camera.x+width+70||y<frame.camera.y-70||y>frame.camera.y+height+70)continue;
+      const flicker=reduced?0:Math.round(Math.sin((frame.time+x*5)/430)*2);
+      const glow=c.createRadialGradient(x+32,y-28,1,x+32,y-28,22+flicker);
+      glow.addColorStop(0,'#f6d99a3a');glow.addColorStop(0.6,'#f0c36f16');glow.addColorStop(1,'#f0c36f00');
+      c.fillStyle=glow;c.fillRect(x+8,y-52,48,48);
+    }
     if(!reduced)for(const site of EXPLORATION_SITES){
       if(site.kind!=='cave')continue;
       const {x,y}=site.position;
@@ -759,6 +1157,14 @@ export class CanvasWorldRenderer implements WorldRenderer {
       c.fillStyle='#1a2928e0';c.fillRect(x-name.length*3.2-5,y-57-bob,name.length*6.4+10,14);
       c.fillStyle=actor.type==='human'?'#cce4bf':'#e8d3a6';c.fillText(name,x,y-47-bob);}
     if(actor.recentWinner){c.fillStyle='#edbe66';c.fillRect(x-6,y-68,12,5);c.fillRect(x-6,y-73,3,5);c.fillRect(x-1,y-75,3,7);c.fillRect(x+4,y-73,3,5);}
+    if(actor.questMarker){
+      const lift=reduced?0:Math.floor(time/360)%2,x0=x,y0=y-86-lift;
+      c.fillStyle='#f1cf7820';c.fillRect(x0-11,y0-13,22,24);
+      c.fillStyle='#1a2928ee';c.fillRect(x0-8,y0-11,16,20);
+      c.strokeStyle='#f1cf78';c.lineWidth=1;c.strokeRect(x0-8,y0-11,16,20);
+      c.textAlign='center';c.font='bold 14px monospace';c.fillStyle='#f6d77b';
+      c.fillText(actor.questMarker==='available'?'!':'?',x0,y0+4);
+    }
     if(actor.type==='npc'&&actor.speech&&actor.speech.expiresAt>time){
       const lift=reduced?0:Math.floor(time/320)%2;c.fillStyle='#1a2928e8';c.fillRect(x-7,y-82-lift,14,16);
       c.fillStyle='#f1cf78';c.fillRect(x-1,y-79-lift,3,8);c.fillRect(x-1,y-68-lift,3,3);

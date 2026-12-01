@@ -11,6 +11,7 @@ import path from 'node:path';
 import { listChromeTargets } from './chrome-debug.js';
 import { DISCOVERY_GROUPS } from '../src/world-discovery.js';
 import { SWORD_DUEL } from '../src/sword-duel.js';
+import { LANDMARKS } from '../web/dist/world/map.js';
 
 const base = process.env.GAME_URL || 'http://localhost:3000';
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -105,7 +106,7 @@ try {
   await first.navigate(base + '/world');
   await enterWorld(first);
   await first.evaluate("document.getElementById('minimap-journal').click()");
-  await first.wait("document.getElementById('interaction-title').textContent==='DISCOVERIES'");
+  await first.wait("document.getElementById('interaction-title').textContent==='DIARY'");
   const journal = await first.evaluate("document.getElementById('interaction-content').textContent");
   assert.ok(journal.includes('WILDERNESS TRAILS') && journal.includes('FROSTGATE ASCENT'), 'both reward groups appear in the journal');
   assert.ok(journal.includes('5 CREDITS CLAIMED'), 'claimed groups are marked in the journal');
@@ -127,8 +128,10 @@ try {
   await first.navigate(base + '/labs/world');
   await first.wait('document.getElementById("world-lab") && !document.getElementById("world-lab").hidden');
   await enterWorld(first);
-  await first.evaluate("[...document.querySelectorAll('#world-lab button')].find(b=>b.textContent==='Teleport: Open Bazaar profile terminal').click()");
-  await first.wait('!document.getElementById("interact").disabled');
+  const bazaar = LANDMARKS.find(value => value.label === 'Open Bazaar profile terminal');
+  assert.ok(bazaar, 'the Bazaar profile terminal remains available to the browser journey');
+  await first.evaluate(`window.__worldTeleport(${JSON.stringify(bazaar.position)})`);
+  await first.wait("document.getElementById('world-hint').textContent.includes('Open Bazaar profile terminal')");
   await first.evaluate('document.getElementById("interact").click()');
   await first.wait("document.getElementById('interaction-dialog').open&&document.getElementById('interaction-title').textContent.startsWith('BAZAAR')");
   await first.wait("document.querySelector('.equipment-card[data-item=\\'iron_sword\\']')", 10_000);

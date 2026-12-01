@@ -1,6 +1,7 @@
 import { createHash, createPublicKey, randomBytes, randomUUID, verify as verifySignature } from 'node:crypto';
 import { validSolanaAddress } from './world-economy.js';
 import { sanitizeAppearance } from './avatar-appearance.js';
+import { questById } from './world-quests.js';
 import { completedDiscoveryGroups, DISCOVERY_SITE_IDS, publicDiscoveryGroups } from '../src/world-discovery.js';
 import { EQUIPMENT, EQUIPMENT_IDS, EQUIPMENT_SLOTS, equipmentLoadout, publicEquipmentCatalog, STARTER_EQUIPMENT } from '../src/world-equipment.js';
 
@@ -17,9 +18,11 @@ const WORLD_BOUNDS = Object.freeze({ minX: -896, minY: -576, maxX: 2688, maxY: 1
 // Production crop durations are exact server timestamps. Tests may apply the
 // explicit constructor time scale; browsers never influence these values.
 export const CROPS = Object.freeze({
-  wheat: { label: 'Wheat', unlockLevel: 1, growMs: 3 * 60_000, seedCost: 0, sell: 4, plantXp: 4, xp: 18 },
-  carrot: { label: 'Carrot', unlockLevel: 2, growMs: 6 * 60_000, seedCost: 2, sell: 10, plantXp: 8, xp: 32 },
-  pumpkin: { label: 'Pumpkin', unlockLevel: 3, growMs: 9 * 60_000, seedCost: 4, sell: 18, plantXp: 12, xp: 54 },
+  // Farming is a slow, low-yield credit sink by design. Quest rewards and
+  // resource gathering are the intended ways to build a real balance.
+  wheat: { label: 'Wheat', unlockLevel: 1, growMs: 3 * 60_000, seedCost: 0, sell: 1, plantXp: 4, xp: 18 },
+  carrot: { label: 'Carrot', unlockLevel: 2, growMs: 6 * 60_000, seedCost: 2, sell: 3, plantXp: 8, xp: 32 },
+  pumpkin: { label: 'Pumpkin', unlockLevel: 3, growMs: 9 * 60_000, seedCost: 4, sell: 6, plantXp: 12, xp: 54 },
 });
 export const CROP_KINDS = Object.freeze(Object.keys(CROPS));
 export const BAZAAR = Object.freeze({ position: { x: 681, y: 1292 }, radius: 160 });
@@ -133,11 +136,11 @@ export class WorldFarm {
   constructor(store, {
     now = () => Date.now(),
     random = Math.random,
-    creditsPerMinute = 1,
+    creditsPerMinute = 0,
     lamportsPerCredit = 0,
     maxTiles = FARM_SCARCITY.maxTiles,
     maxPlotsPerPlayer = 3,
-    minWithdrawalCredits = 50,
+    minWithdrawalCredits = 40,
     spawnIntervalMs = FARM_SCARCITY.spawnIntervalMs,
     wildTtlMs = FARM_SCARCITY.wildTtlMs,
     timeScale = 1,
@@ -211,6 +214,7 @@ export class WorldFarm {
       account.user_id ||= internalUserId();
       account.clerk_user_id ??= account.provider === 'clerk' ? account.subject || key.slice(6) : null;
       account.wallet_links ||= [];
+      account.quests ||= {};
       account.updated_at ||= account.last_seen || account.created_at || new Date(this.now()).toISOString();
     }
     this.state.next_spawn_at ??= null;
@@ -335,6 +339,7 @@ export class WorldFarm {
       time_credits: account.time_credits,
       inventory: { ...account.inventory },
       stats: { ...account.stats },
+      quests: Object.fromEntries(Object.entries(account.quests || {}).map(([id, quest]) => [id, { ...quest }])),
       discovery: {
         sites: [...account.discovery.sites],
         rewarded_groups: [...account.discovery.rewarded_groups],
@@ -524,6 +529,27 @@ export class WorldFarm {
         credits_before: creditsBefore, credits_after: account.credits,
       });
       return { account: this.view(identity), sold: amount, crop, credits: total, event_id };
+    });
+  }
+
+  /** Grants a quest reward once per account; the request id makes retries safe. */
+  async awardQuest(identity, input = {}) {
+    const { quest_id } = input;
+    const account = this.account(identity);
+    return this.command(identity, 'quest', input, () => {
+      const quest = questById(quest_id);
+      if (!quest) throw fail('UNKNOWN_QUEST', 'That quest does not exist', 404);
+      account.quests ||= {};
+      if (account.quests[quest.id]) throw fail('QUEST_ALREADY_COMPLETED', 'That quest reward was already claimed', 409);
+      const completedAt = new Date(this.now()).toISOString();
+      account.credits += quest.reward_credits;
+      account.quests[quest.id] = { status: 'complete', completed_at: completedAt, credits: quest.reward_credits };
+      const event_id = this.event(account, 'quest_completed', { quest_id: quest.id, credits: quest.reward_credits });
+      return {
+        account: this.view(identity),
+        quest: { id: quest.id, title: quest.title, reward_credits: quest.reward_credits, completed_at: completedAt },
+        event_id,
+      };
     });
   }
 

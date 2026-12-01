@@ -117,6 +117,14 @@ export const ZONES: Record<WorldZone, Rect> = {
   campfire_clearing:{x:1930,y:660,width:340,height:280},
   market:{x:280,y:1120,width:1240,height:530},
 };
+/**
+ * The authored central plaza floor. The renderer paints its stonework inside
+ * this rectangle, and the first path entry keeps using the same geometry so
+ * collision, minimap projection and the original layout stay unchanged.
+ */
+export const PLAZA_FLOOR: Rect = { x: 392, y: 300, width: 760, height: 560 };
+/** The fountain footprint is shared by collision, art, floor medallion and tests. */
+export const FOUNTAIN: Rect = { x: 500, y: 340, width: 112, height: 64 };
 export type BuildingKind = 'major'|'house'|'stall';
 export interface Building extends Rect { name:string;color:string;roof?:string;accent?:string;kind?:BuildingKind }
 export const BUILDINGS: Building[] = [
@@ -266,7 +274,7 @@ export const OUTER_LOOP_PATHS: WorldPath[] = [
   {x:1978,y:866,width:OUTER_LOOP.right+28-1978,height:56,color:'#786b55'},
 ];
 export const PATHS: WorldPath[] = [
-  {x:392,y:300,width:760,height:560},{x:72,y:420,width:1024,height:84},{x:860,y:300,width:112,height:400},
+  {...PLAZA_FLOOR},{x:72,y:420,width:1024,height:84},{x:860,y:300,width:112,height:400},
   {x:140,y:494,width:148,height:152},{x:480,y:688,width:160,height:140},{x:-730,y:420,width:802,height:84},
   {x:520,y:-420,width:112,height:720},{x:392,y:860,width:364,height:620},
   // One 84 px road leaves the plaza. Its north spur reaches the Agency door;
@@ -319,6 +327,62 @@ export const MARKET_PROPS: MarketProp[] = [
   {x:900,y:1392,kind:'well'},{x:710,y:1090,kind:'sign'},{x:548,y:1268,kind:'crates'},
   {x:1190,y:1465,kind:'barrels'},{x:1080,y:1290,kind:'crates'},{x:665,y:1460,kind:'barrels'},
 ];
+/** Plaza furniture is authored, not generated: every piece has a reason to be there. */
+export interface PlazaBench extends Position { facing:'left'|'right'|'down' }
+export interface PlazaPlanter extends Position { width:number; height:number; tone:0|1|2 }
+export const PLAZA_LAMPS: Position[] = [
+  {x:411,y:342},{x:683,y:354},{x:411,y:698},{x:1099,y:698},{x:699,y:822},{x:1039,y:822},
+];
+export const PLAZA_BENCHES: PlazaBench[] = [
+  {x:480,y:446,facing:'right'},{x:652,y:458,facing:'left'},
+  {x:700,y:686,facing:'left'},{x:1112,y:574,facing:'left'},
+];
+export const PLAZA_PLANTERS: PlazaPlanter[] = [
+  {x:394,y:362,width:24,height:14,tone:0},{x:626,y:342,width:24,height:14,tone:1},
+  {x:394,y:594,width:24,height:14,tone:2},{x:1106,y:394,width:24,height:14,tone:0},
+  {x:1106,y:594,width:24,height:14,tone:1},{x:458,y:694,width:24,height:14,tone:2},
+  {x:646,y:694,width:24,height:14,tone:0},{x:746,y:814,width:24,height:14,tone:1},
+];
+/** Corner urns and short bunting lines soften the plaza edges without blocking routes. */
+export const PLAZA_URNS: Position[] = [
+  {x:398,y:388},{x:1130,y:352},{x:432,y:840},{x:1104,y:840},
+];
+export interface PlazaBunting { from:Position; to:Position; tone:0|1|2 }
+export const PLAZA_BUNTING: PlazaBunting[] = [
+  {from:{...PLAZA_LAMPS[0]!},to:{...PLAZA_LAMPS[1]!},tone:0},
+  {from:{...PLAZA_LAMPS[2]!},to:{...PLAZA_LAMPS[4]!},tone:1},
+  {from:{...PLAZA_LAMPS[5]!},to:{...PLAZA_LAMPS[3]!},tone:2},
+];
+/** A small inlaid compass rose marks the Bazaar-facing threshold. */
+export const PLAZA_COMPASS: Position = {x:556,y:820};
+/**
+ * Petals and leaf litter settle on the plaza stone. They are visual only: no
+ * footprint, no collision, and no effect on the authored walking routes.
+ */
+export const PLAZA_PETALS: Position[] = [
+  {x:430,y:382},{x:470,y:610},{x:590,y:660},{x:642,y:590},{x:700,y:640},
+  {x:760,y:470},{x:820,y:540},{x:900,y:640},{x:960,y:480},{x:1040,y:560},
+  {x:640,y:800},{x:900,y:810},{x:1080,y:760},{x:520,y:760},
+];
+export interface PlazaBird extends Position { facing:'left'|'right' }
+/** Small plaza sparrows. Visual only: no footprint, no collision, no loot. */
+export const PLAZA_BIRDS: PlazaBird[] = [
+  {x:648,y:430,facing:'right'},{x:714,y:462,facing:'left'},{x:556,y:416,facing:'right'},
+];
+/**
+ * The first-visit route. It only points; it never gates movement or awards
+ * anything. Steps complete when the visitor walks into their radius.
+ */
+export interface PlazaTourStep { id:'fountain'|'arena'|'bazaar'; label:string; target:Position; radius:number; notice:string }
+export const PLAZA_TOUR: PlazaTourStep[] = [
+  {id:'fountain',label:'See the fountain',target:{x:FOUNTAIN.x+FOUNTAIN.width/2,y:FOUNTAIN.y+FOUNTAIN.height/2},radius:58,notice:'FIRST STEPS · THE FOUNTAIN'},
+  {id:'arena',label:'Find the Arena door',target:{x:928,y:674},radius:78,notice:'FIRST STEPS · THE ARENA'},
+  {id:'bazaar',label:'Visit the Bazaar',target:{x:681,y:1292},radius:80,notice:'FIRST STEPS · THE BAZAAR'},
+];
+/** A resident quest giver who stands off the fountain's main walking lines. */
+export const QUEST_GIVER = Object.freeze({
+  id: 'quest-giver', name: 'Marlow', position: { x: 470, y: 520 } as Position, radius: 64,
+});
 function overlaps(rect:Rect,point:Position,radius:number):boolean {
   return point.x+radius>rect.x&&point.x-radius<rect.x+rect.width&&point.y+radius>rect.y&&point.y-radius<rect.y+rect.height;
 }
@@ -835,9 +899,14 @@ export const EXPLORATION_PROBES = {
 const TREE_TRUNKS: Rect[] = TREES.map(treeTrunkRect);
 export const WALLS: Rect[] = [...BUILDINGS,
   ...COLOSSEUM_WALLS, // solid stone shell with a single west entrance gap
-  { x: 500, y: 340, width: 112, height: 64 }, // plaza fountain
+  { ...FOUNTAIN }, // plaza fountain
   { x: 184, y: 530, width: 80, height: 48 }, // free table
   { x: 480, y: 720, width: 160, height: 32 }, // archive terminal
+  // Plaza furniture keeps the floor readable without blocking the main routes.
+  ...PLAZA_LAMPS.map(({x,y})=>({x:x-5,y:y-4,width:10,height:12})),
+  ...PLAZA_BENCHES.map(({x,y,facing})=>({x:x-(facing==='down'?11:14),y:y-4,width:facing==='down'?22:28,height:12})),
+  ...PLAZA_PLANTERS.map(({x,y,width,height})=>({x,y,width,height})),
+  ...PLAZA_URNS.map(({x,y})=>({x:x-9,y:y-8,width:18,height:18})),
   ...TREE_TRUNKS,
   ...BUSHES.filter(bush=>bush.solid).map(({x,y,size})=>({x:x-size/2,y:y-size/3,width:size,height:size/2})),
   ...ROCKS.map(({x,y})=>({x:x-12,y:y-8,width:24,height:16})),
@@ -847,6 +916,9 @@ export const WALLS: Rect[] = [...BUILDINGS,
 ];
 export const LANDMARKS: Interactable[] = [
   { id: 'arena-door', type: 'arena', position: { x: 928, y: 674 }, radius: 72, label: 'Enter Arena' },
+  { id: 'plaza-fountain', type: 'zone', position: { x: 556, y: 420 }, radius: 40, label: 'Inspect the fountain', prompt: 'Inspect the fountain' },
+  { id: 'quest-giver', type: 'quest', position: { ...QUEST_GIVER.position }, radius: QUEST_GIVER.radius, label: 'Talk to Marlow · quests', prompt: 'Talk to Marlow' },
+  { id: 'tutorial-sign', type: 'zone', position: { ...MARKET_PROPS.find(prop=>prop.kind==='sign')! }, radius: 66, label: 'Read the Last Seat guide', prompt: 'Read the guide' },
   { id: 'plaza-table', type: 'table', position: { x: 224, y: 609 }, radius: 68, label: 'Sit · free Tic-Tac-Toe' },
   { id: 'archive', type: 'research', position: { x: 560, y: 790 }, radius: 64, label: 'Open arena statistics' },
   { id: 'forest-clearing', type: 'zone', position: { x: 1280, y: 500 }, radius: 86, label: 'Explore forest clearing' },

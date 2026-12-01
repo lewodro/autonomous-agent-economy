@@ -38,9 +38,27 @@ The four loop connectors and eight camp spurs are now marked by lighter gravel c
 
 `explore.ts` holds the pure minimap projection, region lookup, discovery grouping and visitor-local storage helpers. `minimap.ts` paints one cached terrain bitmap (world boundary, city footprint, outer loop and connectors) and then redraws only a bounded marker layer at roughly 8 fps. Major city destinations are always visible. Outer caves, ruins, shrines and camps appear only after the visitor interacts with them.
 
-The discovery journal is opened from the minimap footer or the header menu and groups entries into `CAVES`, `RUINS`, `SHRINES` and `CAMPS` with discovered names and `???` placeholders. A first discovery shows a short `DISCOVERED` toast and a brief region badge when the visitor crosses a boundary. These are non-modal, take no keyboard focus, and respect `prefers-reduced-motion`.
+The discovery journal is opened from the minimap footer or the header menu and groups entries into `CAVES`, `RUINS`, `SHRINES`, `PASSES` and `CAMPS` with discovered names and `???` placeholders. A first discovery shows a short `DISCOVERED` toast and a brief region badge when the visitor crosses a boundary. These are non-modal, take no keyboard focus, and respect `prefers-reduced-motion`.
 
 Discovery state is stored under `agent-world-discoveries-v1` in `localStorage`, the same visitor-local mechanism used by world settings. It follows this browser, not a signed-in public-world account; linking discoveries to account persistence is explicitly out of scope for this pass. The minimap plots nearby humans only (within 760 world pixels) and never canonical agents or exact resource spawns.
+
+## Plaza and first steps
+
+The central plaza keeps its original footprint (`PLAZA_FLOOR`) but now paints designed flagstones, a fountain medallion, a raised curb with road thresholds and decorated corner tiles. The three-tier fountain uses `FOUNTAIN` for both art and collision; falling water, ripples and glints are the only per-frame water work, and reduce to a static pose under `prefers-reduced-motion`. Lamps, benches and planters are authored in `map.ts` with matching collision rectangles, placed clear of the canonical NPC route and click-to-move probes.
+
+A new visitor's first-steps tour is a local, non-gating guide stored under `agent-world-plaza-tour-v1`. It points at the fountain, Arena door and Bazaar in turn, yields to farm errands, and can be skipped from the intro card. The fountain is an ordinary interactable landmark, so no game state or reward depends on completing the tour.
+
+The plaza's finer details are also authored rather than generated: corner urns, short paper garlands strung between lamps, fallen petals beside planters and an inlaid compass at the Bazaar threshold. Every blocking obstacle contributes a `WALLS` rectangle from the same constants the renderer paints, and placement is checked against the canonical NPC route, visitor spawn and click-to-move probes. Petals, lamp reflections, three sparrows, a worn walking line and chipped curb joints are visual only and add no collision. The market's original sign is retained as an interactive, nine-step illustrated slideshow. Marlow is a separate quest giver and never replaces that explanation. See [the field-guide slideshow](tutorial-slideshow.md) for the steps and controls.
+
+## Quest giver, diary and bestiary
+
+Marlow is a resident quest giver beside the fountain. Unlike presence-driven agents he is a static actor with a gentle idle bob and a floating `!` marker for unclaimed work (a `?` marks a ready turn-in). The marker is exposed on the canvas dataset for deterministic browser tests. Accepting a quest is visitor-local; paying it is not. `POST /api/world/quests/complete` validates a small evidence list, calls `WorldFarm.awardQuest`, and pays each reward once through the farm ledger with idempotency and a `quest_completed` event. The first quest asks for all eight outer camps and pays 3 credits; two harder follow-ups ask for three agents met and four cave creature kinds.
+
+The diary replaces the one-page discovery list. It keeps the existing place groups and adds agents actually met (`agent-world-diary-v1`), cave creatures encountered (`agent-world-bestiary-v1`) and quest history. Agent meetings are recorded only when a profile is opened, inspecting someone from the directory counts, and the cave client records each monster kind it renders. Edited storage is parsed against known ids, so a visitor cannot invent entries locally. Quest rewards remain server-authoritative even though the diary itself is per-browser.
+
+## Economy tuning
+
+Farming is deliberately low-yield: produce sells for 1/3/6 credits and idle play grants `WORLD_CREDITS_PER_MINUTE=0` by default. The treasury payout floor is `WORLD_MIN_WITHDRAWAL_CREDITS=40` (about `$5` at the current placeholder rate), exposed through the farm snapshot's `rates` field and the public treasury page. Quests and resource gathering, not crop volume, are the intended credit sources while rates are still being tuned.
 
 ## Village and market
 
