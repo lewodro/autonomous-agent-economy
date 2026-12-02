@@ -4,6 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { listChromeTargets } from './chrome-debug.js';
 import { OUTER_CAMPS, OUTER_LOOP } from '../web/dist/world/map.js';
+import { HIDDEN_COMPANION } from '../web/dist/world/companion.js';
+import { SCENIC_SITE_BY_ID } from '../web/dist/world/scenery.js';
 const base=process.env.GAME_URL||'http://localhost:3000',debug=process.env.CHROME_DEBUG_URL||'http://127.0.0.1:9322';
 const secondDebug=process.env.CHROME_DEBUG_URL_2;
 const targets=await listChromeTargets(debug);
@@ -307,6 +309,59 @@ try{
  await teleportFarm(21);
  await wait("document.getElementById('world-canvas').dataset.farmGuide===''");
  await evaluate('document.getElementById("enter-world").click()');await wait('!document.getElementById("character-dialog").open');
+ // The Blockchain House is entered through its physical door. The interior is a
+ // separate walkable page with read-only exhibits, and the exit returns to the
+ // exact exterior position that was persisted on entry.
+ await evaluate('window.__worldTeleport({x:1302,y:398})');
+ await waitPosition(1302,398,4);
+ await wait("!document.getElementById('interact').disabled&&document.getElementById('world-hint').textContent.includes('ENTER BLOCKCHAIN HOUSE')");
+ await evaluate('document.getElementById("interact").click()');
+ await wait("location.pathname==='/blockchain-house'&&document.getElementById('blockchain-canvas')",10000);
+ assert.equal(await evaluate("document.getElementById('exhibit-title').textContent"),'READ-ONLY EXHIBITS','the hall opens on its exhibit directory');
+ assert.equal(await evaluate("document.querySelectorAll('.blockchain-legend p').length"),5,'all five read-only exhibits are listed');
+ assert.ok(await evaluate("document.getElementById('blockchain-canvas').width===832&&document.body.textContent.includes('NO TRANSACTIONS')"),'the interior renders at its authored pixel size and states its read-only scope');
+ await screenshot('blockchain-house-directory');
+ // Tap-to-move follows the same path a visitor walks to the network terminal.
+ await evaluate("(()=>{const c=document.getElementById('blockchain-canvas'),r=c.getBoundingClientRect();c.dispatchEvent(new PointerEvent('pointerdown',{clientX:r.left+171/832*r.width,clientY:r.top+178/512*r.height,bubbles:true}))})()");
+ await wait("document.getElementById('blockchain-prompt').textContent.includes('NETWORK TERMINAL')",10000);
+ await send('Input.dispatchKeyEvent',{type:'keyDown',key:'e',code:'KeyE',windowsVirtualKeyCode:69,nativeVirtualKeyCode:69});
+ await send('Input.dispatchKeyEvent',{type:'keyUp',key:'e',code:'KeyE',windowsVirtualKeyCode:69,nativeVirtualKeyCode:69});
+ await wait("document.getElementById('exhibit-title').textContent==='NETWORK TERMINAL'");
+ assert.ok(await evaluate("document.getElementById('exhibit-body').textContent.includes('does not sign')"),'the terminal promises no signing or settlement');
+ assert.equal(await evaluate("document.querySelector('#exhibit-actions a')?.getAttribute('href')"),null,'the network terminal does not link to a transaction backend');
+ await screenshot('blockchain-house-exhibit');
+ // The south threshold is a real exit back to the world.
+ await evaluate("(()=>{const c=document.getElementById('blockchain-canvas'),r=c.getBoundingClientRect();c.dispatchEvent(new PointerEvent('pointerdown',{clientX:r.left+416/832*r.width,clientY:r.top+462/512*r.height,bubbles:true}))})()");
+ await wait("document.getElementById('blockchain-prompt').textContent.includes('RETURN TO LAST SEAT')",10000);
+ await send('Input.dispatchKeyEvent',{type:'keyDown',key:'e',code:'KeyE',windowsVirtualKeyCode:69,nativeVirtualKeyCode:69});
+ await send('Input.dispatchKeyEvent',{type:'keyUp',key:'e',code:'KeyE',windowsVirtualKeyCode:69,nativeVirtualKeyCode:69});
+ await wait("location.pathname==='/world'",10000);
+ const houseReturn=await evaluate("JSON.parse(localStorage.getItem('agent-world-settings-v1')).position");
+ assert.ok(Math.hypot(houseReturn.x-1302,houseReturn.y-398)<3,`leaving the hall restores the exterior door position (${JSON.stringify(houseReturn)})`);
+ if(await evaluate('document.getElementById("character-dialog").open'))await evaluate('document.getElementById("character-close").click()');
+ await wait('!document.getElementById("character-dialog").open');
+ await wait("document.getElementById('world-hint').textContent.includes('ENTER BLOCKCHAIN HOUSE')");
+ // Scenic trails are authored destinations rather than dead ends.
+ await send('Page.navigate',{url:base+'/labs/world'});
+ await wait('location.pathname==="/labs/world"&&document.getElementById("world-lab")&&!document.getElementById("world-lab").hidden');
+ await wait('document.getElementById("character-dialog").open');await evaluate('document.getElementById("enter-world").click()');await wait('!document.getElementById("character-dialog").open');
+ const willow=SCENIC_SITE_BY_ID['willow-pond'];
+ await evaluate(`window.__worldTeleport(${JSON.stringify(willow.position)})`);await waitPosition(willow.position.x,willow.position.y,4);
+ await wait("!document.getElementById('interact').disabled&&document.getElementById('world-hint').textContent.includes('WILLOW POND')");
+ await evaluate('document.getElementById("interact").click()');
+ await wait(`document.getElementById('interaction-dialog').open&&document.getElementById('interaction-title').textContent===${JSON.stringify(willow.label)}`);
+ assert.ok((await evaluate('document.getElementById("interaction-content").textContent')).includes('scenic destination'),'scenic sites explain that they are optional destinations');
+ await screenshot('scenic-willow-pond');
+ await evaluate('document.getElementById("interaction-close").click()');await wait('!document.getElementById("interaction-dialog").open');
+ // The hidden companion is reachable but absent from the minimap and journal.
+ await evaluate(`window.__worldTeleport(${JSON.stringify(HIDDEN_COMPANION.position)})`);
+ await waitPosition(HIDDEN_COMPANION.position.x,HIDDEN_COMPANION.position.y,4);
+ await wait("!document.getElementById('interact').disabled&&document.getElementById('world-hint').textContent.includes('LOOK CLOSER')");
+ await evaluate('document.getElementById("interact").click()');
+ await wait(`document.getElementById('interaction-dialog').open&&document.getElementById('interaction-title').textContent===${JSON.stringify(HIDDEN_COMPANION.name)}`);
+ const companionText=await evaluate('document.getElementById("interaction-content").textContent');
+ assert.ok(companionText.includes('terracotta orange')&&companionText.includes('no collar'),'the hidden companion keeps its original, non-transactional description');
+ await evaluate('document.getElementById("interaction-close").click()');await wait('!document.getElementById("interaction-dialog").open');
  await evaluate("[...document.querySelectorAll('#world-lab button')].find(b=>b.textContent==='Teleport: Enter Arena').click()");
  await waitPosition(928,674);
  await wait('!document.getElementById("interact").disabled');
