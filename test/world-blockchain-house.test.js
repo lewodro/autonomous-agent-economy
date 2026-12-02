@@ -1,0 +1,231 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  BUILDINGS, LANDMARKS, MAP, PATHS, WALLS, collides, isNaturalGround,
+} from '../web/dist/world/map.js';
+import {
+  BLOCKCHAIN_EXHIBITS, BLOCKCHAIN_HOUSE, BLOCKCHAIN_HOUSE_DOOR, BLOCKCHAIN_HOUSE_GARDENS,
+  BLOCKCHAIN_HOUSE_INTERACTION, BLOCKCHAIN_HOUSE_RADIUS, BLOCKCHAIN_HOUSE_ROADS,
+  BLOCKCHAIN_INTERIOR, BLOCKCHAIN_INTERIOR_EXHIBITS, BLOCKCHAIN_INTERIOR_WALLS,
+  blockchainExhibitById, nearInteriorPoint,
+} from '../web/dist/world/blockchain-house.js';
+import {
+  SCENIC_CLEARINGS, SCENIC_OBSTACLES, SCENIC_SITE_BY_ID, SCENIC_SITES, SCENIC_TRAILS,
+  inScenicClearing,
+} from '../web/dist/world/scenery.js';
+import { HIDDEN_COMPANION } from '../web/dist/world/companion.js';
+import { CITY_MAP_MARKERS, DISCOVERY_SITES, minimapMarkers } from '../web/dist/world/explore.js';
+import { inDuskfallVerge } from '../web/dist/world/duskfall.js';
+
+const intersects = (a, b) => a.x < b.x + b.width && a.x + a.width > b.x
+  && a.y < b.y + b.height && a.y + a.height > b.y;
+const touches = (a, b, pad = 2) => a.x <= b.x + b.width + pad && a.x + a.width + pad >= b.x
+  && a.y <= b.y + b.height + pad && a.y + a.height + pad >= b.y;
+
+function overworldReachable(step = 8) {
+  const start = { x: Math.round(MAP.spawn.x / step), y: Math.round(MAP.spawn.y / step) };
+  const seen = new Set([`${start.x},${start.y}`]);
+  const queue = [start];
+  for (let index = 0; index < queue.length; index++) {
+    const point = queue[index];
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const next = { x: point.x + dx, y: point.y + dy };
+      const key = `${next.x},${next.y}`;
+      if (!seen.has(key) && !collides({ x: next.x * step, y: next.y * step })) {
+        seen.add(key);
+        queue.push(next);
+      }
+    }
+  }
+  return { step, seen };
+}
+
+function reachableNear(cells, target, radius) {
+  return [...cells.seen].some(key => {
+    const [x, y] = key.split(',').map(Number);
+    return Math.hypot(x * cells.step - target.x, y * cells.step - target.y) <= radius;
+  });
+}
+
+function interiorBlocked(x, y, radius = 10) {
+  if (x < 18 || x > BLOCKCHAIN_INTERIOR.width - 18 || y < 74 || y > BLOCKCHAIN_INTERIOR.height - 18) return true;
+  return BLOCKCHAIN_INTERIOR_WALLS.some(wall =>
+    x + radius > wall.x && x - radius < wall.x + wall.width
+    && y + radius > wall.y && y - radius < wall.y + wall.height);
+}
+
+function interiorReachable(step = 8) {
+  const start = {
+    x: Math.round(BLOCKCHAIN_INTERIOR.spawn.x / step),
+    y: Math.round(BLOCKCHAIN_INTERIOR.spawn.y / step),
+  };
+  const seen = new Set([`${start.x},${start.y}`]);
+  const queue = [start];
+  for (let index = 0; index < queue.length; index++) {
+    const point = queue[index];
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const next = { x: point.x + dx, y: point.y + dy };
+      const key = `${next.x},${next.y}`;
+      if (!seen.has(key) && !interiorBlocked(next.x * step, next.y * step)) {
+        seen.add(key);
+        queue.push(next);
+      }
+    }
+  }
+  return { step, seen };
+}
+
+test('the Blockchain House is an authored, solid, reachable institution', () => {
+  const building = BUILDINGS.find(value => value.custom === 'blockchain-house');
+  assert.ok(building, 'the house is part of the shared building list');
+  assert.equal(building.x, BLOCKCHAIN_HOUSE.x);
+  assert.equal(building.y, BLOCKCHAIN_HOUSE.y);
+  assert.equal(building.width, BLOCKCHAIN_HOUSE.width);
+  assert.equal(building.height, BLOCKCHAIN_HOUSE.height);
+  assert.equal(collides({ x: BLOCKCHAIN_HOUSE.x + 20, y: BLOCKCHAIN_HOUSE.y + 20 }), true);
+  assert.equal(collides(BLOCKCHAIN_HOUSE_DOOR), false, 'the door sits on walkable ground');
+  assert.equal(collides(BLOCKCHAIN_HOUSE_INTERACTION), false, 'the interaction point is outside the footprint');
+  assert.ok(BLOCKCHAIN_HOUSE_DOOR.y >= BLOCKCHAIN_HOUSE.y + BLOCKCHAIN_HOUSE.height);
+  assert.ok(BLOCKCHAIN_HOUSE_INTERACTION.y > BLOCKCHAIN_HOUSE_DOOR.y);
+  for (const bed of BLOCKCHAIN_HOUSE_GARDENS) {
+    assert.equal(intersects(bed, { ...BLOCKCHAIN_HOUSE_INTERACTION, width: 1, height: 1 }), false,
+      'planted beds never cover the entrance interaction');
+    assert.ok(WALLS.some(wall => wall.x === bed.x && wall.y === bed.y && wall.width === bed.width && wall.height === bed.height),
+      'planted beds keep matching collision geometry');
+  }
+  // Every forecourt rectangle is a real path entry, not decoration-only art.
+  for (const road of BLOCKCHAIN_HOUSE_ROADS) {
+    assert.ok(PATHS.some(path => path.x === road.x && path.y === road.y
+      && path.width === road.width && path.height === road.height), 'house road is part of the walkable network');
+  }
+  const eastRoad = PATHS.find(path => path.x === 1152 && path.y === 420 && path.width === 592 && path.height === 84);
+  assert.ok(eastRoad, 'the existing east road is preserved');
+  assert.ok(BLOCKCHAIN_HOUSE_ROADS.some(road => touches(road, eastRoad)), 'the house spur joins the east road');
+  const cells = overworldReachable();
+  assert.equal(reachableNear(cells, BLOCKCHAIN_HOUSE_INTERACTION, BLOCKCHAIN_HOUSE_RADIUS), true,
+    'the house entrance is reachable on foot from the plaza spawn');
+  const landmark = LANDMARKS.find(value => value.id === 'blockchain-house');
+  assert.ok(landmark, 'the house exposes one public interaction');
+  assert.equal(landmark.type, 'zone');
+});
+
+test('Blockchain House exhibits are distinct, read-only and reuse public pages', () => {
+  assert.equal(BLOCKCHAIN_EXHIBITS.length, 5);
+  assert.equal(new Set(BLOCKCHAIN_EXHIBITS.map(exhibit => exhibit.id)).size, BLOCKCHAIN_EXHIBITS.length);
+  for (const exhibit of BLOCKCHAIN_EXHIBITS) {
+    assert.ok(exhibit.label.length > 4);
+    assert.ok(exhibit.summary.length > 20);
+    assert.ok(exhibit.body.length >= 3);
+    assert.equal(blockchainExhibitById(exhibit.id)?.label, exhibit.label);
+    if (exhibit.link) {
+      assert.equal(exhibit.link.href, '/treasury', 'the directory links to the existing public treasury page');
+      assert.equal(exhibit.link.href.startsWith('/api/'), false, 'no exhibit calls a private backend');
+    }
+  }
+  assert.equal(BLOCKCHAIN_EXHIBITS.filter(exhibit => exhibit.link).length, 1, 'only the directory carries a link');
+  const treasury = blockchainExhibitById('treasury-directory');
+  assert.ok(treasury?.body.some(line => line.includes('does not hold a second ledger')));
+  assert.ok(treasury?.body.some(line => line.includes('does not') && line.includes('withdrawals')));
+});
+
+test('the interior is walkable and every station has a reachable interaction point', () => {
+  assert.equal(interiorBlocked(BLOCKCHAIN_INTERIOR.spawn.x, BLOCKCHAIN_INTERIOR.spawn.y), false);
+  assert.equal(interiorBlocked(BLOCKCHAIN_INTERIOR.exit.x, BLOCKCHAIN_INTERIOR.exit.y), false);
+  assert.equal(BLOCKCHAIN_INTERIOR_EXHIBITS.length, BLOCKCHAIN_EXHIBITS.length);
+  assert.deepEqual(
+    BLOCKCHAIN_INTERIOR_EXHIBITS.map(exhibit => exhibit.id).sort(),
+    BLOCKCHAIN_EXHIBITS.map(exhibit => exhibit.id).sort(),
+  );
+  for (const exhibit of BLOCKCHAIN_INTERIOR_EXHIBITS) {
+    assert.equal(interiorBlocked(exhibit.position.x, exhibit.position.y), false,
+      `${exhibit.id} interaction point must stand on the floor`);
+    assert.equal(nearInteriorPoint(BLOCKCHAIN_INTERIOR.spawn, exhibit.position, 900), true);
+  }
+  const cells = interiorReachable();
+  for (const exhibit of BLOCKCHAIN_INTERIOR_EXHIBITS) {
+    assert.equal(reachableNear(cells, exhibit.position, BLOCKCHAIN_INTERIOR.interactionRadius), true,
+      `${exhibit.id} must be reachable inside the hall`);
+  }
+  assert.equal(reachableNear(cells, BLOCKCHAIN_INTERIOR.exit, BLOCKCHAIN_INTERIOR.exitRadius), true,
+    'the exit threshold must be reachable');
+  // The outer walls keep the visitor inside; the south wall has one real door gap.
+  assert.ok(BLOCKCHAIN_INTERIOR_WALLS.some(wall => wall.y === 480 && wall.x === 0));
+  assert.ok(BLOCKCHAIN_INTERIOR_WALLS.some(wall => wall.y === 480 && wall.x === 448));
+  assert.equal(BLOCKCHAIN_INTERIOR_WALLS.some(wall => wall.y === 480 && wall.x < BLOCKCHAIN_INTERIOR.exit.x && wall.x + wall.width > BLOCKCHAIN_INTERIOR.exit.x), false,
+    'the exit column stays open');
+});
+
+test('scenic destinations are composed, connected and kept clear of decoration', () => {
+  const publicSites = SCENIC_SITES.filter(site => !site.hidden);
+  assert.ok(publicSites.length >= 8, 'at least eight public scenic destinations exist');
+  assert.equal(new Set(SCENIC_SITES.map(site => site.id)).size, SCENIC_SITES.length);
+  assert.equal(SCENIC_CLEARINGS.length, SCENIC_SITES.length);
+  for (const site of publicSites) {
+    assert.equal(collides(site.position), false, `${site.id} interaction must stand on walkable ground`);
+    assert.equal(inScenicClearing(site.position), true, `${site.id} sits inside its authored clearing`);
+    assert.ok(LANDMARKS.some(landmark => landmark.id === site.id), `${site.id} is a public landmark`);
+    assert.equal(inDuskfallVerge(site.position), false, `${site.id} does not crowd Duskfall's entrance`);
+  }
+  // The hidden glade is a destination but never a journal or minimap entry.
+  assert.equal(LANDMARKS.some(landmark => landmark.id === 'survey-glade'), false);
+  assert.equal(DISCOVERY_SITES.some(site => site.id === 'survey-glade'), false);
+  assert.equal(minimapMarkers(new Set()).some(marker => marker.id === 'survey-glade'), false);
+  // No scenic clearing or obstacle may sit on another site's interaction point.
+  for (const site of SCENIC_SITES) {
+    for (const obstacle of SCENIC_OBSTACLES) {
+      assert.equal(obstacle.x < site.position.x && obstacle.x + obstacle.width > site.position.x
+        && obstacle.y < site.position.y && obstacle.y + obstacle.height > site.position.y, false,
+      `${site.id} interaction cannot be buried inside solid scenery`);
+    }
+  }
+  for (let index = 0; index < SCENIC_SITES.length; index++) {
+    for (let other = index + 1; other < SCENIC_SITES.length; other++) {
+      const a = SCENIC_SITES[index], b = SCENIC_SITES[other];
+      assert.ok(Math.hypot(a.position.x - b.position.x, a.position.y - b.position.y) > 240,
+        'scenic destinations stay far enough apart to read as separate places');
+    }
+  }
+});
+
+test('every scenic trail belongs to one connected road network', () => {
+  const all = [...PATHS, ...SCENIC_TRAILS];
+  const startIndex = all.findIndex(path => path.x === 392 && path.y === 300 && path.width === 760 && path.height === 560);
+  assert.ok(startIndex >= 0, 'the plaza anchors the road graph');
+  const seen = new Set([startIndex]);
+  const queue = [startIndex];
+  for (let index = 0; index < queue.length; index++) {
+    const current = all[queue[index]];
+    for (let other = 0; other < all.length; other++) {
+      if (seen.has(other)) continue;
+      if (touches(current, all[other])) {
+        seen.add(other);
+        queue.push(other);
+      }
+    }
+  }
+  for (const trail of SCENIC_TRAILS) {
+    const index = all.indexOf(trail);
+    assert.ok(seen.has(index), `trail ${JSON.stringify(trail)} must connect to the plaza network`);
+  }
+  // Paths are walking surfaces, never collision boxes.
+  for (const trail of SCENIC_TRAILS) {
+    assert.equal(isNaturalGround({ x: trail.x + trail.width / 2, y: trail.y + trail.height / 2 }), false);
+    assert.equal(WALLS.some(wall => wall.x === trail.x && wall.y === trail.y
+      && wall.width === trail.width && wall.height === trail.height), false);
+  }
+});
+
+test('the hidden companion stays off lists, minimap and the economy', () => {
+  assert.equal(DISCOVERY_SITES.some(site => site.id === HIDDEN_COMPANION.id), false);
+  assert.equal(CITY_MAP_MARKERS.some(marker => marker.id === HIDDEN_COMPANION.id), false);
+  assert.equal(minimapMarkers(new Set()).some(marker => marker.id === HIDDEN_COMPANION.id), false);
+  assert.ok(LANDMARKS.some(landmark => landmark.id === HIDDEN_COMPANION.id), 'the glade creature can still be interacted with');
+  assert.equal(collides(HIDDEN_COMPANION.position), false);
+  assert.equal(inScenicClearing(HIDDEN_COMPANION.position), true);
+  assert.ok(HIDDEN_COMPANION.lines.length > 0 && HIDDEN_COMPANION.lines.length <= 4);
+  const text = HIDDEN_COMPANION.lines.join(' ').toLowerCase();
+  for (const forbidden of ['reward', 'credit', 'token', 'currency', 'claim', 'payout']) {
+    assert.equal(text.includes(forbidden), false, `the companion never offers ${forbidden}`);
+  }
+  assert.equal(HIDDEN_COMPANION.name.toLowerCase().includes('claude'), false, 'the companion keeps an original in-world name');
+});
