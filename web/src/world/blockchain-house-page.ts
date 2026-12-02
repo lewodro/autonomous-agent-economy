@@ -1,0 +1,275 @@
+import {
+  BLOCKCHAIN_EXHIBITS, BLOCKCHAIN_INTERIOR, BLOCKCHAIN_INTERIOR_EXHIBITS,
+  BLOCKCHAIN_INTERIOR_WALLS, blockchainExhibitById, nearInteriorPoint,
+} from './blockchain-house.js';
+import { paintBlockchainInteriorAmbient, paintBlockchainInteriorBase } from './blockchain-house-art.js';
+import type { Position } from './model.js';
+
+const canvas = document.getElementById('blockchain-canvas') as HTMLCanvasElement;
+const context = canvas.getContext('2d', { alpha: false })!;
+const prompt = document.getElementById('blockchain-prompt') as HTMLDivElement;
+const title = document.getElementById('exhibit-title') as HTMLHeadingElement;
+const summary = document.getElementById('exhibit-summary') as HTMLParagraphElement;
+const body = document.getElementById('exhibit-body') as HTMLDivElement;
+const actions = document.getElementById('exhibit-actions') as HTMLDivElement;
+const hint = document.getElementById('blockchain-hint') as HTMLParagraphElement;
+
+const { width: WIDTH, height: HEIGHT, spawn, exit, exitRadius, interactionRadius } = BLOCKCHAIN_INTERIOR;
+const PLAYER_RADIUS = 10;
+const SPEED = 116;
+const reducedQuery = matchMedia('(prefers-reduced-motion: reduce)');
+
+// Paint the static floor, walls and stations once. Only ambience and the
+// visitor are redrawn each frame, which keeps the interior cheap on phones.
+const base = document.createElement('canvas');
+base.width = WIDTH;
+base.height = HEIGHT;
+const baseContext = base.getContext('2d')!;
+paintBlockchainInteriorBase(baseContext);
+
+const player: Position = { ...spawn };
+let facing: 'up' | 'down' | 'left' | 'right' = 'up';
+let walkPhase = 0;
+let moving = false;
+let activeExhibit: string | null = null;
+let clickTarget: Position | null = null;
+const held = new Set<string>();
+
+function blocked(x: number, y: number): boolean {
+  if (x < 18 || x > WIDTH - 18 || y < 74 || y > HEIGHT - 18) return true;
+  return BLOCKCHAIN_INTERIOR_WALLS.some(wall =>
+    x + PLAYER_RADIUS > wall.x && x - PLAYER_RADIUS < wall.x + wall.width
+    && y + PLAYER_RADIUS > wall.y && y - PLAYER_RADIUS < wall.y + wall.height);
+}
+
+function move(dx: number, dy: number): void {
+  const nextX = player.x + dx;
+  if (!blocked(nextX, player.y)) player.x = nextX;
+  const nextY = player.y + dy;
+  if (!blocked(player.x, nextY)) player.y = nextY;
+}
+
+function nearestExhibit(): (typeof BLOCKCHAIN_INTERIOR_EXHIBITS)[number] | undefined {
+  return BLOCKCHAIN_INTERIOR_EXHIBITS
+    .filter(exhibit => nearInteriorPoint(player, exhibit.position, interactionRadius))
+    .sort((a, b) => Math.hypot(player.x - a.position.x, player.y - a.position.y)
+      - Math.hypot(player.x - b.position.x, player.y - b.position.y))[0];
+}
+
+function nearExit(): boolean {
+  return nearInteriorPoint(player, exit, exitRadius);
+}
+
+function returnToWorld(): void {
+  document.body.classList.add('leaving');
+  setTimeout(() => location.assign('/world?return=blockchain-house'), reducedQuery.matches ? 0 : 200);
+}
+
+function paragraph(text: string): HTMLParagraphElement {
+  const node = document.createElement('p');
+  node.textContent = text;
+  return node;
+}
+
+function showExhibit(id: string): void {
+  const exhibit = blockchainExhibitById(id);
+  if (!exhibit) return;
+  activeExhibit = id;
+  title.textContent = exhibit.label;
+  summary.textContent = exhibit.summary;
+  body.replaceChildren(...exhibit.body.map(paragraph));
+  actions.replaceChildren();
+  if (exhibit.link) {
+    const link = document.createElement('a');
+    link.className = 'button primary';
+    link.href = exhibit.link.href;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = exhibit.link.label;
+    actions.append(link);
+  }
+  const note = paragraph('Read-only exhibit. No wallet connection, signature or transaction is requested.');
+  note.className = 'blockchain-disclaimer';
+  body.append(note);
+}
+
+function showDirectory(): void {
+  activeExhibit = null;
+  title.textContent = 'READ-ONLY EXHIBITS';
+  summary.textContent = 'Five stations line the hall. Walk close to one and press E, Enter or READ.';
+  body.replaceChildren();
+  actions.replaceChildren();
+  const list = document.createElement('div');
+  list.className = 'blockchain-directory';
+  for (const exhibit of BLOCKCHAIN_EXHIBITS) {
+    const row = document.createElement('p');
+    row.innerHTML = `<span class="dot ${exhibit.accent}"></span>${exhibit.label}`;
+    list.append(row);
+  }
+  body.append(list);
+}
+
+function interact(): void {
+  const exhibit = nearestExhibit();
+  if (exhibit) {
+    showExhibit(exhibit.id);
+    return;
+  }
+  if (nearExit()) {
+    returnToWorld();
+    return;
+  }
+  showDirectory();
+}
+
+function updatePrompt(): void {
+  const exhibit = nearestExhibit();
+  if (exhibit) {
+    prompt.hidden = false;
+    prompt.textContent = `E · ${exhibit.label}`;
+  } else if (nearExit()) {
+    prompt.hidden = false;
+    prompt.textContent = 'E · RETURN TO LAST SEAT';
+  } else {
+    prompt.hidden = true;
+  }
+}
+
+function drawVisitor(): void {
+  const c = context;
+  const bob = moving && !reducedQuery.matches ? Math.round(Math.sin(walkPhase / 90) * 1.5) : 0;
+  const x = Math.round(player.x), y = Math.round(player.y);
+  c.fillStyle = 'rgba(8,16,14,.4)';
+  c.beginPath(); c.ellipse(x, y + 7, 13, 5, 0, 0, Math.PI * 2); c.fill();
+  // Boots, cloak and shoulders in the same hard-edged pixel language as the
+  // overworld avatar.
+  c.fillStyle = '#3d3227'; c.fillRect(x - 7, y + 1, 5, 6); c.fillRect(x + 2, y + 1, 5, 6);
+  c.fillStyle = '#2f5d4a'; c.fillRect(x - 9, y - 16 + bob, 18, 18);
+  c.fillStyle = '#3f7358'; c.fillRect(x - 7, y - 14 + bob, 14, 12);
+  c.fillStyle = '#d8bd73'; c.fillRect(x - 9, y - 6 + bob, 18, 2);
+  c.fillStyle = '#e6b78d'; c.fillRect(x - 5, y - 24 + bob, 10, 9);
+  c.fillStyle = '#6b4a2f'; c.fillRect(x - 6, y - 26 + bob, 12, 5);
+  c.fillStyle = '#2a211a';
+  if (facing === 'left') { c.fillRect(x - 4, y - 21 + bob, 2, 2); }
+  else if (facing === 'right') { c.fillRect(x + 2, y - 21 + bob, 2, 2); }
+  else { c.fillRect(x - 3, y - 21 + bob, 2, 2); c.fillRect(x + 2, y - 21 + bob, 2, 2); }
+  // A small cyan lamp on the shoulder identifies the visitor in the warm hall.
+  c.fillStyle = '#8fc8dd'; c.fillRect(x + (facing === 'left' ? -12 : 9), y - 12 + bob, 4, 5);
+  c.fillStyle = '#d8f2fb'; c.fillRect(x + (facing === 'left' ? -11 : 10), y - 11 + bob, 2, 2);
+}
+
+function draw(): void {
+  const time = performance.now();
+  const reduced = reducedQuery.matches;
+  context.setTransform(1, 0, 0, 1, 0, 0);
+  context.imageSmoothingEnabled = false;
+  context.drawImage(base, 0, 0);
+  paintBlockchainInteriorAmbient(context, time, reduced);
+
+  // A quiet ring marks the station within reach without turning the hall into
+  // a debug overlay.
+  const exhibit = nearestExhibit();
+  if (exhibit) {
+    const pulse = reduced ? 0 : Math.round(Math.sin(time / 260) * 2);
+    context.strokeStyle = exhibit.accent === 'cyan' ? '#8fc8dd' : exhibit.accent === 'violet' ? '#b39ad6' : '#e7b56b';
+    context.lineWidth = 2;
+    context.beginPath();
+    context.ellipse(exhibit.position.x, exhibit.position.y + 4, 20 + pulse, 8 + pulse, 0, 0, Math.PI * 2);
+    context.stroke();
+  }
+  // The exit breathes gently so the way out is always legible.
+  const exitPulse = reduced ? 0 : Math.round(Math.sin(time / 420) * 2);
+  context.strokeStyle = '#8fc8dd88';
+  context.lineWidth = 2;
+  context.beginPath();
+  context.ellipse(exit.x, exit.y + 6, 26 + exitPulse, 10 + exitPulse, 0, 0, Math.PI * 2);
+  context.stroke();
+
+  drawVisitor();
+  updatePrompt();
+}
+
+let previous = performance.now();
+function frame(now: number): void {
+  const delta = Math.min(48, now - previous);
+  previous = now;
+  let dx = 0, dy = 0;
+  if (held.has('w') || held.has('arrowup')) dy -= 1;
+  if (held.has('s') || held.has('arrowdown')) dy += 1;
+  if (held.has('a') || held.has('arrowleft')) dx -= 1;
+  if (held.has('d') || held.has('arrowright')) dx += 1;
+  if (dx || dy) {
+    clickTarget = null;
+    if (dx < 0) facing = 'left'; else if (dx > 0) facing = 'right'; else if (dy < 0) facing = 'up'; else facing = 'down';
+    const length = Math.hypot(dx, dy);
+    move(dx / length * SPEED * delta / 1000, dy / length * SPEED * delta / 1000);
+    walkPhase += delta;
+    moving = true;
+  } else if (clickTarget) {
+    const tx = clickTarget.x - player.x, ty = clickTarget.y - player.y;
+    const distance = Math.hypot(tx, ty);
+    if (distance < 5) {
+      clickTarget = null;
+      moving = false;
+    } else {
+      if (Math.abs(tx) > Math.abs(ty)) facing = tx < 0 ? 'left' : 'right';
+      else facing = ty < 0 ? 'up' : 'down';
+      const step = SPEED * delta / 1000;
+      const before = { ...player };
+      move(tx / distance * step, ty / distance * step);
+      if (Math.abs(player.x - before.x) < 0.01 && Math.abs(player.y - before.y) < 0.01) clickTarget = null;
+      walkPhase += delta;
+      moving = true;
+    }
+  } else {
+    moving = false;
+  }
+  draw();
+  requestAnimationFrame(frame);
+}
+
+window.addEventListener('keydown', event => {
+  if (['INPUT', 'TEXTAREA'].includes((event.target as HTMLElement).tagName)) return;
+  const key = event.key.toLowerCase();
+  if (key === 'e' || key === 'enter' || key === ' ') {
+    event.preventDefault();
+    if (!event.repeat) interact();
+    return;
+  }
+  if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key)) {
+    event.preventDefault();
+    held.add(key);
+  }
+});
+window.addEventListener('keyup', event => { held.delete(event.key.toLowerCase()); });
+window.addEventListener('blur', () => held.clear());
+
+canvas.addEventListener('pointerdown', event => {
+  canvas.focus();
+  const rect = canvas.getBoundingClientRect();
+  clickTarget = {
+    x: (event.clientX - rect.left) / rect.width * WIDTH,
+    y: (event.clientY - rect.top) / rect.height * HEIGHT,
+  };
+});
+
+document.querySelectorAll<HTMLButtonElement>('[data-move]').forEach(control => {
+  const key = control.dataset.move === 'up' ? 'w' : control.dataset.move === 'down' ? 's'
+    : control.dataset.move === 'left' ? 'a' : 'd';
+  control.addEventListener('pointerdown', event => { event.preventDefault(); held.add(key); });
+  for (const type of ['pointerup', 'pointercancel', 'pointerleave'] as const)
+    control.addEventListener(type, () => held.delete(key));
+});
+document.querySelector<HTMLButtonElement>('[data-interact]')?.addEventListener('click', event => {
+  event.preventDefault();
+  interact();
+});
+
+// Keep the read-only promise visible even if someone lands here directly.
+hint.textContent = reducedQuery.matches
+  ? 'WASD / arrows move · E read · motion reduced'
+  : 'WASD / arrows move · E read · or tap the floor to walk';
+
+showDirectory();
+draw();
+requestAnimationFrame(frame);
