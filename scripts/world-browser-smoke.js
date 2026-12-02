@@ -328,7 +328,7 @@ try{
  await send('Input.dispatchKeyEvent',{type:'keyUp',key:'e',code:'KeyE',windowsVirtualKeyCode:69,nativeVirtualKeyCode:69});
  await wait("document.getElementById('exhibit-title').textContent==='NETWORK TERMINAL'");
  assert.ok(await evaluate("document.getElementById('exhibit-body').textContent.includes('does not sign')"),'the terminal promises no signing or settlement');
- assert.equal(await evaluate("document.querySelector('#exhibit-actions a')?.getAttribute('href')"),null,'the network terminal does not link to a transaction backend');
+ assert.equal(await evaluate("document.querySelector('#exhibit-actions a')?.getAttribute('href') ?? null"),null,'the network terminal does not link to a transaction backend');
  await screenshot('blockchain-house-exhibit');
  // The south threshold is a real exit back to the world.
  await evaluate("(()=>{const c=document.getElementById('blockchain-canvas'),r=c.getBoundingClientRect();c.dispatchEvent(new PointerEvent('pointerdown',{clientX:r.left+416/832*r.width,clientY:r.top+462/512*r.height,bubbles:true}))})()");
@@ -338,7 +338,8 @@ try{
  await wait("location.pathname==='/world'",10000);
  const houseReturn=await evaluate("JSON.parse(localStorage.getItem('agent-world-settings-v1')).position");
  assert.ok(Math.hypot(houseReturn.x-1302,houseReturn.y-398)<3,`leaving the hall restores the exterior door position (${JSON.stringify(houseReturn)})`);
- if(await evaluate('document.getElementById("character-dialog").open'))await evaluate('document.getElementById("character-close").click()');
+ await wait('document.getElementById("character-dialog").open',10000);
+ await evaluate('document.getElementById("character-close").click()');
  await wait('!document.getElementById("character-dialog").open');
  await wait("document.getElementById('world-hint').textContent.includes('ENTER BLOCKCHAIN HOUSE')");
  // Scenic trails are authored destinations rather than dead ends.
