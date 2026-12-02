@@ -1,6 +1,10 @@
 import { MAP, BUILDINGS, BUSHES, CAMPFIRES, COLOSSEUM_WALLS, EXPLORATION_SITES, FLOWER_BEDS, FOUNTAIN, GROUND_DETAILS, GROUND_PROPS, MARKET_PROPS, OUTER_LOOP, PATHS, PLAZA_BENCHES, PLAZA_BIRDS, PLAZA_BUNTING, PLAZA_COMPASS, PLAZA_FLOOR, PLAZA_LAMPS, PLAZA_PETALS, PLAZA_PLANTERS, PLAZA_URNS, ROCKS, TERRAIN_AREAS, TREES } from './map.js';
 import { COLOSSEUM } from './colosseum.js';
 import { paintDuskfallEnclosure, paintDuskfallGate, paintDuskfallGround, paintDuskfallLights, paintDuskfallRoad, paintDuskfallScenes } from './duskfall-art.js';
+import { paintBlockchainHouse, paintBlockchainHouseAmbient } from './blockchain-house-art.js';
+import { paintRoadEdges, paintRoadJunctionCaps, paintRoadTexture, paintRoadThresholds } from './road-art.js';
+import { paintScenery, paintSceneryAmbient } from './scenery-art.js';
+import { HIDDEN_COMPANION, drawHiddenCompanion } from './companion.js';
 import { SPRITES, type SpriteDefinition } from './sprites.js';
 import { appearanceSprites } from './appearance.js';
 import type { Position, WorldActor, Interactable, WorldParticle, WorldResource } from './model.js';
@@ -242,31 +246,22 @@ export class CanvasWorldRenderer implements WorldRenderer {
     paintDuskfallGround(c);
     ground(1088,128,360,780,'#294b3a',320);ground(1160,220,350,780,'#294b3a',320);ground(1260,340,290,620,'#294b3a',320);
     for(const path of PATHS)rect(path.x,path.y,path.width,path.height,path.color||'#6b6150');
+    // Every road receives a deterministic, worn surface before its edges are
+    // drawn. Wheel ruts read as maintained streets; narrower trails get a soft
+    // footline and moss creeping in from the shoulders.
+    for(const [index,path] of PATHS.entries())paintRoadTexture(c,path,index,PLAZA_FLOOR);
     this.paintColosseum(c);
-    // Widen the four city-to-loop junctions with a lighter gravel cap so the
-    // connection reads as an intentional crossing rather than two path seams.
-    for(const junction of [{x:576,y:OUTER_LOOP.top},{x:OUTER_LOOP.left,y:460},{x:1250,y:OUTER_LOOP.bottom},{x:OUTER_LOOP.right,y:900}]){
-      rect(junction.x-38,junction.y-38,76,76,'#7c6f58');
-      rect(junction.x-28,junction.y-28,56,56,'#897b62');
-    }
-    // Draw depth only on the exposed boundary of the combined road network.
-    // Outlining each overlapping rectangle separately created chaotic seams
-    // through the middle of the plaza and market.
-    const onPath=(x:number,y:number)=>PATHS.some(path=>x>=path.x&&x<path.x+path.width&&y>=path.y&&y<path.y+path.height);
-    const edgeStep=4;
-    for(const path of PATHS){
-      for(let x=path.x;x<path.x+path.width;x+=edgeStep){
-        if(!onPath(x+2,path.y-2))rect(x,path.y,Math.min(edgeStep,path.x+path.width-x),3,'#81745c');
-        if(!onPath(x+2,path.y+path.height+1))rect(x,path.y+path.height-4,Math.min(edgeStep,path.x+path.width-x),4,'#504a40');
-      }
-      for(let y=path.y;y<path.y+path.height;y+=edgeStep){
-        if(!onPath(path.x-2,y+2))rect(path.x,y,3,Math.min(edgeStep,path.y+path.height-y),'#81745c');
-        if(!onPath(path.x+path.width+1,y+2))rect(path.x+path.width-4,y,4,Math.min(edgeStep,path.y+path.height-y),'#504a40');
-      }
-    }
+    // Widen the city-to-loop and new scenic junctions with a lighter gravel cap
+    // so each connection reads as an intentional crossing, not two path seams.
+    paintRoadJunctionCaps(c,PLAZA_FLOOR);
+    // Segmented stone edging follows the exposed boundary of the combined road
+    // network. Shared edges stay clean, so junctions never grow chaotic seams.
+    paintRoadEdges(c,PATHS,PLAZA_FLOOR);
     // The plaza gets a designed stone floor after the roads so its borders,
     // medallion and thresholds sit on top of the shared path network.
     this.paintPlazaFloor(c);
+    // Worn stone fans fade each plaza mouth into gravel instead of a hard seam.
+    paintRoadThresholds(c,PLAZA_FLOOR);
     paintDuskfallRoad(c);
     // Stable, visual-only texture. Coordinates are generated once from the
     // central map data rather than changing on every frame or browser. The
@@ -281,6 +276,9 @@ export class CanvasWorldRenderer implements WorldRenderer {
       else{rect(detail.x,detail.y,2,2,color);rect(detail.x+5,detail.y+2,2,1,color);rect(detail.x+9,detail.y-1,1,2,color);}
     }
     for(const b of BUILDINGS){
+      // The Blockchain House is hand-painted at its authored footprint instead
+      // of using the generic house vocabulary.
+      if(b.custom==='blockchain-house'){paintBlockchainHouse(c);continue;}
       rect(b.x+8,b.y+9,b.width,b.height,'#172a25');
       if(b.kind==='stall'){
         rect(b.x,b.y+26,b.width,b.height-26,b.color);rect(b.x+7,b.y+34,7,b.height-34,'#4d4034');rect(b.x+b.width-14,b.y+34,7,b.height-34,'#4d4034');
@@ -436,6 +434,10 @@ export class CanvasWorldRenderer implements WorldRenderer {
       this.paintBench(c,x-11,y+24,'down');
       rect(x-22,y-19,3,3,'#6a6f5c');rect(x+19,y-17,2,2,'#6a6f5c');
     }
+    // Scenic destinations are composed paintings rather than scattered props.
+    // Each one sits inside its authored clearing so generated woodland cannot
+    // cover the art or crowd the trail.
+    paintScenery(c);
     paintDuskfallScenes(c);
     paintDuskfallEnclosure(c);
     // Generated caves and stone landmarks are painted into the same static map;
@@ -1027,6 +1029,15 @@ export class CanvasWorldRenderer implements WorldRenderer {
       c.globalAlpha=1;
       this.paintPlazaBirds(c,frame.time,reduced);
     }
+    // Scenic ambience (water rings, petals, butterflies, fireflies and lantern
+    // glow) and the hidden companion are all viewport-culled and freeze under
+    // prefers-reduced-motion.
+    paintSceneryAmbient(c,frame.time,reduced,frame.camera,width,height);
+    paintBlockchainHouseAmbient(c,frame.time,reduced,frame.camera,width,height);
+    const companion=HIDDEN_COMPANION.position;
+    if(companion.x>frame.camera.x-80&&companion.x<frame.camera.x+width+80
+      &&companion.y>frame.camera.y-80&&companion.y<frame.camera.y+height+80)
+      drawHiddenCompanion(c,frame.time,reduced);
     // Lamps cast a soft warm pool of light. The body is baked into the chunk;
     // only the light and a slow flicker live here.
     for(const {x,y} of PLAZA_LAMPS){
