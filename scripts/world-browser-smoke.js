@@ -320,6 +320,7 @@ try{
  assert.equal(await evaluate("document.getElementById('exhibit-title').textContent"),'READ-ONLY EXHIBITS','the hall opens on its exhibit directory');
  assert.equal(await evaluate("document.querySelectorAll('.blockchain-legend p').length"),5,'all five read-only exhibits are listed');
  assert.ok(await evaluate("document.getElementById('blockchain-canvas').width===832&&document.body.textContent.includes('NO TRANSACTIONS')"),'the interior renders at its authored pixel size and states its read-only scope');
+ await wait("!document.getElementById('entry-loader')",6000);
  await screenshot('blockchain-house-directory');
  // Tap-to-move follows the same path a visitor walks to the network terminal.
  await evaluate("(()=>{const c=document.getElementById('blockchain-canvas'),r=c.getBoundingClientRect();c.dispatchEvent(new PointerEvent('pointerdown',{clientX:r.left+171/832*r.width,clientY:r.top+178/512*r.height,bubbles:true}))})()");
@@ -1101,8 +1102,8 @@ try{
 
  assert.ok(await evaluate('(()=>{const m=document.getElementById("world-minimap"),r=m.getBoundingClientRect(),v=document.querySelector(".world-viewport").getBoundingClientRect(),c=document.getElementById("minimap-canvas").getBoundingClientRect(),s=getComputedStyle(m);return r.width<=112&&r.right<=390&&r.left>=0&&c.width>=90&&c.height>45&&s.left==="6px"&&s.bottom==="118px"&&r.left-v.left<=12&&v.bottom-r.bottom<=124})()'),'mobile minimap stays compact at the bottom-left of the viewport above touch controls');
  assert.ok(await evaluate('(()=>{const rect=id=>document.getElementById(id).getBoundingClientRect(),i=rect("item-hud"),j=rect("joystick"),b=rect("interact"),h=rect("world-hint"),m=rect("world-minimap");const hit=(a,c)=>!(a.right<c.left||a.left>c.right||a.bottom<c.top||a.top>c.bottom);return !hit(i,j)&&!hit(i,b)&&!hit(i,h)&&!hit(i,m)&&i.left>=0&&i.right<=390})()'),'touch item HUD clears the joystick, interact, hint and minimap');
- await wait('document.querySelectorAll(".world-minimap__label").length===7');
- assert.ok(await evaluate('(()=>{const m=document.getElementById("world-minimap").getBoundingClientRect();return [...document.querySelectorAll(".world-minimap__label")].every(node=>{const r=node.getBoundingClientRect();return r.width>0&&r.left>=m.left-1&&r.right<=m.right+1&&r.top>=m.top-1&&r.bottom<=m.bottom+1&&parseFloat(getComputedStyle(node).fontSize)>=5})})()'),'all six labels stay inside a 390px compact map');
+ await wait('document.querySelectorAll(".world-minimap__label").length===8');
+ assert.ok(await evaluate('(()=>{const m=document.getElementById("world-minimap").getBoundingClientRect();return [...document.querySelectorAll(".world-minimap__label")].every(node=>{const r=node.getBoundingClientRect();return r.width>0&&r.left>=m.left-1&&r.right<=m.right+1&&r.top>=m.top-1&&r.bottom<=m.bottom+1&&parseFloat(getComputedStyle(node).fontSize)>=5})})()'),'all eight labels stay inside a 390px compact map');
  await evaluate("document.getElementById('avatar-change').click()");await wait("document.getElementById('character-dialog').open");
  assert.ok(await evaluate('(()=>{const d=document.getElementById("character-dialog");return d.scrollWidth<=d.clientWidth+1&&document.documentElement.scrollWidth<=390})()'),'the character creator must not overflow a 390px viewport');
  assert.ok(await evaluate('(()=>{const b=document.querySelector("#character-body-swatches button");const r=b.getBoundingClientRect();return r.width>=28&&r.height>=28})()'),'mobile swatches must stay tappable');
@@ -1168,7 +1169,7 @@ try{
  await delay(240);
  assert.ok(await evaluate('document.documentElement.scrollWidth<=430'),'the exploration UI must fit a 430px viewport');
  assert.ok(await evaluate('(()=>{const m=document.getElementById("world-minimap").getBoundingClientRect(),h=document.getElementById("world-hint").getBoundingClientRect();return m.right<=430&&m.left>=0&&m.bottom<=932&&h.right<=430})()'),'minimap and contextual hint stay inside a 430×932 viewport');
- assert.deepEqual(await evaluate('[...document.querySelectorAll(".world-minimap__label")].map(node=>node.textContent)'),['ARENA','CMPD','MKT','LAB','AGY','VLT','COL'],'the 430px map keeps every public destination label');
+ assert.deepEqual(await evaluate('[...document.querySelectorAll(".world-minimap__label")].map(node=>node.textContent)'),['ARENA','CMPD','MKT','LAB','AGY','VLT','BCH','COL'],'the 430px map keeps every public destination label');
  assert.ok(await evaluate('(()=>{const m=document.getElementById("world-minimap").getBoundingClientRect();return [...document.querySelectorAll(".world-minimap__label")].every(node=>{const r=node.getBoundingClientRect();return r.width>0&&r.left>=m.left-1&&r.right<=m.right+1&&r.top>=m.top-1&&r.bottom<=m.bottom+1})})()'),'no label escapes the 430px compact map');
  const position430=await evaluate('JSON.parse(localStorage.getItem("agent-world-settings-v1")).position');
  const guest430=await secondBrowser.evaluate(`fetch('/api/worlds/main/presence/join',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({avatar:'visitor_ember',position:{x:${position430.x+36},y:${position430.y}},direction:'left',activity:'Exploring'})}).then(async response=>({status:response.status,...await response.json()}))`);
