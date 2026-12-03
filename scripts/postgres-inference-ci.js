@@ -54,7 +54,7 @@ test('restart converts an unfinished provider call to review without replaying o
 test('inference config is off by default and rejects missing server credentials',()=>{
  assert.equal(readInferenceCreditConfig({}).enabled,false);
  assert.throws(()=>readInferenceCreditConfig({WORLD_INFERENCE_CREDITS_ENABLED:'1',WORLD_INFERENCE_API_KEY_ENV:'MISSING_AAE_TEST_KEY'}),/API key environment variable is missing/);
- const loaded=readInferenceCreditConfig({WORLD_INFERENCE_CREDITS_ENABLED:'1',WORLD_INFERENCE_API_KEY_ENV:'MODEL_KEY',MODEL_KEY:'private-value',WORLD_INFERENCE_INPUT_MICRO_USD_PER_1K_TOKENS:'1000',WORLD_INFERENCE_OUTPUT_MICRO_USD_PER_1K_TOKENS:'2000'});
+ const loaded=readInferenceCreditConfig({WORLD_INFERENCE_CREDITS_ENABLED:'1',WORLD_INFERENCE_API_KEY_ENV:'MODEL_KEY',MODEL_KEY:'private-value',WORLD_INFERENCE_MODEL:'reviewed-model',WORLD_INFERENCE_CREDITS_PER_1K_TOKENS:'2',WORLD_INFERENCE_INPUT_MICRO_USD_PER_1K_TOKENS:'1000',WORLD_INFERENCE_OUTPUT_MICRO_USD_PER_1K_TOKENS:'2000'});
  assert.equal(loaded.enabled,true);assert.equal('apiKey' in loaded,false);assert.equal(loaded.inputMicroUsdPerThousand,1000);
- assert.throws(()=>readInferenceCreditConfig({WORLD_INFERENCE_CREDITS_ENABLED:'1',WORLD_INFERENCE_API_KEY_ENV:'MODEL_KEY',MODEL_KEY:'private-value',WORLD_INFERENCE_MAX_INPUT_TOKENS:'9007199254740991',WORLD_INFERENCE_INPUT_MICRO_USD_PER_1K_TOKENS:'1',WORLD_INFERENCE_OUTPUT_MICRO_USD_PER_1K_TOKENS:'1'}),/safe integer precision/);
+ assert.throws(()=>readInferenceCreditConfig({WORLD_INFERENCE_CREDITS_ENABLED:'1',WORLD_INFERENCE_API_KEY_ENV:'MODEL_KEY',MODEL_KEY:'private-value',WORLD_INFERENCE_MODEL:'reviewed-model',WORLD_INFERENCE_CREDITS_PER_1K_TOKENS:'1',WORLD_INFERENCE_MAX_INPUT_TOKENS:'9007199254740991',WORLD_INFERENCE_INPUT_MICRO_USD_PER_1K_TOKENS:'1',WORLD_INFERENCE_OUTPUT_MICRO_USD_PER_1K_TOKENS:'1'}),/safe integer precision/);
 });
