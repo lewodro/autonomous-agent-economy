@@ -42,8 +42,7 @@ export const DUSKFALL_SCENES: readonly DuskfallScene[] = [
     props: [
       { x: 570, y: 2440, kind: 'ruined-arch' }, { x: 675, y: 2430, kind: 'veil-tree' },
       { x: 468, y: 2460, kind: 'stone-slab' }, { x: 470, y: 2520, kind: 'violet-flowers' },
-      { x: 610, y: 2530, kind: 'violet-flowers' }, { x: 667, y: 2540, kind: 'mushrooms' },
-      { x: 514, y: 2560, kind: 'bench' },
+      { x: 667, y: 2540, kind: 'mushrooms' },
     ] },
   { id: 'sunken-oath', title: 'Sunken oath', center: { x: -130, y: 2680 },
     props: [
@@ -54,10 +53,8 @@ export const DUSKFALL_SCENES: readonly DuskfallScene[] = [
     ] },
   { id: 'wardens-road', title: 'Warden road', center: { x: 300, y: 2400 },
     props: [
-      { x: 220, y: 2150, kind: 'lantern' }, { x: 380, y: 2150, kind: 'lantern' },
-      { x: 215, y: 2400, kind: 'lantern' }, { x: 385, y: 2400, kind: 'lantern' },
+      { x: 220, y: 2240, kind: 'lantern' }, { x: 380, y: 2240, kind: 'lantern' },
       { x: 160, y: 2500, kind: 'fern' }, { x: 430, y: 2570, kind: 'fern' },
-      { x: 225, y: 2590, kind: 'moss-rock' }, { x: 378, y: 2588, kind: 'moss-rock' },
     ] },
 ];
 

@@ -3,7 +3,7 @@ const MAX_WORLD_AGENTS = 6;
 // This ordered route mirrors the collision-safe public path in web/src/world/map.ts.
 // Server authority only moves between adjacent points; clients only interpolate it.
 export const WORLD_AGENT_ROUTE = Object.freeze([
-  {x:430,y:310},{x:640,y:320},{x:740,y:350},{x:660,y:430},{x:430,y:510},
+  {x:430,y:310},{x:430,y:430},{x:540,y:430},{x:740,y:430},{x:740,y:510},{x:430,y:510},
   {x:340,y:430},{x:0,y:430},{x:-300,y:430},{x:-650,y:430},{x:-650,y:760},
   {x:-400,y:900},{x:-352,y:1184},{x:-200,y:1300},{x:176,y:1360},{x:200,y:1370},
   {x:700,y:1450},{x:700,y:1320},{x:1000,y:1320},{x:1000,y:1100},{x:1500,y:1100},
