@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeInput, nearestInteraction } from '../web/dist/world/model.js';
 import { moveActor, moveToward, followCamera, presenceObstacles } from '../web/dist/world/movement.js';
-import { MAP, WORLD_BOUNDS, BUILDINGS, BUSHES, CAMPFIRES, CORE_BOUNDS, DUSKFALL_REQUIRED_LEVEL, EXPLORATION_PROBES, EXPLORATION_SITES, FLOWER_BEDS, FOUNTAIN, GROUND_DETAILS, GROUND_PROPS, MARKET_PROPS, NPC_WAYPOINTS, OUTER_LOOP, OUTER_VEGETATION, PATHS, PLAZA_BENCHES, PLAZA_BUNTING, PLAZA_COMPASS, PLAZA_FLOOR, PLAZA_LAMPS, PLAZA_PLANTERS, PLAZA_TOUR, PLAZA_URNS, ROCKS, TERRAIN_AREAS, VEGETATION_GROUPS, WORLD_SITE_CLEARANCE, WORLD_SITES, canPlaceBush, canPlaceFlower, canPlaceRock, canPlaceTree, isNaturalGround, safePosition, collides, LANDMARKS, TREES, ZONES } from '../web/dist/world/map.js';
+import { MAP, WORLD_BOUNDS, BUILDINGS, BUSHES, CAMPFIRES, CORE_BOUNDS, DUSKFALL_REQUIRED_LEVEL, EXPLORATION_PROBES, EXPLORATION_SITES, FLOWER_BEDS, FOUNTAIN, GROUND_DETAILS, GROUND_PROPS, MARKET_PROPS, NPC_WAYPOINTS, OUTER_LOOP, OUTER_VEGETATION, PATHS, PLAZA_BENCHES, PLAZA_BUNTING, PLAZA_COMPASS, PLAZA_FLOOR, PLAZA_LAMPS, PLAZA_PLANTERS, PLAZA_TOUR, PLAZA_URNS, QUEST_GIVER, ROCKS, TERRAIN_AREAS, VEGETATION_GROUPS, WORLD_SITE_CLEARANCE, WORLD_SITES, canPlaceBush, canPlaceFlower, canPlaceRock, canPlaceTree, isNaturalGround, safePosition, collides, LANDMARKS, TREES, ZONES } from '../web/dist/world/map.js';
 import { FARM_ANCHORS } from '../service/world-farm.js';
 import { RESOURCE_NODES } from '../service/world-economy.js';
 import { AVATARS, parseSettings, SPRITES } from '../web/dist/world/sprites.js';
@@ -17,8 +17,8 @@ test('world input normalizes diagonal speed and rejects nonfinite movement', () 
   assert.deepEqual(normalizeInput(NaN,Infinity),{x:0,y:0,interact:false});
 });
 test('movement slides at walls, cannot tunnel, and clamps suspended frame time', () => {
-  const a=actor({x:480,y:340});moveActor(a,{x:1,y:1,interact:false},100);
-  assert.ok(!collides(a.position));assert.ok(a.position.x<=488);assert.ok(a.position.y>340);
+  const a=actor({x:FOUNTAIN.x-20,y:FOUNTAIN.y+18});moveActor(a,{x:1,y:1,interact:false},100);
+  assert.ok(!collides(a.position));assert.ok(a.position.x<=FOUNTAIN.x-12);assert.ok(a.position.y>FOUNTAIN.y+18);
   const b=actor({...MAP.spawn});moveActor(b,{x:1,y:0,interact:false},10);
   assert.equal(b.position.x,MAP.spawn.x+15);
 });
@@ -97,19 +97,17 @@ test('east road connects the plaza, Agency door, and botanical trail at walkable
 });
 test('plaza floor, fountain and furniture share one authored, walkable layout',()=>{
   assert.deepEqual(PLAZA_FLOOR,{x:392,y:300,width:760,height:560});
-  assert.deepEqual(FOUNTAIN,{x:500,y:340,width:112,height:64});
+  assert.deepEqual(FOUNTAIN,{x:574,y:320,width:112,height:64});
   assert.deepEqual(PATHS[0],PLAZA_FLOOR,'the plaza path keeps the authored floor geometry');
   assert.equal(collides({x:FOUNTAIN.x+FOUNTAIN.width/2,y:FOUNTAIN.y+FOUNTAIN.height/2}),true,'the fountain basin blocks movement');
   const furniture=[
-    ...PLAZA_LAMPS.map(({x,y})=>({id:`lamp ${x},${y}`,x,y,width:10,height:12,left:x-5,top:y-4})),
+    ...PLAZA_LAMPS.map(({x,y})=>({id:`lamp ${x},${y}`,x,y,width:12,height:6,left:x-6,top:y-2})),
     ...PLAZA_BENCHES.map(({x,y,facing})=>({id:`bench ${x},${y}`,x,y,width:facing==='down'?22:28,height:12,left:x-(facing==='down'?11:14),top:y-4})),
-    ...PLAZA_PLANTERS.map(({x,y,width,height})=>({id:`planter ${x},${y}`,x,y,width,height,left:x,top:y})),
-    ...PLAZA_URNS.map(({x,y})=>({id:`urn ${x},${y}`,x,y,width:18,height:18,left:x-9,top:y-8})),
+    ...PLAZA_PLANTERS.map(({x,y,width,height})=>({id:`planter ${x},${y}`,x,y,width:width-4,height:height-6,left:x+2,top:y+6})),
+    ...PLAZA_URNS.map(({x,y})=>({id:`urn ${x},${y}`,x,y,width:16,height:7,left:x-8,top:y+1})),
   ];
   for(const item of furniture){
-    assert.ok(item.x>=PLAZA_FLOOR.x&&item.x<PLAZA_FLOOR.x+PLAZA_FLOOR.width,`${item.id} stays on the plaza floor`);
-    assert.ok(item.y>=PLAZA_FLOOR.y&&item.y<PLAZA_FLOOR.y+PLAZA_FLOOR.height,`${item.id} stays on the plaza floor`);
-    assert.equal(collides({x:item.x,y:item.y}),true,`${item.id} blocks its own footprint`);
+    assert.equal(collides({x:item.left+item.width/2,y:item.top+item.height/2}),true,`${item.id} blocks only its physical base`);
   }
   for(let a=0;a<furniture.length;a++)for(let b=a+1;b<furniture.length;b++){
     const left=furniture[a],right=furniture[b];
@@ -117,7 +115,14 @@ test('plaza floor, fountain and furniture share one authored, walkable layout',(
       &&left.top<right.top+right.height&&left.top+left.height>right.top;
     assert.equal(overlaps,false,`${left.id} must not overlap ${right.id}`);
   }
-  assert.ok(PLAZA_LAMPS.length>=4&&PLAZA_BENCHES.length>=3&&PLAZA_PLANTERS.length>=6,'the plaza keeps lamps, benches and planters');
+  assert.ok(PLAZA_LAMPS.length>=4&&PLAZA_BENCHES.length>=3&&PLAZA_PLANTERS.length>=6,'the village keeps lamps, benches and planters');
+  assert.ok(PLAZA_PLANTERS.filter(item=>item.y<PLAZA_FLOOR.y+PLAZA_FLOOR.height).length<=2,'large beds leave the central square open');
+  assert.ok(PLAZA_URNS.filter(item=>item.y>1000).length>=3,'terracotta pots sit at Bazaar shopfronts');
+  assert.equal(collides({x:820,y:334}),false,'a lamp lantern does not block movement above its small base');
+  assert.equal(collides({x:550,y:1294}),false,'flowers above a terracotta pot do not block movement');
+  assert.equal(collides(MAP.spawn),false,'the unchanged visitor spawn stays open');
+  assert.ok(Math.hypot(MAP.spawn.x-(FOUNTAIN.x+56),MAP.spawn.y-(FOUNTAIN.y+32))>130,'the fountain is a short walk from arrival');
+  assert.ok(Math.hypot(QUEST_GIVER.position.x-(FOUNTAIN.x+56),QUEST_GIVER.position.y-(FOUNTAIN.y+32))<160,'Marlow remains near the relocated fountain');
   const fountain=LANDMARKS.find(landmark=>landmark.id==='plaza-fountain');
   assert.ok(fountain,'the fountain is an interactable landmark');
   assert.equal(fountain.prompt,'Inspect the fountain');

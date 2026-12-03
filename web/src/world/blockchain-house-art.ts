@@ -86,6 +86,18 @@ export function paintBlockchainHouse(c: CanvasRenderingContext2D): void {
     // Warm desk lamp visible through the glass.
     rect(wx + 5, y + 124, 6, 4, '#f0c36f');
   }
+  // Recessed stone pilasters give the entrance a bank-like load-bearing depth;
+  // they sit inside the existing solid building footprint.
+  rect(centre - 72, y + 73, 144, 7, '#a19b86');
+  rect(centre - 69, y + 80, 138, 3, '#514f44');
+  for (const px of [centre - 66, centre + 56]) {
+    rect(px + 3, y + 82, 12, 89, '#565549');
+    rect(px, y + 82, 12, 89, '#9b9682');
+    rect(px + 2, y + 86, 2, 78, '#b2aa91');
+    rect(px + 7, y + 86, 2, 78, '#777262');
+    rect(px - 3, y + 79, 18, 7, '#aaa38d');
+    rect(px - 4, y + 169, 20, 7, '#6e6a59');
+  }
   rect(centre - 24, y + 132, 48, 4, '#5b584c');
   rect(centre - 20, y + 136, 40, 4, '#94907c');
   rect(centre - 16, y + 140, 32, 36, '#26353a');
@@ -126,6 +138,7 @@ export function paintBlockchainHouse(c: CanvasRenderingContext2D): void {
   rect(doorX - 4, bottom + 23, 8, 6, '#8fc8dd');
   for (let step = 0; step < 3; step++) {
     rect(doorX - 38 + step * 6, bottom + 34 + step * 6, 76 - step * 12, 5, step % 2 ? '#7b7260' : '#8d836d');
+    rect(doorX - 36 + step * 6, bottom + 34 + step * 6, 72 - step * 12, 1, '#b0a58c');
   }
 
   // Planted beds and benches frame the approach without narrowing it.

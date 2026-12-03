@@ -16,6 +16,7 @@ import {
 import { HIDDEN_COMPANION } from '../web/dist/world/companion.js';
 import { CITY_MAP_MARKERS, DISCOVERY_SITES, minimapMarkers } from '../web/dist/world/explore.js';
 import { inDuskfallVerge } from '../web/dist/world/duskfall.js';
+import { roadKind } from '../web/dist/world/road-art.js';
 
 const intersects = (a, b) => a.x < b.x + b.width && a.x + a.width > b.x
   && a.y < b.y + b.height && a.y + a.height > b.y;
@@ -185,6 +186,15 @@ test('scenic destinations are composed, connected and kept clear of decoration',
         'scenic destinations stay far enough apart to read as separate places');
     }
   }
+});
+
+test('roads lose stonework gradually and scenic endpoints have organic soil surfaces', () => {
+  const plaza=PATHS[0];
+  assert.equal(roadKind(PATHS.find(path=>path.x===1152&&path.y===420),plaza),'urban');
+  assert.equal(roadKind(PATHS.find(path=>path.x===176&&path.y===2628),plaza),'outskirts');
+  assert.equal(roadKind(PATHS.find(path=>path.x===272&&path.y===1972),plaza),'trail');
+  assert.equal(SCENIC_TRAILS.filter(path=>path.surface==='clearing').length,9,
+    'each authored scenic place ends in a soft clearing rather than a square road pad');
 });
 
 test('every scenic trail belongs to one connected road network', () => {

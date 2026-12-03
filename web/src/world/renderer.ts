@@ -2,7 +2,7 @@ import { MAP, BUILDINGS, BUSHES, CAMPFIRES, COLOSSEUM_WALLS, EXPLORATION_SITES, 
 import { COLOSSEUM } from './colosseum.js';
 import { paintDuskfallEnclosure, paintDuskfallGate, paintDuskfallGround, paintDuskfallLights, paintDuskfallRoad, paintDuskfallScenes } from './duskfall-art.js';
 import { paintBlockchainHouse, paintBlockchainHouseAmbient } from './blockchain-house-art.js';
-import { paintRoadEdges, paintRoadJunctionCaps, paintRoadTexture, paintRoadThresholds } from './road-art.js';
+import { paintRoadClearingSurface, paintRoadEdges, paintRoadJunctionCaps, paintRoadTexture, paintRoadThresholds, paintRoadTrailSurface, roadKind, roadSurfaceColor } from './road-art.js';
 import { paintScenery, paintSceneryAmbient } from './scenery-art.js';
 import { HIDDEN_COMPANION, drawHiddenCompanion } from './companion.js';
 import { SPRITES, type SpriteDefinition } from './sprites.js';
@@ -245,7 +245,11 @@ export class CanvasWorldRenderer implements WorldRenderer {
     }
     paintDuskfallGround(c);
     ground(1088,128,360,780,'#294b3a',320);ground(1160,220,350,780,'#294b3a',320);ground(1260,340,290,620,'#294b3a',320);
-    for(const path of PATHS)rect(path.x,path.y,path.width,path.height,path.color||'#6b6150');
+    for(const path of PATHS){
+      if(path.surface==='clearing')paintRoadClearingSurface(c,path);
+      else if(roadKind(path,PLAZA_FLOOR)==='trail')paintRoadTrailSurface(c,path,PLAZA_FLOOR);
+      else rect(path.x,path.y,path.width,path.height,roadSurfaceColor(path,PLAZA_FLOOR));
+    }
     // Every road receives a deterministic, worn surface before its edges are
     // drawn. Wheel ruts read as maintained streets; narrower trails get a soft
     // footline and moss creeping in from the shoulders.
@@ -517,30 +521,31 @@ export class CanvasWorldRenderer implements WorldRenderer {
         }
       }
     }
-    // A wide architectural medallion centred on the fountain. Filled rings keep
-    // the edge hard and pixel-stepped instead of a smooth vector ellipse.
+    // The medallion follows the relocated fountain while leaving a generous
+    // southern arrival area at the unchanged visitor spawn.
     const mcx=FOUNTAIN.x+FOUNTAIN.width/2,mcy=FOUNTAIN.y+52;
-    for(const [rx,ry,color] of [[158,92,'#514b40'],[152,87,'#7b7160'],[146,82,'#5c5549'],
-      [132,74,'#6a6153'],[124,68,'#7b7160'],[116,62,'#61594c']] as [number,number,string][])fillPixelEllipse(c,mcx,mcy,rx,ry,color,2);
+    for(const [rx,ry,color] of [[142,74,'#514b40'],[137,70,'#7b7160'],[131,66,'#5c5549'],
+      [120,60,'#6a6153'],[112,55,'#7b7160'],[105,50,'#61594c']] as [number,number,string][])fillPixelEllipse(c,mcx,mcy,rx,ry,color,2);
     // Gold cardinal inlays and eight alternating diamonds mark the approaches.
     c.fillStyle='#b89a5a';
-    for(const [dx,dy] of [[0,-84],[0,84],[-140,0],[140,0]] as [number,number][]){c.fillRect(mcx+dx-3,mcy+dy-1,6,3);c.fillRect(mcx+dx-1,mcy+dy-3,3,6);}
+    for(const [dx,dy] of [[0,-67],[0,67],[-127,0],[127,0]] as [number,number][]){c.fillRect(mcx+dx-3,mcy+dy-1,6,3);c.fillRect(mcx+dx-1,mcy+dy-3,3,6);}
     for(let i=0;i<8;i++){
       const angle=i*Math.PI/4;
-      fillDiamond(c,Math.round(mcx+Math.cos(angle)*138),Math.round(mcy+Math.sin(angle)*84),5,i%2?'#a99d83':'#4e483d');
-      for(let r=82;r<=126;r+=11){
-        const px=Math.round(mcx+Math.cos(angle)*r),py=Math.round(mcy+Math.sin(angle)*(r*0.6));
+      fillDiamond(c,Math.round(mcx+Math.cos(angle)*126),Math.round(mcy+Math.sin(angle)*66),5,i%2?'#a99d83':'#4e483d');
+      for(let r=75;r<=114;r+=10){
+        const px=Math.round(mcx+Math.cos(angle)*r),py=Math.round(mcy+Math.sin(angle)*(r*0.53));
         c.fillStyle=i%2?'#857a66':'#6d6455';c.fillRect(px-1,py-1,3,3);
       }
     }
     // Moss gathers in a few sheltered joints at the medallion edge.
-    for(const [mx,my] of [[430,340],[680,450],[470,470],[650,320]] as [number,number][]){
+    for(const [dx,dy] of [[-126,-36],[124,42],[-98,52],[100,-46]] as [number,number][]){
+      const mx=mcx+dx,my=mcy+dy;
       c.fillStyle='#4c6548';c.fillRect(mx,my,4,2);c.fillRect(mx+2,my-1,2,2);
     }
     // A gently worn walking line drifts from the fountain towards the Arena
     // door. It is lighter stone, not a new path: collision stays identical.
     for(let step=0;step<16;step++){
-      const t=step/15,wx=Math.round(604+t*300),wy=Math.round(440+t*230);
+      const t=step/15,wx=Math.round(mcx+60+t*214),wy=Math.round(mcy+60+t*238);
       c.fillStyle=step%2===0?'#7b7160':'#746a5b';
       c.fillRect(wx-7,wy,14,9);
       c.fillStyle='#8a806d';c.fillRect(wx-6,wy,12,1);

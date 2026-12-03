@@ -44,7 +44,7 @@ Discovery state is stored under `agent-world-discoveries-v1` in `localStorage`, 
 
 ## Plaza and first steps
 
-The central plaza keeps its original footprint (`PLAZA_FLOOR`) but now paints designed flagstones, a fountain medallion, a raised curb with road thresholds and decorated corner tiles. The three-tier fountain uses `FOUNTAIN` for both art and collision; falling water, ripples and glints are the only per-frame water work, and reduce to a static pose under `prefers-reduced-motion`. Lamps, benches and planters are authored in `map.ts` with matching collision rectangles, placed clear of the canonical NPC route and click-to-move probes.
+The central plaza keeps its original footprint (`PLAZA_FLOOR`) but now paints designed flagstones, a fountain medallion, a raised curb with road thresholds and decorated corner tiles. The three-tier fountain sits north and east of the unchanged visitor spawn; its smaller medallion leaves a broad arrival area. The existing basin art, falling water, ripples and glints remain, and reduced-motion mode uses a still pose. Marlow and the presentation-only NPC patrol skirt the basin. Most flower beds and terracotta pots now frame Bazaar shops. Lamps, beds and urns block only at their physical bases; petals, grass and small floor marks remain passable.
 
 A new visitor's first-steps tour is a local, non-gating guide stored under `agent-world-plaza-tour-v1`. It points at the fountain, Arena door and Bazaar in turn, yields to farm errands, and can be skipped from the intro card. The fountain is an ordinary interactable landmark, so no game state or reward depends on completing the tour.
 
@@ -68,9 +68,9 @@ All five stations are read-only exhibits: Network Terminal, Agent Infrastructure
 
 `scenery.ts` authors eight public scenic destinations plus one concealed glade. Each is a composed place — willow pond, mossy arch, stone bridge, pink clearing, abandoned camp, ancient monument, roadside rest and forest garden — with a regional palette, a small asset vocabulary from `scenery-art.ts`, and an authored interaction. The trails are ordinary `PATHS` rectangles that join the outer loop or an existing district road; the destination clearing suppresses generated rocks, bushes, props and trees so the composition is not buried.
 
-`road-art.ts` replaces the flat brown path fill with deterministic wear. Maintained roads receive wheel ruts and repaired patches, trails receive a softer footline and moss at the shoulders, exposed edges get segmented stone kerbs, and plaza mouths fade through worn stone thresholds instead of a hard colour seam. Every treatment is seeded from the path rectangle, so all visitors see the same surface and chunk seams cannot appear.
+`road-art.ts` uses three related surfaces: sparse laid stone and a continuous curb in the village, broken gravel edges and wheel wear beyond it, and narrow soil trails with gently wandering pixel edges reclaimed by grass. Plaza mouths still fade through worn stone thresholds. Scenic destinations finish on stepped, irregular soil clearings instead of rectangular pads; the underlying path rectangles remain authoritative for decoration exclusions and connected walking routes. Every treatment is deterministic world-space art painted into the existing static chunks.
 
-Ambient animation stays restrained and viewport-culled: lantern flicker, water rings, drifting petals, occasional butterflies and fireflies, server LEDs, observatory packets and the hidden companion's idle blink and bounce. Every animated detail checks `prefers-reduced-motion` and falls back to a still pose. None of these additions change grass tinting, biome identity, the plaza, Frostgate, Duskfall, existing landmarks or world dimensions.
+Ambient animation stays restrained and viewport-culled: lantern flicker, water rings, drifting petals, occasional butterflies and fireflies, server LEDs, observatory packets and the hidden companion's idle blink and bounce. Every animated detail checks `prefers-reduced-motion` and falls back to a still pose. The visual pass leaves global grass tinting, Frostgate, world dimensions and interaction rules unchanged.
 
 ## Economy tuning
 

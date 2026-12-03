@@ -83,38 +83,38 @@ export const SCENIC_SITE_BY_ID: Readonly<Record<string, ScenicSite>> = Object.fr
 );
 
 /** Trails are 56px roads except the concealed 40px glade approach. */
-export const SCENIC_TRAILS: Array<Rect & { color?: string }> = [
+export const SCENIC_TRAILS: Array<Rect & { color?: string; surface?: 'clearing' }> = [
   // Willow pond, west of the loop.
   { x: -1528, y: 1122, width: 396, height: 56, color: '#6f6657' },
-  { x: -1596, y: 1096, width: 192, height: 108, color: '#6b6354' },
+  { x: -1596, y: 1096, width: 192, height: 108, color: '#6b6354', surface: 'clearing' },
   // Mossy arch, north of the loop.
   { x: 2172, y: -1328, width: 56, height: 476, color: '#6f6657' },
-  { x: 2104, y: -1372, width: 192, height: 120, color: '#6b6354' },
+  { x: 2104, y: -1372, width: 192, height: 120, color: '#6b6354', surface: 'clearing' },
   // Stone bridge, east of the loop.
   { x: 2932, y: 872, width: 596, height: 56, color: '#6f6657' },
-  { x: 3428, y: 840, width: 160, height: 120, color: '#6b6354' },
+  { x: 3428, y: 840, width: 160, height: 120, color: '#6b6354', surface: 'clearing' },
   // Pink clearing, south-west of the loop.
   { x: -1628, y: 1722, width: 496, height: 56, color: '#6f6657' },
-  { x: -1696, y: 1686, width: 192, height: 128, color: '#6b6354' },
+  { x: -1696, y: 1686, width: 192, height: 128, color: '#6b6354', surface: 'clearing' },
   // Abandoned camp, north of the starfall trail.
   { x: -1928, y: -1460, width: 56, height: 872, color: '#665f52' },
-  { x: -1988, y: -1552, width: 176, height: 120, color: '#665f52' },
+  { x: -1988, y: -1552, width: 176, height: 120, color: '#665f52', surface: 'clearing' },
   // A short, quiet connector ties the camp trail to the starfall path.
   { x: -1908, y: -610, width: 88, height: 40, color: '#5f5c4e' },
   // Ancient monument, north-east of the loop.
   { x: 2932, y: -728, width: 596, height: 56, color: '#6f6657' },
   { x: 3472, y: -1500, width: 56, height: 800, color: '#6f6657' },
-  { x: 3412, y: -1564, width: 176, height: 128, color: '#6b6354' },
+  { x: 3412, y: -1564, width: 176, height: 128, color: '#6b6354', surface: 'clearing' },
   // Roadside rest, south of the loop.
   { x: -928, y: 1972, width: 56, height: 356, color: '#6f6657' },
-  { x: -984, y: 2264, width: 168, height: 100, color: '#6b6354' },
+  { x: -984, y: 2264, width: 168, height: 100, color: '#6b6354', surface: 'clearing' },
   // Forest garden, south of the loop.
   { x: 2372, y: 1972, width: 56, height: 256, color: '#6f6657' },
-  { x: 2328, y: 2168, width: 176, height: 120, color: '#6b6354' },
+  { x: 2328, y: 2168, width: 176, height: 120, color: '#6b6354', surface: 'clearing' },
   // The concealed glade approach: narrower, darker and unlabelled.
   { x: 3118, y: 1732, width: 500, height: 40, color: '#5d5a4c' },
   { x: 3578, y: 1732, width: 40, height: 600, color: '#5d5a4c' },
-  { x: 3532, y: 2264, width: 136, height: 96, color: '#5f5a4b' },
+  { x: 3532, y: 2264, width: 136, height: 96, color: '#5f5a4b', surface: 'clearing' },
 ];
 
 /** Rectangular clearings stop generated trees, rocks and flowers covering the art. */
