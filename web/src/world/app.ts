@@ -23,6 +23,8 @@ import { withinFarmGuidance } from './scale.js';
 import { FarmClient, FarmHud, CROPS, connectAndSignWallet, createAuth, type FarmSnapshot, type FarmTile, type FarmAccount, type CropKind, type DiscoveryGroupView, type EquipmentItem } from './farm.js';
 import { equipmentIconCanvas, itemIconCanvas, ITEM_ICON_IDS } from './equipment-art.js';
 import { copyPublicSolanaAddress, shortPublicSolanaAddress, solscanAccountUrl } from './solscan.js';
+import { SCENIC_SITE_BY_ID } from './scenery.js';
+import { HIDDEN_COMPANION } from './companion.js';
 const $=<T extends HTMLElement>(id:string)=>document.getElementById(id) as T;
 const canvas=$<HTMLCanvasElement>('world-canvas'),dialog=$<HTMLDialogElement>('interaction-dialog'),character=$<HTMLDialogElement>('character-dialog');
 const content=$('interaction-content'),hint=$('world-hint'),connection=$('connection'),liveNotice=$<HTMLDivElement>('world-live');
@@ -38,8 +40,8 @@ const navigation=performance.getEntriesByType('navigation')[0] as PerformanceNav
 let referrerPath='';
 try{referrerPath=document.referrer?new URL(document.referrer,location.href).pathname:'';}catch{}
 const returnTarget=new URLSearchParams(location.search).get('return');
-const venueReturns=new Set(['arena','treasury','compound','duel','cave','snow']);
-const returningFromVenue=venueReturns.has(returnTarget??'')||['/arena','/treasury','/compound','/duel','/cave','/snow'].some(path=>referrerPath===path||referrerPath.startsWith(path+'/'));
+const venueReturns=new Set(['arena','treasury','compound','duel','cave','snow','blockchain-house']);
+const returningFromVenue=venueReturns.has(returnTarget??'')||['/arena','/treasury','/compound','/duel','/cave','/snow','/blockchain-house'].some(path=>referrerPath===path||referrerPath.startsWith(path+'/'));
 if(!returningFromVenue&&navigation?.type!=='reload'&&!['/world','/labs/world'].includes(referrerPath)){settings.position={...MAP.spawn};saveSettings(settings);}
 const player:WorldActor={id:'visitor',type:'human',name:'You',position:settings.position,facing:'down',movementState:'idle',spriteId:settings.avatar,appearance:settings.appearance,activity:'Exploring',recentWinner:false};
 const renderer=new CanvasWorldRenderer(canvas),keyboard=new KeyboardInput(canvas,{holdDelayMs:QUICK_CHAT_HOLD_MS,onHold:openQuickChat,onHoldEnd:closeQuickChatFromHold}),touch=new TouchJoystickInput($('joystick'),$('joystick-knob'),$<HTMLButtonElement>('interact'));
@@ -1514,6 +1516,7 @@ async function interact(target:Interactable|undefined=nearby):Promise<void> {
       showProfile(target.id,thought);
     }else showProfile(target.id);
   }else if(target.type==='quest')showQuestGiver();else if(target.type==='research')await showResearch();else if(target.type==='zone'){
+    if(target.id==='blockchain-house'){persist();resetInput();void leavePresence();document.body.classList.add('leaving');setTimeout(()=>location.assign('/blockchain-house'),reducedMotion?0:220);return;}
     if(target.id==='compound-entrance'){persist();resetInput();void leavePresence();document.body.classList.add('leaving');setTimeout(()=>location.assign('/compound'),220);return;}
     if(target.id==='treasury-house'){persist();resetInput();void leavePresence();document.body.classList.add('leaving');setTimeout(()=>location.assign('/treasury'),220);return;}
     if(target.id==='south-market'){await showBazaar();return;}
@@ -1593,6 +1596,20 @@ async function interact(target:Interactable|undefined=nearby):Promise<void> {
       text('p',camp.description);
       text('p',camp.discovery);
       text('p','The camp is a rest point on the outer loop. The road back to the city is always within sight.');
+      return;
+    }
+    const scenic=SCENIC_SITE_BY_ID[target.id];
+    if(scenic){
+      show(scenic.label);
+      text('p',scenic.description);
+      text('p',scenic.discovery);
+      text('p','A scenic destination on the outer trails. Nothing here is required, traded or rewarded.');
+      return;
+    }
+    if(target.id===HIDDEN_COMPANION.id){
+      show(HIDDEN_COMPANION.name);
+      for(const line of HIDDEN_COMPANION.lines)text('p',line);
+      text('p','The glade is quiet again. This companion is not part of any quest, list or reward.');
       return;
     }
     const zones:Record<string,[string,string]>={

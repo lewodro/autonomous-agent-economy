@@ -37,7 +37,7 @@ export const TUTORIAL_SLIDES: ReadonlyArray<TutorialSlide> = [
     eyebrow: 'THE HUB',
     title: 'THE CENTRAL PLAZA',
     summary: 'The plaza is the front door to every other part of the world.',
-    body: 'You start beside the fountain. Paths leave the plaza for the Arena, the Bazaar, the gardens, the cave country and the far passes. The minimap in the corner always shows where those paths lead.',
+    body: 'You start in the open plaza. Walk north-east to the fountain; paths also lead to the Arena, the Bazaar, the gardens, the cave country and the far passes. The minimap in the corner shows where those paths lead.',
     points: [
       'Stone paving, lamps, benches and planters mark the safe centre of the map.',
       'Doors and signs are interactable; walk close and the prompt appears.',

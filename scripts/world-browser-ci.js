@@ -87,9 +87,11 @@ try{
     const smoke=launch(process.execPath,['scripts/world-browser-smoke.js'],{stdio:'inherit',env:browserEnv});
     const [code,signal]=await once(smoke,'exit');
     if(code!==0)throw new Error(`World browser journey failed (${signal||code}):\n${smoke.output()}`);
-    const progression=launch(process.execPath,['scripts/world-progression-browser-smoke.js'],{stdio:'inherit',env:browserEnv});
-    const [progressionCode,progressionSignal]=await once(progression,'exit');
-    if(progressionCode!==0)throw new Error(`Progression browser journey failed (${progressionSignal||progressionCode}):\n${progression.output()}`);
+    if(!process.argv.includes('--world-only')){
+      const progression=launch(process.execPath,['scripts/world-progression-browser-smoke.js'],{stdio:'inherit',env:browserEnv});
+      const [progressionCode,progressionSignal]=await once(progression,'exit');
+      if(progressionCode!==0)throw new Error(`Progression browser journey failed (${progressionSignal||progressionCode}):\n${progression.output()}`);
+    }
   }
 }catch(error){failed=true;console.error(error);}
 finally{
