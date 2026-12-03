@@ -4,7 +4,7 @@ The walkable world is one shared multiplayer namespace. Visitors see the same ca
 
 ## Map and coordinates
 
-The original plaza stays at its existing coordinates. The canvas now spans `4800 × 3456` world pixels, roughly double the previous `3584 × 2304` area, and stays below the 16.7M-pixel canvas ceiling used by mobile Safari. Its origin is `(-1504, -1152)`, so old saved positions and every existing entrance still point to the same place. The playable avatar-center bounds are `x=-1452..3244` and `y=-1076..2252`. A new visitor still spawns at `(560, 480)`.
+The original plaza stays at its existing coordinates. The canvas spans `6300 × 5500` world pixels with origin `(-2200, -2600)`, so old saved positions and every existing entrance still point to the same place. The static map is pre-rendered into four chunk canvases of roughly 8.8M pixels each, keeping every backing surface below the 16.7M-pixel ceiling used by mobile Safari. The playable avatar-center bounds are `x=-2148..4048` and `y=-2524..2848`. A new visitor still spawns at `(560, 480)`.
 
 ```text
                   North meadow and path
@@ -16,7 +16,7 @@ Social fire     Free table   Research/Archive  Garden  East woods
                         South market and homes
 ```
 
-The existing left-side table and training/public space, Arena, Research House, Archive, agency, and entrances keep their coordinates. Ground tiles and broad floor treatments extend beyond the former edges in every direction. The renderer paints one static map canvas, then draws only its visible crop each frame; it does not create a new scene or zoom out.
+The existing left-side table and training/public space, Arena, Research House, Archive, agency, and entrances keep their coordinates. Ground tiles and broad floor treatments extend beyond the former edges in every direction. The renderer pre-renders the static map into four chunk canvases, then draws only the visible crop of each chunk every frame; it does not create a new scene or zoom out.
 
 ## Nature areas
 
@@ -28,7 +28,7 @@ A deterministic generator in `map.ts` fills the band outside the old map with wo
 
 An outer dirt loop links four generated cave mouths and four stone landmarks (two ruins and two shrines) to the existing road network. Eight seeded campfire clearings sit just off the loop. Each cave or landmark is a normal interaction zone with its own deterministic discovery text. The loop and its four connectors are ordinary path rectangles, so camera, collision and click-to-move behavior stay unchanged. The renderer paints the cave arches and stone rings once into the static map and only animates tiny cave glints per frame.
 
-The loop itself sits near the map edges (`-1160..2960` horizontally, `-880..2000` vertically) rather than hugging the old town. Five remote districts — a shattered ridge, rift monolith, old quarry, echo cave and lantern grove — branch from the loop with their own short trails. This widens the journey without enlarging the `4800 × 3456` canvas, so mobile memory and the existing static renderer stay bounded. Every landmark keeps a visible trail back to the loop; the minimap draws the same loop, city connectors and remote spurs at its small scale.
+The loop itself sits near the map edges (`-1160..2960` horizontally, `-880..2000` vertically) rather than hugging the old town. Five remote districts — a shattered ridge, rift monolith, old quarry, echo cave and lantern grove — branch from the loop with their own short trails. This widens the journey without adding a second scene, so mobile memory and the existing static renderer stay bounded. Every landmark keeps a visible trail back to the loop; the minimap draws the same loop, city connectors and remote spurs at its small scale.
 
 The widened ring keeps the original 32-pixel colour grid. Each terrain area derives five deterministic tones from its own base colour, then adds small grass blades, light specks and occasional flower flecks from a stable hash. Broad mossy, pine, dry-grass and meadow patches break the outer band into readable biomes without a per-frame texture pass or extra image weight.
 
@@ -44,7 +44,7 @@ Discovery state is stored under `agent-world-discoveries-v1` in `localStorage`, 
 
 ## Plaza and first steps
 
-The central plaza keeps its original footprint (`PLAZA_FLOOR`) but now paints designed flagstones, a fountain medallion, a raised curb with road thresholds and decorated corner tiles. The three-tier fountain uses `FOUNTAIN` for both art and collision; falling water, ripples and glints are the only per-frame water work, and reduce to a static pose under `prefers-reduced-motion`. Lamps, benches and planters are authored in `map.ts` with matching collision rectangles, placed clear of the canonical NPC route and click-to-move probes.
+The central plaza keeps its original footprint (`PLAZA_FLOOR`) but now paints designed flagstones, a fountain medallion, a raised curb with road thresholds and decorated corner tiles. The three-tier fountain sits north and east of the unchanged visitor spawn; its smaller medallion leaves a broad arrival area. The existing basin art, falling water, ripples and glints remain, and reduced-motion mode uses a still pose. Marlow and the presentation-only NPC patrol skirt the basin. Most flower beds and terracotta pots now frame Bazaar shops. Lamps, beds and urns block only at their physical bases; petals, grass and small floor marks remain passable.
 
 A new visitor's first-steps tour is a local, non-gating guide stored under `agent-world-plaza-tour-v1`. It points at the fountain, Arena door and Bazaar in turn, yields to farm errands, and can be skipped from the intro card. The fountain is an ordinary interactable landmark, so no game state or reward depends on completing the tour.
 
@@ -55,6 +55,22 @@ The plaza's finer details are also authored rather than generated: corner urns, 
 Marlow is a resident quest giver beside the fountain. Unlike presence-driven agents he is a static actor with a gentle idle bob and a floating `!` marker for unclaimed work (a `?` marks a ready turn-in). The marker is exposed on the canvas dataset for deterministic browser tests. Accepting a quest is visitor-local; paying it is not. `POST /api/world/quests/complete` validates a small evidence list, calls `WorldFarm.awardQuest`, and pays each reward once through the farm ledger with idempotency and a `quest_completed` event. The first quest asks for all eight outer camps and pays 3 credits; two harder follow-ups ask for three agents met and four cave creature kinds.
 
 The diary replaces the one-page discovery list. It keeps the existing place groups and adds agents actually met (`agent-world-diary-v1`), cave creatures encountered (`agent-world-bestiary-v1`) and quest history. Agent meetings are recorded only when a profile is opened, inspecting someone from the directory counts, and the cave client records each monster kind it renders. Edited storage is parsed against known ids, so a visitor cannot invent entries locally. Quest rewards remain server-authoritative even though the diary itself is per-browser.
+
+## Blockchain House
+
+`blockchain-house.ts` authors a stone institution just north of the east road, within a short walk of the plaza. The exterior footprint (`1180, 176, 244 × 184`) is a normal solid `BUILDING`; its door, forecourt interaction circle, planted beds, lamps, benches and approach roads are separate constants so the hand-painted art, collision rectangles and click-to-move surfaces cannot drift apart. The approach joins the existing east road at `y=420` and is made of ordinary `PATHS` entries, so it inherits the same road texture, edging and decoration exclusions as every other street.
+
+The building is entered through its physical door like the Arena, Treasury and Compound. `world/blockchain-house.html` hosts a compact, walkable interior: a reception desk, engineering workstation, animated server racks, a network observatory table, research desks, a vault, machinery, warm lamps and cyan accents. The interior page uses the same hard-edged pixel language as the overworld, supports keyboard and touch movement, exposes one proximity prompt per station, and freezes idle motion under `prefers-reduced-motion`. The south threshold returns the visitor to `/world?return=blockchain-house`, and the app restores the exact exterior position that was persisted before entry.
+
+All five stations are read-only exhibits: Network Terminal, Agent Infrastructure, Privacy Research, Transaction Observatory and Treasury Directory. Only the directory carries a link, and it points at the existing public `/treasury` page. The house keeps no ledger, connects no wallet, signs no transaction, offers no withdrawal and does not price anything. Its purpose is orientation and environmental storytelling, not a second economy. See [the Blockchain House contract](blockchain-house.md) for the exhibit and return-flow details.
+
+## Scenic destinations and road craft
+
+`scenery.ts` authors eight public scenic destinations plus one concealed glade. Each is a composed place — willow pond, mossy arch, stone bridge, pink clearing, abandoned camp, ancient monument, roadside rest and forest garden — with a regional palette, a small asset vocabulary from `scenery-art.ts`, and an authored interaction. The trails are ordinary `PATHS` rectangles that join the outer loop or an existing district road; the destination clearing suppresses generated rocks, bushes, props and trees so the composition is not buried.
+
+`road-art.ts` uses three related surfaces: sparse laid stone and a continuous curb in the village, broken gravel edges and wheel wear beyond it, and narrow soil trails with gently wandering pixel edges reclaimed by grass. Plaza mouths still fade through worn stone thresholds. Scenic destinations finish on stepped, irregular soil clearings instead of rectangular pads; the underlying path rectangles remain authoritative for decoration exclusions and connected walking routes. Every treatment is deterministic world-space art painted into the existing static chunks.
+
+Ambient animation stays restrained and viewport-culled: lantern flicker, water rings, drifting petals, occasional butterflies and fireflies, server LEDs, observatory packets and the hidden companion's idle blink and bounce. Every animated detail checks `prefers-reduced-motion` and falls back to a still pose. The visual pass leaves global grass tinting, Frostgate, world dimensions and interaction rules unchanged.
 
 ## Economy tuning
 

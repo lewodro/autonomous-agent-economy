@@ -4,6 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { listChromeTargets } from './chrome-debug.js';
 import { OUTER_CAMPS, OUTER_LOOP } from '../web/dist/world/map.js';
+import { HIDDEN_COMPANION } from '../web/dist/world/companion.js';
+import { SCENIC_SITE_BY_ID } from '../web/dist/world/scenery.js';
 const base=process.env.GAME_URL||'http://localhost:3000',debug=process.env.CHROME_DEBUG_URL||'http://127.0.0.1:9322';
 const secondDebug=process.env.CHROME_DEBUG_URL_2;
 const targets=await listChromeTargets(debug);
@@ -59,6 +61,7 @@ try{
  await evaluate('document.getElementById("character-hair-next").click();document.querySelectorAll("#character-hair-colors button")[4].click();document.getElementById("character-outfit-next").click();document.querySelectorAll("#character-outfit-colors button")[2].click();document.getElementById("character-accessory-next").click()');
  const chosenAppearance=await evaluate('JSON.parse(localStorage.getItem("agent-world-settings-v1")).appearance');
  assert.equal(chosenAppearance.hair,'hair_buzz_red');assert.equal(chosenAppearance.outfit,'outfit_jacket_forest');assert.equal(chosenAppearance.body,'body_tan');
+ await screenshot('intro-spawn');
  await evaluate("window.__presenceFailures=[];const originalFetch=window.fetch.bind(window);window.fetch=async(...args)=>{const response=await originalFetch(...args);if(String(args[0]).includes('/presence/')&&!response.ok){const body=await response.clone().json().catch(()=>({}));window.__presenceFailures.push({path:String(args[0]),status:response.status,code:body.code})}return response}");
  await evaluate('document.getElementById("enter-world").click()');await screenshot('plaza');
  await wait("document.getElementById('world-canvas').dataset.plazaTour.includes('See the fountain')");
@@ -275,7 +278,7 @@ try{
  await wait('document.getElementById("character-dialog").open');
  await evaluate('document.getElementById("enter-world").click()');await wait('!document.getElementById("character-dialog").open');
  // The first-steps tour advances by walking, without gating movement.
- await evaluate('window.__worldTeleport({x:556,y:424})');
+ await evaluate('window.__worldTeleport({x:620,y:400})');
  await wait("document.getElementById('world-canvas').dataset.plazaTour.includes('Find the Arena door')");
  await screenshot('plaza-tour-fountain');
  await evaluate('window.__worldTeleport({x:928,y:660})');
@@ -307,6 +310,69 @@ try{
  await teleportFarm(21);
  await wait("document.getElementById('world-canvas').dataset.farmGuide===''");
  await evaluate('document.getElementById("enter-world").click()');await wait('!document.getElementById("character-dialog").open');
+ // The Blockchain House is entered through its physical door. The interior is a
+ // separate walkable page with read-only exhibits, and the exit returns to the
+ // exact exterior position that was persisted on entry.
+ await evaluate('window.__worldTeleport({x:1302,y:398})');
+ await waitPosition(1302,398,4);
+ await wait("!document.getElementById('interact').disabled&&document.getElementById('world-hint').textContent.includes('ENTER BLOCKCHAIN HOUSE')");
+ await evaluate('document.getElementById("interact").click()');
+ await wait("location.pathname==='/blockchain-house'&&document.getElementById('blockchain-canvas')",10000);
+ assert.equal(await evaluate("document.getElementById('exhibit-title').textContent"),'READ-ONLY EXHIBITS','the hall opens on its exhibit directory');
+ assert.equal(await evaluate("document.querySelectorAll('.blockchain-legend p').length"),5,'all five read-only exhibits are listed');
+ assert.ok(await evaluate("document.getElementById('blockchain-canvas').width===832&&document.body.textContent.includes('NO TRANSACTIONS')"),'the interior renders at its authored pixel size and states its read-only scope');
+ await wait("!document.getElementById('entry-loader')",6000);
+ await screenshot('blockchain-house-directory');
+ // Tap-to-move follows the same path a visitor walks to the network terminal.
+ await evaluate("(()=>{const c=document.getElementById('blockchain-canvas'),r=c.getBoundingClientRect();c.dispatchEvent(new PointerEvent('pointerdown',{clientX:r.left+171/832*r.width,clientY:r.top+178/512*r.height,bubbles:true}))})()");
+ await wait("document.getElementById('blockchain-prompt').textContent.includes('NETWORK TERMINAL')",10000);
+ await send('Input.dispatchKeyEvent',{type:'keyDown',key:'e',code:'KeyE',windowsVirtualKeyCode:69,nativeVirtualKeyCode:69});
+ await send('Input.dispatchKeyEvent',{type:'keyUp',key:'e',code:'KeyE',windowsVirtualKeyCode:69,nativeVirtualKeyCode:69});
+ await wait("document.getElementById('exhibit-title').textContent==='NETWORK TERMINAL'");
+ assert.ok(await evaluate("document.getElementById('exhibit-body').textContent.includes('does not sign')"),'the terminal promises no signing or settlement');
+ assert.equal(await evaluate("document.querySelector('#exhibit-actions a')?.getAttribute('href') ?? null"),null,'the network terminal does not link to a transaction backend');
+ await screenshot('blockchain-house-exhibit');
+ // The south threshold is a real exit back to the world.
+ await evaluate("(()=>{const c=document.getElementById('blockchain-canvas'),r=c.getBoundingClientRect();c.dispatchEvent(new PointerEvent('pointerdown',{clientX:r.left+416/832*r.width,clientY:r.top+462/512*r.height,bubbles:true}))})()");
+ await wait("document.getElementById('blockchain-prompt').textContent.includes('RETURN TO LAST SEAT')",10000);
+ await send('Input.dispatchKeyEvent',{type:'keyDown',key:'e',code:'KeyE',windowsVirtualKeyCode:69,nativeVirtualKeyCode:69});
+ await send('Input.dispatchKeyEvent',{type:'keyUp',key:'e',code:'KeyE',windowsVirtualKeyCode:69,nativeVirtualKeyCode:69});
+ await wait("location.pathname==='/world'",10000);
+ const houseReturn=await evaluate("JSON.parse(localStorage.getItem('agent-world-settings-v1')).position");
+ assert.ok(Math.hypot(houseReturn.x-1302,houseReturn.y-398)<3,`leaving the hall restores the exterior door position (${JSON.stringify(houseReturn)})`);
+ await wait('document.getElementById("character-dialog").open',10000);
+ await evaluate('document.getElementById("character-close").click()');
+ await wait('!document.getElementById("character-dialog").open');
+ await wait("document.getElementById('world-hint').textContent.includes('ENTER BLOCKCHAIN HOUSE')");
+ await screenshot('blockchain-house-exterior');
+ // Scenic trails are authored destinations rather than dead ends.
+ await send('Page.navigate',{url:base+'/labs/world'});
+ await wait('location.pathname==="/labs/world"&&document.getElementById("world-lab")&&!document.getElementById("world-lab").hidden');
+ await wait('document.getElementById("character-dialog").open');await evaluate('document.getElementById("enter-world").click()');await wait('!document.getElementById("character-dialog").open');
+ const willow=SCENIC_SITE_BY_ID['willow-pond'];
+ await evaluate(`window.__worldTeleport(${JSON.stringify(willow.position)})`);await waitPosition(willow.position.x,willow.position.y,4);
+ await wait("!document.getElementById('interact').disabled&&document.getElementById('world-hint').textContent.includes('WILLOW POND')");
+ await evaluate('document.getElementById("interact").click()');
+ await wait(`document.getElementById('interaction-dialog').open&&document.getElementById('interaction-title').textContent===${JSON.stringify(willow.label)}`);
+ assert.ok((await evaluate('document.getElementById("interaction-content").textContent')).includes('scenic destination'),'scenic sites explain that they are optional destinations');
+ await screenshot('scenic-willow-pond');
+ await evaluate('document.getElementById("interaction-close").click()');await wait('!document.getElementById("interaction-dialog").open');
+ for (const id of ['willow-pond','mossy-arch','stone-bridge','pink-clearing','abandoned-camp','ancient-monument','roadside-rest','forest-garden']) {
+  const site=SCENIC_SITE_BY_ID[id];
+  await evaluate(`window.__worldTeleport(${JSON.stringify(site.position)})`);
+  await waitPosition(site.position.x,site.position.y,4);
+  if(process.env.WORLD_SCREENSHOTS==='1')await delay(800);
+  await screenshot(`scenic-${id}-open`);
+ }
+ // The hidden companion is reachable but absent from the minimap and journal.
+ await evaluate(`window.__worldTeleport(${JSON.stringify(HIDDEN_COMPANION.position)})`);
+ await waitPosition(HIDDEN_COMPANION.position.x,HIDDEN_COMPANION.position.y,4);
+ await wait("!document.getElementById('interact').disabled&&document.getElementById('world-hint').textContent.includes('LOOK CLOSER')");
+ await evaluate('document.getElementById("interact").click()');
+ await wait(`document.getElementById('interaction-dialog').open&&document.getElementById('interaction-title').textContent===${JSON.stringify(HIDDEN_COMPANION.name)}`);
+ const companionText=await evaluate('document.getElementById("interaction-content").textContent');
+ assert.ok(companionText.includes('terracotta orange')&&companionText.includes('no collar'),'the hidden companion keeps its original, non-transactional description');
+ await evaluate('document.getElementById("interaction-close").click()');await wait('!document.getElementById("interaction-dialog").open');
  await evaluate("[...document.querySelectorAll('#world-lab button')].find(b=>b.textContent==='Teleport: Enter Arena').click()");
  await waitPosition(928,674);
  await wait('!document.getElementById("interact").disabled');
@@ -428,9 +494,9 @@ try{
  await wait('document.getElementById("connection").textContent.includes("WORLD ONLINE")');
  assert.ok(await evaluate('(()=>{const r=document.getElementById("world-minimap").getBoundingClientRect();return r.width>0&&r.width<=160})()'),'the desktop local map must stay compact');
  await wait("document.getElementById('minimap-canvas').dataset.locationLabels?.includes('ARENA')");
- assert.deepEqual((await evaluate("document.getElementById('minimap-canvas').dataset.locationLabels.split(',')")),['ARENA','CMPD','MKT','LAB','AGY','VLT','COL'],'the compact map must keep its public location names');
- await wait('document.querySelectorAll(".world-minimap__label").length===7');
- assert.deepEqual(await evaluate('[...document.querySelectorAll(".world-minimap__label")].map(node=>node.textContent)'),['ARENA','CMPD','MKT','LAB','AGY','VLT','COL'],'the compact map renders every public destination label');
+ assert.deepEqual((await evaluate("document.getElementById('minimap-canvas').dataset.locationLabels.split(',')")),['ARENA','CMPD','MKT','LAB','AGY','VLT','BCH','COL'],'the compact map must keep its public location names');
+ await wait('document.querySelectorAll(".world-minimap__label").length===8');
+ assert.deepEqual(await evaluate('[...document.querySelectorAll(".world-minimap__label")].map(node=>node.textContent)'),['ARENA','CMPD','MKT','LAB','AGY','VLT','BCH','COL'],'the compact map renders every public destination label');
  assert.ok(await evaluate('(()=>{const m=document.getElementById("world-minimap").getBoundingClientRect();return [...document.querySelectorAll(".world-minimap__label")].every(node=>{const r=node.getBoundingClientRect();return r.width>0&&r.left>=m.left-1&&r.right<=m.right+1&&r.top>=m.top-1&&r.bottom<=m.bottom+1&&getComputedStyle(node).fontSize!=="0px"})})()'),'destination labels stay inside the compact map with readable text');
  assert.deepEqual(await evaluate('JSON.parse(localStorage.getItem("agent-world-settings-v1")).position'),{x:928,y:674},'returning from Arena must restore the saved world position');
  await wait("fetch('/api/arena/statistics').then(r=>r.json()).then(s=>s.totals.matches>0)");
@@ -517,6 +583,7 @@ try{
   await evaluate(`[...document.querySelectorAll('#world-lab button')].find(value=>value.textContent===${JSON.stringify(`Walk probe: ${label}`)}).click()`);
   await wait(`(()=>{const p=JSON.parse(document.querySelector('#world-lab pre').textContent).player;return p.x===${x}&&p.y===${y}})()`);
   await wait('document.getElementById("connection").textContent.includes("WORLD ONLINE")');
+  if(process.env.WORLD_SCREENSHOTS==='1')await delay(800);
   await screenshot(screenshotName);
  };
  await teleportProbe('eastRoad',1300,460,'east-road');
@@ -674,7 +741,7 @@ try{
  await evaluate("document.getElementById('interaction-close').click()");
  await wait("!document.getElementById('interaction-dialog').open");
  // Marlow's first quest is accepted locally but paid once by the world server.
- const marlow={x:520,y:520};
+ const marlow={x:800,y:430};
  const teleport=async(x,y)=>{
   await evaluate(`window.__worldTeleport({x:${x},y:${y}})`);
   await waitPosition(x,y,2);
@@ -788,6 +855,7 @@ try{
  assert.equal(await secondBrowser.evaluate("fetch('/api/worlds/main/presence/leave',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).then(r=>r.status)"),200);
  // The southern gate is deliberately sealed. It records a discovery, reports
  // the level-12 requirement, and never transfers the visitor into the darklands.
+ await teleportProbe('duskApproach',300,OUTER_LOOP.bottom,'duskfall-approach');
  await teleportProbe('duskfall',300,2660,'duskfall-gate');
  await wait("JSON.parse(document.querySelector('#world-lab pre').textContent).region==='DUSKFALL VERGE'");
  await wait("(()=>{const r=document.querySelector('.region-reveal[data-region-reveal=\"duskfall\"]');return !!r&&r.classList.contains('is-visible')})()",6000);
@@ -1079,8 +1147,8 @@ try{
 
  assert.ok(await evaluate('(()=>{const m=document.getElementById("world-minimap"),r=m.getBoundingClientRect(),v=document.querySelector(".world-viewport").getBoundingClientRect(),c=document.getElementById("minimap-canvas").getBoundingClientRect(),s=getComputedStyle(m);return r.width<=112&&r.right<=390&&r.left>=0&&c.width>=90&&c.height>45&&s.left==="6px"&&s.bottom==="118px"&&r.left-v.left<=12&&v.bottom-r.bottom<=124})()'),'mobile minimap stays compact at the bottom-left of the viewport above touch controls');
  assert.ok(await evaluate('(()=>{const rect=id=>document.getElementById(id).getBoundingClientRect(),i=rect("item-hud"),j=rect("joystick"),b=rect("interact"),h=rect("world-hint"),m=rect("world-minimap");const hit=(a,c)=>!(a.right<c.left||a.left>c.right||a.bottom<c.top||a.top>c.bottom);return !hit(i,j)&&!hit(i,b)&&!hit(i,h)&&!hit(i,m)&&i.left>=0&&i.right<=390})()'),'touch item HUD clears the joystick, interact, hint and minimap');
- await wait('document.querySelectorAll(".world-minimap__label").length===7');
- assert.ok(await evaluate('(()=>{const m=document.getElementById("world-minimap").getBoundingClientRect();return [...document.querySelectorAll(".world-minimap__label")].every(node=>{const r=node.getBoundingClientRect();return r.width>0&&r.left>=m.left-1&&r.right<=m.right+1&&r.top>=m.top-1&&r.bottom<=m.bottom+1&&parseFloat(getComputedStyle(node).fontSize)>=5})})()'),'all six labels stay inside a 390px compact map');
+ await wait('document.querySelectorAll(".world-minimap__label").length===8');
+ assert.ok(await evaluate('(()=>{const m=document.getElementById("world-minimap").getBoundingClientRect();return [...document.querySelectorAll(".world-minimap__label")].every(node=>{const r=node.getBoundingClientRect();return r.width>0&&r.left>=m.left-1&&r.right<=m.right+1&&r.top>=m.top-1&&r.bottom<=m.bottom+1&&parseFloat(getComputedStyle(node).fontSize)>=5})})()'),'all eight labels stay inside a 390px compact map');
  await evaluate("document.getElementById('avatar-change').click()");await wait("document.getElementById('character-dialog').open");
  assert.ok(await evaluate('(()=>{const d=document.getElementById("character-dialog");return d.scrollWidth<=d.clientWidth+1&&document.documentElement.scrollWidth<=390})()'),'the character creator must not overflow a 390px viewport');
  assert.ok(await evaluate('(()=>{const b=document.querySelector("#character-body-swatches button");const r=b.getBoundingClientRect();return r.width>=28&&r.height>=28})()'),'mobile swatches must stay tappable');
@@ -1155,7 +1223,7 @@ try{
  await delay(240);
  assert.ok(await evaluate('document.documentElement.scrollWidth<=430'),'the exploration UI must fit a 430px viewport');
  assert.ok(await evaluate('(()=>{const m=document.getElementById("world-minimap").getBoundingClientRect(),h=document.getElementById("world-hint").getBoundingClientRect();return m.right<=430&&m.left>=0&&m.bottom<=932&&h.right<=430})()'),'minimap and contextual hint stay inside a 430×932 viewport');
- assert.deepEqual(await evaluate('[...document.querySelectorAll(".world-minimap__label")].map(node=>node.textContent)'),['ARENA','CMPD','MKT','LAB','AGY','VLT','COL'],'the 430px map keeps every public destination label');
+ assert.deepEqual(await evaluate('[...document.querySelectorAll(".world-minimap__label")].map(node=>node.textContent)'),['ARENA','CMPD','MKT','LAB','AGY','VLT','BCH','COL'],'the 430px map keeps every public destination label');
  assert.ok(await evaluate('(()=>{const m=document.getElementById("world-minimap").getBoundingClientRect();return [...document.querySelectorAll(".world-minimap__label")].every(node=>{const r=node.getBoundingClientRect();return r.width>0&&r.left>=m.left-1&&r.right<=m.right+1&&r.top>=m.top-1&&r.bottom<=m.bottom+1})})()'),'no label escapes the 430px compact map');
  const position430=await evaluate('JSON.parse(localStorage.getItem("agent-world-settings-v1")).position');
  const guest430=await secondBrowser.evaluate(`fetch('/api/worlds/main/presence/join',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({avatar:'visitor_ember',position:{x:${position430.x+36},y:${position430.y}},direction:'left',activity:'Exploring'})}).then(async response=>({status:response.status,...await response.json()}))`);
