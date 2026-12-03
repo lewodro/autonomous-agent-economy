@@ -21,11 +21,11 @@ export function readInferenceCreditConfig(env=process.env){
   validateProviderTransport(baseUrl,{production:env.NODE_ENV==='production'});
   const keyEnv=env.WORLD_INFERENCE_API_KEY_ENV||'OPENAI_API_KEY';
   if(!/^[A-Z][A-Z0-9_]{1,63}$/.test(keyEnv)||typeof env[keyEnv]!=='string'||!env[keyEnv].trim())throw new Error('Configured server-side inference API key environment variable is missing');
-  const maxInputTokens=Number(env.WORLD_INFERENCE_MAX_INPUT_TOKENS||'2000'),maxOutputTokens=Number(env.WORLD_INFERENCE_MAX_OUTPUT_TOKENS||'500'),creditsPerThousandTokens=Number(env.WORLD_INFERENCE_CREDITS_PER_1K_TOKENS||'1'),dailyRequestLimit=Number(env.WORLD_INFERENCE_DAILY_REQUESTS_PER_ACCOUNT||'20');
+  const maxInputTokens=Number(env.WORLD_INFERENCE_MAX_INPUT_TOKENS||'2000'),maxOutputTokens=Number(env.WORLD_INFERENCE_MAX_OUTPUT_TOKENS||'500'),creditsPerThousandTokens=Number(env.WORLD_INFERENCE_CREDITS_PER_1K_TOKENS),dailyRequestLimit=Number(env.WORLD_INFERENCE_DAILY_REQUESTS_PER_ACCOUNT||'20');
   const inputMicroUsdPerThousand=Number(env.WORLD_INFERENCE_INPUT_MICRO_USD_PER_1K_TOKENS||'0'),outputMicroUsdPerThousand=Number(env.WORLD_INFERENCE_OUTPUT_MICRO_USD_PER_1K_TOKENS||'0');
   for(const [name,value,min] of [['WORLD_INFERENCE_MAX_INPUT_TOKENS',maxInputTokens,1],['WORLD_INFERENCE_MAX_OUTPUT_TOKENS',maxOutputTokens,1],['WORLD_INFERENCE_CREDITS_PER_1K_TOKENS',creditsPerThousandTokens,1],['WORLD_INFERENCE_DAILY_REQUESTS_PER_ACCOUNT',dailyRequestLimit,1],['WORLD_INFERENCE_INPUT_MICRO_USD_PER_1K_TOKENS',inputMicroUsdPerThousand,1],['WORLD_INFERENCE_OUTPUT_MICRO_USD_PER_1K_TOKENS',outputMicroUsdPerThousand,1]])integer(value,name,min);
   if(!Number.isSafeInteger(maxInputTokens*inputMicroUsdPerThousand+maxOutputTokens*outputMicroUsdPerThousand)||!Number.isSafeInteger((maxInputTokens+maxOutputTokens)*creditsPerThousandTokens))throw new Error('Inference usage cost exceeds safe integer precision');
-  const model=env.WORLD_INFERENCE_MODEL||'gpt-4o-mini';
+  const model=env.WORLD_INFERENCE_MODEL;
   if(!/^[A-Za-z0-9._:-]{1,100}$/.test(model))throw new Error('WORLD_INFERENCE_MODEL is invalid');
   return {enabled:true,baseUrl:baseUrl.replace(/\/+$/,''),keyEnv,model,maxInputTokens,maxOutputTokens,creditsPerThousandTokens,inputMicroUsdPerThousand,outputMicroUsdPerThousand,dailyRequestLimit,timeoutMs:15_000};
 }
