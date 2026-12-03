@@ -1,6 +1,6 @@
 # SOL withdrawals
 
-`WORLD_SOL_PAYOUTS_ENABLED` defaults to `0`. This PR does not change Render or enable Mainnet. Keep the public treasury address `EtKdm2EMAkMDr1srNUHwxBciwE12rE8EcwSDjGaZshCn` visible in Treasury. The configured reserve address remains separate from the automatic operational signer.
+`WORLD_SOL_PAYOUTS_ENABLED` defaults to `0`. This PR does not change Render or enable Mainnet. Keep the public treasury address configured in Render and visible in Treasury. The configured reserve address remains separate from the automatic operational signer.
 
 ## Who can withdraw
 
@@ -35,7 +35,7 @@ WORLD_PAYOUT_MODE                    manual or automatic
 WORLD_SOL_PAYOUT_CLUSTER             mainnet-beta
 SOLANA_NETWORK                       mainnet-beta
 WORLD_SOL_PAYOUT_ACK                 I_UNDERSTAND_REAL_SOL
-WORLD_TREASURY_ADDRESS               EtKdm2EMAkMDr1srNUHwxBciwE12rE8EcwSDjGaZshCn
+WORLD_TREASURY_ADDRESS               Public reserve address configured in Render
 WORLD_PAYOUT_ASSET                   SOL or SPL_TOKEN
 WORLD_MIN_WITHDRAWAL_CREDITS         Explicit positive integer
 WORLD_MAX_WITHDRAWAL_CREDITS         Explicit maximum per request
