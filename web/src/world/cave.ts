@@ -11,6 +11,7 @@ import { appearanceKey, appearanceSprites } from './appearance.js';
 import { drawActorSprite } from './renderer.js';
 import { caveFloorCanvas, drawCaveChest, drawCaveMonster } from './cave-art.js';
 import { caveActionFor } from './cave-controls.js';
+import { loadBestiary, recordCreature } from './bestiary.js';
 
 interface RectLike extends Rect {}
 interface Torch { x: number; y: number; radius: number }
@@ -33,6 +34,8 @@ interface View {
   monsters: Monster[]; chests: Array<{ id: string; x: number; y: number; opened: boolean }>;
   kills: number; required: number; cleared: boolean; can_descend: boolean;
   weapon: { id: string; name: string; damage: number; range: number };
+  armor: { id: string; name: string; mitigation: number } | null;
+  potion: { available: number; heal: number };
   reset_at: string;
 }
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -41,7 +44,7 @@ const message = $<HTMLElement>('cave-message'), depth = $<HTMLElement>('cave-dep
 const healthFill = $<HTMLElement>('cave-health-fill'), healthText = $<HTMLElement>('cave-health-text');
 const hint = $<HTMLElement>('cave-hint'), notice = $<HTMLElement>('cave-notice');
 const monstersText = $<HTMLElement>('cave-monsters'), weaponText = $<HTMLElement>('cave-weapon');
-const actionButton = $<HTMLButtonElement>('cave-action'), attackButton = $<HTMLButtonElement>('cave-attack');
+const actionButton = $<HTMLButtonElement>('cave-action'), attackButton = $<HTMLButtonElement>('cave-attack'), potionButton = $<HTMLButtonElement>('cave-potion');
 const keyboard = new KeyboardInput(canvas);
 const touch = new TouchJoystickInput($('cave-joystick'), $('cave-joystick-knob'), actionButton);
 const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -68,6 +71,9 @@ let attackTargetId: string | null = null;
 let interactTarget: { kind: 'chest' | 'exit' | 'descent'; id?: string } | null = null;
 let targetStuck = 0, targetDistance = Infinity;
 let playerHitUntil = 0, lastSeenHp: number | null = null;
+// The cave and plaza share browser storage, so a sighting on this page fills
+// the plaza diary without a second server record.
+const recordedKinds = new Set(loadBestiary());
 
 async function request<T>(path: string, body?: Record<string, unknown>): Promise<T> {
   const response = await fetch(path, {
@@ -109,6 +115,10 @@ function applyView(next: View): void {
   const changedLevel = !view || view.level !== next.level;
   const passageJustUnlocked = Boolean(view && view.level === next.level && !view.cleared && next.cleared && next.can_descend);
   view = next;
+  for (const monster of next.monsters) {
+    if (recordedKinds.has(monster.kind)) continue;
+    if (recordCreature(monster.kind)) recordedKinds.add(monster.kind);
+  }
   if (changedLevel) { local = { x: next.player.x, y: next.player.y }; camera = cameraFor(local); }
   depth.textContent = `CAVE · LEVEL ${next.level} · ${next.level_name}`;
   canvas.dataset.monsters = next.monsters.map(monster => monster.kind).join(',');
@@ -119,7 +129,9 @@ function applyView(next: View): void {
   lastSeenHp = next.player.hp;
   monstersText.textContent = `MONSTERS ${next.kills} / ${next.required}`;
   if (passageJustUnlocked) flash('PASSAGE UNLOCKED');
-  weaponText.textContent = next.weapon ? next.weapon.name.toUpperCase() : 'STARTER BLADE';
+  weaponText.textContent = `${next.weapon ? next.weapon.name.toUpperCase() : 'STARTER BLADE'}${next.armor ? ` · ${next.armor.name.toUpperCase()}` : ''}`;
+  potionButton.textContent = `POTION × ${next.potion?.available || 0}`;
+  potionButton.disabled = next.status !== 'playing' || !(next.potion?.available);
   const current = level();
   const chest = nearbyChest();
   const exit = Boolean(current?.exit && inReach(current.exit));
@@ -446,7 +458,17 @@ function frame(time: number): void {
   drawScene(time);
   requestAnimationFrame(frame);
 }
+async function usePotion():Promise<void> {
+  if(!view||view.status!=='playing'||!view.potion?.available)return;
+  potionButton.disabled=true;
+  try{
+    const result=await request<View & { healed: number }>('/api/world/cave/potion',{run_id:view.run_id,request_id:crypto.randomUUID()});
+    applyView(result);
+    flash(`+${result.healed} HP · POTION USED`);
+  }catch(error){flash(error instanceof Error?error.message:'Potion failed');}
+}
 attackButton.addEventListener('click', () => void attack());
+potionButton.addEventListener('click', () => void usePotion());
 canvas.addEventListener('pointerdown', pointerTarget);
 window.addEventListener('pagehide', () => { stopped = true; keyboard.read(); touch.destroy(); });
 

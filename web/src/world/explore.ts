@@ -1,5 +1,7 @@
 import { CAMP_SITES, CORE_BOUNDS, EXPLORATION_SITES, MAP, OUTER_LOOP } from './map.js';
+import { inDuskfallVerge } from './duskfall.js';
 import { FROSTGATE_LANDMARKS } from './frostgate.js';
+import { COLOSSEUM } from './colosseum.js';
 import type { Position } from './model.js';
 
 /** The journal and minimap share one discovery taxonomy. */
@@ -87,10 +89,10 @@ export function discoveryGroups(discovered: ReadonlySet<string>): DiscoveryGroup
 }
 
 /** Broad orientation only. Names are anchored to the existing map geography. */
-export type RegionId = 'city' | 'frostline' | 'north' | 'south' | 'west' | 'east';
+export type RegionId = 'city' | 'frostline' | 'duskfall' | 'north' | 'south' | 'west' | 'east';
 export const REGIONS: Record<RegionId, string> = {
   city: 'CITY CENTER', frostline: 'FROSTLINE PASS', north: 'NORTH OUTCROP',
-  south: 'SOUTH PERIMETER', west: 'WEST WOODS', east: 'EAST INDUSTRIAL',
+  duskfall: 'DUSKFALL VERGE', south: 'SOUTH PERIMETER', west: 'WEST WOODS', east: 'EAST INDUSTRIAL',
 };
 /** The far northern pass gets its own badge before the old north outcrop. */
 export const FROSTLINE_Y = -1600;
@@ -99,6 +101,7 @@ export function regionAt(position: Position): RegionId {
     && position.y >= CORE_BOUNDS.minY && position.y <= CORE_BOUNDS.maxY;
   if (insideCore) return 'city';
   if (position.y < FROSTLINE_Y) return 'frostline';
+  if (inDuskfallVerge(position)) return 'duskfall';
   const overshoot: Array<[RegionId, number]> = [
     ['north', CORE_BOUNDS.minY - position.y],
     ['south', position.y - CORE_BOUNDS.maxY],
@@ -138,6 +141,7 @@ export const CITY_MAP_MARKERS: ReadonlyArray<MapMarker> = [
   { id: 'archive', label: 'LAB', kind: 'city', position: { x: 560, y: 790 }, labelOffset: [-8, -1] },
   { id: 'agent-agency', label: 'AGY', kind: 'city', position: { x: 1568, y: 318 }, labelOffset: [1, -5] },
   { id: 'treasury-house', label: 'VLT', kind: 'city', position: { x: 1105, y: 1292 }, labelOffset: [8, 3] },
+  { id: 'colosseum', label: 'COL', kind: 'city', position: { ...COLOSSEUM.center }, labelOffset: [9, 2] },
 ];
 /** Outer landmarks appear only after the visitor has interacted with them. */
 export function minimapMarkers(discovered: ReadonlySet<string>): MapMarker[] {
@@ -161,7 +165,7 @@ export const MINIMAP_PATHS: ReadonlyArray<{ x1: number; y1: number; x2: number; 
 ];
 const REMOTE_SITE_IDS = new Set([
   'shattered-ridge', 'rift-monolith', 'old-quarry', 'echo-cave', 'lantern-grove',
-  'frostgate-pass', 'starfall-circle', 'ember-shrine', 'hollow-arch',
+  'frostgate-pass', 'starfall-circle', 'ember-shrine', 'hollow-arch', 'duskfall-gate',
 ]);
 function nearestLoopAnchor(position: Position): Position {
   // Clamp first so sites beyond a loop corner still connect to the nearest
