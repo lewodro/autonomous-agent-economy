@@ -8,7 +8,8 @@ import pg from 'pg';
 import { WorldStore } from '../service/world-store.js';
 import { WorldFarm } from '../service/world-farm.js';
 import { SolanaPayoutService } from '../service/solana-payout-service.js';
-import { encodeBase58, systemTransferMessage } from '../service/solana-transaction.js';
+import { encodeBase58, systemTransferMessage, serializeSignedTransaction } from '../service/solana-transaction.js';
+import { CLASSIC_TOKEN_PROGRAM_ID, tokenAccountAddress } from '../service/solana-token-transaction.js';
 
 const databaseUrl=process.env.DATABASE_URL;
 if(!databaseUrl)throw new Error('DATABASE_URL is required; payout restart CI never falls back to in-memory storage');
@@ -94,8 +95,11 @@ test('manual payout review, rejection, signature persistence, restart, replay an
   }
   await service.control({actor:'ci-operator',paused:true});const signer={publicAddress:payer.address,signMessage:async message=>sign(null,message,payer.key.privateKey)};
   await assert.rejects(service.signManual(id,{actor:'ci-operator',signer}),/paused/);await service.control({actor:'ci-operator',paused:false});
-  const submitted=await service.signManual(id,{actor:'ci-operator',signer});assert.ok(submitted.signature);
-  await assert.rejects(service.signManual(id,{actor:'ci-operator',signer}),/not awaiting a first signature/,'signed requests cannot be signed a second time');
+  const persistedRow=(await store.pool.query('select * from world_payout_withdrawals where id=$1',[id])).rows[0];
+  const payout=await service.buildPayout(persistedRow,prepared.blockhash);
+  const browserSigned=serializeSignedTransaction(payout.message,sign(null,payout.message,payer.key.privateKey)).toString('base64');
+  const submitted=await service.submitManualWalletSignature(id,{actor:'ci-operator',signedTransaction:browserSigned});assert.ok(submitted.signature);
+  await assert.rejects(service.submitManualWalletSignature(id,{actor:'ci-operator',signedTransaction:browserSigned}),/not awaiting its first wallet signature/,'signed requests cannot be submitted a second time');
   const stored=await store.pool.query('select status,tx_signature,signed_transaction from world_payout_withdrawals where id=$1',[id]);assert.equal(stored.rows[0].status,'SUBMITTED');assert.equal(stored.rows[0].tx_signature,submitted.signature);assert.ok(stored.rows[0].signed_transaction,'signed bytes are durable before broadcast');
   await service.stop();await store.close();store=null;
   store=await new WorldStore({directory,databaseUrl:database.url}).open();const restartedFarm=new WorldFarm(store);await restartedFarm.restore();service=new SolanaPayoutService({store,config,signer:null,rpc,onState:state=>restartedFarm.state=state});await service.open();
@@ -106,4 +110,39 @@ test('manual payout review, rejection, signature persistence, restart, replay an
   const expiring=await service.request(identity,{request_id:requestId(),amount_credits:10});await service.approve(expiring.withdrawal.id,{actor:'ci-operator',reason:'expiry test'});await service.prepareManualSigning(expiring.withdrawal.id,{actor:'ci-operator'});height=101;
   await assert.rejects(service.signManual(expiring.withdrawal.id,{actor:'ci-operator',signer}),/expired before signing/);const expired=await service.adminRecord(expiring.withdrawal.id);assert.equal(expired.status,'REQUIRES_REVIEW');assert.equal(sends,1);
  }finally{if(service)await service.stop();if(store)await store.close();await rm(directory,{recursive:true,force:true});await database.close();}
+});
+
+test('SPL USDC payout persists integer units and finalizes one exact checked transfer after restart', {timeout:120_000}, async()=>{
+ const database=await isolatedDb();const directory=await mkdtemp(path.join(os.tmpdir(),'aae-usdc-payout-'));let store,service;
+ try{
+  const payer=wallet(),recipient=wallet(),mint='4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU',sourceAta=await tokenAccountAddress(payer.address,mint),destinationAta=await tokenAccountAddress(recipient.address,mint);
+  const config={enabled:true,mode:'manual',cluster:'devnet',assetCode:'SPL_TOKEN',assetSymbol:'USDC',assetMint:mint,assetDecimals:6,baseUnitsPerCredit:250_000,lamportsPerCredit:250_000,tokenProgramId:CLASSIC_TOKEN_PROGRAM_ID,publicTreasuryAddress:payer.address,operationalAddress:payer.address,minWithdrawalCredits:40,maxWithdrawalCredits:40,dailyAccountCapLamports:10_000_000,globalDailyCapLamports:10_000_000,globalBudgetLamports:10_000_000,maxPending:10,reserveFloorLamports:100_000_000,feeAllowanceLamports:100_000,autoApprovalMaxLamports:0,minAccountAgeDays:0,emergencyPause:false,genesisHash:'devnet-test-genesis'};
+  let chain=null,sends=0,height=10;const mintData=Buffer.alloc(82);mintData[44]=6;mintData[45]=1;
+  const rpc={verifyCluster:async()=>config.genesisHash,tokenMintInfo:async()=>({owner:CLASSIC_TOKEN_PROGRAM_ID,data:[mintData.toString('base64'),'base64']}),tokenAmount:async address=>address===sourceAta?{amount:'50000000',mint,owner:payer.address,program:CLASSIC_TOKEN_PROGRAM_ID,decimals:6}:null,balance:async()=>500_000_000,accountInfo:async()=>({}),minimumRentExemption:async()=>2_000_000,feeForMessage:async()=>5000,latestBlockhash:async()=>({blockhash:wallet().address,lastValidBlockHeight:100}),signature:async sig=>chain?.signature===sig?{confirmationStatus:'finalized',err:null}:null,blockHeight:async()=>height,
+   send:async raw=>{sends++;const signature=b58(Buffer.from(raw).subarray(1,65));chain={signature};return signature;},
+   transaction:async()=>({slot:12,meta:{err:null,fee:5000},transaction:{message:{instructions:[{program:'spl-token',parsed:{type:'transferChecked',info:{authority:payer.address,source:sourceAta,destination:destinationAta,mint,tokenAmount:{amount:'10000000',decimals:6}}}}]}}})};
+  const signer={publicAddress:payer.address,signMessage:async message=>sign(null,message,payer.key.privateKey)};store=await new WorldStore({directory,databaseUrl:database.url}).open();const farm=new WorldFarm(store);await farm.restore();
+  const identity={key:'clerk:usdc-payout-ci-account',provider:'clerk',subject:'usdc-payout-ci-account'},account=farm.account(identity);account.wallet_address=recipient.address;account.wallet_status='verified';account.wallet_links=[{chain:'solana',address:recipient.address,verified_at:new Date().toISOString(),primary:true}];account.credits=80;account.payout_eligible_credits=80;await farm.persist();
+  service=new SolanaPayoutService({store,config,signer:null,rpc,onState:state=>farm.state=state});await service.open();const result=await service.request(identity,{request_id:requestId(),amount_credits:40});assert.equal(result.withdrawal.amount_base_units,'10000000');assert.equal(result.withdrawal.asset_symbol,'USDC');
+  await assert.rejects(service.request(identity,{request_id:requestId(),amount_credits:40}),error=>error.code==='DAILY_LIMIT','SPL limits must compare token base units rather than the SOL-only lamports column');
+  config.dailyAccountCapLamports=20_000_000;config.globalDailyCapLamports=20_000_000;
+  await assert.rejects(service.request(identity,{request_id:requestId(),amount_credits:40}),error=>error.code==='PAYOUT_BUDGET_EXHAUSTED','pending USDC obligations consume the configured asset budget');
+  await service.approve(result.withdrawal.id,{actor:'ci-operator',reason:'review test token request'});const prepared=await service.prepareManualSigning(result.withdrawal.id,{actor:'ci-operator'});const row=(await store.pool.query('select * from world_payout_withdrawals where id=$1',[result.withdrawal.id])).rows[0];const payout=await service.buildPayout(row,prepared.blockhash);const tx=serializeSignedTransaction(payout.message,sign(null,payout.message,payer.key.privateKey)).toString('base64');
+  await service.submitManualWalletSignature(result.withdrawal.id,{actor:'ci-operator',signedTransaction:tx});assert.equal(sends,1);await service.stop();await store.close();store=null;
+  store=await new WorldStore({directory,databaseUrl:database.url}).open();const restartedFarm=new WorldFarm(store);await restartedFarm.restore();service=new SolanaPayoutService({store,config,signer:null,rpc,onState:state=>restartedFarm.state=state});await service.open();await service.processOne({submittedOnly:true,id:result.withdrawal.id});
+  const final=(await service.history(identity))[0];assert.equal(final.status,'CONFIRMED');assert.equal(final.amount_base_units,'10000000');assert.equal(sends,1,'restart reconciles the original signed payment and does not send a replacement');assert.equal(restartedFarm.view(identity).payout_reserved_credits,0);assert.equal(restartedFarm.view(identity).credits,40);
+ }finally{if(service)await service.stop();if(store)await store.close();await rm(directory,{recursive:true,force:true});await database.close();}
+});
+
+test('Wallet Standard ownership proof and Clerk account association survive a Postgres process restart', {timeout:120_000}, async()=>{
+ const database=await isolatedDb();const directory=await mkdtemp(path.join(os.tmpdir(),'aae-wallet-restart-'));let store;
+ try{
+  const pair=wallet(),identity={key:'clerk:wallet-restart-account',provider:'clerk',subject:'wallet-restart-account'};
+  store=await new WorldStore({directory,databaseUrl:database.url}).open();let farm=new WorldFarm(store);await farm.restore();farm.account(identity);
+  const issued=await farm.createWalletChallenge(identity,{wallet_address:pair.address,domain:'lastseat.ing'}),signature=b58(sign(null,Buffer.from(issued.challenge.message),pair.key.privateKey));
+  const verified=await farm.verifyWalletChallenge(identity,{challenge_id:issued.challenge.id,wallet_address:pair.address,signature},'lastseat.ing');assert.equal(verified.account.wallet.status,'verified');await store.close();store=null;
+  store=await new WorldStore({directory,databaseUrl:database.url}).open();farm=new WorldFarm(store);await farm.restore();const account=farm.view(identity);
+  assert.equal(account.wallet.status,'verified');assert.equal(account.wallet.address,pair.address);assert.equal(account.wallet.links.filter(link=>link.primary&&link.verified_at).length,1);
+  await assert.rejects(farm.verifyWalletChallenge(identity,{challenge_id:issued.challenge.id,wallet_address:pair.address,signature},'lastseat.ing'),error=>error.code==='CHALLENGE_USED');
+ }finally{if(store)await store.close();await rm(directory,{recursive:true,force:true});await database.close();}
 });

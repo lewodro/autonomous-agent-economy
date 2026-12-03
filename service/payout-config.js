@@ -32,12 +32,18 @@ export function readPayoutConfig(env = process.env) {
   const enabled = env.WORLD_SOL_PAYOUTS_ENABLED === '1';
   const cluster = env.WORLD_SOL_PAYOUT_CLUSTER || env.SOLANA_NETWORK || 'not_configured';
   const mode = env.WORLD_PAYOUT_MODE || (cluster === 'mainnet-beta' ? 'manual' : 'automatic');
+  const assetCode = env.WORLD_PAYOUT_ASSET || 'SOL';
+  if(!['SOL','SPL_TOKEN'].includes(assetCode))throw new Error('WORLD_PAYOUT_ASSET must be SOL or SPL_TOKEN');
+  const assetSymbol=assetCode==='SOL'?'SOL':enabled?required(env,'WORLD_PAYOUT_TOKEN_SYMBOL'):(env.WORLD_PAYOUT_TOKEN_SYMBOL||'TOKEN');
+  if(assetCode==='SPL_TOKEN'&&!/^[A-Z0-9]{2,12}$/.test(assetSymbol))throw new Error('WORLD_PAYOUT_TOKEN_SYMBOL must be a short uppercase ticker');
   const configuredRate = env.WORLD_LAMPORTS_PER_CREDIT === undefined ? 0 : integer(env,'WORLD_LAMPORTS_PER_CREDIT',{min:0,max:2_147_483_647});
   const configuredMinimum = env.WORLD_MIN_WITHDRAWAL_CREDITS === undefined ? 50 : integer(env,'WORLD_MIN_WITHDRAWAL_CREDITS',{min:1,max:2_147_483_647});
   const base = {
     enabled,
     cluster,
     mode,
+    assetCode,
+    assetSymbol,
     publicTreasuryAddress: env.WORLD_TREASURY_ADDRESS || null,
     operationalAddress: env.WORLD_PAYOUT_OPERATIONAL_WALLET_ADDRESS || null,
     minWithdrawalCredits: configuredMinimum,
@@ -61,22 +67,37 @@ export function readPayoutConfig(env = process.env) {
   if (!validPublicKey(publicTreasuryAddress) || !validPublicKey(operationalAddress)) throw new Error('Treasury and payout wallet addresses must be valid Solana public keys');
   if (mode === 'automatic' && publicTreasuryAddress === operationalAddress) throw new Error('The public reserve and automatic payout wallet must be separate addresses');
 
-  const lamportsPerCredit = integer(env, 'WORLD_LAMPORTS_PER_CREDIT', { min: 1, max: 2_147_483_647 });
+  let lamportsPerCredit=0,baseUnitsPerCredit=0,assetMint=null,assetDecimals=9;
+  if(assetCode==='SOL'){
+    lamportsPerCredit=integer(env,'WORLD_LAMPORTS_PER_CREDIT',{min:1,max:2_147_483_647});
+    baseUnitsPerCredit=lamportsPerCredit;
+  }else{
+    assetMint=required(env,'WORLD_PAYOUT_TOKEN_MINT');
+    if(!validPublicKey(assetMint))throw new Error('WORLD_PAYOUT_TOKEN_MINT must be a valid Solana mint address');
+    assetDecimals=integer(env,'WORLD_PAYOUT_TOKEN_DECIMALS',{min:0,max:9});
+    const creditsPerUnit=integer(env,'WORLD_PAYOUT_CREDITS_PER_TOKEN',{min:1,max:2_147_483_647});
+    const unitsPerToken=10**assetDecimals;
+    if(unitsPerToken%creditsPerUnit!==0)throw new Error('WORLD_PAYOUT_CREDITS_PER_TOKEN must divide token base units exactly');
+    baseUnitsPerCredit=unitsPerToken/creditsPerUnit;
+    const configuredProgram=env.WORLD_PAYOUT_TOKEN_PROGRAM_ID||'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
+    if(configuredProgram!=='TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA')throw new Error('Only the classic SPL Token program is supported until Token-2022 extensions are explicitly audited');
+  }
   const minWithdrawalCredits = integer(env, 'WORLD_MIN_WITHDRAWAL_CREDITS', { min: 1, max: 2_147_483_647 });
   const maxWithdrawalCredits = integer(env, 'WORLD_MAX_WITHDRAWAL_CREDITS', { min: minWithdrawalCredits, max: 2_147_483_647 });
-  const dailyAccountCapLamports = integer(env, 'WORLD_DAILY_PAYOUT_ACCOUNT_CAP_LAMPORTS', { min: 1 });
-  const globalDailyCapLamports = integer(env, 'WORLD_GLOBAL_DAILY_PAYOUT_CAP_LAMPORTS', { min: 1 });
-  const globalBudgetLamports = integer(env, 'WORLD_PAYOUT_GLOBAL_BUDGET_LAMPORTS', { min: 1 });
+  const capSuffix=assetCode==='SOL'?'LAMPORTS':'TOKEN_BASE_UNITS';
+  const dailyAccountCapLamports = integer(env, `WORLD_DAILY_PAYOUT_ACCOUNT_CAP_${capSuffix}`, { min: 1 });
+  const globalDailyCapLamports = integer(env, `WORLD_GLOBAL_DAILY_PAYOUT_CAP_${capSuffix}`, { min: 1 });
+  const globalBudgetLamports = integer(env, `WORLD_PAYOUT_GLOBAL_BUDGET_${capSuffix}`, { min: 1 });
   const maxPending = integer(env, 'WORLD_MAX_PENDING_WITHDRAWALS', { min: 1, max: 100_000 });
   const reserveFloorLamports = integer(env, 'WORLD_PAYOUT_RESERVE_FLOOR_LAMPORTS');
   const feeAllowanceLamports = integer(env, 'WORLD_PAYOUT_FEE_ALLOWANCE_LAMPORTS', { min: 1 });
-  const autoApprovalMaxLamports = integer(env, 'WORLD_AUTO_APPROVAL_MAX_LAMPORTS');
+  const autoApprovalMaxLamports = integer(env, `WORLD_AUTO_APPROVAL_MAX_${capSuffix}`);
   const minAccountAgeDays = integer(env, 'WORLD_PAYOUT_ACCOUNT_AGE_DAYS', { min: cluster === 'mainnet-beta' ? 7 : 0, max: 3650 });
-  if (!Number.isSafeInteger(maxWithdrawalCredits * lamportsPerCredit)) throw new Error('Maximum conversion amount exceeds safe integer precision');
-  if (maxWithdrawalCredits * lamportsPerCredit > dailyAccountCapLamports) throw new Error('Per-request payout maximum exceeds the per-account daily cap');
-  if (maxWithdrawalCredits * lamportsPerCredit > globalDailyCapLamports) throw new Error('Per-request payout maximum exceeds the global daily cap');
-  if (maxWithdrawalCredits * lamportsPerCredit > globalBudgetLamports) throw new Error('Per-request payout maximum exceeds the global lifetime budget');
-  if (autoApprovalMaxLamports > maxWithdrawalCredits * lamportsPerCredit) throw new Error('Automatic approval limit cannot exceed the per-request maximum');
+  if (!Number.isSafeInteger(maxWithdrawalCredits * baseUnitsPerCredit)) throw new Error('Maximum conversion amount exceeds safe integer precision');
+  if (maxWithdrawalCredits * baseUnitsPerCredit > dailyAccountCapLamports) throw new Error('Per-request payout maximum exceeds the per-account daily cap');
+  if (maxWithdrawalCredits * baseUnitsPerCredit > globalDailyCapLamports) throw new Error('Per-request payout maximum exceeds the global daily cap');
+  if (maxWithdrawalCredits * baseUnitsPerCredit > globalBudgetLamports) throw new Error('Per-request payout maximum exceeds the global lifetime budget');
+  if (autoApprovalMaxLamports > maxWithdrawalCredits * baseUnitsPerCredit) throw new Error('Automatic approval limit cannot exceed the per-request maximum');
 
   const rpcUrl = secureUrl(env, 'WORLD_PAYOUT_RPC_URL', cluster);
   const genesisHash = required(env, 'WORLD_PAYOUT_GENESIS_HASH');
@@ -107,6 +128,11 @@ export function readPayoutConfig(env = process.env) {
     operationalAddress,
     mode,
     lamportsPerCredit,
+    baseUnitsPerCredit,
+    assetCode,
+    assetSymbol,
+    assetMint,
+    assetDecimals,
     minWithdrawalCredits,
     maxWithdrawalCredits,
     dailyAccountCapLamports,
@@ -117,6 +143,7 @@ export function readPayoutConfig(env = process.env) {
     feeAllowanceLamports,
     autoApprovalMaxLamports,
     minAccountAgeDays,
+    tokenProgramId:assetCode==='SPL_TOKEN'?'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA':null,
     rpcUrl,
     genesisHash,
     signer,

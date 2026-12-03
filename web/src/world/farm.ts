@@ -15,6 +15,7 @@ export interface FarmPayout {
 }
 export interface FarmWithdrawal {
   id:string; credits:number; lamports:number; lamports_per_credit:number; network:string; status:string;
+  amount_base_units?:string; asset_code?:string; asset_symbol?:string; asset_decimals?:number; asset_amount?:string;
   created_at:string; updated_at:string; tx_signature:string|null; explorer_url:string|null; review_reason:string|null; payout_mode?:string;
 }
 export interface FarmProfile {
@@ -41,7 +42,7 @@ interface WalletStandardAccount { address: string; publicKey: Uint8Array; featur
 interface WalletStandardWallet {
   name: string;
   accounts: readonly WalletStandardAccount[];
-  features: Record<string, { connect?: () => Promise<unknown>; signMessage?: (...inputs: Array<{ account: WalletStandardAccount; message: Uint8Array }>) => Promise<Array<{ signedMessage: Uint8Array; signature: Uint8Array }>> }>;
+  features: Record<string, { connect?: () => Promise<unknown>; signMessage?: (...inputs: Array<{ account: WalletStandardAccount; message: Uint8Array }>) => Promise<Array<{ signedMessage: Uint8Array; signature: Uint8Array }>>; signTransaction?: (...inputs: Array<{ account: WalletStandardAccount; transaction: Uint8Array; chain?: string }>) => Promise<Array<{ signedTransaction: Uint8Array }>> }>;
 }
 
 function encodeBase58(bytes: Uint8Array): string {
@@ -74,6 +75,29 @@ export async function connectAndSignWallet(messageProvider: (address: string) =>
   if (!signature) throw new Error(`${wallet.name} did not return a signature.`);
   return { challenge_id: challenge.id, wallet_address: account.address, signature: encodeBase58(signature) };
 }
+
+/** Wallet-based treasury signing. The server validates the exact stored transaction before it can broadcast. */
+export async function signWithWallet(expectedAddress: string, transactionBase64: string): Promise<{ wallet_address: string; signed_transaction: string }> {
+  const found = new Set<WalletStandardWallet>();
+  const register = (...wallets: WalletStandardWallet[]) => wallets.forEach(wallet => found.add(wallet));
+  const listener = (event: Event) => (event as CustomEvent<(api: { register: typeof register }) => void>).detail({ register });
+  window.addEventListener('wallet-standard:register-wallet', listener);
+  window.dispatchEvent(new CustomEvent('wallet-standard:app-ready', { detail: { register } }));
+  await new Promise(resolve => window.setTimeout(resolve, 60));
+  window.removeEventListener('wallet-standard:register-wallet', listener);
+  const wallet = [...found].find(candidate => candidate.features['standard:connect']?.connect && candidate.features['solana:signTransaction']?.signTransaction);
+  if (!wallet) throw new Error('Install or unlock a Wallet Standard wallet that supports transaction signing.');
+  await wallet.features['standard:connect']!.connect!();
+  const account = wallet.accounts.find(value => value.address === expectedAddress && value.features.includes('solana:signTransaction'));
+  if (!account) throw new Error('Connect the configured payout wallet to sign this reviewed transaction.');
+  const transaction = Uint8Array.from(atob(transactionBase64), character => character.charCodeAt(0));
+  const outputs = await wallet.features['solana:signTransaction']!.signTransaction!({ account, transaction, chain: 'solana:devnet' });
+  const signed = outputs?.[0]?.signedTransaction;
+  if (!signed?.length) throw new Error(`${wallet.name} did not return a signed transaction.`);
+  let binary = '';
+  for (const byte of signed) binary += String.fromCharCode(byte);
+  return { wallet_address: account.address, signed_transaction: btoa(binary) };
+}
 export interface FarmSnapshot {
   mode: 'farm_v1';
   account: FarmAccount | null;
@@ -86,6 +110,7 @@ export interface FarmSnapshot {
   withdrawals?:FarmWithdrawal[];
   payouts_enabled?:boolean;
   payout_mode?:'manual'|'automatic';
+  payout_asset?:{code:string;symbol:string;mint:string|null;decimals:number;base_units_per_credit:number};
   auth: { provider: string; configured: boolean; signed_in: boolean };
   server_time: string;
 }

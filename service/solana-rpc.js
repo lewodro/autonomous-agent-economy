@@ -19,6 +19,14 @@ export class SolanaRpc {
   async blockHeight() { return this.call('getBlockHeight',[{commitment:'confirmed'}]); }
   async balance(address) { return (await this.call('getBalance',[address,{commitment:'confirmed'}])).value; }
   async accountInfo(address) { return (await this.call('getAccountInfo',[address,{commitment:'confirmed',encoding:'base64'}])).value; }
+  async tokenMintInfo(address) { return this.accountInfo(address); }
+  async tokenAmount(address) {
+    const account=(await this.call('getAccountInfo',[address,{commitment:'confirmed',encoding:'jsonParsed'}])).value;if(!account)return null;
+    const parsed=account.data?.parsed?.info;
+    if(!parsed||parsed.tokenAmount?.amount===undefined)throw new Error('Operational associated token account is not a parsed SPL token account');
+    const result=await this.call('getTokenAccountBalance',[address,{commitment:'confirmed'}]);
+    return {amount:result?.value?.amount??parsed.tokenAmount.amount,mint:parsed.mint,owner:parsed.owner,decimals:result?.value?.decimals??parsed.tokenAmount.decimals,program:account.owner};
+  }
   async minimumRentExemption(dataLength=0) { return this.call('getMinimumBalanceForRentExemption',[dataLength,{commitment:'confirmed'}]); }
   async feeForMessage(message) { return (await this.call('getFeeForMessage',[Buffer.from(message).toString('base64'),{commitment:'confirmed',encoding:'base64'}])).value; }
   async send(raw) { return this.call('sendTransaction',[raw.toString('base64'),{encoding:'base64',skipPreflight:false,preflightCommitment:'confirmed',maxRetries:0}]); }

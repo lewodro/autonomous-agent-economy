@@ -45,11 +45,13 @@ import { DevnetFileSigner, RemotePayoutSigner } from './service/solana-signer.js
 import { SolanaRpc } from './service/solana-rpc.js';
 import { SolanaPayoutService } from './service/solana-payout-service.js';
 import { WORLD_QUESTS, questById, verifyQuestEvidence } from './service/world-quests.js';
+import { isPayoutAdmin } from './service/payout-admin-auth.js';
 const root = fileURLToPath(new URL('.', import.meta.url));
 const avatarManifest = JSON.parse(await readFile(path.join(root, 'assets/avatars/index.json'), 'utf8'));
 const approvedAvatarIds = avatarManifest.avatars?.filter(avatar => avatar.approved === true).map(avatar => avatar.id) || [];
 const deployment = validateDeploymentConfig();
 const payoutConfig=readPayoutConfig();
+const payoutAdminClerkIds=new Set(String(process.env.WORLD_PAYOUT_ADMIN_CLERK_IDS||'').split(',').map(value=>value.trim()).filter(Boolean));
 const { production, publicDevnet, publicOrigins, publicModelInferenceEnabled } = deployment;
 const walletVerificationDomain=process.env.WORLD_PUBLIC_DOMAIN||(production?'lastseat.ing':null);
 const fundedApiEnabled=!production||process.env.ECONOMY_LAB==='1'||publicDevnet;
@@ -184,6 +186,40 @@ const server = http.createServer(async (req, res) => {
     const denied = authorizeRequest(req, req.socket.localPort, publicOrigins);
     if (denied) return json(res, denied.status, { error: denied.error });
     const url = new URL(req.url, 'http://localhost'), route = url.pathname;
+    const payoutAdminActor=accountSession(req);
+    const isPayoutAdminAccount=isPayoutAdmin(payoutAdminActor,payoutAdminClerkIds);
+    if(route==='/operator/payouts'){
+      if(req.method!=='GET')return json(res,405,{error:'Method not allowed'});
+      if(!isPayoutAdminAccount)return json(res,403,{error:'Operator access is not configured for this account'});
+      res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
+      return res.end(await readFile(path.join(root,'operator-payouts.html')));
+    }
+    if(route==='/api/operator/payouts'||route.startsWith('/api/operator/payouts/')){
+      const bearer=/^Bearer ([A-Za-z0-9._-]{20,8192})$/.exec(String(req.headers.authorization||''));
+      if(!bearer||!clerk.configured)return json(res,401,{error:'A current Clerk session is required'});
+      let operatorIdentity;try{operatorIdentity=await clerk.verify(bearer[1]);}catch{return json(res,401,{error:'Clerk session could not be verified'});}
+      if(!isPayoutAdmin(operatorIdentity.key,payoutAdminClerkIds)||payoutAdminActor!==operatorIdentity.key)return json(res,403,{error:'Operator access denied'});
+      if(!payoutService)return json(res,503,{error:'Payout service is not configured'});
+      if(route==='/api/operator/payouts'){
+        if(req.method!=='GET')return json(res,405,{error:'Method not allowed'});
+        return json(res,200,{...await payoutService.operatorSnapshot(),network:payoutConfig.cluster,mode:payoutConfig.mode,treasury_address:payoutConfig.publicTreasuryAddress,signer_address:payoutConfig.operationalAddress});
+      }
+      if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
+      const data=await body(req,32_768), actor=operatorIdentity.key;
+      if(route==='/api/operator/payouts/pause'){
+        if(typeof data.paused!=='boolean')return json(res,400,{error:'paused must be boolean'});
+        await payoutService.control({actor,paused:data.paused});return json(res,200,{ok:true,paused:data.paused});
+      }
+      const match=route.match(/^\/api\/operator\/payouts\/([A-Za-z0-9_-]{8,100})\/(approve|prepare|sign|reject|reconcile)$/);
+      if(!match)return json(res,404,{error:'Unknown operator payout action'});
+      const [,id,action]=match;
+      if(action==='approve')await payoutService.approve(id,{actor,reason:String(data.reason||'Reviewed by operator')});
+      else if(action==='prepare')return json(res,200,await payoutService.prepareManualSigning(id,{actor}));
+      else if(action==='sign')return json(res,200,await payoutService.submitManualWalletSignature(id,{actor,signedTransaction:data.signed_transaction}));
+      else if(action==='reject')await payoutService.reject(id,{actor,reason:String(data.reason||'Rejected by operator')});
+      else await payoutService.reconcileSubmitted(id,{actor});
+      return json(res,200,{ok:true});
+    }
     if (req.method === 'POST') {
       if (!req.headers['content-type']?.startsWith('application/json')) return json(res, 415, { error: 'Use application/json' });
     }
@@ -353,7 +389,7 @@ const server = http.createServer(async (req, res) => {
         if(req.method!=='GET')return json(res,405,{error:'Method not allowed'},cookie);
         const snapshot=worldFarm.snapshot(identity);
         const withdrawals=accountKey&&payoutService?await payoutService.history(identity):[];
-        return json(res,200,{...snapshot,withdrawals,payouts_enabled:payoutConfig.enabled,payout_mode:payoutConfig.mode,auth},cookie);
+        return json(res,200,{...snapshot,withdrawals,payouts_enabled:payoutConfig.enabled,payout_mode:payoutConfig.mode,payout_asset:{code:payoutConfig.assetCode,symbol:payoutConfig.assetSymbol,mint:payoutConfig.assetMint,decimals:payoutConfig.assetDecimals,base_units_per_credit:payoutConfig.baseUnitsPerCredit},auth},cookie);
       }
       if(req.method!=='POST')return json(res,405,{error:'Farm command requires POST'},cookie);
       if(!farmCommands.allow())return json(res,429,{error:'Farm actions are temporarily limited'},cookie);
@@ -605,7 +641,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method !== 'GET') return json(res, 405, { error: 'Method not allowed' });
     const pathname = decodeURIComponent(route), page = pathname === '/' ? '/world/index.html' : ['/home','/home/','/landing','/landing/'].includes(pathname) ? '/index.html' : ['/world','/world/','/labs/world'].includes(pathname) ? '/world/index.html' : ['/treasury','/treasury/'].includes(pathname) ? '/world/treasury.html' : ['/compound','/compound/'].includes(pathname) ? '/world/compound.html' : ['/arena','/arena/','/arena/survival/survival-main'].includes(pathname) ? '/world/arena.html' : ['/private-arena','/private-arena/'].includes(pathname) ? '/world/private-arena.html' : pathname === '/cave' ? '/world/cave.html' : pathname === '/snow' ? '/world/snow.html' : /^\/duel\/duel-[a-f0-9-]{36}$/.test(pathname) ? '/world/duel.html' : pathname === '/rps' || /^\/arena\/(rps\/rps-[12]|tictactoe\/ttt-[12])$/.test(pathname) ? '/legacy/index.html' : ['/post', '/post/'].includes(pathname) ? '/post/index.html' : pathname;
     const target = path.resolve(root, `.${page}`), relative = path.relative(root, target);
-    if (relative.startsWith('..') || !/^(index\.html|styles\.css|(entry|motion)\.(css|js)|legacy\/(index\.html|styles.css|script\.js)|post\/(index\.html|styles.css|devlog.js|devlog.json)|world\/(index\.html|arena.html|private-arena.html|compound.html|treasury.html|duel.html|cave.html|snow.html|styles.css)|src\/[\w-]+\.js|web\/dist\/(world\/)?[\w-]+\.js|assets\/(agents|sprites-agent)\/[\w-]+\.png|assets\/aae_avatar_kit\/(avatar-manifest\.json|layers\/(body|hair|outfits|accessories)\/[\w-]+\.png)|assets\/avatars\/(index\.json|clean\/(starter|ember|atlas|nova|echo)(_preview)?\.png))$/.test(relative)) { res.writeHead(404).end('Not found'); return; }
+    if (relative.startsWith('..') || !/^(index\.html|operator-payouts\.html|styles\.css|(entry|motion)\.(css|js)|legacy\/(index\.html|styles.css|script\.js)|post\/(index\.html|styles.css|devlog.js|devlog.json)|world\/(index\.html|arena.html|private-arena.html|compound.html|treasury.html|duel.html|cave.html|snow.html|styles.css)|src\/[\w-]+\.js|web\/dist\/(world\/)?[\w-]+\.js|assets\/(agents|sprites-agent)\/[\w-]+\.png|assets\/aae_avatar_kit\/(avatar-manifest\.json|layers\/(body|hair|outfits|accessories)\/[\w-]+\.png)|assets\/avatars\/(index\.json|clean\/(starter|ember|atlas|nova|echo)(_preview)?\.png))$/.test(relative)) { res.writeHead(404).end('Not found'); return; }
     const bytes = await readFile(target);res.writeHead(200, { 'Content-Type': types[path.extname(target)] || 'application/octet-stream', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' }).end(bytes);
   } catch (error) {
     const {status,code,error:safeMessage}=publicRequestError(error,{production});
