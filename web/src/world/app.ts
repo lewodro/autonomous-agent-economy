@@ -1365,10 +1365,13 @@ function walletSection(payoutsEnabled:boolean|null,network:string,refresh:()=>Pr
     const eligible=account.payout_eligible_credits||0;
     const amount=Math.min(eligible,farmSnapshot?.rates.max_withdrawal_credits||eligible);
     text('p',`Redeemable: ${eligible} credits · Reserved: ${account.payout_reserved_credits||0} credits`);
-    const rate=farmSnapshot?.rates.lamports_per_credit||0;
-    const expectedLamports=BigInt(amount)*BigInt(rate);
-    const expectedSol=`${expectedLamports/1_000_000_000n}.${(expectedLamports%1_000_000_000n).toString().padStart(9,'0').slice(0,6)}`;
-    text('p',rate?`Configured rate: ${rate} lamports per credit · Expected payout: ${expectedSol} SOL`:'Payout conversion is not configured.');
+    const asset=farmSnapshot?.payout_asset;
+    const rate=asset?.base_units_per_credit||farmSnapshot?.rates.lamports_per_credit||0;
+    const decimals=asset?.decimals??9;
+    const expectedUnits=BigInt(amount)*BigInt(rate);
+    const scale=10n**BigInt(decimals);
+    const expectedAmount=`${expectedUnits/scale}.${(expectedUnits%scale).toString().padStart(decimals,'0')}`;
+    text('p',rate?`Configured rate: ${rate} base units per credit · Expected payout: ${expectedAmount} ${asset?.symbol||'SOL'}`:'Payout conversion is not configured.');
     const button=document.createElement('button');button.type='button';button.textContent=`Request payout · ${amount} eligible CR`;button.disabled=amount<min;
     const requestStorageKey=`lastseat.payout-request.${account.id}.${amount}`;
     button.onclick=()=>{button.disabled=true;const requestId=sessionStorage.getItem(requestStorageKey)||crypto.randomUUID();sessionStorage.setItem(requestStorageKey,requestId);void farmClient.post('payout',{amount_credits:amount,request_id:requestId}).then(result=>{sessionStorage.removeItem(requestStorageKey);mergeFarmAccount(result.account as FarmAccount|undefined);farmHud.notice('Withdrawal reserved and queued','good');void showBazaar();}).catch(error=>{if(error&&typeof error==='object'&&'status'in error&&(error as {status:number}).status<500)sessionStorage.removeItem(requestStorageKey);button.disabled=false;farmHud.notice(error instanceof Error?error.message:'Payout request failed','warn');});};
@@ -1380,7 +1383,7 @@ function walletSection(payoutsEnabled:boolean|null,network:string,refresh:()=>Pr
   for(const withdrawal of farmSnapshot?.withdrawals||[]){
     const labels:Record<string,string>={REQUESTED:'Pending review',RESERVED:'Credits reserved',REQUIRES_REVIEW:'Pending review',APPROVED:'Approved · awaiting signing',AWAITING_SIGNATURE:'Awaiting treasury signature',SUBMITTED:'Confirming on Solana',CONFIRMED:'Paid',REJECTED:'Rejected · credits released',REFUNDED:'Failed · credits returned',FAILED:'Failed'};
     const label=labels[withdrawal.status]||withdrawal.status;
-    text('p',`${withdrawal.credits} CR · ${(withdrawal.lamports/1_000_000_000).toFixed(6)} SOL · ${label} · ${new Date(withdrawal.created_at).toLocaleDateString()}`);
+    text('p',`${withdrawal.credits} eligible credits · ${withdrawal.asset_amount||((withdrawal.lamports/1_000_000_000).toFixed(6))} ${withdrawal.asset_symbol||'SOL'} · ${label} · ${new Date(withdrawal.created_at).toLocaleDateString()}`);
     if(withdrawal.explorer_url){const link=document.createElement('a');link.href=withdrawal.explorer_url;link.target='_blank';link.rel='noopener noreferrer';link.textContent='VIEW TRANSACTION';content.append(link);}
   }
   for(const payout of account.payouts)text('p',`${payout.amount_credits} CR · ${payout.status} · ${new Date(payout.requested_at).toLocaleDateString()}`);
