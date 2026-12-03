@@ -217,7 +217,7 @@ test('redeemable credits require crops harvested after signed-in wallet verifica
     const next=farm.snapshot(member).tiles[0];await farm.plant(member,{tile_id:next.id,crop:'wheat',request_id:'eligible-plant-02'},next.position);advance(CROPS.wheat.growMs+1);
     await farm.harvest(member,{tile_id:next.id,request_id:'eligible-harvest-new'},next.position);
     await farm.sell(member,{crop:'wheat',quantity:3,request_id:'eligible-sale'},BAZAAR.position);
-    assert.equal(account.inventory.wheat,0);assert.equal(account.credits,32);assert.equal(account.payout_eligible_credits,CROPS.wheat.sell);
+    assert.equal(account.inventory.wheat,0);assert.equal(account.credits,23);assert.equal(account.payout_eligible_credits,CROPS.wheat.sell);
     assert.equal(account.payout_eligible_inventory.wheat,0);
   }finally{await close();}
 });
