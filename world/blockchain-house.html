@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#22332f">
+  <meta name="description" content="Enter the Blockchain House: read-only exhibits on networks, agent infrastructure, privacy research, transaction observability and the public treasury directory.">
+  <title>Blockchain House · Agent World</title>
+  <link rel="stylesheet" href="/world/styles.css">
+  <link rel="stylesheet" href="/entry.css">
+  <link rel="stylesheet" href="/motion.css">
+  <script defer src="/entry.js"></script>
+  <script defer src="/motion.js"></script>
+</head>
+<body class="world-page blockchain-page">
+  <div id="entry-loader" class="entry-loader" data-mode="transition" aria-hidden="true"><canvas class="entry-matrix"></canvas></div>
+  <header class="world-header">
+    <a class="brand" href="/world?return=blockchain-house" aria-label="Last Seat · Agent World">▦ AGENT WORLD</a>
+    <span class="mode">BLOCKCHAIN HOUSE · READ ONLY</span>
+    <nav aria-label="Blockchain House navigation"><a href="/world?return=blockchain-house">← Return to world</a></nav>
+  </header>
+  <main class="blockchain-shell">
+    <section class="blockchain-heading">
+      <p class="eyebrow">PUBLIC INSTITUTION · NO TRANSACTIONS</p>
+      <h1>BLOCKCHAIN HOUSE</h1>
+      <p>A stone bank, engineering institute and research lab just off the east road. Every exhibit is an educational display. Nothing here signs, submits, withdraws or prices anything.</p>
+    </section>
+    <section class="blockchain-layout">
+      <div class="blockchain-map-wrap">
+        <canvas id="blockchain-canvas" width="832" height="512" tabindex="0" aria-label="Walkable Blockchain House interior with five read-only exhibits"></canvas>
+        <div id="blockchain-prompt" class="blockchain-prompt" role="status" hidden></div>
+        <p id="blockchain-hint" class="blockchain-hint">WASD / arrows move · E read · or tap the floor to walk</p>
+        <div class="blockchain-controls" aria-label="Touch movement controls">
+          <button type="button" data-move="up" aria-label="Move up">↑</button>
+          <button type="button" data-move="left" aria-label="Move left">←</button>
+          <button type="button" data-move="down" aria-label="Move down">↓</button>
+          <button type="button" data-move="right" aria-label="Move right">→</button>
+          <button type="button" data-interact aria-label="Read nearby exhibit">READ</button>
+        </div>
+      </div>
+      <aside class="blockchain-panel" aria-live="polite">
+        <p class="eyebrow">EXHIBIT DIRECTORY</p>
+        <h2 id="exhibit-title">READ-ONLY EXHIBITS</h2>
+        <p id="exhibit-summary" class="blockchain-summary">Five stations line the hall. Walk close to one and press E, Enter or READ.</p>
+        <div id="exhibit-body" class="blockchain-body"></div>
+        <div id="exhibit-actions" class="blockchain-actions"></div>
+        <div class="blockchain-legend">
+          <p><span class="dot cyan"></span>Network Terminal</p>
+          <p><span class="dot violet"></span>Agent Infrastructure</p>
+          <p><span class="dot amber"></span>Privacy Research</p>
+          <p><span class="dot cyan"></span>Transaction Observatory</p>
+          <p><span class="dot amber"></span>Treasury Directory</p>
+        </div>
+        <p class="blockchain-note">This building holds no second ledger. The Treasury Directory links to the existing public page for recorded accounting and the public Solana address.</p>
+      </aside>
+    </section>
+  </main>
+  <script type="module" src="/web/dist/world/blockchain-house-page.js"></script>
+</body>
+</html>
