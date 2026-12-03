@@ -8,7 +8,7 @@
     "test": "node --test && node scripts/test-mcp-bridge.js",
     "test:postgres": "node --test scripts/postgres-persistence-ci.js scripts/postgres-payout-ci.js",
     "test:devnet:payout-manual": "node scripts/devnet-manual-payout-smoke.js",
-    "test:devnet:payout-usdc": "node scripts/devnet-usdc-payout-smoke.js",
+    "test:devnet:payout-spl": "node scripts/devnet-spl-payout-smoke.js",
     "check": "node scripts/check.js",
     "simulate": "node scripts/simulate.js",
     "verify": "node scripts/verify-audit.js",

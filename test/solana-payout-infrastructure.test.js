@@ -91,12 +91,13 @@ test('mainnet payout config defaults to reviewed manual mode and requires a sepa
   assert.throws(()=>readPayoutConfig({...base,WORLD_PAYOUT_GLOBAL_BUDGET_LAMPORTS:'99'}),/lifetime budget/);
 });
 
-test('SPL economics use integer base units and allow an exact 40 credit to 10 USDC rate',()=>{
+test('generic SPL economics use integer base units with an explicitly configured rate',()=>{
   const treasury=key().public,payer=key().public;
-  const env={WORLD_SOL_PAYOUTS_ENABLED:'1',WORLD_PAYOUT_ASSET:'SPL_TOKEN',WORLD_PAYOUT_TOKEN_SYMBOL:'USDC',WORLD_PAYOUT_TOKEN_MINT:'4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU',WORLD_PAYOUT_TOKEN_DECIMALS:'6',WORLD_PAYOUT_CREDITS_PER_TOKEN:'4',
+  const mint=key().public;
+  const env={WORLD_SOL_PAYOUTS_ENABLED:'1',WORLD_PAYOUT_ASSET:'SPL_TOKEN',WORLD_PAYOUT_TOKEN_SYMBOL:'AAE',WORLD_PAYOUT_TOKEN_MINT:mint,WORLD_PAYOUT_TOKEN_DECIMALS:'6',WORLD_PAYOUT_CREDITS_PER_TOKEN:'4',
     WORLD_PAYOUT_MODE:'automatic',WORLD_SOL_PAYOUT_CLUSTER:'devnet',SOLANA_NETWORK:'devnet',WORLD_SOL_PAYOUT_ACK:'I_UNDERSTAND_TEST_SOL_ONLY',WORLD_TREASURY_ADDRESS:treasury,WORLD_PAYOUT_OPERATIONAL_WALLET_ADDRESS:payer,
     WORLD_MIN_WITHDRAWAL_CREDITS:'40',WORLD_MAX_WITHDRAWAL_CREDITS:'40',WORLD_DAILY_PAYOUT_ACCOUNT_CAP_TOKEN_BASE_UNITS:'10000000',WORLD_GLOBAL_DAILY_PAYOUT_CAP_TOKEN_BASE_UNITS:'10000000',WORLD_PAYOUT_GLOBAL_BUDGET_TOKEN_BASE_UNITS:'100000000',WORLD_MAX_PENDING_WITHDRAWALS:'10',WORLD_PAYOUT_RESERVE_FLOOR_LAMPORTS:'1000',WORLD_PAYOUT_FEE_ALLOWANCE_LAMPORTS:'10000',WORLD_AUTO_APPROVAL_MAX_TOKEN_BASE_UNITS:'10000000',WORLD_PAYOUT_ACCOUNT_AGE_DAYS:'0',WORLD_PAYOUT_RPC_URL:'https://api.devnet.solana.com',WORLD_PAYOUT_GENESIS_HASH:'devnet-genesis-hash-0123456789',WORLD_PAYOUT_SIGNER_MODE:'remote-hsm',WORLD_PAYOUT_SIGNER_URL:'https://signer.example/v1',WORLD_PAYOUT_SIGNER_TOKEN:'x'.repeat(40)};
-  const config=readPayoutConfig(env);assert.equal(config.baseUnitsPerCredit,250_000);assert.equal(config.assetDecimals,6);assert.equal(config.assetMint,env.WORLD_PAYOUT_TOKEN_MINT);assert.equal(40*config.baseUnitsPerCredit,10_000_000);
+  const config=readPayoutConfig(env);assert.equal(config.baseUnitsPerCredit,250_000);assert.equal(config.assetDecimals,6);assert.equal(config.assetMint,mint);assert.equal(40*config.baseUnitsPerCredit,10_000_000);
   assert.throws(()=>readPayoutConfig({...env,WORLD_PAYOUT_TOKEN_PROGRAM_ID:key().public}),/classic SPL Token program/);
   assert.throws(()=>readPayoutConfig({...env,WORLD_PAYOUT_CREDITS_PER_TOKEN:'3'}),/divide token base units exactly/);
 });
