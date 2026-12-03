@@ -1,9 +1,14 @@
 import { KeyboardInput, TouchJoystickInput } from './input.js';
 import { CanvasWorldRenderer } from './renderer.js';
 import { moveActor, moveToward, followCamera } from './movement.js';
-import { EXPLORATION_PROBES, EXPLORATION_SITES, MAP, LANDMARKS, WALLS, WORLD_BOUNDS, safePosition, CAMP_SITES } from './map.js';
+import { EXPLORATION_PROBES, EXPLORATION_SITES, MAP, LANDMARKS, PLAZA_TOUR, QUEST_GIVER, WALLS, WORLD_BOUNDS, safePosition, CAMP_SITES } from './map.js';
+import { COLOSSEUM, insideColosseum } from './colosseum.js';
 import { nearestInteraction, normalizeInput, type WorldActor, type WorldEvent, type Interactable, type WorldSpeech, type WorldParticle, type WorldResource } from './model.js';
 import { DISCOVERY_SITES, REGIONS, discoveryGroups, loadDiscoveries, minimapMarkers, nearbyHumans, regionAt, saveDiscoveries } from './explore.js';
+import { CAVE_CREATURES, loadBestiary } from './bestiary.js';
+import { QUESTS, questById, questEvidence, questProgress, type QuestDefinition } from './quests.js';
+import { addMetAgent, loadDiary, mergeServerQuests, saveDiary, setQuestStatus, type DiaryState } from './diary.js';
+import { TUTORIAL_CANVAS, TUTORIAL_SLIDES, TUTORIAL_TRANSITION_MS, drawTutorialSlide, drawTutorialTransition, tutorialStepLabel, type TutorialDirection } from './tutorial.js';
 import { WorldMinimap } from './minimap.js';
 import { AVATARS, SPRITES, loadSettings, saveSettings } from './sprites.js';
 import { DEFAULT_APPEARANCE, appearanceSprites, layerParts, loadAppearanceCatalog, parseAppearance, type Appearance, type AppearanceCatalog } from './appearance.js';
@@ -15,7 +20,8 @@ import { mountTable } from './table.js';
 import { WorldPresenceClient, type PresenceAgent, type PresenceChallenge, type PresenceChallengeAccepted, type PresenceChallengeUpdate, type PresencePlayer, type PresenceQuickChat, type PresenceSnapshot } from './presence-client.js';
 import { QUICK_CHAT_BUBBLE_EXIT_MS, QUICK_CHAT_BUBBLE_MS, QUICK_CHAT_HOLD_MS, QUICK_CHAT_PAGE_LABEL, QUICK_CHAT_RADIUS, QUICK_CHAT_VISIBLE_RADIUS, nextQuickChatPage, quickChatForDirection, quickChatPhrase, quickChatPhrases, type QuickChatDirection, type QuickChatPage } from './quick-chat.js';
 import { withinFarmGuidance } from './scale.js';
-import { FarmClient, FarmHud, CROPS, connectAndSignWallet, createAuth, type FarmSnapshot, type FarmTile, type FarmAccount, type CropKind } from './farm.js';
+import { FarmClient, FarmHud, CROPS, connectAndSignWallet, createAuth, type FarmSnapshot, type FarmTile, type FarmAccount, type CropKind, type DiscoveryGroupView, type EquipmentItem } from './farm.js';
+import { equipmentIconCanvas, itemIconCanvas, ITEM_ICON_IDS } from './equipment-art.js';
 import { copyPublicSolanaAddress, shortPublicSolanaAddress, solscanAccountUrl } from './solscan.js';
 const $=<T extends HTMLElement>(id:string)=>document.getElementById(id) as T;
 const canvas=$<HTMLCanvasElement>('world-canvas'),dialog=$<HTMLDialogElement>('interaction-dialog'),character=$<HTMLDialogElement>('character-dialog');
@@ -39,6 +45,20 @@ const player:WorldActor={id:'visitor',type:'human',name:'You',position:settings.
 const renderer=new CanvasWorldRenderer(canvas),keyboard=new KeyboardInput(canvas,{holdDelayMs:QUICK_CHAT_HOLD_MS,onHold:openQuickChat,onHoldEnd:closeQuickChatFromHold}),touch=new TouchJoystickInput($('joystick'),$('joystick-knob'),$<HTMLButtonElement>('interact'));
 const minimap=new WorldMinimap($<HTMLCanvasElement>('minimap-canvas'),$<HTMLButtonElement>('minimap-toggle'),$('minimap-body'),$('minimap-region'),$<HTMLButtonElement>('minimap-journal'));
 const discoveries=new Set(loadDiscoveries());
+// The diary keeps agents and quest progress; discoveries and creatures live in
+// their own visitor-local stores but render in the same journal.
+let diary:DiaryState=loadDiary();
+let bestiaryKinds=new Set(loadBestiary());
+const questGiver:WorldActor={id:'quest-giver',type:'npc',name:QUEST_GIVER.name,position:{...QUEST_GIVER.position},facing:'down',movementState:'idle',spriteId:'mentor',activity:'Keeping watch over the plaza',activityState:'idle',recentWinner:false,idleAnimation:true};
+// The first-steps tour is deliberately small and local: it points at the
+// fountain, the Arena door and the Bazaar, then retires for good.
+const TOUR_KEY='agent-world-plaza-tour-v1';
+let tourStep=0,tourDone=false,tourAnnounced=false;
+try{
+  const saved=JSON.parse(localStorage.getItem(TOUR_KEY)||'null') as {step?:number;done?:boolean}|null;
+  if(saved&&typeof saved.step==='number')tourStep=Math.max(0,Math.min(PLAZA_TOUR.length,Math.floor(saved.step)));
+  tourDone=Boolean(saved?.done)||tourStep>=PLAZA_TOUR.length;
+}catch{tourStep=0;tourDone=false;}
 let currentRegion=regionAt(player.position),discoveryMarkers=minimapMarkers(discoveries);
 let discoveryToastTimer=0,regionLabelTimer=0;
 const discoveryToast=$<HTMLDivElement>('discovery-toast'),regionBadge=$<HTMLDivElement>('world-region');
@@ -64,11 +84,16 @@ let nearby:Interactable|undefined,entered=false,stopped=false,raf=0,previous=per
 let restoreWorldFocus=false;
 const events:WorldEvent[]=[];
 let interactionVersion=0;
+let tutorialActive=false,tutorialNavigate:((direction:number)=>void)|undefined;
 let researchLiveTimer=0,worldLiveTimer=0,worldLiveIndex=0;
-let worldResources:WorldResource[]=[],resourceRefresh=0;const particles:WorldParticle[]=[];
+let worldResources:WorldResource[]=[],resourceRefresh=0,economyReceipts:Array<{node_id?:string;source_action:string}>=[];const particles:WorldParticle[]=[];
 let moveTarget:{x:number;y:number}|null=null,lastFootstepAt=0,targetStuckMs=0,targetLastPosition={x:0,y:0};
 const farmClient=new FarmClient(),farmHud=new FarmHud();
+const itemHudRoot=$<HTMLDivElement>('item-hud'),hotbarRoot=$<HTMLDivElement>('hotbar');
+const resourceRoot=$<HTMLDivElement>('item-hud-resources'),hotbarPicker=$<HTMLDivElement>('hotbar-picker'),itemTooltip=$<HTMLDivElement>('item-tooltip');
+let hotbarSelection=0,pickerSlot:number|null=null;
 let farmSnapshot:FarmSnapshot|null=null,lastPlayTick=0;
+let discoveryReportTimer=0,discoveryReporting=false,discoveryRewardSeen=new Set<string>();
 let savedProfileApplied=false,savedProfileDirty=false,savedProfileTimer=0,authConfigured=false;
 const knownTiles=new Map<string,string>();
 const auth=createAuth(async()=>{
@@ -85,10 +110,13 @@ async function signInAbove(source:HTMLDialogElement):Promise<boolean>{
 }
 function emit(event:WorldEvent):void {events.push(event);if(events.length>20)events.shift();}
 function persist():void {saveSettings({...settings,avatar:player.spriteId,appearance:player.appearance??null,position:player.position});savedProfileDirty=true;scheduleSavedProfile();}
-function updateDiscoverySummary():void {minimap.setSummary(`DISCOVERIES ${discoveries.size}/${DISCOVERY_SITES.length}`);}
+function updateDiscoverySummary():void {minimap.setSummary(`DIARY ${discoveries.size}/${DISCOVERY_SITES.length}`);}
 function showDiscoveryToast(label:string):void {
   const title=discoveryToast.querySelector('strong');
   if(title)title.textContent=label.toUpperCase();
+  const tag=discoveryToast.querySelector('span');
+  if(tag)tag.textContent='DISCOVERED';
+  discoveryToast.dataset.reward='';
   if(discoveryToastTimer)window.clearTimeout(discoveryToastTimer);
   discoveryToast.hidden=false;
   discoveryToast.classList.remove('is-visible');
@@ -97,6 +125,21 @@ function showDiscoveryToast(label:string):void {
     discoveryToast.classList.remove('is-visible');
     discoveryToastTimer=window.setTimeout(()=>{discoveryToast.hidden=true;discoveryToastTimer=0;},220);
   },1_350);
+}
+function showRewardToast(label:string,credits:number):void {
+  const tag=discoveryToast.querySelector('span'),title=discoveryToast.querySelector('strong');
+  if(tag)tag.textContent=`${label} COMPLETE`;
+  if(title)title.textContent=`+${credits} CREDITS`;
+  discoveryToast.dataset.reward='1';
+  if(discoveryToastTimer)window.clearTimeout(discoveryToastTimer);
+  discoveryToast.hidden=false;
+  discoveryToast.classList.remove('is-visible');
+  requestAnimationFrame(()=>discoveryToast.classList.add('is-visible'));
+  sparkle(player.position,['#f7d979','#fff3cf','#d8b35c'],16);
+  discoveryToastTimer=window.setTimeout(()=>{
+    discoveryToast.classList.remove('is-visible');
+    discoveryToastTimer=window.setTimeout(()=>{discoveryToast.hidden=true;discoveryToast.dataset.reward='';discoveryToastTimer=0;},220);
+  },2_000);
 }
 function showRegionBadge(id:keyof typeof REGIONS):void {
   if(regionLabelTimer)window.clearTimeout(regionLabelTimer);
@@ -120,13 +163,92 @@ function recordDiscovery(id:string):void {
   saveDiscoveries(discoveries);
   discoveryMarkers=minimapMarkers(discoveries);
   updateDiscoverySummary();
+  updateQuestGiverMarker();
   showDiscoveryToast(site.label);
+  scheduleDiscoveryReport();
 }
-function showDiscoveries():void {
-  show('DISCOVERIES');
-  text('p',`${discoveries.size} of ${DISCOVERY_SITES.length} landmarks recorded. Interact with caves, ruins, shrines, passes and camps to add them to this journal and the minimap.`);
-  const grid=document.createElement('div');grid.className='discovery-groups';content.append(grid);
-  for(const group of discoveryGroups(discoveries)){
+/** The server owns rewards; a debounced report batches several quick finds. */
+function scheduleDiscoveryReport():void {
+  if(discoveryReportTimer)window.clearTimeout(discoveryReportTimer);
+  discoveryReportTimer=window.setTimeout(()=>{discoveryReportTimer=0;void reportDiscoveries();},240);
+}
+async function reportDiscoveries():Promise<void> {
+  if(discoveryReporting)return;
+  discoveryReporting=true;
+  try{
+    const result=await farmClient.reportDiscoveries([...discoveries]);
+    const account=result.account as FarmAccount|undefined;
+    const serverSites=account?.discovery?.sites||[];
+    let changed=false;
+    for(const id of serverSites)if(!discoveries.has(id)){discoveries.add(id);changed=true;}
+    if(changed){saveDiscoveries(discoveries);discoveryMarkers=minimapMarkers(discoveries);updateDiscoverySummary();}
+    mergeFarmAccount(account);
+    if(dialog.open){
+      const title=$('interaction-title').textContent;
+      if(title==='DISCOVERIES')showDiscoveries();
+      else if(title==='DIARY')showDiary();
+    }
+    const rewards=(result.rewards||[]) as Array<{group_id:string;label:string;credits:number}>;
+    for(const reward of rewards){
+      if(discoveryRewardSeen.has(reward.group_id))continue;
+      discoveryRewardSeen.add(reward.group_id);
+      showRewardToast(reward.label,reward.credits);
+      farmHud.notice(`${reward.label} complete · +${reward.credits} credits`,'good');
+    }
+  }catch{/* the local journal still works; the next interaction retries */}
+  finally{discoveryReporting=false;}
+}
+function diarySource(){return {discovered:discoveries,metAgents:diary.agents,creatures:[...bestiaryKinds]};}
+function recordMetAgent(agentId:string):void {
+  const result=addMetAgent(diary,agentId);
+  if(!result.added)return;
+  diary=result.state;saveDiary(diary);
+  updateQuestGiverMarker();
+}
+function questReadyCount():number {
+  const source=diarySource();
+  return QUESTS.filter(quest=>diary.quests[quest.id]?.status==='active'&&questProgress(quest,source).ready).length;
+}
+function updateQuestGiverMarker():void {
+  const source=diarySource();
+  const available=QUESTS.some(quest=>!diary.quests[quest.id]);
+  questGiver.questMarker=available?'available':QUESTS.some(quest=>diary.quests[quest.id]?.status==='active'&&questProgress(quest,source).ready)?'complete':undefined;
+}
+function appendDiscoveryRewards(parent:HTMLElement,recorded:Set<string>):void {
+  const groups=(farmSnapshot?.discovery?.groups||[]) as DiscoveryGroupView[];
+  if(!groups.length)return;
+  const rewarded=new Set(farmSnapshot?.account?.discovery?.rewarded_groups||[]);
+  const rewards=document.createElement('div');rewards.className='discovery-reward-groups';parent.append(rewards);
+  text('h3','COMPLETION REWARDS',rewards);
+  for(const group of groups){
+    const found=group.sites.filter(id=>recorded.has(id)).length;
+    const section=document.createElement('section');section.className=`discovery-reward${rewarded.has(group.id)?' is-rewarded':''}`;
+    section.dataset.group=group.id;section.dataset.count=`${found}/${group.sites.length}`;
+    text('h3',`${group.label} · ${found} / ${group.sites.length}`,section);
+    text('p',rewarded.has(group.id)
+      ? `COMPLETE · ${group.reward} CREDITS CLAIMED`
+      : `${found}/${group.sites.length} DISCOVERED · REWARD: ${group.reward} CREDITS`,section).className='discovery-reward__progress';
+    const list=document.createElement('div');list.className='discovery-reward__sites';section.append(list);
+    for(const id of group.sites){
+      const label=DISCOVERY_SITES.find(site=>site.id===id)?.label||id.toUpperCase();
+      const row=text('span',recorded.has(id)?`✓ ${label}`:'???',list);
+      row.className=recorded.has(id)?'is-found':'is-unknown';
+    }
+    rewards.append(section);
+  }
+}
+function showDiary():void {
+  bestiaryKinds=new Set(loadBestiary());
+  const completed=QUESTS.filter(quest=>diary.quests[quest.id]?.status==='complete').length;
+  const recorded=new Set([...discoveries,...(farmSnapshot?.account?.discovery?.sites||[])]);
+  show('DIARY');
+  text('p',`${recorded.size} of ${DISCOVERY_SITES.length} places found · ${diary.agents.length} agents met · ${bestiaryKinds.size} of ${CAVE_CREATURES.length} creatures recorded · ${completed} of ${QUESTS.length} quests complete.`).className='diary-summary';
+  const places=document.createElement('section');places.className='diary-section';places.dataset.section='places';
+  text('h3','PLACES',places);
+  text('p','Interact with caves, ruins, shrines, passes and camps to add them here and to the minimap.',places).className='diary-note';
+  appendDiscoveryRewards(places,recorded);
+  const grid=document.createElement('div');grid.className='discovery-groups';places.append(grid);
+  for(const group of discoveryGroups(recorded)){
     const section=document.createElement('section');section.className='discovery-group';
     section.dataset.kind=group.kind;section.dataset.count=`${group.discoveredCount}/${group.total}`;
     text('h3',`${group.label} · ${group.discoveredCount} / ${group.total}`,section);
@@ -136,7 +258,198 @@ function showDiscoveries():void {
     }
     grid.append(section);
   }
-  text('p','Discoveries are saved in this browser only. They are not yet linked to a signed-in world account.',content).className='world-discovery-note';
+  content.append(places);
+  const agents=document.createElement('section');agents.className='diary-section';agents.dataset.section='agents';
+  text('h3',`AGENTS MET · ${diary.agents.length}`,agents);
+  if(!diary.agents.length)text('p','Talk to a visiting agent in the plaza to record them here.',agents).className='diary-note';
+  for(const id of diary.agents){
+    const profile=profiles.find(value=>value.id===id);
+    text('p',profile?`✓ ${profile.name} · ${profile.strategy}`:`✓ Agent ${id}`,agents).className='diary-entry is-found';
+  }
+  content.append(agents);
+  const creatures=document.createElement('section');creatures.className='diary-section';creatures.dataset.section='creatures';
+  text('h3',`CREATURES · ${bestiaryKinds.size} / ${CAVE_CREATURES.length}`,creatures);
+  text('p','Enter a cave and meet its monsters. Sightings fill this page automatically.',creatures).className='diary-note';
+  for(const creature of CAVE_CREATURES){
+    const found=bestiaryKinds.has(creature.kind);
+    text('p',found?`✓ ${creature.label} — ${creature.note}`:'??? · not yet encountered',creatures).className=found?'diary-entry is-found':'diary-entry is-unknown';
+  }
+  content.append(creatures);
+  const quests=document.createElement('section');quests.className='diary-section';quests.dataset.section='quests';
+  text('h3',`QUESTS · ${completed} / ${QUESTS.length}`,quests);
+  text('p','Marlow in the plaza hands out harder work. Accepted quests stay here while you explore.',quests).className='diary-note';
+  const source=diarySource();
+  for(const quest of QUESTS){
+    const record=diary.quests[quest.id],progress=questProgress(quest,source);
+    const row=document.createElement('p');
+    const state=record?.status==='complete'?'✓ COMPLETE':record?.status==='active'?progress.ready?'◆ READY TO TURN IN':`ACTIVE · ${progress.label}`:'AVAILABLE FROM MARLOW';
+    row.textContent=`${quest.title} · ${state}`;
+    row.className=record?.status==='complete'?'diary-entry is-found quest-complete':record?.status==='active'?'diary-entry is-found':'diary-entry is-unknown';
+    quests.append(row);
+  }
+  content.append(quests);
+  text('p','Diary entries are saved in this browser only. Quest rewards are paid once by the world server.',content).className='world-discovery-note';
+}
+function showTutorialSign():void{
+  const version=show('LAST SEAT · FIELD GUIDE');
+  let index=0,animating=false,direction:TutorialDirection=1,transitionStarted=0,lastFrame=0;
+  const from=document.createElement('canvas'),to=document.createElement('canvas');
+  for(const surface of [from,to]){surface.width=TUTORIAL_CANVAS.width;surface.height=TUTORIAL_CANVAS.height;}
+  const stage=document.createElement('div');stage.className='tutorial-stage';stage.dataset.step='1';
+  stage.setAttribute('role','group');stage.setAttribute('aria-label','Last Seat field guide slideshow');
+  const frame=document.createElement('canvas');frame.width=TUTORIAL_CANVAS.width;frame.height=TUTORIAL_CANVAS.height;
+  frame.className='tutorial-canvas';frame.tabIndex=0;frame.setAttribute('role','img');
+  const controls=document.createElement('div');controls.className='tutorial-controls';
+  const previous=document.createElement('button');previous.type='button';previous.className='tutorial-arrow tutorial-arrow--prev';
+  previous.textContent='←';previous.setAttribute('aria-label','Previous step');
+  const counter=document.createElement('span');counter.className='tutorial-counter';
+  const next=document.createElement('button');next.type='button';next.className='tutorial-arrow tutorial-arrow--next';
+  next.textContent='→';
+  controls.append(previous,counter,next);stage.append(frame,controls);
+  const dots=document.createElement('div');dots.className='tutorial-dots';dots.setAttribute('aria-hidden','true');stage.append(dots);
+  content.append(stage);
+  const caption=document.createElement('div');caption.className='tutorial-caption';caption.setAttribute('aria-live','polite');content.append(caption);
+  text('p','The market sign explains the game. Marlow by the fountain only hands out quests.').className='world-discovery-note';
+  const renderCaption=():void=>{
+    const slide=TUTORIAL_SLIDES[index]!;
+    caption.replaceChildren();
+    text('p',`${tutorialStepLabel(index)} · ${slide.eyebrow}`,caption).className='eyebrow';
+    text('h3',slide.title,caption);
+    text('p',slide.summary,caption).className='tutorial-summary';
+    text('p',slide.body,caption);
+    const points=document.createElement('ul');points.className='tutorial-points';
+    for(const point of slide.points)text('li',point,points);
+    caption.append(points);
+    counter.textContent=`${index+1} / ${TUTORIAL_SLIDES.length}`;
+    previous.disabled=index===0;
+    next.setAttribute('aria-label',index===TUTORIAL_SLIDES.length-1?'Close guide':'Next step');
+    stage.dataset.step=String(index+1);
+    frame.setAttribute('aria-label',`Illustrated ${tutorialStepLabel(index).toLowerCase()}: ${slide.title}`);
+    dots.replaceChildren();
+    for(let dotIndex=0;dotIndex<TUTORIAL_SLIDES.length;dotIndex++){
+      const dot=document.createElement('i');
+      if(dotIndex===index)dot.className='is-current';else if(dotIndex<index)dot.className='is-past';
+      dots.append(dot);
+    }
+  };
+  const paint=(target:HTMLCanvasElement,targetIndex:number,time:number):void=>drawTutorialSlide(target,TUTORIAL_SLIDES[targetIndex]!,time);
+  const paintCurrent=(time:number):void=>paint(frame,index,reducedMotion?0:time);
+  const go=(target:number):void=>{
+    const destination=Math.max(0,Math.min(TUTORIAL_SLIDES.length-1,target));
+    if(destination===index)return;
+    const fromContext=from.getContext('2d'),toContext=to.getContext('2d');
+    if(!fromContext||!toContext)return;
+    fromContext.clearRect(0,0,TUTORIAL_CANVAS.width,TUTORIAL_CANVAS.height);
+    fromContext.drawImage(frame,0,0);
+    direction=destination>index?1:-1;
+    index=destination;
+    toContext.clearRect(0,0,TUTORIAL_CANVAS.width,TUTORIAL_CANVAS.height);
+    paint(to,index,reducedMotion?0:performance.now());
+    renderCaption();
+    if(reducedMotion){const context=frame.getContext('2d');if(context){context.clearRect(0,0,frame.width,frame.height);context.drawImage(to,0,0);}return;}
+    transitionStarted=performance.now();animating=true;
+  };
+  previous.onclick=()=>go(index-1);
+  next.onclick=()=>{if(index===TUTORIAL_SLIDES.length-1){dialog.close();return;}go(index+1);};
+  let swipeStart:number|undefined;
+  frame.addEventListener('pointerdown',event=>{swipeStart=event.clientX;frame.setPointerCapture(event.pointerId);});
+  frame.addEventListener('pointercancel',()=>{swipeStart=undefined;});
+  frame.addEventListener('pointerup',event=>{
+    if(swipeStart===undefined)return;
+    const distance=event.clientX-swipeStart;swipeStart=undefined;
+    if(Math.abs(distance)<36)return;
+    if(distance<0){if(index===TUTORIAL_SLIDES.length-1)dialog.close();else go(index+1);}
+    else go(index-1);
+  });
+  tutorialNavigate=directionChange=>{
+    if(directionChange>0&&index===TUTORIAL_SLIDES.length-1)return;
+    go(index+directionChange);
+  };
+  tutorialActive=true;
+  paintCurrent(0);renderCaption();
+  window.requestAnimationFrame(()=>{if(dialog.open&&version===interactionVersion)frame.focus({preventScroll:true});});
+  const loop=(now:number):void=>{
+    if(version!==interactionVersion||!dialog.open)return;
+    if(now-lastFrame>=32||animating){
+      lastFrame=now;
+      if(animating){
+        const progress=Math.min(1,(now-transitionStarted)/TUTORIAL_TRANSITION_MS);
+        drawTutorialTransition(frame,from,to,progress,direction);
+        if(progress>=1){animating=false;paintCurrent(now);}
+      }else paintCurrent(now);
+    }
+    window.requestAnimationFrame(loop);
+  };
+  window.requestAnimationFrame(loop);
+}
+async function completeQuest(quest:QuestDefinition,version:number):Promise<void>{
+  const source=diarySource();
+  const progress=questProgress(quest,source);
+  if(!progress.ready)return;
+  try{
+    const response=await fetch('/api/world/quests/complete',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({quest_id:quest.id,evidence:questEvidence(quest,source),request_id:`quest-${quest.id}-${Date.now().toString(36)}`}),
+      credentials:'same-origin',signal:AbortSignal.timeout(6000)});
+    const result=await response.json().catch(()=>({})) as {error?:string;account?:FarmAccount};
+    if(!response.ok)throw new Error(result.error||'Quest reward unavailable');
+    mergeFarmAccount(result.account);
+    diary=setQuestStatus(diary,quest.id,'complete');saveDiary(diary);updateQuestGiverMarker();
+    farmHud.notice(`QUEST COMPLETE · ${quest.title.toUpperCase()} · +${quest.reward_credits} CR`,'good');
+    if(dialog.open&&version===interactionVersion)questGiverBody(version);
+  }catch(error){
+    farmHud.notice(error instanceof Error?error.message.toUpperCase():'QUEST REWARD FAILED','warn');
+    if(dialog.open&&version===interactionVersion)questGiverBody(version);
+  }
+}
+function questGiverBody(version:number):void{
+  content.replaceChildren();
+  text('p','Marlow keeps the plaza\'s quest board. The work is hard, the roads are long, and the credits are real internal game credits.');
+  const source=diarySource();
+  for(const quest of QUESTS){
+    const record=diary.quests[quest.id],progress=questProgress(quest,source);
+    const card=document.createElement('section');card.className='quest-card';card.dataset.quest=quest.id;
+    text('h3',quest.title,card);
+    text('p',quest.description,card);
+    text('p',quest.objective,card).className='quest-objective';
+    text('p',`${progress.label} · REWARD ${quest.reward_credits} CR`,card).className='quest-meta';
+    if(!record){
+      const accept=document.createElement('button');accept.type='button';accept.className='primary';accept.textContent='Accept quest';
+      accept.onclick=()=>{diary=setQuestStatus(diary,quest.id,'active');saveDiary(diary);updateQuestGiverMarker();questGiverBody(version);};
+      card.append(accept);
+    }else if(record.status==='active'&&progress.ready){
+      const turn=document.createElement('button');turn.type='button';turn.className='primary';turn.textContent=`Turn in · +${quest.reward_credits} CR`;
+      turn.onclick=()=>{turn.disabled=true;void completeQuest(quest,version);};
+      card.append(turn);
+    }else if(record.status==='active'){
+      text('p','In progress. Return when the diary records it.',card).className='quest-note';
+    }else{
+      text('p','✓ Completed',card).className='quest-complete';
+    }
+    content.append(card);
+  }
+  text('p','Rewards are paid once by the world server. Progress in the diary is saved in this browser.',content).className='world-discovery-note';
+}
+function showQuestGiver():void{
+  const version=show('MARLOW · QUEST GIVER');
+  questGiverBody(version);
+}
+function showDiscoveries():void {
+  show('DISCOVERIES');
+  text('p',`${discoveries.size} of ${DISCOVERY_SITES.length} landmarks recorded. Interact with caves, ruins, shrines, passes and camps to add them to this journal and the minimap.`);
+  const recorded=new Set([...discoveries,...(farmSnapshot?.account?.discovery?.sites||[])]);
+  appendDiscoveryRewards(content,recorded);
+  const grid=document.createElement('div');grid.className='discovery-groups';content.append(grid);
+  for(const group of discoveryGroups(recorded)){
+    const section=document.createElement('section');section.className='discovery-group';
+    section.dataset.kind=group.kind;section.dataset.count=`${group.discoveredCount}/${group.total}`;
+    text('h3',`${group.label} · ${group.discoveredCount} / ${group.total}`,section);
+    for(const entry of group.entries){
+      const row=text('p',entry.discovered?`✓ ${entry.label}`:'??? · undiscovered',section);
+      row.className=entry.discovered?'discovery-entry is-found':'discovery-entry is-unknown';
+    }
+    grid.append(section);
+  }
+  text('p','Browser journal history stays in this browser; reward progress and claimed credits are saved on your world account.',content).className='world-discovery-note';
 }
 async function flushSavedProfile():Promise<void>{
   if(!savedProfileDirty||!farmSnapshot?.account?.signed_in)return;
@@ -292,6 +605,8 @@ const DIRECTION_GLYPH:Record<QuickChatDirection,string>={up:'↑',right:'→',do
 function renderQuickChatOptions():void {
   quickChatOptions.replaceChildren();
   for(const phrase of quickChatPhrases(quickChatPage)){
+    // Sword Duel is issued at the Colosseum interaction, never from the wheel.
+    if(phrase.id==='sword')continue;
     const button=document.createElement('button');button.type='button';button.className='quick-chat__option';
     button.dataset.phrase=phrase.id;button.dataset.direction=phrase.direction;button.dataset.page=phrase.page;
     button.setAttribute('aria-keyshortcuts',`Arrow${phrase.direction.charAt(0).toUpperCase()}${phrase.direction.slice(1)}`);
@@ -363,7 +678,7 @@ function receiveQuickChat(chat:PresenceQuickChat):void {
   if(!own&&Math.hypot(position.x-player.position.x,position.y-player.position.y)>QUICK_CHAT_VISIBLE_RADIUS)return;
   showQuickChatBubble(chat,position,own);
 }
-const CHALLENGE_GAME_LABELS:Record<PresenceChallenge['game'],string>={tictactoe:'TIC-TAC-TOE',rps:'ROCK PAPER SCISSORS'};
+const CHALLENGE_GAME_LABELS:Record<PresenceChallenge['game'],string>={tictactoe:'TIC-TAC-TOE',rps:'ROCK PAPER SCISSORS',swordduel:'SWORD DUEL'};
 function challengeRemainingMs(challenge:PresenceChallenge):number {
   const until=Date.parse(challenge.expires_at);
   return Number.isFinite(until)?Math.max(0,until-Date.now()):0;
@@ -474,9 +789,13 @@ function receiveChallengeUpdate(update:PresenceChallengeUpdate):void {
     if(incomingChallenge?.challenge_id===update.challenge_id){clearIncomingChallenge();flashChallengeNotice('CHALLENGE EXPIRED');}
   }
 }
-async function sendQuickChatPhrase(phraseId:string):Promise<void> {
+async function sendQuickChatPhrase(phraseId:string,targetPlayerId?:string):Promise<void> {
   const client=presenceClient,phrase=quickChatPhrase(phraseId);
   if(!client||!phrase||quickChatSending)return;
+  if(phraseId==='sword'&&!insideColosseum(player.position)){
+    flashChallengeNotice('GO TO THE COLOSSEUM');
+    return;
+  }
   quickChatSending=true;
   const option=quickChatWheel.querySelector<HTMLButtonElement>(`.quick-chat__option[data-phrase="${phraseId}"]`);
   option?.classList.add('is-selected');
@@ -484,13 +803,13 @@ async function sendQuickChatPhrase(phraseId:string):Promise<void> {
   // Let the chosen direction flash once, then get out of the way.
   if(reducedMotion)closeQuickChat();else window.setTimeout(()=>closeQuickChat(),120);
   try{
-    const result=await client.sendQuickChat(phraseId);
+    const result=await client.sendQuickChat(phraseId,targetPlayerId);
     showQuickChatBubble(result.chat,player.position,true);
     if(result.challenge)showOutgoingChallenge(result.challenge);
   }
   catch(error){
     const code=typeof error==='object'&&error&&'code'in error?String((error as{code:unknown}).code):'';
-    const message=code==='QUICK_CHAT_RATE_LIMITED'?'WAIT A MOMENT':code==='NO_NEARBY_HUMAN'?'NO ONE NEARBY':code==='CHALLENGE_RATE_LIMITED'?'CHALLENGE COOLDOWN':code==='CHALLENGE_BUSY'?'ALREADY CHALLENGED':'QUICK CHAT UNAVAILABLE';
+    const message=code==='QUICK_CHAT_RATE_LIMITED'?'WAIT A MOMENT':code==='NO_NEARBY_HUMAN'?'NO ONE NEARBY':code==='CHALLENGE_RATE_LIMITED'?'CHALLENGE COOLDOWN':code==='CHALLENGE_BUSY'?'ALREADY CHALLENGED':code==='NOT_AT_COLOSSEUM'?'GO TO THE COLOSSEUM':'QUICK CHAT UNAVAILABLE';
     if(phrase.challenge)flashChallengeNotice(message);else flashQuickChatNotice(message);
   }finally{quickChatSending=false;}
 }
@@ -528,6 +847,10 @@ $('quick-chat-cancel').addEventListener('click',()=>closeQuickChat());
 challengeAccept.addEventListener('click',()=>{void acceptIncomingChallenge();});
 challengeDecline.addEventListener('click',()=>{void declineIncomingChallenge();});
 quickChatRoot.addEventListener('pointerdown',event=>{if(event.target===quickChatRoot)closeQuickChat();});
+document.addEventListener('pointerdown',event=>{
+  if(pickerSlot!==null&&!itemHudRoot.contains(event.target as Node)){pickerSlot=null;renderHotbarPicker();}
+  if(!itemTooltip.hidden&&!itemTooltip.contains(event.target as Node)&&!(event.target as Element)?.closest?.('[data-item-id]'))itemTooltip.hidden=true;
+});
 quickChatOpenButton.addEventListener('click',()=>{openQuickChat();});
 window.addEventListener('keydown',event=>{
   if(!quickChatOpen)return;
@@ -537,17 +860,35 @@ window.addEventListener('keydown',event=>{
   if(!direction)return;
   event.preventDefault();
   const phrase=quickChatForDirection(direction,quickChatPage);
-  if(phrase)void sendQuickChatPhrase(phrase.id);
+  if(phrase&&phrase.id!=='sword')void sendQuickChatPhrase(phrase.id);
+  else if(phrase)flashChallengeNotice('CHALLENGE AT THE COLOSSEUM');
 });
 quickChatPageButton.addEventListener('click',()=>{if(quickChatOpen)switchQuickChatPage();});
+// Hotbar keys never steal input from typing, dialogs or the chat selector.
+window.addEventListener('keydown',event=>{
+  if(!entered||dialog.open||character.open||quickChatOpen||stopped)return;
+  const target=event.target;
+  if(target instanceof HTMLElement&&(target.matches('input,select,textarea')||target.isContentEditable))return;
+  if(event.altKey||event.ctrlKey||event.metaKey)return;
+  if(event.key==='Escape'&&pickerSlot!==null){pickerSlot=null;renderHotbarPicker();return;}
+  if(['1','2','3'].includes(event.key)){event.preventDefault();hotbarSelection=Number(event.key)-1;pickerSlot=null;renderHotbar();renderHotbarPicker();return;}
+  if(event.key.toLowerCase()==='u'){event.preventDefault();void useHotbarSlot(hotbarSelection);}
+});
 renderQuickChatOptions();
+// Arrow keys page the field guide while it is the active dialog. The world
+// stops reading movement input as soon as any interaction opens.
+window.addEventListener('keydown',event=>{
+  if(!dialog.open||!tutorialActive||!tutorialNavigate)return;
+  if(event.key==='ArrowRight'||event.key==='PageDown'){event.preventDefault();tutorialNavigate(1);}
+  else if(event.key==='ArrowLeft'||event.key==='PageUp'){event.preventDefault();tutorialNavigate(-1);}
+});
 function stopResearchLive():void {if(researchLiveTimer)window.clearInterval(researchLiveTimer);researchLiveTimer=0;}
 dialog.addEventListener('close',stopResearchLive);
-function show(title:string):number {stopResearchLive();resetInput();$('interaction-title').textContent=title;content.replaceChildren();if(!dialog.open)dialog.showModal();return ++interactionVersion;}
+function show(title:string):number {stopResearchLive();resetInput();tutorialActive=false;tutorialNavigate=undefined;$('interaction-title').textContent=title;content.replaceChildren();if(!dialog.open)dialog.showModal();return ++interactionVersion;}
 function text(tag:string,value:string,parent:HTMLElement=content):HTMLElement {const node=document.createElement(tag);node.textContent=value;parent.append(node);return node;}
 function link(label:string,url:string,parent:HTMLElement=content):void {const a=document.createElement('a');a.textContent=label;a.href=url;a.className='button';parent.append(a);}
 interface WorldEconomySnapshot {mode:'test_credits';nodes:WorldResource[];profile:{nickname:string;credits:number};treasury:{public_address:string|null;payouts_enabled:boolean;signing:string};receipts:Array<{reward_id:string;source_action:string;amount_credits:number;status:string;timestamp:string}>}
-async function loadWorldEconomy():Promise<WorldEconomySnapshot>{const response=await fetch('/api/world/economy',{signal:AbortSignal.timeout(5000)});if(!response.ok)throw new Error('World economy unavailable');const result=await response.json() as WorldEconomySnapshot;worldResources=result.nodes;return result;}
+async function loadWorldEconomy():Promise<WorldEconomySnapshot>{const response=await fetch('/api/world/economy',{signal:AbortSignal.timeout(5000)});if(!response.ok)throw new Error('World economy unavailable');const result=await response.json() as WorldEconomySnapshot;worldResources=result.nodes;economyReceipts=result.receipts||[];renderResourceBar();return result;}
 const ANCHORS:Record<string,string>={
   'garden-north':'the botanical garden','garden-east':'the garden east beds','garden-south':'the garden south beds',
   'garden-west':'the garden west beds','garden-path':'the garden path','market-north':'the north market','market-east':'the east market',
@@ -576,7 +917,152 @@ function footstepPuff(position:{x:number;y:number},time:number):void{
 function clampToWorld(position:{x:number;y:number}):{x:number;y:number}{
   return {x:Math.max(WORLD_BOUNDS.minX,Math.min(WORLD_BOUNDS.maxX,position.x)),y:Math.max(WORLD_BOUNDS.minY,Math.min(WORLD_BOUNDS.maxY,position.y))};
 }
-function mergeFarmAccount(account?:FarmAccount|null):void{if(!account||!farmSnapshot)return;farmSnapshot.account=account;farmHud.show(farmSnapshot);}
+function mergeFarmAccount(account?:FarmAccount|null):void{if(!account||!farmSnapshot)return;farmSnapshot.account=account;farmHud.show(farmSnapshot);renderItemHud();}
+
+/* ------------------------------------------------ inventory / equipment HUD */
+function equipmentCatalog():EquipmentItem[] {return (farmSnapshot?.equipment?.catalog||[]) as EquipmentItem[];}
+const RESOURCE_ITEMS: ReadonlyArray<{id:string;name:string;detail:string}> = [
+  {id:'wheat',name:'Wheat',detail:'A staple crop. Sell it at the bazaar for credits.'},
+  {id:'carrot',name:'Carrot',detail:'A hardy crop. Carried produce sells at the bazaar.'},
+  {id:'pumpkin',name:'Pumpkin',detail:'A heavy crop. Sell it with the rest of your harvest.'},
+  {id:'herb',name:'Herbs',detail:'Field herb gathered on the outer trails. Credited on collection; not equippable.'},
+  {id:'iron_ore',name:'Iron ore',detail:'Field ore from the mining nodes. Credited on collection; not equippable.'},
+  {id:'crystal',name:'Crystal',detail:'Rare field crystal. Credited on collection; not equippable.'},
+];
+function resourceQuantities():Record<string,number> {
+  const counts:Record<string,number>={wheat:0,carrot:0,pumpkin:0,herb:0,iron_ore:0,crystal:0};
+  const account=farmSnapshot?.account;
+  for(const kind of CROPS)counts[kind]=account?.inventory[kind]||0;
+  for(const receipt of economyReceipts){
+    const node=receipt.node_id?worldResources.find(value=>value.id===receipt.node_id):undefined;
+    if(!node)continue;
+    if(node.kind==='herb')counts.herb=(counts.herb||0)+1;
+    else if(node.variant==='crystal')counts.crystal=(counts.crystal||0)+1;
+    else counts.iron_ore=(counts.iron_ore||0)+1;
+  }
+  return counts;
+}
+function bindItemTooltip(node:HTMLElement,id:string,name:string,detail:string):void {
+  node.dataset.itemId=id;
+  const hide=()=>{if(itemTooltip.dataset.for===id){itemTooltip.hidden=true;delete itemTooltip.dataset.for;}};
+  const show=()=>{
+    const rootRect=itemHudRoot.getBoundingClientRect(),nodeRect=node.getBoundingClientRect();
+    itemTooltip.replaceChildren();
+    const strong=document.createElement('strong');strong.textContent=name;
+    const small=document.createElement('span');small.textContent=detail;
+    itemTooltip.append(strong,small);
+    itemTooltip.dataset.for=id;itemTooltip.hidden=false;
+    itemTooltip.style.left=`${Math.min(Math.max(nodeRect.left-rootRect.left-12,0),Math.max(0,rootRect.width-188))}px`;
+    itemTooltip.style.bottom=`${Math.max(0,rootRect.bottom-nodeRect.top+6)}px`;
+  };
+  node.addEventListener('pointerenter',show);node.addEventListener('pointerleave',hide);
+  node.addEventListener('focus',show);node.addEventListener('blur',hide);
+  node.addEventListener('click',event=>{
+    if(!touchFirst)return;
+    event.stopPropagation();
+    if(!itemTooltip.hidden&&itemTooltip.dataset.for===id)hide();else show();
+  });
+}
+function renderResourceBar():void {
+  if(!entered||!farmSnapshot?.account)return;
+  const counts=resourceQuantities();resourceRoot.replaceChildren();
+  for(const resource of RESOURCE_ITEMS){
+    if(!ITEM_ICON_IDS.includes(resource.id))continue;
+    const slot=document.createElement('div');slot.className='item-slot item-slot--resource';
+    slot.append(itemIconCanvas(resource.id,2));
+    const quantity=document.createElement('span');quantity.className='item-slot__qty';quantity.textContent=String(counts[resource.id]||0);slot.append(quantity);
+    slot.setAttribute('role','img');slot.setAttribute('aria-label',`${resource.name}: ${counts[resource.id]||0}`);
+    bindItemTooltip(slot,resource.id,resource.name,resource.detail);
+    resourceRoot.append(slot);
+  }
+}
+/** Three tiny pixel slots owned by the account; selection stays in this browser. */
+function renderHotbar():void {
+  const account=farmSnapshot?.account;
+  hotbarSelection=Math.max(0,Math.min(2,hotbarSelection));
+  hotbarRoot.replaceChildren();
+  const catalog=equipmentCatalog();
+  (account?.hotbar||[null,null,null]).slice(0,3).forEach((id,index)=>{
+    const button=document.createElement('button');button.type='button';button.className='item-slot hotbar__slot';button.dataset.slot=String(index);
+    button.setAttribute('aria-pressed',String(index===hotbarSelection));
+    if(index===hotbarSelection)button.classList.add('is-selected');
+    const key=document.createElement('span');key.className='item-slot__key';key.textContent=String(index+1);button.append(key);
+    const item=id?catalog.find(value=>value.id===id):undefined;
+    if(id){
+      button.classList.add('is-filled');
+      if(item?.slot==='consumable')button.classList.add('is-consumable');
+      button.append(equipmentIconCanvas(id,2));
+      const quantity=document.createElement('span');quantity.className='item-slot__qty';quantity.textContent=String(account?.inventory[id]||0);button.append(quantity);
+      button.setAttribute('aria-label',`Slot ${index+1}: ${item?.name||id}, ${account?.inventory[id]||0} owned`);
+      bindItemTooltip(button,`hotbar-${index}`,item?.name||id,`${item?equipmentStats(item):'An owned item'} · press ${index+1} to select`);
+    }else{
+      const empty=document.createElement('span');empty.className='item-slot__empty';empty.textContent='·';button.append(empty);
+      button.setAttribute('aria-label',`Slot ${index+1}: empty`);
+      bindItemTooltip(button,`hotbar-${index}`,`Slot ${index+1}`,'Empty · click to assign one of your owned items');
+    }
+    button.onclick=()=>{
+      if(index===hotbarSelection){
+        if(id)void useHotbarSlot(index);
+        else{hotbarSelection=index;pickerSlot=index;renderHotbar();renderHotbarPicker();}
+      }else{hotbarSelection=index;pickerSlot=index;renderHotbar();renderHotbarPicker();}
+    };
+    hotbarRoot.append(button);
+  });
+}
+/** A compact inventory picker opened by clicking a hotbar slot. */
+function renderHotbarPicker():void {
+  if(pickerSlot===null){hotbarPicker.hidden=true;return;}
+  const account=farmSnapshot?.account;
+  const owned=Object.entries(account?.equipment?.owned||{}).filter(([,quantity])=>quantity>0);
+  hotbarPicker.replaceChildren();
+  if(!owned.length){hotbarPicker.hidden=true;return;}
+  const heading=document.createElement('p');heading.textContent=`SLOT ${pickerSlot+1} · ASSIGN`;hotbarPicker.append(heading);
+  for(const [id,quantity] of owned){
+    const item=equipmentCatalog().find(value=>value.id===id);if(!item)continue;
+    const row=document.createElement('div');row.className='hotbar-picker__row';
+    const pick=document.createElement('button');pick.type='button';pick.className='hotbar-picker__pick';pick.dataset.item=id;
+    pick.append(itemIconCanvas(id,2));
+    const name=document.createElement('span');name.textContent=item.name.toUpperCase();pick.append(name);
+    const count=document.createElement('small');count.textContent=`×${quantity}`;pick.append(count);
+    pick.title=item.description;
+    const slot=pickerSlot;
+    pick.onclick=()=>{pickerSlot=null;renderHotbarPicker();void hotbarCommand('assign',slot,id);};
+    row.append(pick);
+    const action=document.createElement('button');action.type='button';action.className='hotbar-picker__action';
+    action.textContent=item.slot==='consumable'?'USE':'EQUIP';action.dataset.actionItem=id;
+    action.onclick=()=>{
+      if(item.slot==='consumable')void hotbarCommand('use',slot);
+      else void farmClient.equipment('equip',{item_id:id}).then(result=>{mergeFarmAccount(result.account as FarmAccount|undefined);farmHud.notice(`${item.name} equipped`,'good');}).catch(error=>farmHud.notice(error instanceof Error?error.message:'Equip failed','warn'));
+    };
+    row.append(action);hotbarPicker.append(row);
+  }
+  hotbarPicker.hidden=false;
+}
+function renderItemHud():void {
+  const account=farmSnapshot?.account;
+  if(!entered||!account){itemHudRoot.hidden=true;return;}
+  itemHudRoot.hidden=false;
+  renderResourceBar();renderHotbar();renderHotbarPicker();
+}
+async function hotbarCommand(action:'assign'|'clear'|'use',slot:number,itemId?:string):Promise<void> {
+  try{
+    const result=await farmClient.hotbar(action,{slot,...(itemId?{item_id:itemId}:{})});
+    mergeFarmAccount(result.account as FarmAccount|undefined);renderItemHud();
+    if(action==='use'){
+      const heal=Number(result.heal)||0;
+      farmHud.notice(heal?`Hotbar consumable used · +${heal} HP`:'Hotbar item used','good');
+      sparkle(player.position,['#f7d979','#d8fbff'],8);
+    }else if(action==='assign')farmHud.notice(`Hotbar slot ${slot+1} assigned`,'good');
+    else if(action==='clear')farmHud.notice(`Hotbar slot ${slot+1} cleared`,'info');
+  }catch(error){farmHud.notice(error instanceof Error?error.message:'Hotbar action failed','warn');}
+}
+async function useHotbarSlot(slot:number):Promise<void> {
+  const id=farmSnapshot?.account?.hotbar?.[slot];
+  if(!id){farmHud.notice(`Slot ${slot+1} is empty`,'info');return;}
+  const item=equipmentCatalog().find(value=>value.id===id);
+  if(item?.slot!=='consumable'){farmHud.notice(`${item?.name||'That item'} cannot be used here`,'info');return;}
+  await hotbarCommand('use',slot);
+}
 function mergeFarmTile(tile?:FarmTile|null):void{if(!tile||!farmSnapshot)return;farmSnapshot.tiles=farmSnapshot.tiles.map(value=>value.id===tile.id?tile:value);}
 /** Confirms the authoritative presence position before retrying a range-checked farm action. */
 async function resyncPresence():Promise<boolean>{
@@ -631,7 +1117,12 @@ function applySavedProfile(snapshot:FarmSnapshot):void{
 async function loadFarm():Promise<void>{
   try{
     const snapshot=await farmClient.load(),previous=farmSnapshot;
-    farmSnapshot=snapshot;applySavedProfile(snapshot);farmHud.show(snapshot);updateIntroAccount(snapshot);
+    farmSnapshot=snapshot;applySavedProfile(snapshot);farmHud.show(snapshot);renderItemHud();updateIntroAccount(snapshot);
+    const known=snapshot.account?.discovery?.rewarded_groups||[];
+    for(const id of known)discoveryRewardSeen.add(id);
+    let synced=false;
+    for(const id of snapshot.account?.discovery?.sites||[])if(!discoveries.has(id)){discoveries.add(id);synced=true;}
+    if(synced){saveDiscoveries(discoveries);discoveryMarkers=minimapMarkers(discoveries);updateDiscoverySummary();}
     if(snapshot.account?.signed_in&&savedProfileDirty)scheduleSavedProfile();
     for(const tile of snapshot.tiles){
       const before=knownTiles.get(tile.id);
@@ -721,6 +1212,75 @@ function farmSection():void{
     one.onclick=()=>void sellProduce(kind,1);all.onclick=()=>void sellProduce(kind,account.inventory[kind]);
     row.append(one,all);content.append(row);
   }
+}
+function equipmentStats(item:EquipmentItem):string {
+  if(item.slot==='weapon')return `${item.damage??0} DMG · ${item.range??0} REACH`;
+  if(item.slot==='armor')return `${Math.round((item.mitigation??0)*100)}% LESS DAMAGE · +${item.bonus_hp??0} HP`;
+  return `RESTORE ${item.heal??0} HP IN CAVES`;
+}
+function equipmentSection():void {
+  const account=farmSnapshot?.account;
+  if(!account){text('p','The equipment ledger is still loading.');return;}
+  const catalog=(farmSnapshot?.equipment?.catalog||[]) as EquipmentItem[];
+  text('h3','ADVENTURING EQUIPMENT');
+  text('p','Gear lives in the same inventory as your produce. Swords and armor change cave combat; Arena duels use standardised stats so purchases cannot buy a win.');
+  const equipped=account.equipment.equipped;
+  text('p',`Equipped · ${equipped.weapon||'none'} · ${equipped.armor||'no armor'} · ${account.equipment.owned.health_potion||0} potions in bag.`);
+  const grid=document.createElement('div');grid.className='equipment-grid';content.append(grid);
+  for(const item of catalog){
+    const card=document.createElement('article');card.className='equipment-card';card.dataset.item=item.id;
+    card.append(equipmentIconCanvas(item.id,3));
+    text('strong',item.name.toUpperCase(),card);
+    text('p',item.description,card);
+    text('p',equipmentStats(item),card).className='equipment-stats';
+    const owned=account.equipment.owned[item.id]||0;
+    const isEquipped=equipped.weapon===item.id||equipped.armor===item.id;
+    text('p',item.starter?'STARTER · ALWAYS YOURS':isEquipped?'EQUIPPED':owned?`OWNED × ${owned}`:`${item.price} CREDITS`,card).className='equipment-status';
+    if(!item.starter){
+      const buy=document.createElement('button');buy.type='button';buy.textContent=`Buy · ${item.price} CR`;
+      buy.disabled=account.credits<item.price;
+      buy.onclick=()=>void buyEquipment(item);
+      card.append(buy);
+    }
+    if(item.slot==='weapon'||item.slot==='armor'){
+      const toggle=document.createElement('button');toggle.type='button';
+      toggle.textContent=isEquipped?'Unequip':'Equip';toggle.disabled=!owned&&!isEquipped;
+      toggle.onclick=()=>void toggleEquipment(item,isEquipped);
+      card.append(toggle);
+    }
+    if(owned>0){
+      // Hotbar slots hold owned items only; the server re-checks ownership.
+      const assign=document.createElement('div');assign.className='hotbar-assign';
+      const label=document.createElement('span');label.textContent='HOTBAR';assign.append(label);
+      for(let slot=0;slot<3;slot++){
+        const button=document.createElement('button');button.type='button';button.textContent=String(slot+1);
+        button.dataset.hotbarSlot=String(slot);button.dataset.item=item.id;
+        button.setAttribute('aria-label',`Assign ${item.name} to hotbar slot ${slot+1}`);
+        button.disabled=account.hotbar[slot]===item.id;
+        button.onclick=()=>void hotbarCommand('assign',slot,item.id);
+        assign.append(button);
+      }
+      card.append(assign);
+    }
+    grid.append(card);
+  }
+}
+async function buyEquipment(item:EquipmentItem):Promise<void> {
+  try{
+    const result=await farmClient.equipment('buy',{item_id:item.id});
+    mergeFarmAccount(result.account as FarmAccount|undefined);
+    farmHud.notice(`${item.name} purchased · −${item.price} credits`,'good');
+    sparkle(player.position,['#f7d979','#d8fbff'],12);
+    await showBazaar();
+  }catch(error){farmHud.notice(error instanceof Error?error.message:'Purchase failed','warn');}
+}
+async function toggleEquipment(item:EquipmentItem,currentlyEquipped:boolean):Promise<void> {
+  try{
+    const result=await farmClient.equipment(currentlyEquipped?'unequip':'equip',currentlyEquipped?{slot:item.slot}:{item_id:item.id});
+    mergeFarmAccount(result.account as FarmAccount|undefined);
+    farmHud.notice(currentlyEquipped?`${item.name} unequipped`:`${item.name} equipped`,'good');
+    await showBazaar();
+  }catch(error){farmHud.notice(error instanceof Error?error.message:'Equipment change failed','warn');}
 }
 async function sellProduce(crop:CropKind,quantity:number):Promise<void>{
   try{
@@ -833,7 +1393,7 @@ async function showBazaar():Promise<void>{
     if(!dialog.open||version!==interactionVersion)return;
     content.replaceChildren();
     text('p','Bring produce here from the farm plots. Produce sells for internal world credits; credits are not SOL or wallet funds.');
-    farmSection();accountSection();walletSection(farmSnapshot?.payouts_enabled===true,network,showBazaar);
+    farmSection();equipmentSection();accountSection();walletSection(farmSnapshot?.payouts_enabled===true,network,showBazaar);
     if(economy?.treasury.public_address){text('h3','PUBLIC TREASURY CONFIGURATION');text('p',economy.treasury.public_address);text('p',economy.treasury.payouts_enabled?'A separately configured real-payout program is enabled.':'Real payouts are disabled; internal credits remain in-game only.');}
     text('h3','GATHERING RECEIPTS');
     if(!economy?.receipts.length)text('p','No ore or herb gathering receipts yet.');
@@ -845,6 +1405,7 @@ function burst(resource:WorldResource,time:number):void{const colors=resource.ki
 async function gatherResource(id:string):Promise<void>{const resource=worldResources.find(value=>value.id===id);if(!resource||!presenceClient?.player_id)return;try{const response=await fetch('/api/world/economy/gather',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({node_id:id})});const result=await response.json() as {error?:string;node?:WorldResource;profile?:{credits:number};receipt?:{amount_credits:number}};if(!response.ok)throw new Error(result.error||'Gathering failed');worldResources=worldResources.map(value=>value.id===id?result.node!:value);burst(resource,performance.now());const amount=result.receipt?.amount_credits||resource.reward;farmHud.notice(`+${amount} ${resource.kind} · ${result.profile?.credits||0} resource credits`,'good');}catch(error){farmHud.notice(error instanceof Error?error.message:'Gathering failed','warn');}}
 function showProfile(id:string,sharedThought?:WorldSpeech):void {
   const profile=profiles.find(a=>a.id===id);if(!profile)return;
+  recordMetAgent(id);
   show(profile.name);const head=text('div','');head.className='agent-profile-head';
   const image=document.createElement('img');image.src='/'+profile.sprite;image.alt=profile.name;head.append(image);text('p',profile.strategy,head);
   if(sharedThought){const thought=text('section','');thought.className='agent-shared-thought';text('span',sharedThought.synthetic?'CURRENT THOUGHT · WANTS TO SHARE':'CURRENT THOUGHT · PUBLIC RESEARCH',thought);text('p',`“${sharedThought.text}”`,thought);
@@ -924,6 +1485,39 @@ async function enterCave(siteId:string):Promise<void>{
     setTimeout(()=>location.assign(`/cave?site=${encodeURIComponent(siteId)}`),reducedMotion?0:220);
   }catch(error){farmHud.notice(error instanceof Error?error.message.toUpperCase():'CAVE UNAVAILABLE','warn');}
 }
+/** Opponents who are both inside the ring and close enough for the server invite. */
+function colosseumCandidates():WorldActor[] {
+  return [...remotePlayers.values()].map(remote=>remote.actor)
+    .filter(actor=>insideColosseum(actor.position)
+      && Math.hypot(actor.position.x-player.position.x,actor.position.y-player.position.y)<=QUICK_CHAT_RADIUS)
+    .sort((a,b)=>Math.hypot(a.position.x-player.position.x,a.position.y-player.position.y)
+      -Math.hypot(b.position.x-player.position.x,b.position.y-player.position.y));
+}
+function showColosseum():void {
+  const version=show('COLOSSEUM');
+  text('p','A sand ring inside weathered stone walls. Sword Duels start here: both fighters must be inside the challenge area.');
+  text('p','Equipment and consumables are standardised for the duel. Adventuring gear cannot buy a win.');
+  const candidates=colosseumCandidates();
+  if(!candidates.length){
+    text('p','No other visitor is inside the ring. Invite someone through the west arch, then open this prompt again.');
+    return;
+  }
+  text('p','Choose an opponent to send a Sword Duel challenge.');
+  const list=document.createElement('div');list.className='colosseum-list';content.append(list);
+  for(const actor of candidates){
+    const row=document.createElement('div');row.className='colosseum-row';
+    const name=document.createElement('strong');name.textContent=actor.name.toUpperCase();
+    const button=document.createElement('button');button.type='button';button.textContent='CHALLENGE';
+    button.dataset.targetPlayerId=actor.id.slice('presence:'.length);
+    button.disabled=challengeBusy||duelNavigating||Boolean(outgoingChallenge);
+    button.onclick=()=>{
+      if(!dialog.open||version!==interactionVersion)return;
+      dialog.close();
+      void sendQuickChatPhrase('sword',actor.id.slice('presence:'.length));
+    };
+    row.append(name,button);list.append(row);
+  }
+}
 async function interact(target:Interactable|undefined=nearby):Promise<void> {
   if(!target||dialog.open||character.open||quickChatOpen)return;
   emit({type:'world:actor-interacted',actorId:player.id,targetId:target.id});
@@ -934,10 +1528,18 @@ async function interact(target:Interactable|undefined=nearby):Promise<void> {
       actor.speech=undefined;
       showProfile(target.id,thought);
     }else showProfile(target.id);
-  }else if(target.type==='research')await showResearch();else if(target.type==='zone'){
+  }else if(target.type==='quest')showQuestGiver();else if(target.type==='research')await showResearch();else if(target.type==='zone'){
     if(target.id==='compound-entrance'){persist();resetInput();void leavePresence();document.body.classList.add('leaving');setTimeout(()=>location.assign('/compound'),220);return;}
     if(target.id==='treasury-house'){persist();resetInput();void leavePresence();document.body.classList.add('leaving');setTimeout(()=>location.assign('/treasury'),220);return;}
     if(target.id==='south-market'){await showBazaar();return;}
+    if(target.id==='tutorial-sign'){showTutorialSign();return;}
+    if(target.id==='plaza-fountain'){
+      show('The Last Seat fountain');      text('p','Three stone tiers step down into a wide basin. Water sheets from the upper bowls, breaks into slow rings below, and catches the warm lamplight.');
+      text('p','Moss gathers on the shaded rim and gold inlay traces the carved base. The whole plaza was laid out around this spot.');
+      text('p',tourDone?'The Arena door waits to the east; the Bazaar road runs south.':'First steps: walk to the Arena door to the east, then follow the southern road to the Bazaar.');
+      return;
+    }
+    if(target.id==='colosseum'){showColosseum();return;}
     if(target.id.startsWith('resource:')){await gatherResource(target.id.slice('resource:'.length));return;}
     if(target.id.startsWith('plot:')){
       const tile=farmSnapshot?.tiles.find(value=>value.id===target.id.slice('plot:'.length));
@@ -962,6 +1564,25 @@ async function interact(target:Interactable|undefined=nearby):Promise<void> {
         return;
       }
       if(site.kind==='pass'){
+        if(site.requiredLevel){
+          const version=show(site.label.toUpperCase());
+          const level=farmSnapshot?.account?.level??1;
+          const reached=level>=site.requiredLevel;
+          text('p',site.description);
+          text('p',site.discovery);
+          text('p',reached
+            ? 'The gate is sealed from the far side. The darklands beyond are not open yet.'
+            : `You have not reached level ${site.requiredLevel} yet. The gate will not answer until then.`);
+          text('p',`Required level ${site.requiredLevel} · your level ${level}.`);
+          farmHud.notice(reached
+            ? `${site.label} is sealed until the darklands open`
+            : `LOCKED · You have not reached level ${site.requiredLevel} yet`,'warn');
+          const actions=document.createElement('div');actions.className='cave-entry-actions';content.append(actions);
+          const cancel=document.createElement('button');cancel.type='button';cancel.textContent='NOT YET';
+          cancel.onclick=()=>{if(dialog.open&&version===interactionVersion)dialog.close();};
+          actions.append(cancel);
+          return;
+        }
         const version=show('FROSTGATE PASS');
         text('p',site.description);
         text('p',site.discovery);
@@ -1140,6 +1761,8 @@ $('intro-google').onclick=async()=>{
 };
 $('avatar-change').onclick=()=>{resetInput();updateCharacterControls();drawCharacterPreview();character.showModal();};
 $('character-close').onclick=()=>{if(entered)character.close();else $('enter-world').click();};
+$('plaza-tour-skip').onclick=()=>skipPlazaTour();
+syncPlazaTourCard();
 $('enter-world').onclick=()=>{entered=true;restoreWorldFocus=true;persist();void flushSavedProfile();try{sessionStorage.setItem('agent-world-entered','1');}catch{}character.close();canvas.focus();const joined=startPresence();lastPlayTick=Date.now();void joined.then(()=>loadFarm());};
 // Act on the click immediately instead of waiting for the next frame's input
 // buffer, which a blur or reset can clear before it is read.
@@ -1158,7 +1781,7 @@ if(worldMenu){
     item.addEventListener('click',()=>{
       const action=item.dataset.worldMenu;closeWorldMenu();
       if(action==='directions'){if(legend)legend.open=true;}
-      else if(action==='discoveries')showDiscoveries();
+      else if(action==='diary'||action==='discoveries')showDiary();
       else if(action==='help')revealFooterPanel('world-help');
       else if(action==='directory')revealFooterPanel('world-directory');
       else if(action==='account')void showAccount();
@@ -1169,8 +1792,9 @@ if(worldMenu){
   document.addEventListener('keydown',event=>{if(event.key==='Escape')closeWorldMenu();});
 }
 $('hud-account').onclick=()=>{void showAccount();};
-$('minimap-journal').onclick=()=>{showDiscoveries();};
+$('minimap-journal').onclick=()=>{showDiary();};
 updateDiscoverySummary();
+updateQuestGiverMarker();
 syncRegion(false);
 character.addEventListener('cancel',event=>{if(!entered)event.preventDefault();});
 $('interaction-close').onclick=()=>dialog.close();dialog.addEventListener('close',()=>{
@@ -1196,11 +1820,13 @@ canvas.addEventListener('pointerdown',event=>{
   const rect=canvas.getBoundingClientRect(),view=renderer.viewport();
   const point={x:camera.x+(event.clientX-rect.left)*view.width/rect.width,y:camera.y+(event.clientY-rect.top)*view.height/rect.height};
   const time=performance.now();
-  const actor=npcs.find(a=>Math.hypot(point.x-a.position.x,point.y-a.position.y)<30);
+  const questHit=Math.hypot(point.x-questGiver.position.x,point.y-questGiver.position.y)<30;
+  const actor=questHit?questGiver:npcs.find(a=>Math.hypot(point.x-a.position.x,point.y-a.position.y)<30);
   if(actor&&Math.hypot(player.position.x-actor.position.x,player.position.y-actor.position.y)<=72){
     moveTarget=null;
     clickSparkle(point,time);
-    void interact({id:actor.agentId!,type:'agent',position:actor.position,radius:72,label:`Inspect ${actor.name}`});
+    if(actor===questGiver)void interact({id:'quest-giver',type:'quest',position:questGiver.position,radius:72,label:'Talk to Marlow'});
+    else void interact({id:actor.agentId!,type:'agent',position:actor.position,radius:72,label:`Inspect ${actor.name}`});
     return;
   }
   // Mouse and touch both walk to the tapped point, like a classic RPG.
@@ -1240,6 +1866,43 @@ async function refreshWorldLive():Promise<void>{
   const lines=liveMatchMessages(roomResult.status==='fulfilled'?roomResult.value:[],survivalResult.status==='fulfilled'?survivalResult.value:null);
   liveNotice.textContent=lines.length?`LIVE · ${lines[worldLiveIndex++%lines.length]}`:'LIVE · plaza open · the next public match is starting soon';
   liveNotice.hidden=false;
+}
+function savePlazaTour():void{try{localStorage.setItem(TOUR_KEY,JSON.stringify({step:tourStep,done:tourDone}));}catch{}}
+/** Mirror the saved tour progress into the intro card without rebuilding it. */
+function syncPlazaTourCard():void{
+  const list=document.getElementById('plaza-tour-steps');
+  if(list){
+    [...list.querySelectorAll('li')].forEach((item,index)=>{
+      item.dataset.state=index<tourStep?'done':index===tourStep&&!tourDone?'current':'upcoming';
+    });
+  }
+  const skip=document.getElementById('plaza-tour-skip') as HTMLButtonElement|null;
+  if(skip)skip.hidden=tourDone;
+}
+function skipPlazaTour():void{
+  if(tourDone)return;
+  tourDone=true;savePlazaTour();syncPlazaTourCard();
+  farmHud.notice('FIRST STEPS SKIPPED · EXPLORE AT YOUR OWN PACE','info');
+}
+function plazaTourGuide():{target:{x:number;y:number};label:string}|null{
+  if(!entered||tourDone)return null;
+  const step=PLAZA_TOUR[tourStep];
+  return step?{target:{...step.target},label:step.label}:null;
+}
+/** Advance when the visitor reaches the current stop. Nothing is awarded. */
+function updatePlazaTour():void{
+  if(!entered||tourDone)return;
+  if(!tourAnnounced){tourAnnounced=true;syncPlazaTourCard();const first=PLAZA_TOUR[tourStep];if(first)farmHud.notice(first.notice,'info');}
+  const step=PLAZA_TOUR[tourStep];
+  if(!step||Math.hypot(player.position.x-step.target.x,player.position.y-step.target.y)>step.radius)return;
+  tourStep+=1;
+  if(tourStep>=PLAZA_TOUR.length){
+    tourDone=true;savePlazaTour();syncPlazaTourCard();
+    farmHud.notice('FIRST STEPS COMPLETE · THE PLAZA IS YOURS','good');
+  }else{
+    savePlazaTour();syncPlazaTourCard();
+    farmHud.notice(PLAZA_TOUR[tourStep]!.notice,'good');
+  }
 }
 function farmGuide():{target:{x:number;y:number};label:string}|null{
   if(!entered||!farmSnapshot?.account)return null;
@@ -1292,6 +1955,7 @@ function frame(time:number):void {
     const targets=[...LANDMARKS,...resourceTargets,...plotTargets,...npcs.map(a=>({id:a.agentId!,position:a.position,radius:72,type:'agent' as const,label:`${a.speech&&a.speech.expiresAt>time?'Talk to':'Inspect'} ${a.name}`}))];
     nearby=nearestInteraction(player.position,targets);
     if(input.interact)void interact();
+    updatePlazaTour();
     if(player.movementState==='walking'&&time-lastMoveEvent>500){emit({type:'world:actor-moved',actorId:player.id,position:{...player.position}});lastMoveEvent=time;}
     if(time-lastSave>3000){persist();lastSave=time;}
   }else{player.movementState='idle';if(!entered||dialog.open||character.open)resetInput();}
@@ -1335,7 +1999,13 @@ function frame(time:number):void {
   // Exposes the contextual guidance range to tests without changing rendering.
   const guideKey=farmGuideTarget?`${farmGuideTarget.label}@${Math.round(farmGuideTarget.target.x)},${Math.round(farmGuideTarget.target.y)}`:'';
   if(canvas.dataset.farmGuide!==guideKey)canvas.dataset.farmGuide=guideKey;
-  renderer.render({actors:[player,...[...remotePlayers.values()].map(remote=>remote.actor),...npcs],camera,nearby,time,resources:worldResources,particles,farmTiles:farmSnapshot?.tiles||[],guide:farmGuideTarget,moveTarget});raf=requestAnimationFrame(frame);
+  // A local farm errand always outranks the first-steps tour.
+  const tourGuideTarget=plazaTourGuide();
+  const tourKey=tourGuideTarget?`${tourGuideTarget.label}@${Math.round(tourGuideTarget.target.x)},${Math.round(tourGuideTarget.target.y)}`:'';
+  if(canvas.dataset.plazaTour!==tourKey)canvas.dataset.plazaTour=tourKey;
+  const markerKey=questGiver.questMarker||'';
+  if(canvas.dataset.questMarker!==markerKey)canvas.dataset.questMarker=markerKey;
+  renderer.render({actors:[player,questGiver,...[...remotePlayers.values()].map(remote=>remote.actor),...npcs],camera,nearby,time,resources:worldResources,particles,farmTiles:farmSnapshot?.tiles||[],guide:farmGuideTarget??tourGuideTarget,moveTarget});raf=requestAnimationFrame(frame);
 }
 window.addEventListener('pagehide',()=>{stopped=true;persist();cancelAnimationFrame(raf);keyboard.destroy();touch.destroy();renderer.destroy();
   if(presenceHeartbeat)window.clearInterval(presenceHeartbeat);if(presenceReconnect)window.clearTimeout(presenceReconnect);if(worldLiveTimer)window.clearInterval(worldLiveTimer);presenceClient?.close();presenceClient=undefined;});
@@ -1355,6 +2025,10 @@ if(location.pathname==='/labs/world'){
     const profile=profiles.find(value=>value.id===actor.agentId)??{name:actor.name,strategy:'analyst'};
     const preview={x:player.position.x+42,y:player.position.y};actor.position={...preview};agentTargets.set(actor.agentId,preview);labPinnedAgents.set(actor.agentId,performance.now()+60000);const speech=publicSpeech(profile,actor.activityState||'wander',7);actor.speech={text:speech.text,expiresAt:performance.now()+60000,synthetic:speech.synthetic};(window as unknown as {__labThoughtAgentName?:string}).__labThoughtAgentName=actor.name;
   };lab.append(thought);
+  (window as unknown as {__worldQuestProbe?:unknown}).__worldQuestProbe={
+    camps:CAMP_SITES.map(site=>({id:site.id,x:site.position.x,y:site.position.y+64})),
+    questGiver:{...QUEST_GIVER.position},
+  };
   const log=document.createElement('pre');lab.append(log);setInterval(()=>log.textContent=JSON.stringify({player:{...player.position,movementState:player.movementState,facing:player.facing},entered,interactionOpen:dialog.open,characterOpen:character.open,hidden:document.hidden,region:REGIONS[currentRegion],discovered:[...discoveries],minimap:{open:!minimap.isCollapsed(),markers:discoveryMarkers.length,outer:discoveryMarkers.filter(marker=>marker.kind!=='city').length},npcs:npcs.map(actor=>({id:actor.id,name:actor.name,position:{...actor.position},movementState:actor.movementState,activityState:actor.activityState,attention:!!actor.speech})),events},null,2),250);
 }
 try{entered=sessionStorage.getItem('agent-world-entered')==='1';}catch{}
