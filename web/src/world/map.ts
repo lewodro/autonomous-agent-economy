@@ -1,6 +1,9 @@
 import type { Interactable, Position, Rect } from './model.js';
 import { COLOSSEUM } from './colosseum.js';
 import { DUSKFALL_OBSTACLES, inDuskfallVerge } from './duskfall.js';
+import { BLOCKCHAIN_HOUSE, BLOCKCHAIN_HOUSE_GARDENS, BLOCKCHAIN_HOUSE_INTERACTION, BLOCKCHAIN_HOUSE_RADIUS, BLOCKCHAIN_HOUSE_ROADS } from './blockchain-house.js';
+import { HIDDEN_COMPANION } from './companion.js';
+import { SCENIC_OBSTACLES, SCENIC_SITES, SCENIC_TRAILS, inScenicClearing } from './scenery.js';
 // World coordinates retain the original plaza coordinates. The map extends
 // around them, so saved positions and every existing entrance remain valid.
 // The world is now roughly twice the old area. It is painted into four
@@ -124,9 +127,9 @@ export const ZONES: Record<WorldZone, Rect> = {
  */
 export const PLAZA_FLOOR: Rect = { x: 392, y: 300, width: 760, height: 560 };
 /** The fountain footprint is shared by collision, art, floor medallion and tests. */
-export const FOUNTAIN: Rect = { x: 500, y: 340, width: 112, height: 64 };
+export const FOUNTAIN: Rect = { x: 574, y: 320, width: 112, height: 64 };
 export type BuildingKind = 'major'|'house'|'stall';
-export interface Building extends Rect { name:string;color:string;roof?:string;accent?:string;kind?:BuildingKind }
+export interface Building extends Rect { name:string;color:string;roof?:string;accent?:string;kind?:BuildingKind;custom?:'blockchain-house' }
 export const BUILDINGS: Building[] = [
   { x:112,y:120,width:256,height:176,name:'AGENT HOUSE',color:'#9e7154',roof:'#493d3a',kind:'major' },
   { x:704,y:120,width:240,height:176,name:'RESEARCH HOUSE',color:'#71938b',roof:'#344845',kind:'major' },
@@ -154,6 +157,10 @@ export const BUILDINGS: Building[] = [
   {x:1210,y:1308,width:142,height:90,name:'TOOLS',color:'#6f6659',roof:'#4e5352',accent:'#c7a86f',kind:'stall'},
   {x:470,y:1490,width:150,height:90,name:'GOODS',color:'#77634f',roof:'#59624b',accent:'#d7c38b',kind:'stall'},
 ];
+// The Blockchain House is a major institution rather than a background house:
+// its art is hand-painted in blockchain-house-art.ts and its collision is the
+// same authored footprint every other building uses.
+BUILDINGS.push(BLOCKCHAIN_HOUSE);
 /** The Colosseum is a real walled structure, not just a painted landmark. */
 export const COLOSSEUM_FOOTPRINT: Rect = { ...COLOSSEUM.outer };
 const { outer: co, inner: ci, entrance: ce } = COLOSSEUM;
@@ -231,7 +238,7 @@ export const OUTER_TERRAIN_AREAS: GroundArea[] = [
   {x:MAP.maxX-720,y:920,width:640,height:1080,color:'#2f4b3b'},
 ];
 TERRAIN_AREAS.push(...OUTER_TERRAIN_AREAS);
-export interface WorldPath extends Rect {color?:string}
+export interface WorldPath extends Rect {color?:string;surface?:'clearing'}
 /** Dirt spurs from the loop to the generated shrines and outer camps. */
 export const OUTER_EXPLORATION_PATHS: WorldPath[] = [
   {x:OUTER_LOOP.left-204,y:420,width:204,height:56,color:'#786b55'},
@@ -310,6 +317,10 @@ export const PATHS: WorldPath[] = [
   // through every generated district.
   ...OUTER_LOOP_PATHS,...OUTER_EXPLORATION_PATHS,
 ];
+// The Blockchain House forecourt and every scenic trail join the existing road
+// network. Adding them before vegetation is generated lets the normal placement
+// rules keep trunks, stones and flower beds off the new walking surfaces.
+PATHS.push(...BLOCKCHAIN_HOUSE_ROADS,...SCENIC_TRAILS);
 export interface GroundDetail extends Position {kind:'stone'|'crack'|'gravel';tone:0|1|2}
 const detailAreas=[{x:400,y:310,width:740,height:530},{x:-710,y:425,width:760,height:72},{x:310,y:1110,width:1120,height:440},
   // The pass road and the new outer trails carry the same authored wear marks.
@@ -331,21 +342,22 @@ export const MARKET_PROPS: MarketProp[] = [
 export interface PlazaBench extends Position { facing:'left'|'right'|'down' }
 export interface PlazaPlanter extends Position { width:number; height:number; tone:0|1|2 }
 export const PLAZA_LAMPS: Position[] = [
-  {x:411,y:342},{x:683,y:354},{x:411,y:698},{x:1099,y:698},{x:699,y:822},{x:1039,y:822},
+  {x:411,y:342},{x:820,y:354},{x:411,y:698},{x:1099,y:698},{x:699,y:822},{x:1039,y:822},
 ];
 export const PLAZA_BENCHES: PlazaBench[] = [
   {x:480,y:446,facing:'right'},{x:652,y:458,facing:'left'},
   {x:700,y:686,facing:'left'},{x:1112,y:574,facing:'left'},
 ];
 export const PLAZA_PLANTERS: PlazaPlanter[] = [
-  {x:394,y:362,width:24,height:14,tone:0},{x:626,y:342,width:24,height:14,tone:1},
-  {x:394,y:594,width:24,height:14,tone:2},{x:1106,y:394,width:24,height:14,tone:0},
-  {x:1106,y:594,width:24,height:14,tone:1},{x:458,y:694,width:24,height:14,tone:2},
-  {x:646,y:694,width:24,height:14,tone:0},{x:746,y:814,width:24,height:14,tone:1},
+  // Two quiet stone beds frame the square; the others belong to the Bazaar.
+  {x:394,y:594,width:24,height:14,tone:2},{x:1114,y:594,width:24,height:14,tone:1},
+  {x:408,y:1300,width:24,height:14,tone:0},{x:632,y:1288,width:24,height:14,tone:1},
+  {x:1062,y:1300,width:24,height:14,tone:2},{x:1218,y:1418,width:24,height:14,tone:0},
+  {x:492,y:1594,width:24,height:14,tone:1},{x:1392,y:1192,width:24,height:14,tone:2},
 ];
-/** Corner urns and short bunting lines soften the plaza edges without blocking routes. */
+/** Most terracotta pots now live beside shops, keeping the first square open. */
 export const PLAZA_URNS: Position[] = [
-  {x:398,y:388},{x:1130,y:352},{x:432,y:840},{x:1104,y:840},
+  {x:398,y:388},{x:550,y:1310},{x:1230,y:1400},{x:1370,y:1508},
 ];
 export interface PlazaBunting { from:Position; to:Position; tone:0|1|2 }
 export const PLAZA_BUNTING: PlazaBunting[] = [
@@ -381,7 +393,7 @@ export const PLAZA_TOUR: PlazaTourStep[] = [
 ];
 /** A resident quest giver who stands off the fountain's main walking lines. */
 export const QUEST_GIVER = Object.freeze({
-  id: 'quest-giver', name: 'Marlow', position: { x: 470, y: 520 } as Position, radius: 64,
+  id: 'quest-giver', name: 'Marlow', position: { x: 766, y: 410 } as Position, radius: 64,
 });
 function overlaps(rect:Rect,point:Position,radius:number):boolean {
   return point.x+radius>rect.x&&point.x-radius<rect.x+rect.width&&point.y+radius>rect.y&&point.y-radius<rect.y+rect.height;
@@ -509,14 +521,14 @@ function clearsExploration(point:Position,extra=0):boolean {
 }
 /** Natural-ground placement rules keep decoration off roads, plazas, sites and camps. */
 export function canPlaceTree(point:Position):boolean {
-  return !insideColosseumFootprint(point,36)&&!inDuskfallVerge(point)&&isNaturalGround(point,28)
+  return !insideColosseumFootprint(point,36)&&!inDuskfallVerge(point)&&!inScenicClearing(point,24)&&isNaturalGround(point,28)
     && WORLD_SITES.every(site=>Math.hypot(site.x-point.x,site.y-point.y)>WORLD_SITE_CLEARANCE)
     && CAMPFIRES.every(fire=>Math.hypot(fire.x-point.x,fire.y-point.y)>72)
     && NPC_WAYPOINTS.every(waypoint=>Math.hypot(waypoint.x-point.x,waypoint.y-point.y)>40)
     && clearsExploration(point,40);
 }
 export function canPlaceBush(point:Position):boolean {
-  if(insideColosseumFootprint(point,16)||inDuskfallVerge(point)||!isNaturalGround(point,16)||!clearsExploration(point,36))return false;
+  if(insideColosseumFootprint(point,16)||inDuskfallVerge(point)||inScenicClearing(point,18)||!isNaturalGround(point,16)||!clearsExploration(point,36))return false;
   if(WORLD_SITES.some(site=>Math.hypot(site.x-point.x,site.y-point.y)<WORLD_SITE_CLEARANCE-16))return false;
   if(CAMPFIRES.some(fire=>Math.hypot(fire.x-point.x,fire.y-point.y)<60))return false;
   if(NPC_WAYPOINTS.some(waypoint=>Math.hypot(waypoint.x-point.x,waypoint.y-point.y)<30))return false;
@@ -524,7 +536,7 @@ export function canPlaceBush(point:Position):boolean {
   return !TREES.some(tree=>touchesTree(point,tree,{x:point.x-13,y:point.y-13,width:26,height:26},2));
 }
 export function canPlaceFlower(point:Position):boolean {
-  return !insideColosseumFootprint(point,8)&&!inDuskfallVerge(point)&&isNaturalGround(point,10)
+  return !insideColosseumFootprint(point,8)&&!inDuskfallVerge(point)&&!inScenicClearing(point,12)&&isNaturalGround(point,10)
     && TREES.every(tree=>{const scale=tree.scale||1;return Math.hypot(tree.x+6*scale-point.x,tree.y+38*scale-point.y)>46;})
     && ROCKS.every(rock=>Math.hypot(rock.x-point.x,rock.y-point.y)>44)
     && BUSHES.every(bush=>!bush.solid||Math.hypot(bush.x-point.x,bush.y-point.y)>bush.size/2+16)
@@ -541,7 +553,7 @@ const ROCK_MIN_DISTANCE = 42;
  * does not exist yet while its own candidates are being filtered.
  */
 export function canPlaceRock(point:Position,placed:Position[]=[]):boolean {
-  if(insideColosseumFootprint(point,14)||inDuskfallVerge(point)||!isNaturalGround(point,16)||!clearsExploration(point,44))return false;
+  if(insideColosseumFootprint(point,14)||inDuskfallVerge(point)||inScenicClearing(point,18)||!isNaturalGround(point,16)||!clearsExploration(point,44))return false;
   if(WORLD_SITES.some(site=>Math.hypot(site.x-point.x,site.y-point.y)<WORLD_SITE_CLEARANCE-8))return false;
   if(CAMPFIRES.some(fire=>Math.hypot(fire.x-point.x,fire.y-point.y)<82))return false;
   if(NPC_WAYPOINTS.some(waypoint=>Math.hypot(waypoint.x-point.x,waypoint.y-point.y)<48))return false;
@@ -585,7 +597,8 @@ export const CAMPFIRES: Position[] = [
 // Ordered, collision-free targets provide a cheap loop through every district.
 // The NPC controller still uses the existing movement/collision code.
 export const NPC_WAYPOINTS: Position[] = [
-  {x:430,y:310},{x:640,y:320},{x:740,y:350},{x:660,y:430},{x:430,y:510},
+  // Presentation patrols skirt the fountain's south and east sides.
+  {x:430,y:310},{x:430,y:430},{x:540,y:430},{x:740,y:430},{x:740,y:510},{x:430,y:510},
   {x:340,y:430},{x:0,y:430},{x:-300,y:430},{x:-650,y:430},{x:-650,y:760},
   {x:-400,y:900},{x:-352,y:1184},{x:-200,y:1300},{x:176,y:1360},{x:200,y:1370},
   {x:700,y:1450},{x:700,y:1320},{x:1000,y:1320},{x:1000,y:1100},{x:1500,y:1100},
@@ -625,7 +638,7 @@ function generateOuterVegetation():OuterVegetation {
   ];
   const clusters:Position[]=[];
   const acceptable=(point:Position,clearance:number):boolean=>
-    !insideColosseumFootprint(point,clearance)&&isNaturalGround(point,clearance)
+    !insideColosseumFootprint(point,clearance)&&!inScenicClearing(point,clearance)&&isNaturalGround(point,clearance)
     && WORLD_SITES.every(site=>Math.hypot(site.x-point.x,site.y-point.y)>WORLD_SITE_CLEARANCE+18)
     && CAMPFIRES.every(fire=>Math.hypot(fire.x-point.x,fire.y-point.y)>110)
     && NPC_WAYPOINTS.every(waypoint=>Math.hypot(waypoint.x-point.x,waypoint.y-point.y)>80)
@@ -633,7 +646,7 @@ function generateOuterVegetation():OuterVegetation {
     && clusters.every(cluster=>Math.hypot(cluster.x-point.x,cluster.y-point.y)>140);
   /** Site/camp/route clearances for an individual plant or stone, not a whole cluster. */
   const localClear=(point:Position,extra=0):boolean=>
-    isNaturalGround(point,18+extra)
+    !inScenicClearing(point,18+extra)&&isNaturalGround(point,18+extra)
     && WORLD_SITES.every(site=>Math.hypot(site.x-point.x,site.y-point.y)>WORLD_SITE_CLEARANCE+18+extra)
     && CAMPFIRES.every(fire=>Math.hypot(fire.x-point.x,fire.y-point.y)>110+extra)
     && NPC_WAYPOINTS.every(waypoint=>Math.hypot(waypoint.x-point.x,waypoint.y-point.y)>80+extra)
@@ -701,7 +714,7 @@ function generateOuterVegetation():OuterVegetation {
       ?{x0:MAP.minX+120,x1:CORE_BOUNDS.minX-40,y0:MAP.minY+120,y1:MAP.maxY-120,count:1}
       :{x0:CORE_BOUNDS.maxX+40,x1:MAP.maxX-120,y0:MAP.minY+120,y1:MAP.maxY-120,count:1};
     const sample={x:Math.round(point.x0+rand()*(point.x1-point.x0)),y:Math.round(point.y0+rand()*(point.y1-point.y0))};
-    if(insideColosseumFootprint(sample,20)||!isNaturalGround(sample,18)||!clearsExploration(sample,55))continue;
+    if(insideColosseumFootprint(sample,20)||inScenicClearing(sample,20)||!isNaturalGround(sample,18)||!clearsExploration(sample,55))continue;
     if(CAMPFIRES.some(fire=>Math.hypot(fire.x-sample.x,fire.y-sample.y)<90))continue;
     if(WORLD_SITES.some(site=>Math.hypot(site.x-sample.x,site.y-sample.y)<80))continue;
     if(clusters.some(cluster=>Math.hypot(cluster.x-sample.x,cluster.y-sample.y)<20))continue;
@@ -847,12 +860,12 @@ export type GroundPropKind = 'log'|'stump'|'mushroom'|'pebbles'|'fern';
 export interface GroundProp extends Position { kind:GroundPropKind; tint:0|1|2; flip:boolean }
 export function groundPropRect(point:Position):Rect { return {x:point.x-16,y:point.y-10,width:32,height:20}; }
 export function canPlaceGroundProp(point:Position,placed:Position[]=[]):boolean {
-  if(inDuskfallVerge(point)||!isNaturalGround(point,20)||!clearsExploration(point,70))return false;
+  if(inDuskfallVerge(point)||inScenicClearing(point,20)||!isNaturalGround(point,20)||!clearsExploration(point,70))return false;
   if(WORLD_SITES.some(site=>Math.hypot(site.x-point.x,site.y-point.y)<WORLD_SITE_CLEARANCE+10))return false;
   if(CAMPFIRES.some(fire=>Math.hypot(fire.x-point.x,fire.y-point.y)<84))return false;
   if(NPC_WAYPOINTS.some(waypoint=>Math.hypot(waypoint.x-point.x,waypoint.y-point.y)<52))return false;
   if(distanceToNpcRoute(point)<32)return false;
-  const footprint=inflate(groundPropRect(point),2);
+  const footprint=inflate(groundPropRect(point),4);
   if(TREES.some(tree=>rectsIntersect(footprint,inflate(treeTrunkRect(tree),6))))return false;
   if(ROCKS.some(rock=>rectsIntersect(inflate(groundPropRect(point),4),rockRect(rock))))return false;
   if(BUSHES.some(bush=>Math.hypot(bush.x-point.x,bush.y-point.y)<bush.size/2+20))return false;
@@ -903,20 +916,22 @@ export const WALLS: Rect[] = [...BUILDINGS,
   { x: 184, y: 530, width: 80, height: 48 }, // free table
   { x: 480, y: 720, width: 160, height: 32 }, // archive terminal
   // Plaza furniture keeps the floor readable without blocking the main routes.
-  ...PLAZA_LAMPS.map(({x,y})=>({x:x-5,y:y-4,width:10,height:12})),
+  ...PLAZA_LAMPS.map(({x,y})=>({x:x-6,y:y-2,width:12,height:6})),
   ...PLAZA_BENCHES.map(({x,y,facing})=>({x:x-(facing==='down'?11:14),y:y-4,width:facing==='down'?22:28,height:12})),
-  ...PLAZA_PLANTERS.map(({x,y,width,height})=>({x,y,width,height})),
-  ...PLAZA_URNS.map(({x,y})=>({x:x-9,y:y-8,width:18,height:18})),
+  ...PLAZA_PLANTERS.map(({x,y,width,height})=>({x:x+2,y:y+6,width:width-4,height:height-6})),
+  ...PLAZA_URNS.map(({x,y})=>({x:x-8,y:y+1,width:16,height:7})),
   ...TREE_TRUNKS,
   ...BUSHES.filter(bush=>bush.solid).map(({x,y,size})=>({x:x-size/2,y:y-size/3,width:size,height:size/2})),
   ...ROCKS.map(({x,y})=>({x:x-12,y:y-8,width:24,height:16})),
   ...CAMPFIRES.map(({x,y})=>({x:x-12,y:y-8,width:24,height:20})),
   ...MARKET_PROPS.filter(prop=>prop.kind==='well').map(({x,y})=>({x:x-22,y:y-14,width:44,height:28})),
+  ...BLOCKCHAIN_HOUSE_GARDENS,
+  ...SCENIC_OBSTACLES,
   ...DUSKFALL_OBSTACLES,
 ];
 export const LANDMARKS: Interactable[] = [
   { id: 'arena-door', type: 'arena', position: { x: 928, y: 674 }, radius: 72, label: 'Enter Arena' },
-  { id: 'plaza-fountain', type: 'zone', position: { x: 556, y: 420 }, radius: 40, label: 'Inspect the fountain', prompt: 'Inspect the fountain' },
+  { id: 'plaza-fountain', type: 'zone', position: { x: FOUNTAIN.x + FOUNTAIN.width/2, y: FOUNTAIN.y + FOUNTAIN.height + 22 }, radius: 40, label: 'Inspect the fountain', prompt: 'Inspect the fountain' },
   { id: 'quest-giver', type: 'quest', position: { ...QUEST_GIVER.position }, radius: QUEST_GIVER.radius, label: 'Talk to Marlow · quests', prompt: 'Talk to Marlow' },
   { id: 'tutorial-sign', type: 'zone', position: { ...MARKET_PROPS.find(prop=>prop.kind==='sign')! }, radius: 66, label: 'Read the Last Seat guide', prompt: 'Read the guide' },
   { id: 'plaza-table', type: 'table', position: { x: 224, y: 609 }, radius: 68, label: 'Sit · free Tic-Tac-Toe' },
@@ -928,7 +943,13 @@ export const LANDMARKS: Interactable[] = [
   { id: 'colosseum', type: 'zone', position: { ...COLOSSEUM.center }, radius: COLOSSEUM.interaction_radius,
     label: COLOSSEUM.label, prompt: COLOSSEUM.prompt },
   { id: 'treasury-house', type: 'zone', position: { x: 1105, y: 1292 }, radius: 72, label: 'Enter Treasury House' },
+  { id: 'blockchain-house', type: 'zone', position: { ...BLOCKCHAIN_HOUSE_INTERACTION }, radius: BLOCKCHAIN_HOUSE_RADIUS,
+    label: 'Enter Blockchain House', prompt: 'Enter Blockchain House' },
   { id: 'compound-entrance', type: 'zone', position: { x: -220, y: 994 }, radius: 76, label: 'Enter detention compound' },
+  ...SCENIC_SITES.filter(site=>!site.hidden).map(site=>({ id:site.id, type:'zone' as const,
+    position:{...site.position}, radius:site.radius, label:site.label, prompt:site.prompt })),
+  { id: HIDDEN_COMPANION.id, type: 'zone', position: { ...HIDDEN_COMPANION.position },
+    radius: HIDDEN_COMPANION.radius, label: HIDDEN_COMPANION.label, prompt: HIDDEN_COMPANION.prompt },
   ...EXPLORATION_SITES.map(site=>({ id:site.id, type:'zone' as const, position:{...site.position},
     radius:site.radius, label:site.label, prompt:site.prompt??EXPLORATION_PROMPTS[site.kind] })),
   ...CAMP_SITES.map(site=>({ id:site.id, type:'zone' as const, position:{...site.position},
