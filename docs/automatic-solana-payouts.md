@@ -114,6 +114,8 @@ Player statuses are Pending review, Approved / awaiting signing, Awaiting treasu
 - USDC is a USD-denominated token, but its market price can vary; this system makes no fiat quote or conversion promise.
 - Configure and independently review the initial 600–1,000 USD-equivalent reserve, its lamport cap, HSM or local signer custody, RPC availability, fraud policy, and relevant legal/tax/compliance obligations.
 
+Inference-credit redemption is in a dependent PR and is not enabled by this payout PR.
+
 ## Controlled activation checklist
 
 1. Merge reviewed payout and economy PRs; deploy the stable release.
