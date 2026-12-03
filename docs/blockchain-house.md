@@ -18,8 +18,8 @@ marketplace pricing.
 
 The exterior is painted by `blockchain-house-art.ts` rather than the generic
 house vocabulary: ashlar stone, a stepped slate roof, engineering wings, cyan
-glazing, a sign plaque, banners, a forecourt mosaic, planted beds, benches and
-warm lamps. The art is drawn at the authored footprint, and the beds, benches
+glazing, recessed entrance pilasters, a sign plaque, banners, a forecourt mosaic,
+planted beds, benches and warm lamps. The art is drawn at the authored footprint, and the beds, benches
 and lamps contribute matching collision rectangles. Generated rocks, bushes,
 props and trees use the shared placement filters, so none of them can cover the
 door approach or the interaction circle.

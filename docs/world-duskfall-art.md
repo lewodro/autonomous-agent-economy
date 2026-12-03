@@ -8,8 +8,8 @@ a reward route yet.
 
 The area uses six fixed scenes instead of wilderness noise: a lantern rest,
 mirror pool, old watch, forgotten garden, sunken oath monument, and the warden
-road. Amber lights lead down the road; blue water and muted violet planting sit
-off it. The road and its central lawn stay comparatively quiet so the old stone
+road. One paired set of amber lights marks the change in atmosphere; blue water and muted violet planting sit
+off it. The open stretch immediately before the barred gate stays quiet so the old stone
 and small props have room to read. The abandoned watchtower's journal text now
 connects the keeper's post to the barred gate.
 

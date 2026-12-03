@@ -61,6 +61,7 @@ try{
  await evaluate('document.getElementById("character-hair-next").click();document.querySelectorAll("#character-hair-colors button")[4].click();document.getElementById("character-outfit-next").click();document.querySelectorAll("#character-outfit-colors button")[2].click();document.getElementById("character-accessory-next").click()');
  const chosenAppearance=await evaluate('JSON.parse(localStorage.getItem("agent-world-settings-v1")).appearance');
  assert.equal(chosenAppearance.hair,'hair_buzz_red');assert.equal(chosenAppearance.outfit,'outfit_jacket_forest');assert.equal(chosenAppearance.body,'body_tan');
+ await screenshot('intro-spawn');
  await evaluate("window.__presenceFailures=[];const originalFetch=window.fetch.bind(window);window.fetch=async(...args)=>{const response=await originalFetch(...args);if(String(args[0]).includes('/presence/')&&!response.ok){const body=await response.clone().json().catch(()=>({}));window.__presenceFailures.push({path:String(args[0]),status:response.status,code:body.code})}return response}");
  await evaluate('document.getElementById("enter-world").click()');await screenshot('plaza');
  await wait("document.getElementById('world-canvas').dataset.plazaTour.includes('See the fountain')");
@@ -277,7 +278,7 @@ try{
  await wait('document.getElementById("character-dialog").open');
  await evaluate('document.getElementById("enter-world").click()');await wait('!document.getElementById("character-dialog").open');
  // The first-steps tour advances by walking, without gating movement.
- await evaluate('window.__worldTeleport({x:556,y:424})');
+ await evaluate('window.__worldTeleport({x:620,y:400})');
  await wait("document.getElementById('world-canvas').dataset.plazaTour.includes('Find the Arena door')");
  await screenshot('plaza-tour-fountain');
  await evaluate('window.__worldTeleport({x:928,y:660})');
@@ -343,6 +344,7 @@ try{
  await evaluate('document.getElementById("character-close").click()');
  await wait('!document.getElementById("character-dialog").open');
  await wait("document.getElementById('world-hint').textContent.includes('ENTER BLOCKCHAIN HOUSE')");
+ await screenshot('blockchain-house-exterior');
  // Scenic trails are authored destinations rather than dead ends.
  await send('Page.navigate',{url:base+'/labs/world'});
  await wait('location.pathname==="/labs/world"&&document.getElementById("world-lab")&&!document.getElementById("world-lab").hidden');
@@ -355,6 +357,13 @@ try{
  assert.ok((await evaluate('document.getElementById("interaction-content").textContent')).includes('scenic destination'),'scenic sites explain that they are optional destinations');
  await screenshot('scenic-willow-pond');
  await evaluate('document.getElementById("interaction-close").click()');await wait('!document.getElementById("interaction-dialog").open');
+ for (const id of ['willow-pond','mossy-arch','stone-bridge','pink-clearing','abandoned-camp','ancient-monument','roadside-rest','forest-garden']) {
+  const site=SCENIC_SITE_BY_ID[id];
+  await evaluate(`window.__worldTeleport(${JSON.stringify(site.position)})`);
+  await waitPosition(site.position.x,site.position.y,4);
+  if(process.env.WORLD_SCREENSHOTS==='1')await delay(800);
+  await screenshot(`scenic-${id}-open`);
+ }
  // The hidden companion is reachable but absent from the minimap and journal.
  await evaluate(`window.__worldTeleport(${JSON.stringify(HIDDEN_COMPANION.position)})`);
  await waitPosition(HIDDEN_COMPANION.position.x,HIDDEN_COMPANION.position.y,4);
@@ -574,6 +583,7 @@ try{
   await evaluate(`[...document.querySelectorAll('#world-lab button')].find(value=>value.textContent===${JSON.stringify(`Walk probe: ${label}`)}).click()`);
   await wait(`(()=>{const p=JSON.parse(document.querySelector('#world-lab pre').textContent).player;return p.x===${x}&&p.y===${y}})()`);
   await wait('document.getElementById("connection").textContent.includes("WORLD ONLINE")');
+  if(process.env.WORLD_SCREENSHOTS==='1')await delay(800);
   await screenshot(screenshotName);
  };
  await teleportProbe('eastRoad',1300,460,'east-road');
@@ -719,7 +729,7 @@ try{
  await evaluate("document.getElementById('interaction-close').click()");
  await wait("!document.getElementById('interaction-dialog').open");
  // Marlow's first quest is accepted locally but paid once by the world server.
- const marlow={x:520,y:520};
+ const marlow={x:800,y:430};
  const teleport=async(x,y)=>{
   await evaluate(`window.__worldTeleport({x:${x},y:${y}})`);
   await waitPosition(x,y,2);
@@ -831,6 +841,7 @@ try{
  assert.equal(await secondBrowser.evaluate("fetch('/api/worlds/main/presence/leave',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).then(r=>r.status)"),200);
  // The southern gate is deliberately sealed. It records a discovery, reports
  // the level-12 requirement, and never transfers the visitor into the darklands.
+ await teleportProbe('duskApproach',300,OUTER_LOOP.bottom,'duskfall-approach');
  await teleportProbe('duskfall',300,2660,'duskfall-gate');
  await wait("JSON.parse(document.querySelector('#world-lab pre').textContent).region==='DUSKFALL VERGE'");
  await wait("document.getElementById('world-hint').textContent.includes('INSPECT THE SEALED GATE')");
