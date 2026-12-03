@@ -48,7 +48,7 @@ services:
       - key: SOLANA_NETWORK
         value: mainnet-beta
       - key: WORLD_TREASURY_ADDRESS
-        value: EtKdm2EMAkMDr1srNUHwxBciwE12rE8EcwSDjGaZshCn
+        sync: false
 
 databases:
   - name: lastseat-db
