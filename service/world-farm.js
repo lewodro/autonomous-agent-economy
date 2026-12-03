@@ -650,11 +650,13 @@ export class WorldFarm {
       const account = this.account(identity);
       if (account.credits < item.price) throw fail('INSUFFICIENT_CREDITS', `${item.name} costs ${item.price} credits`, 409);
       const creditsBefore = account.credits;
-      account.credits -= item.price;
+      const eligibleBefore=account.payout_eligible_credits;
+      this.debitCredits(account,item.price);
       account.inventory[item.id] = (account.inventory[item.id] || 0) + 1;
       account.updated_at = new Date(this.now()).toISOString();
       this.event(account, 'equipment_purchase', {
         item_id: item.id, price: item.price, credits_before: creditsBefore, credits_after: account.credits,
+        payout_eligible_credits_spent:eligibleBefore-account.payout_eligible_credits,
       });
       return { account: this.view(identity), item: { ...item }, owned: account.inventory[item.id], credits_spent: item.price };
     });
