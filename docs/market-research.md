@@ -253,6 +253,29 @@ include `MARKET_DATA_UNAVAILABLE`, `MARKET_DATA_RATE_LIMITED`,
 `NO_OPEN_MARKETS`, `OPERATOR_REQUIRED`, `MODEL_NOT_CONFIGURED`,
 `MODEL_INVALID_OUTPUT` and `MODEL_BUDGET_EXHAUSTED`.
 
+## Recorded live run
+
+Captured on 2026-12-03 with local Ollama `qwen2.5:3b` against three live Jupiter
+markets: twelve decisions (nine model, three baseline). These are the actual
+values from `artifacts/market-research-demo.json`, not tuned examples.
+
+| Agent | Market | Model p(YES) | Market implied | Model action | Server result |
+| --- | --- | --- | --- | --- | --- |
+| Trader | J.D. Vance | 0.318 | 0.318 | buy_yes | Abstain: forecast does not support yes |
+| Analyst | JD Vance | 0.101 | 0.101 | buy_no | Abstain: forecast does not support no |
+| Quant | Gavin Newsom | 0.116 | 0.116 | buy_yes | Abstain: forecast does not support yes |
+| Baseline | J.D. Vance | 0.318 | 0.318 | buy_no | Filled NO, 14.8448 contracts, 75 bps slippage, $0.49 fee |
+| Baseline | JD Vance | 0.101 | 0.101 | buy_no | Filled NO, 14.885 contracts, 66 bps slippage, $0.90 fee |
+| Baseline | Gavin Newsom | 0.116 | 0.116 | buy_no | Filled NO, 14.6135 contracts, 127 bps slippage, $0.89 fee |
+
+The small model anchored closely to market prices and emitted actions that
+contradicted its own probability, so the engine recorded honest abstentions.
+Forecast latency was 13.8–20.0 seconds per decision. No selected market had
+resolved, so accuracy, Brier and calibration stay `null` for the run; the
+baseline ended at $997.16 (ROI -0.28%, max drawdown 0.28%). The model→risk→fill
+path is covered by a stubbed-adapter test rather than by overriding live model
+output.
+
 ## Screenshots
 
 The terminal with the live Jupiter snapshot recorded for the demo (three markets,
@@ -264,7 +287,7 @@ The same terminal at a narrow viewport:
 
 ![Agent Markets on mobile](market-research-mobile.png)
 
-The temporary world entrance at the existing `agent-agency` zone. It links to
+The world entrance at the existing `agent-agency` zone. It links to
 `/market-research` and does not change the Blockchain House exterior or map:
 
 ![Agent Markets entrance](world-agent-agency.png)
