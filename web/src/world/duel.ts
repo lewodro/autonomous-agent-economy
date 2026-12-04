@@ -7,6 +7,7 @@
  * Rules, turn order, reveal order and results stay on the server.
  */
 import { SwordArena, type SwordEvent, type SwordFighter, type SwordView } from './sword-arena.js';
+import { loadTrophyState, recordDuelWin, saveTrophyState, syncTrophyState } from './trophies.js';
 
 type Game = 'tictactoe' | 'rps' | 'swordduel';
 type Marker = 'a' | 'b';
@@ -64,6 +65,7 @@ const spectating = new URLSearchParams(location.search).get('spectate') === '1';
 const duelId = location.pathname.match(/^\/duel\/(duel-[a-f0-9-]{36})$/)?.[1] ?? '';
 
 let state: Snapshot | null = null, previous: Snapshot | null = null;
+let trophyNote = '';
 let busy = false, stopped = false, timer = 0, errorText = '';
 let playerSignature = '', leftCard: HTMLElement | null = null, rightCard: HTMLElement | null = null;
 let lastBoard: Array<Marker | null> | null = null;
@@ -231,6 +233,23 @@ function renderActions(): void {
 }
 
 /* ----------------------------------------------------------------- result */
+/** A finished Sword Duel is the only qualifying win. Public duels are not
+ * persisted, so the mark stays browser-local and can never be claimed. */
+function recordQualifyingDuel(next: Snapshot): void {
+  if (next.spectating || next.game !== 'swordduel' || next.status !== 'finished') return;
+  if (!next.winnerId || next.winnerId !== next.youId) return;
+  const recorded = recordDuelWin(loadTrophyState(), next.id);
+  if (!recorded.added) return;
+  const synced = syncTrophyState(recorded.state, {
+    discovered: new Set<string>(), serverSites: new Set<string>(),
+    regionsSeen: new Set<string>(), loot: {}, chestsOpened: 0, cavesVisited: 0,
+    duelWins: recorded.state.duels.length,
+  });
+  saveTrophyState(synced.state);
+  if (synced.newlyUnlocked.length) {
+    trophyNote = `TROPHY UNLOCKED · ${synced.newlyUnlocked.map(trophy => trophy.name).join(' + ')}`;
+  }
+}
 function renderResult(): void {
   result.hidden = true; hint.textContent = '';
   const current = state;
@@ -250,7 +269,7 @@ function renderResult(): void {
         : current.spectating ? 'SPECTATING · READ ONLY' : 'FIGHT!',
       finished ? youWon ? 'good' : 'bad' : 'info');
     hint.textContent = finished
-      ? 'Match settled by the server. Both fighters return to their saved world position.'
+      ? `Match settled by the server. Both fighters return to their saved world position.${trophyNote ? ` · ${trophyNote}` : ''}`
       : current.spectating
         ? 'Read-only view. Movement, damage and the winner are decided on the server.'
         : countdown > 0
@@ -340,6 +359,7 @@ function schedule(): void {
 }
 function apply(next: Snapshot): void {
   previous = state; state = next;
+  recordQualifyingDuel(next);
   if (next.game === 'rps' && next.status === 'finished' && previous?.status === 'playing' && previous.id === next.id) {
     // Both players just locked: hold the deliberate WAITING → LOCKED → REVEAL beat.
     revealPhase = 'locked'; render();

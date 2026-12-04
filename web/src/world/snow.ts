@@ -11,6 +11,8 @@ import { appearanceKey, appearanceSprites } from './appearance.js';
 import { drawActorSprite } from './renderer.js';
 import { loadDiscoveries, saveDiscoveries } from './explore.js';
 import { itemIconCanvas } from './equipment-art.js';
+import { loadTrophyState, saveTrophyState, syncTrophyState, type TrophyDefinition } from './trophies.js';
+import { hasRevealedRegion, showRegionReveal } from './discovery-reveal.js';
 import {
   loadLoot, saveLoot, applyChestLoot, markCaveVisited, lootEntries, lootTotal, openedChests, visitedCaves,
   type LootState,
@@ -86,6 +88,7 @@ let hurtFlashUntil = 0, strikeUntil = 0, mobRespawns = 0;
 let attackTargetId: string | null = null;
 let strikePoint: Position | null = null;
 let loot: LootState = loadLoot();
+let trophyState = loadTrophyState();
 let cold = 0;
 let lastColdDamageAt = -Infinity;
 let icicleHits = new Map<string, number>();
@@ -231,6 +234,7 @@ function updateHud(): void {
   canvas.dataset.warmth = cave && caveBrazierWarmth(cave, local) ? '1' : '0';
   canvas.dataset.caveEntrance = mode === 'exterior' ? (caveAt(local.x, local.y)?.id ?? '') : '';
   canvas.dataset.caveChests = String(caveChestCount());
+  canvas.dataset.trophies = String(Object.keys(trophyState.unlocked).length);
   renderLootHud();
   if (inInteriorExit()) actionButton.textContent = 'E · EXIT';
   else if (cave && distance(local, cave.interior.exit) <= cave.interior.exitRadius) actionButton.textContent = 'E · LEAVE CAVE';
@@ -245,6 +249,24 @@ function updateHud(): void {
 }
 
 function persistDiscoveries(): void { saveDiscoveries(discovered); }
+/**
+ * Rebuilds this browser's trophy marks from Frostgate evidence only. Server
+ * discovery is unknown on this page, so nothing unlocked here is claimable.
+ */
+function refreshLocalTrophies(): TrophyDefinition[] {
+  const regionsSeen = new Set<string>();
+  if (hasRevealedRegion('frostgate') || trophyState.unlocked['region-frostgate']) regionsSeen.add('frostgate');
+  const result = syncTrophyState(trophyState, {
+    discovered, serverSites: new Set<string>(), regionsSeen,
+    loot: loot.items, chestsOpened: openedChests(loot), cavesVisited: visitedCaves(loot), duelWins: trophyState.duels.length,
+  }, Date.now());
+  if (!result.newlyUnlocked.length) return [];
+  trophyState = saveTrophyState(result.state);
+  return result.newlyUnlocked;
+}
+function trophySuffix(list: TrophyDefinition[]): string {
+  return list.length ? ` · TROPHY · ${list.map(trophy => trophy.name).join(' + ')}` : '';
+}
 function strike(): void {
   if (stopped || mode !== 'exterior') return;
   const now = performance.now();
@@ -284,7 +306,7 @@ function openChest(chest: CaveChest): void {
   loot = result.state;
   persistLoot();
   const summary = result.drops.map(drop => `${drop.label} ×${drop.amount}`).join(' · ');
-  flash(`${chest.label} OPENED · ${summary}`);
+  flash(`${chest.label} OPENED · ${summary}${trophySuffix(refreshLocalTrophies())}`);
   updateHud();
 }
 function enterCave(cave: IceCave): void {
@@ -302,7 +324,7 @@ function enterCave(cave: IceCave): void {
   loot = markCaveVisited(loot, cave.id);
   persistLoot();
   camera = cameraFor(local);
-  flash(`${cave.label} · ${cave.note}`);
+  flash(`${cave.label} · ${cave.note}${trophySuffix(refreshLocalTrophies())}`);
   updateHud();
 }
 function exitCave(ejected = false): void {
@@ -380,7 +402,7 @@ function interact(): void {
     if (site.id === 'frostgate-village') safeSpot = { ...site.position };
     persistDiscoveries();
     updateHud();
-    flash(`${first ? 'RECORDED · ' : ''}${site.label} · ${site.note}`);
+    flash(`${first ? 'RECORDED · ' : ''}${site.label} · ${site.note}${trophySuffix(refreshLocalTrophies())}`);
     return;
   }
   flash('THE ROOM IS QUIET · RETURN THROUGH THE DOOR');
@@ -1485,8 +1507,18 @@ debugWindow.__frostgateCaveState = () => ({
 });
 
 camera = cameraFor(local);
+refreshLocalTrophies();
 updateHud();
 document.body.dataset.snowReady = '1';
 canvas.dataset.snow = 'frostgate';
 canvas.dataset.snowLandmarks = FROSTGATE_LANDMARKS.map(site => site.id).join(',');
+if (!hasRevealedRegion('frostgate')) {
+  window.setTimeout(() => {
+    void showRegionReveal('frostgate').then(shown => {
+      if (!shown) return;
+      const unlocked = refreshLocalTrophies();
+      if (unlocked.length) flash(`TROPHY UNLOCKED · ${unlocked.map(trophy => trophy.name).join(' + ')}`);
+    });
+  }, 560);
+}
 requestAnimationFrame(frame);
