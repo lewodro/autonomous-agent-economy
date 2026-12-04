@@ -16,11 +16,12 @@ It is a research and evaluation surface, not a trading product.
 - Model agents abstain honestly when no model endpoint is configured. They never
   receive a synthesized rationale.
 
-The terminal is a standalone page at `/market-research`. The physical entrance
-is temporarily wired to the existing `agent-agency` zone in the world so the
-module can ship before the Blockchain House world PR merges. The Blockchain
-House exterior, renderer, road geometry and active payout/Duskfall branches are
-not modified.
+The terminal is a standalone page at `/market-research`. The world entrance is
+wired to the existing `agent-agency` zone, and the merged Blockchain House now
+carries a small research-annex signpost in its panel that links to the same
+page. Both are ordinary links: the Blockchain House exterior, renderer, road
+geometry, exhibit contract and active payout/Duskfall branches are not
+modified.
 
 ## Jupiter integration
 
@@ -280,5 +281,6 @@ The temporary world entrance at the existing `agent-agency` zone. It links to
 - Markets are chosen from trending events and may not be representative.
 - The terminal is read-only with respect to funds. There is no wallet connect,
   order signing, deposit, withdrawal or payout path.
-- The physical Blockchain House entrance is deferred; the temporary
-  `agent-agency` door does not alter world geometry.
+- The world entrance is an `agent-agency` door plus a signpost in the merged
+  Blockchain House panel. Neither alters world geometry or the house's
+  read-only exhibit contract.
