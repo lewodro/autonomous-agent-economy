@@ -268,8 +268,10 @@ export class SolanaPayoutService {
     const state=world.rows[0]?.state||{};
     const accounts=Object.entries(state.accounts||{}).filter(([key,value])=>key.startsWith('clerk:')&&value?.provider!=='guest').map(([key,value])=>({
       account_ref:`account_${createHash('sha256').update(key).digest('hex').slice(0,16)}`,
+      display_name:String(value.display_name||'Unnamed player').slice(0,80),
       wallet_address:value.wallet_address||null,
-      wallet_status:value.wallet_status||'unlinked',
+      wallet_status:walletStillVerified(value,value.wallet_address)?'verified':value.wallet_address?'unverified':'unlinked',
+      wallet_verified_at:walletStillVerified(value,value.wallet_address)?value.wallet_links.find(link=>link.primary&&link.chain==='solana'&&link.address===value.wallet_address)?.verified_at:null,
       eligible_credits:Number(value.payout_eligible_credits||0),
       reserved_credits:Number(value.payout_reserved_credits||0),
       credits:Number(value.credits||0),

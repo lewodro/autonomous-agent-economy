@@ -101,7 +101,7 @@ node scripts/payout-admin.js pause
 node scripts/payout-admin.js resume
 ```
 
-The private dashboard shows opaque account references, linked-wallet verification, eligible/reserved balances, withdrawal history, transaction signatures, and earning provenance. It has no fiat-price quote; it never guesses an exchange value. The dashboard records every approval, rejection, pause, signing, and reconcile action in `world_payout_admin_audit` and exposes no email, OAuth identity, or raw Clerk account key. The CLI is also available for trusted local diagnostics.
+The private dashboard shows registered players by their Last Seat display name and an opaque account reference, their linked wallet and signature-backed verification status, eligible/reserved balances, pending and historical withdrawals, transaction signatures, and earning provenance. The operator can approve a withdrawal from the row without copying an address, then reviews its exact recipient, asset, mint, amount, and network before asking the connected treasury wallet to sign. The server checks the signed transaction against the stored request. It has no fiat-price quote; it never guesses an exchange value. The dashboard records every approval, rejection, pause, signing, and reconcile action in `world_payout_admin_audit` and exposes no email, OAuth identity, or raw Clerk account key. The CLI is also available for trusted local diagnostics.
 
 Reject releases reserved credits only while a request has no signed transaction. Approval and signing are state-checked and idempotent. `reconcile <id>` accepts only a persisted signed transaction and cannot prepare, sign, or broadcast an unsigned request. If a transaction's outcome is ambiguous or its blockhash expires, the request stays in review; the system does not create a replacement payment automatically. A manual signature is durably stored before the CLI broadcasts it.
 
@@ -130,7 +130,7 @@ On-chain addresses and transfers are public. Their association with a Last Seat 
 
 ## Devnet SPL smoke test
 
-The script uses the existing isolated Devnet signer; it does not generate wallets or request airdrops. The signer must already hold the configured SPL token and enough Devnet SOL for fees/associated-token-account rent. Configure an existing Devnet mint you control or are authorized to use. Never enter a private key or phrase outside the local key file.
+The payout script uses the existing isolated Devnet signer; it does not generate signing wallets or request airdrops. The signer must hold the configured SPL token and enough Devnet SOL for fees/associated-token-account rent. For a repeatable test, `npm run test:devnet:spl-fixture` creates an isolated valueless classic SPL mint on **Devnet only**, mints test units to that existing signer, and prints a fresh recipient address whose token account does not yet exist. It never creates or launches a Mainnet or production token. The fixture requires `DEVNET_SPL_FIXTURE_ACK=ISOLATED_DEVNET_TEST_ONLY` and `DEVNET_PAYOUT_TEST_KEYFILE` pointing to the existing 0600 Devnet key file. Never enter a private key or phrase outside the local key file.
 
 With an isolated local/CI Postgres URL and an existing test recipient address:
 
@@ -143,7 +143,10 @@ DEVNET_PAYOUT_TOKEN_SYMBOL=<ticker> \
 DEVNET_PAYOUT_TOKEN_DECIMALS=<mint-decimals> \
 DEVNET_PAYOUT_CREDITS_PER_TOKEN=<explicit-conversion> \
 DEVNET_PAYOUT_TEST_CREDITS=<test-credit-amount> \
+DEVNET_PAYOUT_REQUIRE_NEW_RECIPIENT_ATA=1 \
 npm run test:devnet:payout-spl
 ```
 
-The script creates and drops its own temporary database, requests the configured eligible test credits, signs with the existing Devnet wallet, and checks the exact configured token balance increase, persisted signature, restart recovery, and duplicate-request idempotency. Mainnet is not contacted. A live transfer test needs the existing token mint, its decimals, a conversion, and enough of that token in the existing signer wallet.
+The script creates and drops its own temporary database, requests the configured eligible test credits, signs with the existing Devnet wallet, and checks the exact configured token balance increase, newly created recipient associated token account, persisted signature, restart recovery, single settled withdrawal row, and duplicate-request idempotency. Mainnet is not contacted.
+
+On 2026-12-03, the isolated test mint `sn5fLvx2VQUv2HyDCAb4CBnJszjWb8KnuuBCd3osTi8` (2 decimals) delivered 4,000 base units to a newly created recipient associated token account through [finalized Devnet transaction](https://solscan.io/tx/5mo4Eh3hE1Yx7qwYyPK34QfTcc6XfR5r6sV7pKj3h1ewNsbGX3ktWDpnyspTvoJnDo7zuQJ34LmtV8bMXoGGSdnB?cluster=devnet). Independent RPC inspection at slot 529267115 showed `createIdempotent` followed by `transferChecked` for the exact mint and amount. The script confirmed 40 eligible test credits settled once after restart and that replay did not change the recipient balance. This mint is a Devnet test fixture with no production use or value.
