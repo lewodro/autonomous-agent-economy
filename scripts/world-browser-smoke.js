@@ -41,7 +41,7 @@ try{
  // visitor cookie. Let it finish before the identity-refresh reload so the
  // visitor is not replaced by a second login on this first visit.
  await wait("document.getElementById('connection')?.textContent.includes('HERE')");
- await evaluate("sessionStorage.clear();localStorage.removeItem('agent-world-settings-v1');localStorage.removeItem('agent-world-discoveries-v1');localStorage.removeItem('agent-world-plaza-tour-v1');localStorage.removeItem('agent-world-diary-v1');localStorage.removeItem('agent-world-bestiary-v1')");
+ await evaluate("sessionStorage.clear();localStorage.removeItem('agent-world-settings-v1');localStorage.removeItem('agent-world-discoveries-v1');localStorage.removeItem('agent-world-plaza-tour-v1');localStorage.removeItem('agent-world-diary-v1');localStorage.removeItem('agent-world-bestiary-v1');localStorage.removeItem('agent-world-frostgate-loot-v1');localStorage.removeItem('agent-world-trophies-v1');localStorage.removeItem('agent-world-region-reveals-v1')");
  await send('Page.reload',{ignoreCache:true});
  await wait("document.getElementById('connection')?.textContent.includes('HERE')");
  await wait("document.getElementById('character-dialog')?.open");
@@ -716,6 +716,18 @@ try{
  assert.ok(journalText.includes('CAVES')&&journalText.includes('Northern cave')&&journalText.includes('???')&&journalText.includes('PASSES')&&journalText.includes('CAMPS'),'discovery journal must group found and unknown landmarks');
  assert.ok(journalText.includes('Diary entries are saved in this browser only')&&journalText.includes('Quest rewards are paid once by the world server'),'the journal documents browser-local history alongside account-backed rewards');
  assert.ok(await evaluate("document.querySelectorAll('.discovery-group').length===5&&document.querySelector('.discovery-group[data-kind=cave]').dataset.count==='1/5'"),'journal keeps one compact group per landmark kind');
+ const lockedCase=await evaluate("(()=>{const c=document.querySelector('.trophy-case');if(!c)return null;return {total:Number(c.dataset.total),unlocked:Number(c.dataset.unlocked),tiles:c.querySelectorAll('.trophy-tile').length,locked:c.querySelectorAll('.trophy-tile[data-locked=\"1\"]').length,lockedClaimable:c.querySelectorAll('.trophy-tile[data-locked=\"1\"][data-claimable=\"1\"]').length,detail:c.querySelector('.trophy-detail')?.textContent||'',text:c.textContent}})()");
+ assert.ok(lockedCase,'the discovery journal embeds a compact trophy case');
+ assert.equal(lockedCase.total,13,'the case advertises all thirteen authored trophies');
+ assert.equal(lockedCase.tiles,13,'every trophy has a tile');
+ assert.equal(lockedCase.locked,13,'fresh visitors see silhouettes, not spoilers');
+ assert.equal(lockedCase.unlocked,0,'no trophy unlocks before any group is complete');
+ assert.equal(lockedCase.lockedClaimable,0,'a locked trophy is never claim-eligible');
+ assert.ok(lockedCase.text.includes('TROPHY CASE · 0 / 13'),'the case header counts earned trophies');
+ assert.ok(lockedCase.text.includes('???'),'undiscovered trophies hide their names behind ???');
+ assert.ok(lockedCase.detail.includes('???')&&lockedCase.detail.includes('UNKNOWN'),'the locked detail panel reveals neither name nor rarity');
+ assert.ok(await evaluate("document.querySelector('.trophy-tile[data-trophy-id=relic-frostblade]')?.dataset.claimable==='0'"),'local cave relics are never claim-eligible');
+ await screenshot('trophy-case-locked');
  await screenshot('discovery-journal');
  await evaluate("document.getElementById('interaction-close').click()");
  await wait("!document.getElementById('interaction-dialog').open");
@@ -781,6 +793,8 @@ try{
  assert.ok(diaryText.includes('Cave bat')&&diaryText.includes('Stone crawler')&&diaryText.includes('???'),'the diary fills known creatures and leaves unknown kinds hidden');
  assert.ok(diaryText.includes('QUESTS · 1 / 3')&&diaryText.includes('✓ COMPLETE'),'completed quests stay in the diary');
  assert.ok(await evaluate("document.querySelector('.discovery-group[data-kind=camp]').dataset.count.startsWith('8/')"),'all camps are recorded after the quest');
+ assert.ok(await evaluate("document.querySelector('.trophy-tile[data-trophy-id=explore-camps]')?.dataset.locked==='0'"),'completing the outer camp loop unlocks OUTER LOOP');
+ assert.ok(await evaluate("document.querySelector('.trophy-detail')?.textContent.includes('OUTER LOOP')"),'the case opens on the first earned trophy');
  await screenshot('travel-diary');
  await evaluate("document.getElementById('interaction-close').click()");
  await wait("!document.getElementById('interaction-dialog').open");
@@ -844,6 +858,16 @@ try{
  await teleportProbe('duskApproach',300,OUTER_LOOP.bottom,'duskfall-approach');
  await teleportProbe('duskfall',300,2660,'duskfall-gate');
  await wait("JSON.parse(document.querySelector('#world-lab pre').textContent).region==='DUSKFALL VERGE'");
+ await wait("(()=>{const r=document.querySelector('.region-reveal[data-region-reveal=\"duskfall\"]');return !!r&&r.classList.contains('is-visible')})()",6000);
+ const duskReveal=await evaluate("(()=>{const r=document.querySelector('.region-reveal[data-region-reveal=\"duskfall\"]');return {title:r.querySelector('.region-reveal__title')?.textContent||'',eyebrow:r.querySelector('.region-reveal__eyebrow')?.textContent||'',subtitle:r.querySelector('.region-reveal__subtitle')?.textContent||'',accent:getComputedStyle(r).getPropertyValue('--reveal-accent').trim()}})()");
+ assert.equal(duskReveal.title,'DUSKFALL','first arrival at the southern verge reveals its region title');
+ assert.ok(duskReveal.eyebrow.includes('SOUTHERN VERGE')&&duskReveal.subtitle.length>8,'the reveal carries its regional copy');
+ assert.equal(duskReveal.accent.toLowerCase(),'#cdb6ec','Duskfall keeps its violet palette');
+ await delay(1400);
+ await screenshot('duskfall-region-reveal');
+ await evaluate("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))");
+ await wait("!document.querySelector('.region-reveal')",4000);
+ assert.ok(await evaluate("JSON.parse(localStorage.getItem('agent-world-region-reveals-v1')||'[]').includes('duskfall')"),'the region reveal is remembered in this browser');
  await wait("document.getElementById('world-hint').textContent.includes('INSPECT THE SEALED GATE')");
  await evaluate("document.getElementById('interact').click()");
  await wait("document.getElementById('interaction-dialog').open&&document.getElementById('interaction-title').textContent==='DUSKFALL GATE'");
@@ -887,6 +911,16 @@ try{
  assert.equal(await evaluate("document.getElementById('snow-canvas').dataset.climbTotal"),'28','the mountain has 28 climbed ridges');
  assert.equal(await evaluate("document.getElementById('snow-region').textContent"),'LOWER FROSTGATE');
  assert.ok(await evaluate("document.getElementById('snow-canvas').dataset.appearance.length>0"),'the snow destination keeps the saved visitor appearance');
+ await wait("(()=>{const r=document.querySelector('.region-reveal[data-region-reveal=\"frostgate\"]');return !!r&&r.classList.contains('is-visible')})()",6000);
+ const frostReveal=await evaluate("(()=>{const r=document.querySelector('.region-reveal[data-region-reveal=\"frostgate\"]');return {title:r.querySelector('.region-reveal__title')?.textContent||'',eyebrow:r.querySelector('.region-reveal__eyebrow')?.textContent||'',subtitle:r.querySelector('.region-reveal__subtitle')?.textContent||'',accent:getComputedStyle(r).getPropertyValue('--reveal-accent').trim()}})()");
+ assert.equal(frostReveal.title,'FROSTGATE','crossing the pass reveals the Frostgate title');
+ assert.ok(frostReveal.eyebrow.includes('NORTHERN PASS')&&frostReveal.subtitle.length>8,'the Frostgate reveal carries its regional copy');
+ assert.equal(frostReveal.accent.toLowerCase(),'#a7e4f4','Frostgate keeps its ice palette');
+ await delay(1400);
+ await screenshot('frostgate-region-reveal');
+ await evaluate("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))");
+ await wait("!document.querySelector('.region-reveal')",4000);
+ assert.ok(await evaluate("JSON.parse(localStorage.getItem('agent-world-region-reveals-v1')||'[]').includes('frostgate')"),'the Frostgate reveal is remembered in this browser');
  await screenshot('snow-gate');
  // Regression: the gate spawn must not begin inside the first ridge collision
  // band. Every movement mode has to make progress before any teleport.
@@ -1174,6 +1208,15 @@ try{
  await wait("document.getElementById('interaction-dialog').open&&document.getElementById('interaction-title').textContent==='DIARY'");
  assert.ok(await evaluate('(()=>{const d=document.getElementById("interaction-dialog"),r=d.getBoundingClientRect(),c=document.getElementById("interaction-content");return r.width<=390&&r.right<=390&&r.left>=0&&c.scrollWidth<=c.clientWidth+1&&document.documentElement.scrollWidth<=390})()'),'discovery journal must fit a 390px bottom sheet without horizontal overflow');
  assert.ok((await evaluate("document.getElementById('interaction-content').textContent")).includes('Northern cave'),'mobile journal keeps the discovered cave');
+ const earnedCase=await evaluate("(()=>{const c=document.querySelector('.trophy-case');const tiles=[...c.querySelectorAll('.trophy-tile')];return {total:Number(c.dataset.total),unlocked:Number(c.dataset.unlocked),open:tiles.filter(t=>t.dataset.locked==='0').length,claimableLocked:tiles.filter(t=>t.dataset.locked==='1'&&t.dataset.claimable==='1').length,localClaim:tiles.filter(t=>/^(relic|duel)-/.test(t.dataset.trophyId)&&t.dataset.claimable==='1').length,fit:c.scrollWidth<=c.clientWidth+1&&c.getBoundingClientRect().right<=390,detail:c.querySelector('.trophy-detail')?.textContent||''}})()");
+ assert.equal(earnedCase.total,13,'the mobile case keeps the full catalogue');
+ assert.ok(earnedCase.unlocked>=2,'Frostgate and Duskfall earn region trophies');
+ assert.equal(earnedCase.open,earnedCase.unlocked,'the unlocked count matches the revealed tiles');
+ assert.equal(earnedCase.claimableLocked,0,'locked trophies stay claim-ineligible');
+ assert.equal(earnedCase.localClaim,0,'cave relics and duel marks are never claim-eligible');
+ assert.ok(earnedCase.fit,'the trophy grid fits the mobile journal');
+ assert.ok(earnedCase.detail.length>0&&!earnedCase.detail.includes('???'),'the first earned trophy opens with its real name, rarity and description');
+ await screenshot('trophy-case-mobile');
  await evaluate("document.getElementById('interaction-close').click()");
  await wait("!document.getElementById('interaction-dialog').open");
  await send('Emulation.setDeviceMetricsOverride',{width:430,height:932,deviceScaleFactor:1,mobile:true});

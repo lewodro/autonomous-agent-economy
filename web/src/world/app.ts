@@ -22,6 +22,10 @@ import { QUICK_CHAT_BUBBLE_EXIT_MS, QUICK_CHAT_BUBBLE_MS, QUICK_CHAT_HOLD_MS, QU
 import { withinFarmGuidance } from './scale.js';
 import { FarmClient, FarmHud, CROPS, connectAndSignWallet, createAuth, type FarmSnapshot, type FarmTile, type FarmAccount, type CropKind, type DiscoveryGroupView, type EquipmentItem } from './farm.js';
 import { equipmentIconCanvas, itemIconCanvas, ITEM_ICON_IDS } from './equipment-art.js';
+import { loadLoot, openedChests, visitedCaves } from './frostgate-loot.js';
+import { COMING_SOON_CLAIM_PROVIDER, TROPHY_CATALOG, TROPHY_RARITY_LABELS, loadTrophyState, saveTrophyState, syncTrophyState, trophyClaimable, trophyView, unlockedTrophyCount, type TrophyDefinition, type TrophyEvidence, type TrophyState } from './trophies.js';
+import { trophyCanvas } from './trophy-art.js';
+import { hasRevealedRegion, loadRevealedRegions, showRegionReveal, type RegionRevealId } from './discovery-reveal.js';
 import { copyPublicSolanaAddress, shortPublicSolanaAddress, solscanAccountUrl } from './solscan.js';
 import { SCENIC_SITE_BY_ID } from './scenery.js';
 import { HIDDEN_COMPANION } from './companion.js';
@@ -47,6 +51,11 @@ const player:WorldActor={id:'visitor',type:'human',name:'You',position:settings.
 const renderer=new CanvasWorldRenderer(canvas),keyboard=new KeyboardInput(canvas,{holdDelayMs:QUICK_CHAT_HOLD_MS,onHold:openQuickChat,onHoldEnd:closeQuickChatFromHold}),touch=new TouchJoystickInput($('joystick'),$('joystick-knob'),$<HTMLButtonElement>('interact'));
 const minimap=new WorldMinimap($<HTMLCanvasElement>('minimap-canvas'),$<HTMLButtonElement>('minimap-toggle'),$('minimap-body'),$('minimap-region'),$<HTMLButtonElement>('minimap-journal'));
 const discoveries=new Set(loadDiscoveries());
+// Trophy progress is reconstructed from server discoveries plus the visitor's
+// own local expeditions. Nothing here can grant items, credits or an advantage.
+let trophyState:TrophyState=loadTrophyState();
+const revealedRegions=loadRevealedRegions();
+let trophyToastTimer=0,trophyToastQueue:TrophyDefinition[]=[],trophyToastActive=false;
 // The diary keeps agents and quest progress; discoveries and creatures live in
 // their own visitor-local stores but render in the same journal.
 let diary:DiaryState=loadDiary();
@@ -150,12 +159,83 @@ function showRegionBadge(id:keyof typeof REGIONS):void {
   requestAnimationFrame(()=>regionBadge.classList.add('is-visible'));
   regionLabelTimer=window.setTimeout(()=>{regionBadge.classList.remove('is-visible');regionLabelTimer=0;},1_500);
 }
+/** Evidence is read-only: discoveries, server records and local expedition state. */
+function currentTrophyEvidence():TrophyEvidence {
+  const loot=loadLoot();
+  const regionsSeen=new Set<string>();
+  for(const id of ['frostgate','duskfall'] as const){
+    if(revealedRegions.has(id)||trophyState.unlocked[`region-${id}`])regionsSeen.add(id);
+  }
+  return {
+    discovered:discoveries,
+    serverSites:new Set(farmSnapshot?.account?.discovery?.sites||[]),
+    regionsSeen,
+    loot:loot.items,
+    chestsOpened:openedChests(loot),
+    cavesVisited:visitedCaves(loot),
+    duelWins:trophyState.duels.length,
+  };
+}
+function refreshTrophies(announce=false):TrophyDefinition[] {
+  const result=syncTrophyState(trophyState,currentTrophyEvidence(),Date.now());
+  if(!result.newlyUnlocked.length)return [];
+  trophyState=saveTrophyState(result.state);
+  if(announce)for(const trophy of result.newlyUnlocked)queueTrophyToast(trophy);
+  return result.newlyUnlocked;
+}
+function ensureTrophyToast():HTMLElement {
+  let root=document.getElementById('trophy-toast');
+  if(!root){
+    root=document.createElement('div');root.id='trophy-toast';root.className='trophy-toast';
+    root.setAttribute('role','status');root.setAttribute('aria-live','polite');root.hidden=true;
+    document.body.append(root);
+  }
+  return root;
+}
+function queueTrophyToast(trophy:TrophyDefinition):void {
+  trophyToastQueue.push(trophy);
+  pumpTrophyToast();
+}
+function pumpTrophyToast():void {
+  if(trophyToastActive)return;
+  const trophy=trophyToastQueue.shift();
+  if(!trophy)return;
+  trophyToastActive=true;
+  const root=ensureTrophyToast();
+  root.replaceChildren();
+  const icon=document.createElement('div');icon.className='trophy-toast__icon';icon.append(trophyCanvas(trophy.icon,4));
+  const copy=document.createElement('div');copy.className='trophy-toast__copy';
+  const kicker=document.createElement('span');kicker.textContent='TROPHY UNLOCKED';
+  const name=document.createElement('strong');name.textContent=trophy.name;
+  const rarity=document.createElement('small');rarity.textContent=TROPHY_RARITY_LABELS[trophy.rarity];
+  copy.append(kicker,name,rarity);root.append(icon,copy);
+  root.dataset.rarity=trophy.rarity;
+  root.hidden=false;root.classList.remove('is-visible');
+  requestAnimationFrame(()=>root.classList.add('is-visible'));
+  if(trophyToastTimer)window.clearTimeout(trophyToastTimer);
+  trophyToastTimer=window.setTimeout(()=>{
+    root.classList.remove('is-visible');
+    trophyToastTimer=window.setTimeout(()=>{
+      root.hidden=true;trophyToastActive=false;trophyToastTimer=0;
+      if(trophyToastQueue.length)pumpTrophyToast();
+    },240);
+  },2_600);
+}
+function maybeRevealRegion(region:string):void {
+  if(region!=='duskfall')return;
+  const id:RegionRevealId='duskfall';
+  if(revealedRegions.has(id))return;
+  revealedRegions.add(id);
+  // showRegionReveal persists the seen flag and resolves once it has faded.
+  void showRegionReveal(id).then(shown=>{if(shown)refreshTrophies(true);});
+}
 function syncRegion(announce:boolean):void {
   const next=regionAt(player.position);
   minimap.setRegion(REGIONS[next]);
   if(next===currentRegion)return;
   currentRegion=next;
   if(announce)showRegionBadge(next);
+  maybeRevealRegion(next);
 }
 function recordDiscovery(id:string):void {
   if(discoveries.has(id))return;
@@ -167,6 +247,7 @@ function recordDiscovery(id:string):void {
   updateDiscoverySummary();
   updateQuestGiverMarker();
   showDiscoveryToast(site.label);
+  refreshTrophies(true);
   scheduleDiscoveryReport();
 }
 /** The server owns rewards; a debounced report batches several quick finds. */
@@ -239,12 +320,83 @@ function appendDiscoveryRewards(parent:HTMLElement,recorded:Set<string>):void {
     rewards.append(section);
   }
 }
+function renderTrophyCase(parent:HTMLElement,evidence:TrophyEvidence):void {
+  const section=document.createElement('section');
+  section.className='trophy-case';section.dataset.section='trophies';
+  const unlocked=unlockedTrophyCount(trophyState,evidence);
+  section.dataset.unlocked=String(unlocked);section.dataset.total=String(TROPHY_CATALOG.length);
+  const head=document.createElement('div');head.className='trophy-case__head';
+  text('h3',`TROPHY CASE · ${unlocked} / ${TROPHY_CATALOG.length}`,head);
+  const eligible=TROPHY_CATALOG.filter(trophy=>trophyClaimable(trophy,evidence)).length;
+  const claimable=text('span',`${eligible} CLAIM-ELIGIBLE`,head);claimable.className='trophy-case__claim';
+  section.append(head);
+  text('p','Recognition only: no stats, items or credits. Grey silhouettes are still out there.',section).className='diary-note';
+  const grid=document.createElement('div');grid.className='trophy-grid';section.append(grid);
+  const detail=document.createElement('div');detail.className='trophy-detail';section.append(detail);
+  const tiles=new Map<string,HTMLButtonElement>();
+  const showDetail=(id:string):void=>{
+    const trophy=TROPHY_CATALOG.find(value=>value.id===id);if(!trophy)return;
+    const view=trophyView(trophy,trophyState,evidence);
+    for(const [key,node] of tiles)node.setAttribute('aria-pressed',key===id?'true':'false');
+    detail.replaceChildren();
+    detail.dataset.trophyId=id;detail.dataset.locked=view.unlocked?'0':'1';
+    detail.dataset.claimable=view.claimable?'1':'0';
+    const icon=document.createElement('div');icon.className='trophy-detail__icon';icon.dataset.rarity=trophy.rarity;
+    if(!view.unlocked)icon.dataset.locked='1';
+    icon.append(trophyCanvas(trophy.icon,6));
+    const copy=document.createElement('div');copy.className='trophy-detail__copy';
+    text('h4',view.unlocked?trophy.name:'???',copy);
+    text('p',view.unlocked?trophy.description:'Undiscovered. Keep walking; the world keeps its secrets until you arrive.',copy).className='trophy-detail__desc';
+    const meta=document.createElement('dl');meta.className='trophy-detail__meta';
+    const add=(key:string,value:string)=>{text('dt',key,meta);text('dd',value,meta);};
+    add('RARITY',view.unlocked?TROPHY_RARITY_LABELS[trophy.rarity]:'UNKNOWN');
+    if(view.unlocked)add('EVIDENCE',trophy.authority==='server'?'WORLD ACCOUNT':'THIS BROWSER');
+    if(view.unlocked)add('FOUND',view.unlockedAt?new Date(view.unlockedAt).toLocaleDateString():'THIS VISIT');
+    copy.append(meta);detail.append(icon,copy);
+    const claim=document.createElement('button');claim.type='button';claim.className='trophy-detail__claim';
+    if(!view.unlocked){claim.textContent='LOCKED';claim.disabled=true;}
+    else if(!trophyClaimable(trophy,evidence)){
+      claim.textContent=trophy.authority==='local'?'LOCAL ONLY · NO CLAIM':'NEEDS SERVER RECORD';claim.disabled=true;
+    }else{
+      claim.textContent=COMING_SOON_CLAIM_PROVIDER.label;
+      claim.onclick=async()=>{
+        claim.disabled=true;
+        const outcome=await COMING_SOON_CLAIM_PROVIDER.claim(trophy);
+        const note=text('p',outcome.message,detail);note.className='trophy-claim-note';
+      };
+    }
+    detail.append(claim);
+  };
+  for(const trophy of TROPHY_CATALOG){
+    const view=trophyView(trophy,trophyState,evidence);
+    const tile=document.createElement('button');tile.type='button';
+    tile.className='trophy-tile';tile.dataset.trophyId=trophy.id;
+    tile.dataset.locked=view.unlocked?'0':'1';tile.dataset.rarity=view.unlocked?trophy.rarity:'locked';
+    tile.dataset.claimable=view.claimable?'1':'0';
+    tile.setAttribute('aria-pressed','false');
+    tile.setAttribute('aria-label',view.unlocked?`${trophy.name}, ${TROPHY_RARITY_LABELS[trophy.rarity]}`:'Undiscovered trophy');
+    tile.title=view.unlocked?trophy.name:'???';
+    const art=document.createElement('span');art.className='trophy-tile__art';art.append(trophyCanvas(trophy.icon,3));
+    const name=document.createElement('b');name.textContent=view.unlocked?trophy.name:'???';
+    const rarity=document.createElement('small');rarity.textContent=view.unlocked?TROPHY_RARITY_LABELS[trophy.rarity]:'???';
+    tile.append(art,name,rarity);
+    tile.onclick=()=>showDetail(trophy.id);
+    tiles.set(trophy.id,tile);grid.append(tile);
+  }
+  text('p','Server-recorded discoveries can become optional claims later. Ice-cave relics and duel marks stay in this browser and are never claim-eligible.',section).className='trophy-case__note';
+  parent.append(section);
+  const first=TROPHY_CATALOG.find(trophy=>trophyView(trophy,trophyState,evidence).unlocked)?.id??TROPHY_CATALOG[0]?.id;
+  if(first)showDetail(first);
+}
 function showDiary():void {
   bestiaryKinds=new Set(loadBestiary());
+  refreshTrophies(false);
+  const evidence=currentTrophyEvidence();
   const completed=QUESTS.filter(quest=>diary.quests[quest.id]?.status==='complete').length;
   const recorded=new Set([...discoveries,...(farmSnapshot?.account?.discovery?.sites||[])]);
   show('DIARY');
-  text('p',`${recorded.size} of ${DISCOVERY_SITES.length} places found · ${diary.agents.length} agents met · ${bestiaryKinds.size} of ${CAVE_CREATURES.length} creatures recorded · ${completed} of ${QUESTS.length} quests complete.`).className='diary-summary';
+  text('p',`${recorded.size} of ${DISCOVERY_SITES.length} places found · ${diary.agents.length} agents met · ${bestiaryKinds.size} of ${CAVE_CREATURES.length} creatures recorded · ${completed} of ${QUESTS.length} quests complete · ${unlockedTrophyCount(trophyState,evidence)} of ${TROPHY_CATALOG.length} trophies.`).className='diary-summary';
+  renderTrophyCase(content,evidence);
   const places=document.createElement('section');places.className='diary-section';places.dataset.section='places';
   text('h3','PLACES',places);
   text('p','Interact with caves, ruins, shrines, passes and camps to add them here and to the minimap.',places).className='diary-note';
@@ -919,7 +1071,7 @@ function footstepPuff(position:{x:number;y:number},time:number):void{
 function clampToWorld(position:{x:number;y:number}):{x:number;y:number}{
   return {x:Math.max(WORLD_BOUNDS.minX,Math.min(WORLD_BOUNDS.maxX,position.x)),y:Math.max(WORLD_BOUNDS.minY,Math.min(WORLD_BOUNDS.maxY,position.y))};
 }
-function mergeFarmAccount(account?:FarmAccount|null):void{if(!account||!farmSnapshot)return;farmSnapshot.account=account;farmHud.show(farmSnapshot);renderItemHud();}
+function mergeFarmAccount(account?:FarmAccount|null):void{if(!account||!farmSnapshot)return;farmSnapshot.account=account;farmHud.show(farmSnapshot);renderItemHud();refreshTrophies(false);}
 
 /* ------------------------------------------------ inventory / equipment HUD */
 function equipmentCatalog():EquipmentItem[] {return (farmSnapshot?.equipment?.catalog||[]) as EquipmentItem[];}
@@ -1798,6 +1950,13 @@ $('minimap-journal').onclick=()=>{showDiary();};
 updateDiscoverySummary();
 updateQuestGiverMarker();
 syncRegion(false);
+maybeRevealRegion(currentRegion);
+(window as unknown as {__worldTrophies?:()=>Record<string,unknown>}).__worldTrophies=()=>{
+  const evidence=currentTrophyEvidence();
+  return {unlocked:Object.keys(trophyState.unlocked),earned:TROPHY_CATALOG.filter(trophy=>trophyView(trophy,trophyState,evidence).unlocked).map(trophy=>trophy.id),
+    claimable:TROPHY_CATALOG.filter(trophy=>trophyClaimable(trophy,evidence)).map(trophy=>trophy.id),
+    duels:trophyState.duels.length,total:TROPHY_CATALOG.length};
+};
 character.addEventListener('cancel',event=>{if(!entered)event.preventDefault();});
 $('interaction-close').onclick=()=>dialog.close();dialog.addEventListener('close',()=>{
   // The frame loop already resets input while the dialog is open. Resetting
