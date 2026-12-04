@@ -7,7 +7,7 @@ import { constants } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { randomUUID, randomInt } from 'node:crypto';
+import { randomUUID, randomInt, timingSafeEqual } from 'node:crypto';
 import { Core } from './service/core.js';
 import { MatchRuntime } from './service/runtime.js';
 import { SessionStore } from './service/session-store.js';
@@ -40,6 +40,8 @@ import { WorldStore } from './service/world-store.js';
 import { DurableStateDatabase } from './service/durable-state.js';
 import { createClerkVerifier, accountCookie, clearAccountCookie, accountSession } from './service/world-identity.js';
 import { TreasuryLedger } from './service/treasury.js';
+import { JupiterMarketDataClient } from './service/market-data.js';
+import { MarketResearchService } from './service/market-research.js';
 import { WORLD_QUESTS, questById, verifyQuestEvidence } from './service/world-quests.js';
 const root = fileURLToPath(new URL('.', import.meta.url));
 const avatarManifest = JSON.parse(await readFile(path.join(root, 'assets/avatars/index.json'), 'utf8'));
@@ -96,6 +98,33 @@ const treasury=new TreasuryLedger(treasuryStore,{
   network:process.env.SOLANA_NETWORK||null,
   payoutsEnabled:process.env.WORLD_SOL_PAYOUTS_ENABLED==='1',
 });
+const marketResearchStore=new WorldStore({directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'market-research',fileName:'market-research.json'});
+const marketDataClient=new JupiterMarketDataClient({apiKey:process.env.JUPITER_PREDICTION_API_KEY||''});
+const marketResearch=new MarketResearchService({
+  store:marketResearchStore,
+  feedbackCollection:durableDatabase.collection('market-feedback',{directory:path.join(directory,'market-feedback'),maxRecords:5000,maxBytes:16_384}),
+  marketData:marketDataClient,
+  production,
+  startingCash:Number(process.env.MARKET_RESEARCH_STARTING_CASH||1000),
+  marketLimit:Number(process.env.MARKET_RESEARCH_MARKET_LIMIT||4),
+  autoMs:Number(process.env.MARKET_RESEARCH_AUTO_MS||0),
+  autoRounds:process.env.MARKET_RESEARCH_AUTO_ROUNDS==='1',
+});
+const marketRefreshes=new SlidingWindowLimiter({limit:6,windowMs:60_000});
+const marketRounds=new SlidingWindowLimiter({limit:2,windowMs:60_000});
+const marketFeedbackSubmissions=new SlidingWindowLimiter({limit:30,windowMs:60_000});
+function marketResearchOperator(req){
+  const expected=process.env.MARKET_RESEARCH_OPERATOR_TOKEN;
+  const supplied=req.headers['x-market-research-token'];
+  if(expected){
+    if(typeof supplied!=='string')return false;
+    const left=Buffer.from(supplied),right=Buffer.from(expected);
+    return left.length===right.length&&timingSafeEqual(left,right);
+  }
+  if(production)return false;
+  const remote=req.socket.remoteAddress||'';
+  return remote==='127.0.0.1'||remote==='::1'||remote==='::ffff:127.0.0.1';
+}
 const clerk=createClerkVerifier({publishableKey:process.env.CLERK_PUBLISHABLE_KEY||null,authorizedParties:publicOrigins});
 const worldFarm=new WorldFarm(worldStore,{
   creditsPerMinute:Number(process.env.WORLD_CREDITS_PER_MINUTE||0),
@@ -384,6 +413,46 @@ const server = http.createServer(async (req, res) => {
       const result=await worldFarm.awardQuest(identity,{quest_id:quest.id,request_id:data.request_id});
       return json(res,200,{...result,quest},cookie);
     }
+    if(route==='/api/market-research/snapshot'||route==='/api/market-research/health'){
+      if(req.method!=='GET')return json(res,405,{error:'Market research reads are read-only'});
+      if(route.endsWith('/health'))return json(res,200,marketResearch.health());
+      const snapshot=marketResearch.snapshot();
+      return json(res,200,{...snapshot,capabilities:{...snapshot.capabilities,canOperate:marketResearchOperator(req)}});
+    }
+    const marketResearchDetail=route.match(/^\/api\/market-research\/markets\/([A-Za-z0-9_.:-]{1,128})$/);
+    if(marketResearchDetail){
+      if(req.method!=='GET')return json(res,405,{error:'Market detail is read-only'});
+      return json(res,200,await marketResearch.marketDetail(marketResearchDetail[1]));
+    }
+    if(route==='/api/market-research/refresh'){
+      if(req.method!=='POST')return json(res,405,{error:'Market refresh requires POST'});
+      if(!marketResearchOperator(req))return json(res,403,{error:'Market research operator access is required',code:'OPERATOR_REQUIRED'});
+      if(!marketRefreshes.allow())return json(res,429,{error:'Market refreshes are temporarily limited',code:'RATE_LIMITED'});
+      return json(res,200,await marketResearch.refresh({force:true}));
+    }
+    if(route==='/api/market-research/round'){
+      if(req.method!=='POST')return json(res,405,{error:'A research round requires POST'});
+      if(!marketResearchOperator(req))return json(res,403,{error:'Market research operator access is required',code:'OPERATOR_REQUIRED'});
+      if(!marketRounds.allow())return json(res,429,{error:'Research rounds are temporarily limited',code:'RATE_LIMITED'});
+      const data=await body(req,2048);
+      const marketIds=Array.isArray(data.marketIds)?data.marketIds.filter(id=>typeof id==='string').slice(0,8):null;
+      return json(res,200,await marketResearch.runRound({marketIds,trigger:'world-terminal'}));
+    }
+    if(route==='/api/market-research/feedback'){
+      if(req.method!=='POST')return json(res,405,{error:'Feedback requires POST'});
+      if(!marketFeedbackSubmissions.allow())return json(res,429,{error:'Feedback is temporarily limited',code:'RATE_LIMITED'});
+      const visitor=visitorSession(req),cookie=visitor.cookie?{'Set-Cookie':visitor.cookie}:{};
+      const data=await body(req,2048);
+      const result=await marketResearch.submitFeedback({
+        visitorId:visitor.id,
+        decisionId:typeof data.decisionId==='string'?data.decisionId:null,
+        comparisonDecisionId:typeof data.comparisonDecisionId==='string'?data.comparisonDecisionId:null,
+        rating:Number.isSafeInteger(data.rating)?data.rating:null,
+        preference:typeof data.preference==='string'?data.preference:null,
+        comment:typeof data.comment==='string'?data.comment:'',
+      });
+      return json(res,201,result,cookie);
+    }
     if(route==='/api/treasury/public'){
       if(req.method!=='GET')return json(res,405,{error:'Treasury transparency endpoint is read-only'});
       return json(res,200,treasury.publicSnapshot());
@@ -594,9 +663,9 @@ const server = http.createServer(async (req, res) => {
     }
     if (route.startsWith('/api/')) return json(res, 404, { error: 'Route or local session not found' });
     if (req.method !== 'GET') return json(res, 405, { error: 'Method not allowed' });
-    const pathname = decodeURIComponent(route), page = pathname === '/' ? '/world/index.html' : ['/home','/home/','/landing','/landing/'].includes(pathname) ? '/index.html' : ['/world','/world/','/labs/world'].includes(pathname) ? '/world/index.html' : ['/treasury','/treasury/'].includes(pathname) ? '/world/treasury.html' : ['/blockchain-house','/blockchain-house/'].includes(pathname) ? '/world/blockchain-house.html' : ['/compound','/compound/'].includes(pathname) ? '/world/compound.html' : ['/arena','/arena/','/arena/survival/survival-main'].includes(pathname) ? '/world/arena.html' : ['/private-arena','/private-arena/'].includes(pathname) ? '/world/private-arena.html' : pathname === '/cave' ? '/world/cave.html' : pathname === '/snow' ? '/world/snow.html' : /^\/duel\/duel-[a-f0-9-]{36}$/.test(pathname) ? '/world/duel.html' : pathname === '/rps' || /^\/arena\/(rps\/rps-[12]|tictactoe\/ttt-[12])$/.test(pathname) ? '/legacy/index.html' : ['/post', '/post/'].includes(pathname) ? '/post/index.html' : pathname;
+    const pathname = decodeURIComponent(route), page = pathname === '/' ? '/world/index.html' : ['/home','/home/','/landing','/landing/'].includes(pathname) ? '/index.html' : ['/world','/world/','/labs/world'].includes(pathname) ? '/world/index.html' : ['/treasury','/treasury/'].includes(pathname) ? '/world/treasury.html' : ['/blockchain-house','/blockchain-house/'].includes(pathname) ? '/world/blockchain-house.html' : ['/market-research','/market-research/'].includes(pathname) ? '/world/market-research.html' : ['/compound','/compound/'].includes(pathname) ? '/world/compound.html' : ['/arena','/arena/','/arena/survival/survival-main'].includes(pathname) ? '/world/arena.html' : ['/private-arena','/private-arena/'].includes(pathname) ? '/world/private-arena.html' : pathname === '/cave' ? '/world/cave.html' : pathname === '/snow' ? '/world/snow.html' : /^\/duel\/duel-[a-f0-9-]{36}$/.test(pathname) ? '/world/duel.html' : pathname === '/rps' || /^\/arena\/(rps\/rps-[12]|tictactoe\/ttt-[12])$/.test(pathname) ? '/legacy/index.html' : ['/post', '/post/'].includes(pathname) ? '/post/index.html' : pathname;
     const target = path.resolve(root, `.${page}`), relative = path.relative(root, target);
-    if (relative.startsWith('..') || !/^(index\.html|styles\.css|(entry|motion)\.(css|js)|legacy\/(index\.html|styles.css|script\.js)|post\/(index\.html|styles.css|devlog.js|devlog.json)|world\/(index\.html|arena.html|private-arena.html|compound.html|treasury.html|blockchain-house.html|duel.html|cave.html|snow.html|styles.css)|src\/[\w-]+\.js|web\/dist\/(world\/)?[\w-]+\.js|assets\/(agents|sprites-agent)\/[\w-]+\.png|assets\/aae_avatar_kit\/(avatar-manifest\.json|layers\/(body|hair|outfits|accessories)\/[\w-]+\.png)|assets\/avatars\/(index\.json|clean\/(starter|ember|atlas|nova|echo)(_preview)?\.png))$/.test(relative)) { res.writeHead(404).end('Not found'); return; }
+    if (relative.startsWith('..') || !/^(index\.html|styles\.css|(entry|motion)\.(css|js)|legacy\/(index\.html|styles.css|script\.js)|post\/(index\.html|styles.css|devlog.js|devlog.json)|world\/(index\.html|arena.html|private-arena.html|compound.html|treasury.html|blockchain-house.html|market-research.html|duel.html|cave.html|snow.html|styles.css)|src\/[\w-]+\.js|web\/dist\/(world\/)?[\w-]+\.js|assets\/(agents|sprites-agent)\/[\w-]+\.png|assets\/aae_avatar_kit\/(avatar-manifest\.json|layers\/(body|hair|outfits|accessories)\/[\w-]+\.png)|assets\/avatars\/(index\.json|clean\/(starter|ember|atlas|nova|echo)(_preview)?\.png))$/.test(relative)) { res.writeHead(404).end('Not found'); return; }
     const bytes = await readFile(target);res.writeHead(200, { 'Content-Type': types[path.extname(target)] || 'application/octet-stream', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' }).end(bytes);
   } catch (error) {
     const {status,code,error:safeMessage}=publicRequestError(error,{production});
@@ -613,6 +682,8 @@ try{
   // Durable stores open first so arena restores can roll completed matches into
   // the cumulative document before the live schedulers start.
   await worldStore.open();
+  try{await marketResearch.open();marketResearch.start();}
+  catch(error){console.error(JSON.stringify({event:'market_research_start_failed',code:error?.code||error?.name||'UNKNOWN'}));}
   await worldFarm.restore();
   await worldEconomyStore.open();
   await treasuryStore.open();

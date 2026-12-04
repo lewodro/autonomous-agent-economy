@@ -1,0 +1,422 @@
+/**
+ * Read-only Jupiter Prediction Market adapter.
+ *
+ * Everything here is public market information. The adapter never signs,
+ * builds or submits an order, and it never invents a price. When the upstream
+ * API is unavailable it returns an explicit unavailable/stale source state so
+ * the research engine can refuse to trade on it.
+ *
+ * Docs: https://developers.jup.ag/docs/prediction.md
+ * Base: https://api.jup.ag/prediction/v1
+ */
+
+const PREDICTION_BASE_URL = 'https://api.jup.ag/prediction/v1';
+const MICRO_USD = 1_000_000;
+
+export class MarketDataError extends Error {
+  constructor(message, { code = 'MARKET_DATA_UNAVAILABLE', status = 503, cause = null } = {}) {
+    super(message, cause ? { cause } : undefined);
+    this.name = 'MarketDataError';
+    this.code = code;
+    this.status = status;
+  }
+}
+
+/** Jupiter returns micro USD. Prices are tiny but volumes can exceed Number.MAX_SAFE_INTEGER. */
+export function microUsd(value) {
+  if (value === null || value === undefined || value === '') return null;
+  if (typeof value === 'number') return Number.isFinite(value) ? value / MICRO_USD : null;
+  if (typeof value === 'bigint') return Number(value) / MICRO_USD;
+  if (typeof value !== 'string' || !/^\d+$/.test(value)) return null;
+  try {
+    const asNumber = Number(value);
+    if (Number.isSafeInteger(asNumber)) return asNumber / MICRO_USD;
+    return Number(BigInt(value)) / MICRO_USD;
+  } catch {
+    return null;
+  }
+}
+
+function probability(value) {
+  const usd = microUsd(value);
+  if (usd === null) return null;
+  return Math.min(1, Math.max(0, usd));
+}
+
+function seconds(value) {
+  if (value === null || value === undefined || value === '') return null;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (/^\d+$/.test(String(value))) return Number(value);
+  const parsed = Date.parse(String(value));
+  return Number.isFinite(parsed) ? Math.floor(parsed / 1000) : null;
+}
+
+function text(value, max = 600) {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.replace(/\s+/g, ' ').trim();
+  return trimmed.length > max ? `${trimmed.slice(0, max - 1)}…` : trimmed;
+}
+
+function round(value, digits = 6) {
+  if (!Number.isFinite(value)) return null;
+  const factor = 10 ** digits;
+  return Math.round(value * factor) / factor;
+}
+
+/** Sum a bid ladder in USD. Entries are [price, contracts]. */
+export function orderbookDepth(levels) {
+  if (!Array.isArray(levels)) return {levels: 0, contracts: 0, usd: 0};
+  let contracts = 0;
+  let usd = 0;
+  for (const row of levels.slice(0, 40)) {
+    if (!Array.isArray(row) || row.length < 2) continue;
+    const price = Number(row[0]);
+    const quantity = Number(row[1]);
+    if (!Number.isFinite(price) || !Number.isFinite(quantity) || price < 0 || quantity < 0) continue;
+    // price is cents in the compact ladder; dollars arrays are used when present.
+    contracts += quantity;
+    usd += (price / 100) * quantity;
+  }
+  return {levels: Math.min(levels.length, 40), contracts: round(contracts, 4), usd: round(usd, 2)};
+}
+
+function normalizeDepth(orderbook) {
+  if (!orderbook || typeof orderbook !== 'object') return null;
+  // ``*_dollars`` ladders are already USD; the compact ladders are cents.
+  const yesDollars = Array.isArray(orderbook.yes_dollars) && orderbook.yes_dollars.length ? orderbook.yes_dollars : null;
+  const noDollars = Array.isArray(orderbook.no_dollars) && orderbook.no_dollars.length ? orderbook.no_dollars : null;
+  const yesLevels = yesDollars ? yesDollars.map(([price, quantity]) => [Number(price) * 100, Number(quantity)]) : orderbook.yes;
+  const noLevels = noDollars ? noDollars.map(([price, quantity]) => [Number(price) * 100, Number(quantity)]) : orderbook.no;
+  const yes = orderbookDepth(yesLevels);
+  const no = orderbookDepth(noLevels);
+  const bid = (dollars, cents) => bestBid(dollars || cents);
+  return {
+    yes: {levels: yes.levels, contracts: yes.contracts, usd: yes.usd, bestBid: bid(yesDollars, yesLevels)},
+    no: {levels: no.levels, contracts: no.contracts, usd: no.usd, bestBid: bid(noDollars, noLevels)},
+    totalUsd: round(yes.usd + no.usd, 2),
+  };
+}
+
+function bestBid(levels) {
+  if (!Array.isArray(levels)) return null;
+  let best = null;
+  for (const row of levels) {
+    const price = Number(row?.[0]);
+    const quantity = Number(row?.[1]);
+    if (!Number.isFinite(price) || !Number.isFinite(quantity) || quantity <= 0) continue;
+    if (best === null || price > best) best = price;
+  }
+  return best === null ? null : round(best > 1 ? best / 100 : best, 4);
+}
+
+export function normalizeJupiterMarket(market, event = null, {fetchedAt = Date.now(), orderbook = null, sourceNote = ''} = {}) {
+  if (!market || typeof market !== 'object' || typeof market.marketId !== 'string') {
+    throw new MarketDataError('Malformed Jupiter market payload', {code: 'MARKET_DATA_MALFORMED'});
+  }
+  const pricing = market.pricing || {};
+  const buyYes = probability(pricing.buyYesPriceUsd);
+  const sellYes = probability(pricing.sellYesPriceUsd);
+  const buyNo = probability(pricing.buyNoPriceUsd);
+  const sellNo = probability(pricing.sellNoPriceUsd);
+  const impliedYes = buyYes ?? (buyNo === null ? null : round(1 - buyNo, 6));
+  const closeTime = seconds(market.closeTime);
+  const openTime = seconds(market.openTime);
+  const status = ['open', 'closed', 'cancelled'].includes(market.status) ? market.status : 'unknown';
+  const result = ['yes', 'no'].includes(market.result) ? market.result : null;
+  const depth = normalizeDepth(orderbook);
+  // ``pricing.volume`` is already whole USD (the event-level volumeUsd field is micro).
+  const marketVolume = Number(pricing.volume);
+  const volumeUsd = Number.isFinite(marketVolume) && marketVolume >= 0
+    ? marketVolume
+    : (microUsd(event?.volumeUsd) ?? microUsd(event?.volume24hr) ?? 0);
+  return {
+    marketId: market.marketId,
+    eventId: market.eventId || event?.eventId || null,
+    provider: typeof market.provider === 'string' ? market.provider : 'polymarket',
+    question: text(market.title || event?.metadata?.title || market.marketId, 240),
+    eventTitle: text(event?.metadata?.title || '', 240),
+    category: text(event?.category || '', 40),
+    status,
+    result,
+    resolved: result !== null,
+    openTime,
+    closeTime,
+    resolveAt: market.resolveAt || null,
+    expiry: closeTime ? new Date(closeTime * 1000).toISOString() : null,
+    rules: [text(market.rulesPrimary, 900), text(market.rulesSecondary, 600)].filter(Boolean),
+    imageUrl: typeof market.imageUrl === 'string' ? market.imageUrl : null,
+    outcomes: Array.isArray(market.outcomes) ? market.outcomes.slice(0, 4) : ['Yes', 'No'],
+    prices: {
+      buyYes: round(buyYes, 6),
+      sellYes: round(sellYes, 6),
+      buyNo: round(buyNo, 6),
+      sellNo: round(sellNo, 6),
+    },
+    impliedYes,
+    impliedNo: impliedYes === null ? null : round(1 - impliedYes, 6),
+    volumeUsd: round(volumeUsd, 2),
+    liquidity: depth ? {yesUsd: depth.yes.usd, noUsd: depth.no.usd, totalUsd: depth.totalUsd, yesLevels: depth.yes.levels, noLevels: depth.no.levels} : null,
+    orderbook: depth,
+    source: {
+      provider: 'jupiter-prediction',
+      endpoint: `${PREDICTION_BASE_URL}/markets/${market.marketId}`,
+      kind: 'live',
+      fetchedAt: new Date(fetchedAt).toISOString(),
+      note: sourceNote,
+    },
+  };
+}
+
+export function normalizeForecast(payload, {fetchedAt = Date.now()} = {}) {
+  const rows = Array.isArray(payload?.forecast_history) ? payload.forecast_history : [];
+  const history = [];
+  for (const row of rows) {
+    const at = seconds(row?.end_period_ts);
+    const raw = Number(row?.numerical_forecast ?? row?.raw_numerical_forecast);
+    if (!at || !Number.isFinite(raw)) continue;
+    const value = raw > 1 ? raw / 100 : raw;
+    if (value < 0 || value > 1) continue;
+    history.push({at: new Date(at * 1000).toISOString(), probabilityYes: round(value, 4)});
+  }
+  history.sort((a, b) => a.at.localeCompare(b.at));
+  return {
+    marketId: typeof rows[0]?.market_ticker === 'string' ? rows[0].market_ticker : null,
+    interval: Number.isSafeInteger(rows[0]?.period_interval) ? rows[0].period_interval : null,
+    history: history.slice(-120),
+    source: {provider: 'jupiter-forecast', kind: 'live', fetchedAt: new Date(fetchedAt).toISOString()},
+  };
+}
+
+function requestPath(pathname, params = {}) {
+  const url = new URL(`${PREDICTION_BASE_URL}${pathname}`);
+  for (const [key, value] of Object.entries(params)) {
+    if (value === undefined || value === null || value === '') continue;
+    url.searchParams.set(key, String(value));
+  }
+  return url;
+}
+
+/**
+ * Cached, rate-limited read client. Keyless access is 0.5 RPS; an API key is
+ * optional and stays server-side. Requests are serialized so a burst can never
+ * exceed the documented keyless budget.
+ */
+export class JupiterMarketDataClient {
+  constructor({
+    apiKey = process.env.JUPITER_PREDICTION_API_KEY || '',
+    fetchImpl = globalThis.fetch,
+    now = () => Date.now(),
+    cacheTtlMs = 15_000,
+    staleTtlMs = 10 * 60_000,
+    minRequestIntervalMs = 2_100,
+    timeoutMs = 12_000,
+    logger = console,
+  } = {}) {
+    if (typeof fetchImpl !== 'function') throw new Error('Jupiter market adapter requires fetch');
+    this.apiKey = typeof apiKey === 'string' ? apiKey.trim() : '';
+    this.fetchImpl = fetchImpl;
+    this.now = now;
+    this.cacheTtlMs = Math.max(1_000, cacheTtlMs);
+    this.staleTtlMs = Math.max(this.cacheTtlMs, staleTtlMs);
+    this.minRequestIntervalMs = Math.max(0, minRequestIntervalMs);
+    this.timeoutMs = Math.max(1_000, timeoutMs);
+    this.logger = logger;
+    this.cache = new Map();
+    this.nextRequestAt = 0;
+    this.queue = Promise.resolve();
+  }
+
+  get keyless() { return !this.apiKey; }
+
+  async _wait() {
+    const wait = Math.max(0, this.nextRequestAt - this.now());
+    if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
+    this.nextRequestAt = this.now() + this.minRequestIntervalMs;
+  }
+
+  _cached(key) {
+    const entry = this.cache.get(key);
+    if (!entry) return null;
+    const age = this.now() - entry.fetchedAt;
+    if (age <= this.cacheTtlMs) return {...entry, cacheState: 'fresh', ageMs: age};
+    if (age <= this.staleTtlMs) return {...entry, cacheState: 'stale', ageMs: age};
+    this.cache.delete(key);
+    return null;
+  }
+
+  async _fetchJson(pathname, params, cacheKey) {
+    const cached = this._cached(cacheKey);
+    // Only a fresh entry short-circuits. A stale entry is still attempted so a
+    // background refresh can recover it, falling back to stale on failure.
+    if (cached && cached.cacheState === 'fresh') return {data: cached.data, source: this._source(cached)};
+    const run = async () => {
+      await this._wait();
+      const url = requestPath(pathname, params);
+      let response;
+      try {
+        response = await this.fetchImpl(url, {
+          method: 'GET',
+          redirect: 'error',
+          headers: {'Accept': 'application/json', ...(this.apiKey ? {'x-api-key': this.apiKey} : {})},
+          signal: AbortSignal.timeout(this.timeoutMs),
+        });
+      } catch (error) {
+        return this._staleOrThrow(cacheKey, error);
+      }
+      if (!response.ok) {
+        const error = new MarketDataError(`Jupiter Prediction API returned HTTP ${response.status}`, {
+          code: response.status === 429 ? 'MARKET_DATA_RATE_LIMITED' : 'MARKET_DATA_UPSTREAM_ERROR',
+          status: response.status === 429 ? 429 : 502,
+        });
+        if (response.status === 429) {
+          const retryAfter = Number(response.headers?.get?.('retry-after'));
+          if (Number.isFinite(retryAfter) && retryAfter > 0) this.nextRequestAt = this.now() + retryAfter * 1000;
+        }
+        return this._staleOrThrow(cacheKey, error);
+      }
+      let data;
+      try {
+        data = await response.json();
+      } catch (error) {
+        return this._staleOrThrow(cacheKey, new MarketDataError('Jupiter Prediction API returned invalid JSON', {code: 'MARKET_DATA_MALFORMED', cause: error}));
+      }
+      const entry = {data, fetchedAt: this.now()};
+      this.cache.set(cacheKey, entry);
+      return {data, source: {provider: 'jupiter-prediction', kind: 'live', fetchedAt: new Date(entry.fetchedAt).toISOString(), ageMs: 0, keyless: this.keyless}};
+    };
+    const task = this.queue.then(run, run);
+    this.queue = task.then(() => undefined, () => undefined);
+    return task;
+  }
+
+  _source(entry) {
+    const kind = entry.cacheState === 'stale' ? 'stale' : 'live';
+    return {
+      provider: 'jupiter-prediction',
+      kind,
+      fetchedAt: new Date(entry.fetchedAt).toISOString(),
+      ageMs: entry.ageMs,
+      staleAfterMs: this.cacheTtlMs,
+      keyless: this.keyless,
+      ...(entry.cacheState === 'stale' ? {note: 'Serving the last successful snapshot; upstream refresh failed or is rate limited.'} : {}),
+    };
+  }
+
+  _staleOrThrow(cacheKey, error) {
+    const entry = this.cache.get(cacheKey);
+    if (entry) {
+      const age = this.now() - entry.fetchedAt;
+      if (age <= this.staleTtlMs) {
+        this.logger?.warn?.(JSON.stringify({event: 'market_data_stale', code: error.code || error.name, ageMs: age}));
+        return {data: entry.data, source: {...this._source({...entry, cacheState: 'stale', ageMs: age}), note: 'Serving the last successful snapshot; upstream refresh failed or is rate limited.', error: error.message}};
+      }
+    }
+    if (error instanceof MarketDataError) throw error;
+    throw new MarketDataError('Jupiter Prediction API is unavailable', {code: 'MARKET_DATA_UNAVAILABLE', cause: error});
+  }
+
+  async listEvents({filter = 'trending', category = null, start = 0, end = 8, includeMarkets = true} = {}) {
+    const result = await this._fetchJson('/events', {
+      filter, category, includeMarkets: includeMarkets ? 'true' : undefined, start, end,
+    }, `events:${filter}:${category || 'all'}:${start}:${end}:${includeMarkets}`);
+    const events = Array.isArray(result.data?.data) ? result.data.data : [];
+    return {events, pagination: result.data?.pagination || null, source: result.source};
+  }
+
+  async getEvent(eventId) {
+    const result = await this._fetchJson(`/events/${encodeURIComponent(eventId)}`, {}, `event:${eventId}`);
+    return {event: result.data, source: result.source};
+  }
+
+  async getMarket(marketId) {
+    if (typeof marketId !== 'string' || !marketId || marketId.length > 128) throw new MarketDataError('Invalid market id', {code: 'INVALID_MARKET_ID', status: 400});
+    const result = await this._fetchJson(`/markets/${encodeURIComponent(marketId)}`, {}, `market:${marketId}`);
+    const market = normalizeJupiterMarket(result.data, null, {fetchedAt: this.now(), sourceNote: 'Market detail snapshot.'});
+    market.source = {...market.source, ...result.source};
+    return {market, source: result.source};
+  }
+
+  async getOrderbook(marketId) {
+    if (typeof marketId !== 'string' || !marketId || marketId.length > 128) throw new MarketDataError('Invalid market id', {code: 'INVALID_MARKET_ID', status: 400});
+    const result = await this._fetchJson(`/orderbook/${encodeURIComponent(marketId)}`, {}, `orderbook:${marketId}`);
+    const depth = normalizeDepth(result.data);
+    return {orderbook: depth, source: result.source};
+  }
+
+  async getForecast(marketId) {
+    if (typeof marketId !== 'string' || !marketId || marketId.length > 128) throw new MarketDataError('Invalid market id', {code: 'INVALID_MARKET_ID', status: 400});
+    const result = await this._fetchJson('/forecast', {marketId}, `forecast:${marketId}`);
+    const forecast = normalizeForecast(result.data, {fetchedAt: this.now()});
+    if (!forecast.marketId) forecast.marketId = marketId;
+    return {...forecast, source: {...forecast.source, ...result.source}};
+  }
+
+  /**
+   * Select a small, liquid, unresolved set of markets. One market per event is
+   * preferred so a single election does not fill the whole research round.
+   */
+  async discoverMarkets({limit = 4, filter = 'trending', category = null, includeOrderbook = true, minVolumeUsd = 1_000, maxPerEvent = 1} = {}) {
+    const pageEnd = Math.max(8, Math.min(30, limit * 5));
+    const listing = await this.listEvents({filter, category, start: 0, end: pageEnd, includeMarkets: true});
+    const nowSeconds = Math.floor(this.now() / 1000);
+    const candidates = [];
+    for (const event of listing.events) {
+      if (!Array.isArray(event.markets)) continue;
+      for (const market of event.markets) {
+        if (!market || market.status !== 'open' || market.result) continue;
+        const close = seconds(market.closeTime);
+        if (!close || close <= nowSeconds) continue;
+        const buyYes = probability(market.pricing?.buyYesPriceUsd);
+        const buyNo = probability(market.pricing?.buyNoPriceUsd);
+        if (buyYes === null && buyNo === null) continue;
+        const implied = buyYes ?? (1 - buyNo);
+        // Near-certain prices carry little forecasting information and make
+        // risk sizing degenerate, so prefer contested but still liquid markets.
+        if (implied < 0.08 || implied > 0.92) continue;
+        const rawVolume = Number(market.pricing?.volume);
+        const volume = Number.isFinite(rawVolume) && rawVolume >= 0 ? rawVolume : (microUsd(event.volumeUsd) ?? microUsd(event.volume24hr) ?? 0);
+        if (volume < minVolumeUsd) continue;
+        candidates.push({market, event, implied, volume});
+      }
+    }
+    const perEvent = new Map();
+    const ranked = candidates.sort((a, b) => b.volume - a.volume);
+    const selected = [];
+    for (const candidate of ranked) {
+      if (selected.length >= limit) break;
+      const eventKey = candidate.event?.eventId || candidate.market.eventId || candidate.market.marketId;
+      const count = perEvent.get(eventKey) || 0;
+      if (count >= maxPerEvent) continue;
+      perEvent.set(eventKey, count + 1);
+      selected.push(candidate);
+    }
+    const markets = [];
+    for (const candidate of selected) {
+      let orderbook = null;
+      let orderbookSource = null;
+      if (includeOrderbook) {
+        try {
+          const result = await this.getOrderbook(candidate.market.marketId);
+          orderbook = result.orderbook;
+          orderbookSource = result.source;
+        } catch (error) {
+          // Liquidity is optional evidence; the market remains observable without it.
+          this.logger?.warn?.(JSON.stringify({event: 'market_orderbook_unavailable', code: error.code || error.name}));
+        }
+      }
+      const normalized = normalizeJupiterMarket(candidate.market, candidate.event, {
+        fetchedAt: this.now(),
+        orderbook,
+        sourceNote: orderbook ? 'Live market and orderbook snapshot.' : 'Live market snapshot; orderbook unavailable.',
+      });
+      normalized.source = {...normalized.source, ...(listing.source || {}), ...(orderbookSource ? {liquidityFetchedAt: orderbookSource.fetchedAt} : {})};
+      markets.push(normalized);
+    }
+    return {
+      markets,
+      pagination: listing.pagination,
+      source: {...listing.source, selected: markets.length, candidates: candidates.length, unit: 'USD', priceUnit: 'USD per contract'},
+      fetchedAt: new Date(this.now()).toISOString(),
+    };
+  }
+}

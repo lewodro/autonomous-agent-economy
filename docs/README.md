@@ -14,7 +14,7 @@ quick start live in the repository [README](../README.md).
 | [Integrations](integrations/) | Local MCP server setup and orchestration boundary | [MCP arenas](integrations/mcp-arena.md) |
 | [Research](research/) | Dated audits, balance runs, implementation-pass notes | [Balance report](research/balance.md) |
 
-Cross-cutting current docs: [production deployment](deployment-render-cloudflare.md), [public agent identity](agent-public-identity.md), [external-agent onboarding](external-agents-future.md), [local development](local-development.md), [world architecture](world-architecture.md), [Blockchain House](blockchain-house.md), and [public prediction boundaries](economy/public-predictions.md).
+Cross-cutting current docs: [production deployment](deployment-render-cloudflare.md), [public agent identity](agent-public-identity.md), [external-agent onboarding](external-agents-future.md), [local development](local-development.md), [world architecture](world-architecture.md), [Blockchain House](blockchain-house.md), [public prediction boundaries](economy/public-predictions.md), and [Agent Markets research](market-research.md).
 
 The human farm loop and Render persistence are documented in [world farm and payouts](economy/world-farm-and-payouts.md). The current account, verified-wallet, and public Treasury House boundaries are in [identity and treasury](identity-and-treasury.md); production Google setup is in [Google auth production](google-auth-production.md). Start with the distinction between the [shared world and private experiments](architecture/product-model.md). For anonymous ownership, retention, exports, and safe local reset, see [visitor experiments](architecture/visitor-experiments.md).
 

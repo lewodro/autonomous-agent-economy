@@ -1,0 +1,798 @@
+import { createHash, randomUUID } from 'node:crypto';
+import {
+  assessForecast,
+  createPortfolio,
+  openPaperPosition,
+  portfolioEquity,
+  portfolioSummary,
+  pushEquityPoint,
+  settleMarketPositions,
+} from './paper-trading.js';
+import {
+  BASELINE_PROFILE,
+  MARKET_AGENT_PROFILES,
+  MarketForecastAdapter,
+  baselineForecast,
+  marketModelConfig,
+  profileById,
+} from './market-model.js';
+
+const ALL_PROFILES = [...MARKET_AGENT_PROFILES, BASELINE_PROFILE];
+const STATE_VERSION = 1;
+const MAX_DECISIONS = 5_000;
+const MAX_ROUNDS = 60;
+const MAX_AGENT_RUNS = 40;
+
+const clampInt = (value, min, max, fallback) => {
+  const number = Number(value);
+  return Number.isSafeInteger(number) ? Math.min(max, Math.max(min, number)) : fallback;
+};
+
+function nowIso(clock) { return new Date(clock()).toISOString(); }
+
+function compactMarket(market) {
+  return {
+    marketId: market.marketId,
+    eventId: market.eventId,
+    provider: market.provider,
+    question: market.question,
+    eventTitle: market.eventTitle,
+    category: market.category,
+    status: market.status,
+    result: market.result,
+    resolved: market.resolved,
+    closeTime: market.closeTime,
+    expiry: market.expiry,
+    prices: {...market.prices},
+    impliedYes: market.impliedYes,
+    impliedNo: market.impliedNo,
+    volumeUsd: market.volumeUsd,
+    liquidity: market.liquidity ? {...market.liquidity} : null,
+    rules: Array.isArray(market.rules) ? market.rules.slice(0, 2) : [],
+    outcomes: Array.isArray(market.outcomes) ? market.outcomes.slice(0, 4) : ['Yes', 'No'],
+    source: {...market.source},
+  };
+}
+
+function publicMarket(market) {
+  return {
+    ...compactMarket(market),
+    orderbook: market.orderbook ? {
+      yes: {...market.orderbook.yes},
+      no: {...market.orderbook.no},
+      totalUsd: market.orderbook.totalUsd,
+    } : null,
+    history: Array.isArray(market.history) ? market.history.slice(-40) : [],
+  };
+}
+
+function hydratePortfolio(saved, startingCash, at) {
+  const base = createPortfolio({startingCash, at});
+  if (!saved || typeof saved !== 'object') return base;
+  return {
+    ...base,
+    ...saved,
+    positions: Array.isArray(saved.positions) ? saved.positions.filter(Boolean) : [],
+    settled: Array.isArray(saved.settled) ? saved.settled.filter(Boolean) : [],
+    equityCurve: Array.isArray(saved.equityCurve) && saved.equityCurve.length ? saved.equityCurve.slice(-5_000) : base.equityCurve,
+  };
+}
+
+function hydrateState(saved, {startingCash, clock}) {
+  const at = nowIso(clock);
+  if (!saved || typeof saved !== 'object' || saved.version !== STATE_VERSION) {
+    const agents = {};
+    for (const profile of ALL_PROFILES) {
+      agents[profile.id] = {
+        profile,
+        portfolio: createPortfolio({startingCash, at}),
+        status: profile.baseline ? {kind: 'ready', message: 'Deterministic control'} : {kind: 'idle', message: 'Awaiting the first model round'},
+        runs: [],
+        lastRunAt: null,
+        lastDecisionAt: null,
+      };
+    }
+    return {
+      version: STATE_VERSION,
+      createdAt: at,
+      updatedAt: at,
+      startingCash,
+      markets: [],
+      marketSource: {provider: 'jupiter-prediction', kind: 'unavailable', message: 'No market snapshot has been fetched yet.', fetchedAt: null},
+      marketsFetchedAt: null,
+      agents,
+      decisions: [],
+      resolutions: {},
+      rounds: [],
+      feedback: {count: 0, ratingSum: 0, comparisons: {a: 0, b: 0, tie: 0}},
+      config: {startingCash},
+    };
+  }
+  const state = {
+    ...saved,
+    startingCash,
+    markets: Array.isArray(saved.markets) ? saved.markets : [],
+    decisions: Array.isArray(saved.decisions) ? saved.decisions : [],
+    resolutions: saved.resolutions && typeof saved.resolutions === 'object' ? saved.resolutions : {},
+    rounds: Array.isArray(saved.rounds) ? saved.rounds.slice(0, MAX_ROUNDS) : [],
+    agents: saved.agents && typeof saved.agents === 'object' ? saved.agents : {},
+    feedback: saved.feedback && typeof saved.feedback === 'object'
+      ? {count: 0, ratingSum: 0, comparisons: {a: 0, b: 0, tie: 0}, ...saved.feedback, comparisons: {a: 0, b: 0, tie: 0, ...(saved.feedback.comparisons || {})}}
+      : {count: 0, ratingSum: 0, comparisons: {a: 0, b: 0, tie: 0}},
+    marketSource: saved.marketSource || {provider: 'jupiter-prediction', kind: 'unavailable', message: 'No market snapshot has been fetched yet.'},
+  };
+  for (const profile of ALL_PROFILES) {
+    const existing = state.agents[profile.id];
+    state.agents[profile.id] = {
+      profile,
+      portfolio: hydratePortfolio(existing?.portfolio, startingCash, at),
+      status: existing?.status || (profile.baseline ? {kind: 'ready', message: 'Deterministic control'} : {kind: 'idle', message: 'Awaiting the first model round'}),
+      runs: Array.isArray(existing?.runs) ? existing.runs.slice(0, MAX_AGENT_RUNS) : [],
+      lastRunAt: existing?.lastRunAt || null,
+      lastDecisionAt: existing?.lastDecisionAt || null,
+    };
+  }
+  return state;
+}
+
+export class MarketResearchService {
+  constructor({
+    store,
+    feedbackCollection = null,
+    marketData,
+    modelConfig = null,
+    fetchImpl = globalThis.fetch,
+    clock = () => Date.now(),
+    logger = console,
+    startingCash = 1_000,
+    marketLimit = 4,
+    autoMs = 0,
+    autoRounds = false,
+    production = false,
+  } = {}) {
+    if (!store) throw new Error('MarketResearchService requires a WorldStore');
+    if (!marketData) throw new Error('MarketResearchService requires a market data client');
+    this.store = store;
+    this.feedbackCollection = feedbackCollection;
+    this.marketData = marketData;
+    this.clock = clock;
+    this.logger = logger;
+    this.startingCash = Number.isFinite(startingCash) && startingCash > 0 ? startingCash : 1_000;
+    this.marketLimit = clampInt(marketLimit, 1, 8, 4);
+    this.autoMs = clampInt(autoMs, 0, 86_400_000, 0);
+    this.autoRounds = Boolean(autoRounds);
+    this.production = Boolean(production);
+    this.modelConfig = modelConfig || marketModelConfig(process.env, {production});
+    this.model = new MarketForecastAdapter({config: this.modelConfig, fetchImpl, now: clock, logger});
+    this.state = null;
+    this.queue = Promise.resolve();
+    this.timer = null;
+  }
+
+  async open() {
+    await this.store.open();
+    const saved = await this.store.load();
+    this.state = hydrateState(saved, {startingCash: this.startingCash, clock: this.clock});
+    this._markets = new Map(this.state.markets.map(market => [market.marketId, market]));
+    await this._restoreFeedbackAggregate();
+    if (!saved) await this.save();
+    return this;
+  }
+
+  async _restoreFeedbackAggregate() {
+    if (!this.feedbackCollection) return;
+    try {
+      const entries = await this.feedbackCollection.entries();
+      const aggregate = {count: 0, ratingSum: 0, comparisons: {a: 0, b: 0, tie: 0}};
+      for (const [, record] of entries) {
+        if (!record || typeof record !== 'object') continue;
+        aggregate.count += 1;
+        if (Number.isSafeInteger(record.rating) && record.rating >= 1 && record.rating <= 5) aggregate.ratingSum += record.rating;
+        if (['a', 'b', 'tie'].includes(record.preference)) aggregate.comparisons[record.preference] += 1;
+      }
+      this.state.feedback = aggregate;
+    } catch (error) {
+      this.logger?.warn?.(JSON.stringify({event: 'market_feedback_restore_failed', code: error.code || error.name}));
+    }
+  }
+
+  async save() {
+    this.state.updatedAt = nowIso(this.clock);
+    await this.store.save(this.state);
+  }
+
+  _serialize(task) {
+    const run = this.queue.then(task, task);
+    this.queue = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  _markMarketsStale(message) {
+    this.state.markets = this.state.markets.map(market => ({
+      ...market,
+      source: {...market.source, kind: 'stale', note: message, staleAt: nowIso(this.clock)},
+    }));
+    this._markets = new Map(this.state.markets.map(market => [market.marketId, market]));
+  }
+
+  async _refreshUnsafe({force = false} = {}) {
+    const fetchedAt = this.state.marketsFetchedAt ? Date.parse(this.state.marketsFetchedAt) : 0;
+    if (!force && fetchedAt && this.clock() - fetchedAt < 15_000 && this.state.markets.length) {
+      return {markets: this.state.markets, source: this.state.marketSource, cached: true};
+    }
+    try {
+      const result = await this.marketData.discoverMarkets({
+        limit: this.marketLimit,
+        includeOrderbook: true,
+        filter: process.env.MARKET_RESEARCH_FILTER || 'trending',
+        category: process.env.MARKET_RESEARCH_CATEGORY || null,
+      });
+      this.state.markets = result.markets;
+      this.state.marketSource = {...result.source, kind: 'live'};
+      this.state.marketsFetchedAt = result.fetchedAt || nowIso(this.clock);
+      this._markets = new Map(this.state.markets.map(market => [market.marketId, market]));
+      await this._reconcileUnsafe();
+      await this.save();
+      return {markets: this.state.markets, source: this.state.marketSource, cached: false};
+    } catch (error) {
+      const message = error?.code === 'MARKET_DATA_RATE_LIMITED'
+        ? 'Jupiter rate limited the refresh; no new snapshot was created.'
+        : 'Jupiter market data is unavailable; no new snapshot was created.';
+      this._markMarketsStale(message);
+      this.state.marketSource = {
+        provider: 'jupiter-prediction',
+        kind: 'unavailable',
+        message,
+        errorCode: error?.code || error?.name || 'MARKET_DATA_UNAVAILABLE',
+        fetchedAt: this.state.marketsFetchedAt,
+        checkedAt: nowIso(this.clock),
+      };
+      await this.save();
+      throw Object.assign(new Error(message), {code: 'MARKET_DATA_UNAVAILABLE', status: 503});
+    }
+  }
+
+  async refresh({force = true} = {}) {
+    return this._serialize(async () => {
+      const result = await this._refreshUnsafe({force});
+      return {source: result.source, markets: result.markets.map(publicMarket), cached: result.cached};
+    });
+  }
+
+  async _reconcileUnsafe() {
+    const at = nowIso(this.clock);
+    let changed = false;
+    for (const market of this.state.markets) {
+      if (!['yes', 'no'].includes(market.result)) continue;
+      const existing = this.state.resolutions[market.marketId];
+      if (existing && existing.result === market.result) continue;
+      this.state.resolutions[market.marketId] = {
+        marketId: market.marketId,
+        question: market.question,
+        result: market.result,
+        resolveAt: market.resolveAt || null,
+        observedAt: at,
+        source: {...market.source, kind: 'live', note: 'Resolution observed after market close.'},
+      };
+      changed = true;
+      for (const agent of Object.values(this.state.agents)) {
+        const settled = settleMarketPositions(agent.portfolio, market.marketId, market.result, at);
+        if (settled.length) {
+          pushEquityPoint(agent.portfolio, this._markets, at);
+          changed = true;
+        }
+      }
+      for (const decision of this.state.decisions) {
+        if (decision.marketId !== market.marketId || decision.outcome) continue;
+        const probability = decision.forecast?.probabilityYes;
+        decision.outcome = {
+          result: market.result,
+          correctSide: decision.execution?.side ? decision.execution.side === market.result : null,
+          brier: Number.isFinite(probability) ? Math.round(((probability - (market.result === 'yes' ? 1 : 0)) ** 2) * 10_000) / 10_000 : null,
+          observedAt: at,
+        };
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  async reconcile() {
+    return this._serialize(async () => {
+      const changed = await this._reconcileUnsafe();
+      if (changed) await this.save();
+      return {changed, snapshot: this.snapshotInternal()};
+    });
+  }
+
+  _resolvedForecasts(agent) {
+    return this.state.decisions
+      .filter(decision => decision.agentId === agent.profile.id && decision.outcome && Number.isFinite(decision.forecast?.probabilityYes))
+      .map(decision => ({probabilityYes: decision.forecast.probabilityYes, outcome: decision.outcome.result}));
+  }
+
+  _lastDecision(agentId, marketId) {
+    for (let i = this.state.decisions.length - 1; i >= 0; i--) {
+      const decision = this.state.decisions[i];
+      if (decision.agentId === agentId && decision.marketId === marketId) return decision;
+    }
+    return null;
+  }
+
+  _shouldReevaluate(agentId, market, {force = false, cooldownMs = 15 * 60_000} = {}) {
+    if (force) return {ok: true, reason: 'forced'};
+    const previous = this._lastDecision(agentId, market.marketId);
+    if (!previous) return {ok: true, reason: 'first_observation'};
+    const age = this.clock() - Date.parse(previous.createdAt);
+    const moved = previous.market?.impliedYes === null || previous.market?.impliedYes === undefined
+      ? true
+      : Math.abs(previous.market.impliedYes - market.impliedYes) >= 0.02;
+    if (age >= cooldownMs) return {ok: true, reason: 'cooldown_elapsed'};
+    if (moved) return {ok: true, reason: 'price_moved'};
+    return {ok: false, reason: 'unchanged', previousAt: previous.createdAt};
+  }
+
+  _observation(agent, market) {
+    const profile = agent.profile;
+    const last = this._lastDecision(profile.id, market.marketId);
+    const openOnMarket = agent.portfolio.positions.filter(position => position.marketId === market.marketId);
+    return {
+      asOf: nowIso(this.clock),
+      agent: {id: profile.id, name: profile.name, strategy: profile.strategy, temperament: profile.temperament},
+      market: {
+        marketId: market.marketId,
+        eventId: market.eventId,
+        question: market.question,
+        eventTitle: market.eventTitle,
+        category: market.category,
+        status: market.status,
+        closeTime: market.closeTime,
+        expiry: market.expiry,
+        rules: market.rules,
+        prices: market.prices,
+        impliedYes: market.impliedYes,
+        volumeUsd: market.volumeUsd,
+        liquidity: market.liquidity,
+        source: {kind: market.source?.kind, fetchedAt: market.source?.fetchedAt},
+      },
+      portfolio: {
+        equity: portfolioEquity(agent.portfolio, this._markets),
+        cash: agent.portfolio.cash,
+        exposureUsd: agent.portfolio.positions.reduce((sum, position) => sum + position.costUsd, 0),
+        openOnMarket: openOnMarket.map(position => ({side: position.side, costUsd: position.costUsd, contracts: position.contracts})),
+      },
+      previousDecision: last ? {
+        createdAt: last.createdAt,
+        probabilityYes: last.forecast?.probabilityYes ?? null,
+        action: last.forecast?.action ?? null,
+        execution: last.execution?.status ?? null,
+      } : null,
+    };
+  }
+
+  _baseDecision({agent, market, forecast, meta, assessment, at}) {
+    return {
+      id: `dec-${this.clock().toString(36)}-${randomUUID().slice(0, 8)}`,
+      agentId: agent.profile.id,
+      agentName: agent.profile.name,
+      agentSlug: agent.profile.slug,
+      baseline: Boolean(agent.profile.baseline),
+      marketId: market.marketId,
+      eventId: market.eventId,
+      question: market.question,
+      createdAt: at,
+      // Written before any outcome could be known. The result is asserted null.
+      market: {...compactMarket(market), result: null, resolved: false},
+      forecast,
+      model: meta,
+      assessment,
+      execution: {status: 'abstained', reason: assessment.reason, side: null, positionId: null},
+      outcome: null,
+    };
+  }
+
+  async _runAgentOnMarket(agent, market, {trigger, force}) {
+    const at = nowIso(this.clock);
+    const decisionGate = this._shouldReevaluate(agent.profile.id, market, {force});
+    if (!decisionGate.ok) return {skipped: true, reason: decisionGate.reason};
+    if (market.source?.kind !== 'live') {
+      agent.status = {kind: 'stale_data', message: 'Market data is stale; the agent observed but did not trade.', at};
+      return {skipped: true, reason: 'market_data_not_live'};
+    }
+    const observation = this._observation(agent, market);
+    let forecast;
+    let meta;
+    if (agent.profile.baseline) {
+      forecast = baselineForecast(market);
+      meta = {provider: 'deterministic-baseline', model: 'market-implied-v1', latencyMs: 0, usage: null, attempts: 1};
+    } else {
+      const call = await this.model.forecast(agent.profile, observation);
+      if (!call.ok) {
+        agent.status = {kind: 'model_unavailable', code: call.code, message: call.error, at};
+        agent.runs.unshift({at, marketId: market.marketId, ok: false, code: call.code, error: call.error, meta: call.meta || null});
+        agent.runs = agent.runs.slice(0, MAX_AGENT_RUNS);
+        return {skipped: true, reason: call.code, error: call.error};
+      }
+      forecast = call.forecast;
+      meta = call.meta;
+      agent.status = {kind: 'ready', message: 'Model forecast recorded.', at};
+    }
+    const assessment = assessForecast({profile: agent.profile, market, forecast, at: this.clock()});
+    const decision = this._baseDecision({agent, market, forecast, meta, assessment, at});
+    if (assessment.action !== 'abstain') {
+      const side = assessment.action === 'buy_yes' ? 'yes' : 'no';
+      const opened = openPaperPosition({
+        portfolio: agent.portfolio,
+        profile: agent.profile,
+        market,
+        side,
+        forecast,
+        decisionId: decision.id,
+        at,
+        config: {
+          minStakeUsd: 10,
+          maxSlippageBps: 400,
+        },
+      });
+      if (opened.ok) {
+        decision.execution = {
+          status: 'filled',
+          side,
+          positionId: opened.position.id,
+          contracts: opened.position.contracts,
+          entryPrice: opened.position.entryPrice,
+          referencePrice: opened.position.referencePrice,
+          slippageBps: opened.position.slippageBps,
+          feeUsd: opened.position.feeUsd,
+          costUsd: opened.position.costUsd,
+        };
+      } else {
+        decision.execution = {status: 'rejected', reason: opened.reason, side, positionId: null};
+      }
+    }
+    agent.portfolio.decisions += 1;
+    if (decision.execution.status !== 'filled') agent.portfolio.abstentions += 1;
+    pushEquityPoint(agent.portfolio, this._markets, at);
+    agent.lastRunAt = at;
+    agent.lastDecisionAt = at;
+    agent.runs.unshift({at, marketId: market.marketId, ok: true, code: null, meta});
+    agent.runs = agent.runs.slice(0, MAX_AGENT_RUNS);
+    this.state.decisions.push(decision);
+    return {decision};
+  }
+
+  async runRound({marketIds = null, trigger = 'manual', force = false} = {}) {
+    return this._serialize(async () => {
+      if (!this.model.available) {
+        const unavailable = ['agent-2', 'agent-4', 'agent-13'].map(id => ({
+          agentId: id,
+          error: this.modelConfig.reason || 'Market model inference is not configured',
+        }));
+        // The deterministic baseline is still an honest, fully labeled control.
+        const result = await this._runRoundUnsafe({marketIds, trigger, force, modelUnavailable: unavailable});
+        return result;
+      }
+      return this._runRoundUnsafe({marketIds, trigger, force, modelUnavailable: []});
+    });
+  }
+
+  async _runRoundUnsafe({marketIds, trigger, force, modelUnavailable}) {
+    if (this.state.decisions.length >= MAX_DECISIONS) {
+      throw Object.assign(new Error('Market research decision capacity reached for this MVP'), {code: 'MARKET_RESEARCH_CAPACITY', status: 409});
+    }
+    const refresh = await this._refreshUnsafe({force: false});
+    const available = refresh.markets.filter(market => market.status === 'open' && !market.result);
+    let selected = available;
+    if (Array.isArray(marketIds) && marketIds.length) {
+      const wanted = new Set(marketIds.filter(id => typeof id === 'string').slice(0, 8));
+      selected = available.filter(market => wanted.has(market.marketId));
+    }
+    if (!selected.length) {
+      throw Object.assign(new Error('No open prediction markets are available from Jupiter'), {code: 'NO_OPEN_MARKETS', status: 503});
+    }
+    const round = {
+      id: `round-${this.clock().toString(36)}-${randomUUID().slice(0, 6)}`,
+      at: nowIso(this.clock),
+      trigger,
+      markets: selected.map(market => market.marketId),
+      modelUnavailable,
+      decisions: 0,
+      filled: 0,
+      abstained: 0,
+      skipped: 0,
+      errors: [],
+    };
+    for (const market of selected) {
+      for (const agent of Object.values(this.state.agents)) {
+        try {
+          const result = await this._runAgentOnMarket(agent, market, {trigger, force});
+          if (result.skipped) {
+            round.skipped += 1;
+            if (result.error) round.errors.push({agentId: agent.profile.id, marketId: market.marketId, code: result.reason, error: result.error});
+            continue;
+          }
+          round.decisions += 1;
+          if (result.decision.execution.status === 'filled') round.filled += 1;
+          else round.abstained += 1;
+        } catch (error) {
+          round.errors.push({agentId: agent.profile.id, marketId: market.marketId, code: error.code || error.name, error: error.message});
+          this.logger?.warn?.(JSON.stringify({event: 'market_agent_failed', agent: agent.profile.id, code: error.code || error.name}));
+        }
+      }
+    }
+    this.state.rounds.unshift(round);
+    this.state.rounds = this.state.rounds.slice(0, MAX_ROUNDS);
+    await this.save();
+    return {round, snapshot: this.snapshotInternal()};
+  }
+
+  async marketDetail(marketId) {
+    if (typeof marketId !== 'string' || !marketId || marketId.length > 128) {
+      throw Object.assign(new Error('Invalid market id'), {code: 'INVALID_MARKET_ID', status: 400});
+    }
+    const [marketResult, orderbookResult, forecastResult] = await Promise.allSettled([
+      this.marketData.getMarket(marketId),
+      this.marketData.getOrderbook(marketId),
+      this.marketData.getForecast(marketId),
+    ]);
+    if (marketResult.status === 'rejected') {
+      const cached = this.state.markets.find(market => market.marketId === marketId);
+      if (cached) {
+        return {
+          market: {...publicMarket(cached), source: {...cached.source, kind: 'stale', note: 'Live detail refresh failed; showing the last recorded snapshot.'}},
+          history: [],
+          orderbook: cached.orderbook || null,
+          unavailable: marketResult.reason?.message || 'Live detail refresh failed',
+        };
+      }
+      throw marketResult.reason;
+    }
+    const market = marketResult.value.market;
+    if (orderbookResult.status === 'fulfilled') {
+      market.orderbook = orderbookResult.value.orderbook;
+      market.liquidity = market.orderbook ? {
+        yesUsd: market.orderbook.yes.usd,
+        noUsd: market.orderbook.no.usd,
+        totalUsd: market.orderbook.totalUsd,
+        yesLevels: market.orderbook.yes.levels,
+        noLevels: market.orderbook.no.levels,
+      } : market.liquidity;
+    }
+    const history = forecastResult.status === 'fulfilled' ? forecastResult.value.history : [];
+    const result = {
+      market: publicMarket(market),
+      history,
+      orderbook: market.orderbook || null,
+      sources: {
+        market: marketResult.value.source,
+        orderbook: orderbookResult.status === 'fulfilled' ? orderbookResult.value.source : null,
+        history: forecastResult.status === 'fulfilled' ? forecastResult.value.source : null,
+      },
+    };
+    if (forecastResult.status === 'rejected') result.historyUnavailable = forecastResult.reason?.message || 'Historical snapshots unavailable';
+    if (orderbookResult.status === 'rejected') result.orderbookUnavailable = orderbookResult.reason?.message || 'Orderbook unavailable';
+    return result;
+  }
+
+  snapshotInternal() {
+    if (!this.state) {
+      return {
+        simulated: true,
+        notice: 'Market research storage is starting. No portfolio data is shown yet.',
+        generatedAt: nowIso(this.clock),
+        source: {provider: 'jupiter-prediction', kind: 'unavailable', message: 'Market research service is not ready.'},
+        markets: [],
+        agents: [],
+        leaderboard: [],
+        recentDecisions: [],
+        resolutions: [],
+        rounds: [],
+        feedback: {count: 0, averageRating: null, comparisons: {a: 0, b: 0, tie: 0}},
+        capabilities: {modelsConfigured: false, modelReason: 'Service starting', canOperate: false},
+      };
+    }
+    const agents = Object.values(this.state.agents).map(agent => {
+      const forecasts = this._resolvedForecasts(agent);
+      const metrics = portfolioSummary(agent.portfolio, this._markets, forecasts);
+      const recent = this.state.decisions
+        .filter(decision => decision.agentId === agent.profile.id)
+        .slice(-5)
+        .reverse()
+        .map(publicDecision);
+      return {
+        id: agent.profile.id,
+        profile: {
+          id: agent.profile.id,
+          slug: agent.profile.slug,
+          name: agent.profile.name,
+          strategy: agent.profile.strategy,
+          temperament: agent.profile.temperament,
+          baseline: Boolean(agent.profile.baseline),
+          risk: {
+            minEdge: agent.profile.minEdge,
+            minConfidence: agent.profile.minConfidence,
+            riskFraction: agent.profile.riskFraction,
+          },
+        },
+        status: agent.status,
+        lastRunAt: agent.lastRunAt,
+        metrics,
+        positions: agent.portfolio.positions.map(position => ({
+          id: position.id,
+          marketId: position.marketId,
+          question: position.question,
+          side: position.side,
+          contracts: position.contracts,
+          entryPrice: position.entryPrice,
+          costUsd: position.costUsd,
+          openedAt: position.openedAt,
+          mark: Number.isFinite(this._markets.get(position.marketId)?.prices?.[position.side === 'yes' ? 'sellYes' : 'sellNo'])
+            ? position.contracts * this._markets.get(position.marketId).prices[position.side === 'yes' ? 'sellYes' : 'sellNo']
+            : position.costUsd,
+        })),
+        recentDecisions: recent,
+        runs: agent.runs.slice(0, 5),
+      };
+    });
+    const leaderboard = [...agents].sort((a, b) => {
+      const aScore = a.metrics.brier.count ? a.metrics.brier.score : Number.POSITIVE_INFINITY;
+      const bScore = b.metrics.brier.count ? b.metrics.brier.score : Number.POSITIVE_INFINITY;
+      if (aScore !== bScore) return aScore - bScore;
+      return b.metrics.roi - a.metrics.roi;
+    }).map((agent, index) => ({
+      rank: index + 1,
+      agentId: agent.id,
+      name: agent.profile.name,
+      baseline: agent.profile.baseline,
+      equity: agent.metrics.equity,
+      roi: agent.metrics.roi,
+      brier: agent.metrics.brier,
+      accuracy: agent.metrics.accuracy,
+      maxDrawdownPct: agent.metrics.maxDrawdownPct,
+      decisions: agent.metrics.decisions,
+    }));
+    const recentDecisions = this.state.decisions.slice(-30).reverse().map(publicDecision);
+    const resolutions = Object.values(this.state.resolutions).sort((a, b) => b.observedAt.localeCompare(a.observedAt)).slice(0, 20);
+    const feedback = this.state.feedback;
+    return {
+      simulated: true,
+      notice: 'All portfolios, fees and payouts are simulated. No wallets, gameplay credits, user funds or treasury assets are used.',
+      generatedAt: nowIso(this.clock),
+      startingCash: this.state.startingCash,
+      source: this.state.marketSource,
+      marketsFetchedAt: this.state.marketsFetchedAt,
+      markets: this.state.markets.map(publicMarket),
+      agents,
+      leaderboard,
+      recentDecisions,
+      resolutions,
+      rounds: this.state.rounds.slice(0, 10),
+      feedback: {
+        count: feedback.count,
+        averageRating: feedback.count ? Math.round(((feedback.ratingSum / feedback.count) + Number.EPSILON) * 100) / 100 : null,
+        comparisons: {...feedback.comparisons},
+      },
+      capabilities: {
+        modelsConfigured: this.model.available,
+        modelProvider: this.modelConfig.configured ? this.modelConfig.provider : null,
+        modelName: this.modelConfig.configured ? this.modelConfig.model : null,
+        modelReason: this.model.available ? null : this.modelConfig.reason,
+        autoRefreshMs: this.autoMs,
+        autoRounds: this.autoRounds,
+        marketLimit: this.marketLimit,
+        decisionCapacity: MAX_DECISIONS,
+        decisionsRecorded: this.state.decisions.length,
+      },
+    };
+  }
+
+  snapshot() { return this.snapshotInternal(); }
+
+  async submitFeedback({visitorId, decisionId, comparisonDecisionId = null, rating = null, preference = null, comment = ''} = {}) {
+    if (!this.feedbackCollection) throw Object.assign(new Error('Feedback storage is unavailable'), {code: 'FEEDBACK_UNAVAILABLE', status: 503});
+    const decision = this.state.decisions.find(item => item.id === decisionId);
+    if (!decision) throw Object.assign(new Error('Unknown decision'), {code: 'UNKNOWN_DECISION', status: 404});
+    if (comparisonDecisionId !== null) {
+      const other = this.state.decisions.find(item => item.id === comparisonDecisionId);
+      if (!other || other.id === decision.id) throw Object.assign(new Error('Comparison must reference a different decision'), {code: 'INVALID_COMPARISON', status: 400});
+    }
+    if (rating !== null && (!Number.isSafeInteger(rating) || rating < 1 || rating > 5)) {
+      throw Object.assign(new Error('Rating must be an integer from 1 to 5'), {code: 'INVALID_RATING', status: 400});
+    }
+    if (preference !== null && !['a', 'b', 'tie'].includes(preference)) {
+      throw Object.assign(new Error('Preference must be a, b or tie'), {code: 'INVALID_PREFERENCE', status: 400});
+    }
+    if (rating === null && preference === null) throw Object.assign(new Error('Provide a rating or a comparison'), {code: 'EMPTY_FEEDBACK', status: 400});
+    if (typeof comment !== 'string' || comment.length > 280) throw Object.assign(new Error('Comment must be at most 280 characters'), {code: 'INVALID_COMMENT', status: 400});
+    const cleanComment = comment.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 280);
+    const at = nowIso(this.clock);
+    const visitorHash = createHash('sha256').update(String(visitorId || 'anonymous')).digest('hex').slice(0, 16);
+    const record = {
+      id: `fb-${this.clock().toString(36)}-${randomUUID().slice(0, 8)}`,
+      kind: preference ? 'comparison' : 'rating',
+      createdAt: at,
+      visitorHash,
+      decisionId,
+      comparisonDecisionId,
+      rating,
+      preference,
+      comment: cleanComment,
+      agentId: decision.agentId,
+      marketId: decision.marketId,
+      simulated: true,
+    };
+    await this.feedbackCollection.put(record.id, record);
+    await this._serialize(async () => {
+      this.state.feedback.count += 1;
+      if (rating !== null) this.state.feedback.ratingSum += rating;
+      if (preference !== null) this.state.feedback.comparisons[preference] += 1;
+      await this.save();
+      return record;
+    });
+    return {id: record.id, recordedAt: at, kind: record.kind};
+  }
+
+  start() {
+    if (!this.autoMs || this.timer) return;
+    const tick = async () => {
+      try {
+        await this.refresh({force: true});
+        if (this.autoRounds) await this.runRound({trigger: 'scheduled'});
+      } catch (error) {
+        this.logger?.warn?.(JSON.stringify({event: 'market_research_auto_failed', code: error.code || error.name}));
+      }
+    };
+    this.timer = setInterval(tick, this.autoMs);
+    if (typeof this.timer.unref === 'function') this.timer.unref();
+  }
+
+  stop() {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+  }
+
+  health() {
+    return {
+      status: this.state ? 'ready' : 'starting',
+      markets: this.state?.markets?.length || 0,
+      decisions: this.state?.decisions?.length || 0,
+      modelsConfigured: this.model.available,
+      source: this.state?.marketSource?.kind || 'unavailable',
+      feedback: this.state?.feedback?.count || 0,
+    };
+  }
+}
+
+function publicDecision(decision) {
+  return {
+    id: decision.id,
+    agentId: decision.agentId,
+    agentName: decision.agentName,
+    baseline: decision.baseline,
+    marketId: decision.marketId,
+    question: decision.question,
+    createdAt: decision.createdAt,
+    market: {
+      impliedYes: decision.market?.impliedYes ?? null,
+      closeTime: decision.market?.closeTime ?? null,
+      expiry: decision.market?.expiry ?? null,
+      source: decision.market?.source ? {kind: decision.market.source.kind, fetchedAt: decision.market.source.fetchedAt} : null,
+    },
+    forecast: decision.forecast ? {
+      probabilityYes: decision.forecast.probabilityYes,
+      confidence: decision.forecast.confidence,
+      action: decision.forecast.action,
+      rationale: decision.forecast.rationale,
+      evidence: decision.forecast.evidence,
+    } : null,
+    model: decision.model ? {
+      provider: decision.model.provider,
+      model: decision.model.model,
+      latencyMs: decision.model.latencyMs,
+      attempts: decision.model.attempts ?? null,
+    } : null,
+    assessment: decision.assessment ? {action: decision.assessment.action, edge: decision.assessment.edge === null ? null : Math.round(decision.assessment.edge * 10_000) / 10_000, reason: decision.assessment.reason} : null,
+    execution: decision.execution ? {...decision.execution} : null,
+    outcome: decision.outcome ? {...decision.outcome} : null,
+  };
+}
