@@ -142,6 +142,7 @@ export function forecastSystemPrompt(profile) {
     `You are ${profile.name}, the ${profile.strategy} research agent in Last Seat's paper-trading prediction-market lab.`,
     profile.temperament,
     'You observe a real Jupiter prediction market. Estimate the probability that the market resolves YES.',
+    'The observation includes the market price and its recorded trend (change over 1h, 6h and 24h, and 24h range). Treat the trend as evidence about how the crowd has repriced, not as a promise of continuation.',
     'Use only the supplied observation. Do not invent news, sources or statistics. If the evidence is thin, stay close to the market probability and choose abstain.',
     'Give your own probability, not a verbatim copy of impliedYes. Then choose the action that matches it: probability_yes above impliedYes means buy_yes, below impliedYes means buy_no, and a genuine lack of view means abstain.',
     'This is research only: you cannot place real orders, move funds or receive payouts.',
@@ -172,14 +173,29 @@ export function validateForecast(value) {
   if (typeof confidence !== 'number' || !Number.isFinite(confidence) || confidence < 0 || confidence > 1) throw new Error('Invalid confidence');
   if (!['buy_yes', 'buy_no', 'abstain'].includes(value.action)) throw new Error('Invalid action');
   if (typeof value.rationale !== 'string' || value.rationale.trim().length < 8 || value.rationale.length > 500) throw new Error('Invalid rationale');
+  // Evidence is formatting, not authority: keep genuine string-like items and
+  // drop malformed ones instead of discarding an otherwise valid forecast.
   const evidence = Array.isArray(value.evidence) ? value.evidence : [];
-  if (evidence.length > 5 || evidence.some(item => typeof item !== 'string' || item.length > 240)) throw new Error('Invalid evidence');
+  if (evidence.length > 12) throw new Error('Invalid evidence');
+  const cleanEvidence = evidence
+    .map(item => {
+      if (typeof item === 'string') return item;
+      if (typeof item === 'number' && Number.isFinite(item)) return String(item);
+      if (item && typeof item === 'object') {
+        const text = item.text ?? item.label ?? item.evidence ?? item.reason;
+        return typeof text === 'string' ? text : '';
+      }
+      return '';
+    })
+    .map(item => item.replace(/\s+/g, ' ').trim().slice(0, 240))
+    .filter(Boolean)
+    .slice(0, 5);
   return {
     probabilityYes: Math.round(probability * 10_000) / 10_000,
     confidence: Math.round(confidence * 10_000) / 10_000,
     action: value.action,
     rationale: value.rationale.trim().replace(/\s+/g, ' ').slice(0, 500),
-    evidence: evidence.map(item => item.trim().replace(/\s+/g, ' ').slice(0, 240)).filter(Boolean).slice(0, 5),
+    evidence: cleanEvidence,
   };
 }
 

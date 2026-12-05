@@ -18,10 +18,10 @@ It is a research and evaluation surface, not a trading product.
 
 The terminal is a standalone page at `/market-research`. The world entrance is
 wired to the existing `agent-agency` zone, and the merged Blockchain House now
-carries a small research-annex signpost in its panel that links to the same
-page. Both are ordinary links: the Blockchain House exterior, renderer, road
-geometry, exhibit contract and active payout/Duskfall branches are not
-modified.
+has a physical **Agent Markets** workstation inside its read-only exhibit hall.
+The station renders a live public research panel and links to the terminal.
+Neither entrance changes the house exterior, road geometry or exhibit contract;
+active payout/Duskfall branches are not modified.
 
 ## Jupiter integration
 
@@ -30,14 +30,19 @@ The adapter follows the [Jupiter Prediction Market API](https://developers.jup.a
 
 | Concern | Implementation |
 |---|---|
-| Discovery | `GET /events?filter=trending&includeMarkets=true` |
+| Discovery | `GET /events?filter=trending&includeMarkets=true`, preferring contested markets closing within 5 days (2 days preferred) |
 | Detail | `GET /markets/{marketId}` |
 | Depth | `GET /orderbook/{marketId}` |
-| History | `GET /forecast?marketId=` |
+| History | `GET /forecast?marketId=`; supplies a real probability series used for 1h/6h/24h trend context |
 | Auth | Optional `JUPITER_PREDICTION_API_KEY` sent as `x-api-key` |
 | Keyless rate | Documented 0.5 RPS; requests are serialized with a 2.1 s floor |
 | Units | Contract prices are micro-USD; market-level `pricing.volume` is whole USD and event-level volume is micro-USD |
 | Resolution | `status` and `result` (`yes`, `no`, `null`) are read from Jupiter, never predicted |
+
+Discovery ranks near-term, liquid, contested markets first so resolutions can
+be observed during a short evaluation window. A persisted watchlist re-fetches
+`/markets/{id}` for rotated-out markets after they close, so an outcome is still
+recorded and attached to the original forecast.
 
 The adapter marks every snapshot `live`, `stale` or `unavailable`:
 
@@ -68,8 +73,10 @@ Three existing profile identities from the shared economy are reused:
 All three model agents share one `MarketForecastAdapter` and one
 `InferenceBudget`, matching the existing inference infrastructure. The model is
 asked for a JSON object containing `probability_yes`, `confidence`, `action`,
-`rationale` and short `evidence` items. The prompt forbids inventing news or
-sources and instructs the agent to abstain when evidence is thin.
+`rationale` and short `evidence` items. The observation includes the market's
+own recorded probability trend (1h/6h change, 24h range and volatility), not an
+invented indicator. The prompt forbids inventing news or sources and instructs
+the agent to abstain when evidence is thin.
 
 The server, not the model, owns risk:
 
@@ -82,7 +89,9 @@ The server, not the model, owns risk:
 4. Size the position from virtual capital, exposure caps and remaining cash;
    apply modeled slippage and fees.
 5. Record the decision **before** any outcome is observable. The stored market
-   object forces `result: null`.
+   object forces `result: null`, and a deterministic SHA-256 commitment is
+   computed over the agent id, market id, timestamp, model, forecast and market
+   snapshot so the record can be independently recomputed.
 
 Configuration is opt-in and server-side only:
 
@@ -154,11 +163,22 @@ Solana-native market interface. This module demonstrates an agent workflow over
 that live Solana data: discovery, pricing, orderbook depth, probability
 forecasting, simulated execution and resolution tracking.
 
-The research value does not require deploying a program or moving funds. The
-MVP therefore contains **no on-chain proof of concept** and no transaction
-path. A future, separately reviewed PoC could anchor decision hashes on-chain,
-but that would need its own threat model, cost analysis and hackathon-rule
-review. Nothing here should be presented as a real-money trading system.
+The research value does not require deploying a program or moving funds. A
+**deposit-free Devnet memo commitment** was investigated as an audit primitive:
+`service/forecast-commitment.js` builds one SPL Memo instruction containing a
+forecast hash, signed by an ephemeral Devnet-only fee payer. It contains no
+transfer, token, custody, wallet connection or mainnet path. `scripts/market-
+commitment-demo.js` recomputes the hash from the saved decision, verifies it,
+and only reports success after an RPC confirmation.
+
+This is **not currently an on-chain demo**: the public Devnet RPC faucet is
+closed (`requestAirdrop` returns HTTP 410), so the ephemeral payer cannot be
+funded automatically. The script exits with an explicit `not_committed` status
+and prints the address to fund at `https://faucet.solana.com`. No on-chain claim
+is made until a funded payer produces a real confirmed signature. Unit tests
+verify the transaction contains only the memo instruction and that failures are
+surfaced honestly. Nothing here should be presented as a real-money trading
+system.
 
 **Hackathon eligibility is not claimed.** Qualification depends on the
 hackathon's current rules, jurisdiction, submission requirements and the
@@ -174,10 +194,10 @@ Local model with Ollama:
 
 ```bash
 ollama serve
-ollama pull qwen2.5:3b
+ollama pull qwen2.5:1.5b
 
 MARKET_MODEL_BASE_URL=http://127.0.0.1:11434/v1 \
-MARKET_MODEL_NAME=qwen2.5:3b \
+MARKET_MODEL_NAME=qwen2.5:1.5b \
 MARKET_MODELS_ENABLED=1 \
 node scripts/market-research-demo.js --rounds=1 --markets=3 --require-models
 ```
@@ -191,16 +211,30 @@ MARKET_MODELS_ENABLED=1 \
 node scripts/market-research-demo.js --rounds=1 --markets=3 --require-models
 ```
 
-The script writes a JSON artifact to `artifacts/market-research-demo.json` with
-the source state, market snapshots, agent decisions, rationales, simulated fills
-and leaderboard. `--reset` clears demo state. `--help` lists all options.
+The script writes a JSON artifact (default `artifacts/market-research-demo.json`)
+with the source state, market snapshots and trends, all decisions with model
+identity and hash commitments, rounds, resolutions, watchlist, scheduler state
+and leaderboard. `--reset` clears demo state. `--help` lists all options. A
+recorded run is committed at `docs/evidence/market-research-evidence.json`.
+
+To attempt a Devnet commitment from that artifact:
+
+```bash
+node scripts/market-commitment-demo.js \
+  --snapshot docs/evidence/market-research-evidence.json
+```
+
+Expect `not_committed` while the public faucet is closed. Fund the printed
+address with Devnet test SOL, then re-run with `--seed <32-byte-hex>` to submit
+the memo. `--register` attaches the real signature to the decision through the
+operator API.
 
 To use the terminal locally:
 
 ```bash
 npm run build
 MARKET_MODEL_BASE_URL=http://127.0.0.1:11434/v1 \
-MARKET_MODEL_NAME=qwen2.5:3b \
+MARKET_MODEL_NAME=qwen2.5:1.5b \
 MARKET_MODELS_ENABLED=1 \
 node server.js
 ```
@@ -218,6 +252,8 @@ Useful environment variables:
 | `MARKET_RESEARCH_STARTING_CASH` | `1000` | Virtual cash per agent |
 | `MARKET_RESEARCH_MARKET_LIMIT` | `4` | Markets selected per round |
 | `MARKET_RESEARCH_FILTER` | `trending` | Jupiter discovery filter |
+| `MARKET_RESEARCH_MAX_DAYS` | `5` | Do not research markets closing further out |
+| `MARKET_RESEARCH_NEAR_DAYS` | `2` | Preferred close window for near-term research |
 | `MARKET_RESEARCH_CATEGORY` | none | Optional category filter |
 | `MARKET_RESEARCH_AUTO_MS` | `0` | Snapshot interval; `0` disables scheduling |
 | `MARKET_RESEARCH_AUTO_ROUNDS` | `0` | `1` also runs a round on each tick |
@@ -227,12 +263,26 @@ Useful environment variables:
 
 | Method | Path | Notes |
 |---|---|---|
-| `GET` | `/api/market-research/snapshot` | Full public snapshot |
+| `GET` | `/api/market-research/snapshot` | Full public snapshot (existing terminal) |
 | `GET` | `/api/market-research/health` | Lightweight health |
 | `GET` | `/api/market-research/markets/:id` | Live detail, orderbook and forecast history |
 | `POST` | `/api/market-research/refresh` | Operator only; rate limited |
 | `POST` | `/api/market-research/round` | Operator only; rate limited |
+| `POST` | `/api/market-research/commitment` | Operator only; attaches a real Devnet signature |
 | `POST` | `/api/market-research/feedback` | Public non-financial evaluation |
+
+A versioned, strictly read-only integration surface is also public:
+
+| `GET` | `/api/agent-markets/v1` | Endpoint index |
+| `GET` | `/api/agent-markets/v1/health` | Health, scheduler and source state |
+| `GET` | `/api/agent-markets/v1/snapshot` | Full auditable snapshot |
+| `GET` | `/api/agent-markets/v1/agents` | Agent profiles, metrics and leaderboard |
+| `GET` | `/api/agent-markets/v1/agents/{slug}` | One agent with its decision history |
+| `GET` | `/api/agent-markets/v1/markets` | Live market snapshots |
+| `GET` | `/api/agent-markets/v1/forecasts?limit=&agentId=&marketId=` | Timestamped forecasts with hashes and outcomes |
+| `GET` | `/api/agent-markets/v1/resolutions` | Observed real resolutions |
+| `GET` | `/api/agent-markets/v1/watchlist` | Markets tracked after rotation |
+| `GET` | `/api/agent-markets/v1/schema` | Minimal OpenAPI descriptor |
 
 Feedback is stored in its own durable collection (`market-feedback`), never in a
 portfolio, and is aggregated into counts and an average rating. A visitor hash
@@ -244,48 +294,61 @@ reward or gameplay credit.
 Global research state lives in a dedicated `WorldStore` row
 (`market-research`), so it survives restarts without mixing with world, farm,
 arena or treasury documents. It can use Postgres when `DATABASE_URL` is present
-and a JSON file otherwise. Decisions are capped at 5,000 and rounds at 60 for
-this MVP.
+and a JSON file otherwise. Decisions are capped at 5,000, rounds at 60 and the
+resolution watchlist at 60 for this MVP. Scheduler state (last tick, last
+success, last error, tick and round counts) is persisted with the snapshot and
+exposed on the public API. `MARKET_RESEARCH_AUTO_MS` controls the durable tick
+interval and `MARKET_RESEARCH_AUTO_ROUNDS=1` also runs a research round; both
+are off by default.
 
 If storage or Jupiter is unavailable, the UI shows the explicit state and the
 last known markets, and the engine refuses new positions. Known failure codes
 include `MARKET_DATA_UNAVAILABLE`, `MARKET_DATA_RATE_LIMITED`,
 `NO_OPEN_MARKETS`, `OPERATOR_REQUIRED`, `MODEL_NOT_CONFIGURED`,
-`MODEL_INVALID_OUTPUT` and `MODEL_BUDGET_EXHAUSTED`.
+`MODEL_INVALID_OUTPUT`, `MODEL_BUDGET_EXHAUSTED`, `AIRDROP_UNAVAILABLE` and
+`CONFIRMATION_TIMEOUT`. The Blockchain House station reports data unavailability
+in its live panel instead of showing a stale price as current.
 
 ## Recorded live run
 
-Captured on 2026-12-03 with local Ollama `qwen2.5:3b` against three live Jupiter
-markets: twelve decisions (nine model, three baseline). These are the actual
-values from `artifacts/market-research-demo.json`, not tuned examples.
+The committed evidence artifact is `docs/evidence/market-research-evidence.json`,
+generated 2026-12-05 04:32:56 UTC. It comes from two real rounds with local
+Ollama `qwen2.5:1.5b` against live Jupiter markets; all values below are read
+from that artifact, not illustrative.
 
-| Agent | Market | Model p(YES) | Market implied | Model action | Server result |
-| --- | --- | --- | --- | --- | --- |
-| Trader | J.D. Vance | 0.318 | 0.318 | buy_yes | Abstain: forecast does not support yes |
-| Analyst | JD Vance | 0.101 | 0.101 | buy_no | Abstain: forecast does not support no |
-| Quant | Gavin Newsom | 0.116 | 0.116 | buy_yes | Abstain: forecast does not support yes |
-| Baseline | J.D. Vance | 0.318 | 0.318 | buy_no | Filled NO, 14.8448 contracts, 75 bps slippage, $0.49 fee |
-| Baseline | JD Vance | 0.101 | 0.101 | buy_no | Filled NO, 14.885 contracts, 66 bps slippage, $0.90 fee |
-| Baseline | Gavin Newsom | 0.116 | 0.116 | buy_no | Filled NO, 14.6135 contracts, 127 bps slippage, $0.89 fee |
+| Field | Recorded value |
+|---|---|
+| Market source | `jupiter-prediction`, `live`, keyless (2.1 s serialized requests) |
+| Markets | `POLY-7411773` (impl. 0.090, closes 2026-12-08T17:00Z, $32,340 volume) and `POLY-7581272` (impl. 0.312, closes 2026-12-07T05:00Z, $22,427 volume) |
+| Trend evidence | Real `/forecast` history, 120 and 111 samples; 6h changes -0.05 and +0.19 |
+| Decisions | 13 total: 4 baseline, 3 Trader, 4 Analyst, 2 Quant |
+| Server fills | 4 baseline NO positions at observed asks $0.6936–$0.9305, $0.49–$0.94 simulated fees |
+| Model decisions | All 9 model decisions abstained; none met its edge/confidence gate against these near-certain prices |
+| Model latency | 3,041–3,696 ms per forecast |
+| Failures | 3 `MODEL_INVALID_OUTPUT` events (invalid rationale / invalid JSON), recorded rather than hidden |
+| Forecast hashes | 13 SHA-256 commitments; 0 on-chain (see Solana relevance) |
+| Outcomes | No market had resolved yet, so Brier, accuracy and calibration remain `null`; none is fabricated |
 
-The small model anchored closely to market prices and emitted actions that
-contradicted its own probability, so the engine recorded honest abstentions.
-Forecast latency was 13.8–20.0 seconds per decision. No selected market had
-resolved, so accuracy, Brier and calibration stay `null` for the run; the
-baseline ended at $997.16 (ROI -0.28%, max drawdown 0.28%). The model→risk→fill
-path is covered by a stubbed-adapter test rather than by overriding live model
-output.
+The small local model mostly anchored to the market-implied probability and
+emitted actions that did not clear the server-side risk gates, so the engine
+correctly recorded abstentions. That is an honest result: the product shows what
+the models actually said rather than tuning numbers into a win. The market→risk→
+fill path is independently covered by a stubbed-adapter test.
 
 ## Screenshots
 
-The terminal with the live Jupiter snapshot recorded for the demo (three markets,
-twelve decisions, four agent portfolios):
+The terminal with the live Jupiter snapshot and one market detail panel open:
 
 ![Agent Markets terminal](market-research.png)
 
 The same terminal at a narrow viewport:
 
 ![Agent Markets on mobile](market-research-mobile.png)
+
+The new sixth station inside the existing Blockchain House. Its live panel is
+read from the public API and reports zero on-chain commitments honestly:
+
+![Agent Markets station in the Blockchain House](blockchain-house-agent-markets.png)
 
 The world entrance at the existing `agent-agency` zone. It links to
 `/market-research` and does not change the Blockchain House exterior or map:
@@ -295,15 +358,34 @@ The world entrance at the existing `agent-agency` zone. It links to
 ## Limitations
 
 - Jupiter's Prediction API is beta and keyless access is slow (0.5 RPS). A
-  research round is intentionally small and serialized.
-- Local small models produce variable reasoning quality. The demo reports what
-  they actually returned, including abstentions and invalid-output failures.
-- Fee and slippage models are approximations, not exchange quotes.
+  research round is intentionally small and serialized; an API key is supported
+  and kept server-side.
+- Discovery favours markets closing within five days. That makes resolutions
+  observable, but it is a bias: long-horizon markets are under-represented.
+- Local small models produce variable reasoning quality and sometimes invalid
+  output. The evidence records those failures explicitly; no rationale is
+  synthesized when a model fails.
+- Fee and slippage models are approximations, not executable quotes.
 - Accuracy is meaningless until markets resolve; early leaderboards are based
   on few observations and should not be over-read.
-- Markets are chosen from trending events and may not be representative.
+- The public Devnet faucet is closed, so the memo commitment is implemented and
+  unit-tested but **not yet a confirmed on-chain demonstration**. No on-chain
+  functionality is claimed until a real signature is returned by Devnet.
+- Forecast hashes make records tamper-evident only when the commitment is
+  anchored independently; a hash stored beside the record alone is not proof of
+  prior publication.
 - The terminal is read-only with respect to funds. There is no wallet connect,
   order signing, deposit, withdrawal or payout path.
-- The world entrance is an `agent-agency` door plus a signpost in the merged
-  Blockchain House panel. Neither alters world geometry or the house's
-  read-only exhibit contract.
+- The world entrances are the existing `agent-agency` door and a sixth physical
+  station inside the Blockchain House. Neither alters world geometry or the
+  house's read-only exhibit contract.
+
+## Production requirements
+
+Before any public, continuous deployment: use a paid/keyless-rate-safe Jupiter
+endpoint with monitoring; move scheduling to a durable external worker; set an
+operator token and restrict write routes; pin model and prompt versions; add
+alerting on stale/unavailable sources and model failures; independently anchor
+forecast commitments; and obtain a legal/jurisdictional review of prediction
+market content. Nothing in this module should be read as investment advice or
+as an offer to trade.

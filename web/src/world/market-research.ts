@@ -37,6 +37,13 @@ interface Market {
   impliedNo?: number | null;
   volumeUsd?: number | null;
   liquidity?: MarketLiquidity | null;
+  trend?: {
+    latest?: number | null; asOf?: string | null; samples?: number;
+    min24h?: number | null; max24h?: number | null;
+    change1h?: number | null; change6h?: number | null; change24h?: number | null;
+    volatility24h?: number | null;
+  } | null;
+  daysToClose?: number | null;
   rules?: string[];
   source?: MarketSource;
 }
@@ -148,6 +155,7 @@ interface Snapshot {
 interface MarketDetail {
   market: Market;
   history: Array<{at: string; probabilityYes: number}>;
+  trend?: Market['trend'];
   orderbook?: {yes?: {levels?: number; usd?: number}; no?: {levels?: number; usd?: number}; totalUsd?: number} | null;
   sources?: Record<string, MarketSource | null>;
   unavailable?: string;
@@ -375,6 +383,22 @@ function renderDetail(data: MarketDetail): void {
 
   const chart = el('div', 'mr-chart');
   chart.append(el('h4', '', 'JUPITER HISTORICAL FORECAST'));
+  const trend = data.trend || market.trend;
+  if (trend) {
+    const strip = el('div', 'mr-trend');
+    const items: Array<[string, number | null | undefined]> = [
+      ['1H', trend.change1h], ['6H', trend.change6h], ['24H', trend.change24h],
+      ['24H LOW', trend.min24h], ['24H HIGH', trend.max24h], ['VOL', trend.volatility24h],
+    ];
+    for (const [label, value] of items) {
+      const item = el('div', 'mr-trend__item');
+      item.append(el('span', 'mr-trend__label', label));
+      const numeric = typeof value === 'number' && Number.isFinite(value);
+      item.append(el('strong', numeric && label !== 'VOL' && value > 0 ? 'is-up' : '', numeric ? (label === 'VOL' ? pct(value) : signedPct(value)) : '—'));
+      strip.append(item);
+    }
+    chart.append(strip);
+  }
   const spark = sparkline(data.history);
   if (spark) chart.append(spark);
   else chart.append(el('p', 'mr-empty', data.historyUnavailable || 'No historical forecast series was returned for this market.'));
