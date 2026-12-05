@@ -291,8 +291,7 @@ impl SurvivalPolicy for UtilityPolicy {
         let disadvantaged = o
             .nearest
             .is_some_and(|j| a.hp < 30 && sim.agents[j].hp > a.hp + 20 && p.caution > 0.65);
-        if o.nearest.is_some() && (outnumbered || disadvantaged) {
-            let j = o.nearest.unwrap();
+        if let Some(j) = o.nearest.filter(|_| outnumbered || disadvantaged) {
             let away = escape_point(sim, i, j, o);
             return Decision {
                 state: Behavior::Retreating,
@@ -327,7 +326,7 @@ impl SurvivalPolicy for UtilityPolicy {
             let d = dist(a, b);
             if d <= ATTACK_RANGE {
                 let reposition =
-                    a.cooldown > 0 && ((sim.round + i as u32) % 5 == 0 || o.threats > 1);
+                    a.cooldown > 0 && ((sim.round + i as u32).is_multiple_of(5) || o.threats > 1);
                 if reposition {
                     return Decision {
                         state: Behavior::Repositioning,
@@ -464,7 +463,7 @@ fn approach_point(sim: &Simulation, i: usize, j: usize, range: u32) -> (u16, u16
     let dx = a.x as f32 - predicted.0 as f32;
     let dy = a.y as f32 - predicted.1 as f32;
     let len = (dx * dx + dy * dy).sqrt().max(1.0);
-    let side = if ((sim.seed as usize + i * 13) % 2) == 0 {
+    let side = if (sim.seed as usize + i * 13).is_multiple_of(2) {
         1.0
     } else {
         -1.0
@@ -481,7 +480,7 @@ fn orbit_point(sim: &Simulation, i: usize, j: usize) -> (u16, u16) {
     let dx = a.x as f32 - b.x as f32;
     let dy = a.y as f32 - b.y as f32;
     let len = (dx * dx + dy * dy).sqrt().max(1.0);
-    let side = if (sim.seed as usize + i) % 2 == 0 {
+    let side = if (sim.seed as usize + i).is_multiple_of(2) {
         1.0
     } else {
         -1.0
