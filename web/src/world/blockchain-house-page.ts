@@ -71,9 +71,119 @@ function paragraph(text: string): HTMLParagraphElement {
   return node;
 }
 
+interface LiveSnapshot {
+  generatedAt?: string;
+  source?: { kind?: string; message?: string };
+  leaderboard?: Array<{
+    agentId: string; name: string; baseline?: boolean;
+    roi?: number | null; decisions?: number;
+    brier?: { score?: number | null; count?: number };
+  }>;
+  markets?: Array<{
+    marketId: string; question: string; status?: string;
+    impliedYes?: number | null; expiry?: string | null;
+    trend?: { change24h?: number | null } | null;
+  }>;
+  commitments?: { hashed?: number; onChain?: number };
+  scheduler?: { running?: boolean };
+}
+
+let exhibitRequest = 0;
+
+function percent(value: number | null | undefined, digits = 1): string {
+  return typeof value === 'number' && Number.isFinite(value) ? `${(value * 100).toFixed(digits)}%` : '—';
+}
+
+function signed(value: number | null | undefined): string {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
+  const points = value * 100;
+  return `${points > 0 ? '+' : ''}${points.toFixed(1)} pts`;
+}
+
+/** Live, read-only research panel inside the Agent Markets station. */
+async function renderAgentMarkets(target: HTMLDivElement, token: number): Promise<void> {
+  const panel = document.createElement('div');
+  panel.className = 'market-live';
+  const loading = paragraph('Contacting the Agent Markets research service…');
+  loading.className = 'market-live__status';
+  panel.append(loading);
+  target.append(panel);
+  try {
+    const response = await fetch('/api/agent-markets/v1/snapshot', { headers: { Accept: 'application/json' } });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json() as LiveSnapshot;
+    if (token !== exhibitRequest) return;
+    panel.replaceChildren();
+
+    const kind = data.source?.kind || 'unavailable';
+    const head = document.createElement('div');
+    head.className = 'market-live__head';
+    const chip = document.createElement('span');
+    chip.className = `market-live__chip ${kind}`;
+    chip.textContent = kind === 'live' ? 'LIVE JUPITER DATA' : kind === 'stale' ? 'STALE SNAPSHOT' : 'DATA UNAVAILABLE';
+    const updated = document.createElement('span');
+    updated.textContent = data.generatedAt ? `checked ${new Date(data.generatedAt).toLocaleTimeString()}` : 'no timestamp';
+    head.append(chip, updated);
+    panel.append(head);
+
+    if (kind === 'unavailable') {
+      const note = paragraph(data.source?.message || 'Jupiter market data is currently unavailable. No cached price is being shown as live.');
+      note.className = 'market-live__status';
+      panel.append(note);
+    }
+
+    const grid = document.createElement('div');
+    grid.className = 'market-live__agents';
+    for (const agent of (data.leaderboard || []).slice(0, 4)) {
+      const card = document.createElement('div');
+      card.className = 'market-live__agent';
+      const name = document.createElement('strong');
+      name.textContent = agent.name;
+      const meta = document.createElement('span');
+      const brier = agent.brier?.count ? `Brier ${Number(agent.brier.score).toFixed(3)}` : 'no scored forecasts';
+      meta.textContent = `${agent.baseline ? 'CONTROL' : 'MODEL'} · ${brier}`;
+      const scores = document.createElement('span');
+      scores.textContent = `ROI ${percent(agent.roi)} · ${agent.decisions ?? 0} decisions`;
+      card.append(name, meta, scores);
+      grid.append(card);
+    }
+    if (grid.childElementCount) panel.append(grid);
+
+    const list = document.createElement('div');
+    list.className = 'market-live__markets';
+    for (const market of (data.markets || []).slice(0, 3)) {
+      const row = document.createElement('div');
+      row.className = 'market-live__market';
+      const question = document.createElement('span');
+      question.textContent = market.question;
+      const price = document.createElement('span');
+      price.className = 'market-live__price';
+      price.textContent = `YES ${percent(market.impliedYes)} · 24h ${signed(market.trend?.change24h)}`;
+      row.append(question, price);
+      list.append(row);
+    }
+    if (list.childElementCount) panel.append(list);
+
+    const footer = document.createElement('p');
+    footer.className = 'market-live__footer';
+    const hashed = data.commitments?.hashed ?? 0;
+    const onChain = data.commitments?.onChain ?? 0;
+    footer.textContent = `${hashed} hashed forecasts · ${onChain} Devnet commitments · ${data.scheduler?.running ? 'scheduler running' : 'scheduler idle'}`;
+    panel.append(footer);
+  } catch {
+    if (token !== exhibitRequest) return;
+    panel.replaceChildren();
+    const note = paragraph('Live agent research is unavailable right now. The terminal shows the last saved snapshot when the service reconnects; no price or return is invented here.');
+    note.className = 'market-live__status';
+    panel.append(note);
+  }
+}
+
 function showExhibit(id: string): void {
   const exhibit = blockchainExhibitById(id);
   if (!exhibit) return;
+  exhibitRequest += 1;
+  const token = exhibitRequest;
   activeExhibit = id;
   title.textContent = exhibit.label;
   summary.textContent = exhibit.summary;
@@ -88,6 +198,7 @@ function showExhibit(id: string): void {
     link.textContent = exhibit.link.label;
     actions.append(link);
   }
+  if (id === 'agent-markets') void renderAgentMarkets(body, token);
   const note = paragraph('Read-only exhibit. No wallet connection, signature or transaction is requested.');
   note.className = 'blockchain-disclaimer';
   body.append(note);
@@ -95,8 +206,9 @@ function showExhibit(id: string): void {
 
 function showDirectory(): void {
   activeExhibit = null;
+  exhibitRequest += 1;
   title.textContent = 'READ-ONLY EXHIBITS';
-  summary.textContent = 'Five stations line the hall. Walk close to one and press E, Enter or READ.';
+  summary.textContent = 'Six stations line the hall. Walk close to one and press E, Enter or READ.';
   body.replaceChildren();
   actions.replaceChildren();
   const list = document.createElement('div');

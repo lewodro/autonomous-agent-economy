@@ -1257,6 +1257,11 @@
 .mr-rules h4,.mr-chart h4,.mr-detail-forecasts h4,.mr-agent-card h4{margin:10px 0 5px;font-size:9px;letter-spacing:.13em;color:var(--mr-gold)}
 .mr-rules p{margin:0 0 6px;color:#c2d1bd;font-size:9px;line-height:1.5}
 .mr-chart{margin-top:6px}
+.mr-trend{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin:4px 0 8px}
+.mr-trend__item{display:flex;flex-direction:column;gap:2px;border:1px solid #354b3d;background:#122019;padding:5px 6px}
+.mr-trend__label{font-size:7.5px;letter-spacing:.12em;color:var(--mr-muted)}
+.mr-trend__item strong{font-size:10px;color:#c9ded0}
+.mr-trend__item strong.is-up{color:#9fe2a8}
 .mr-sparkline{width:100%;height:auto;display:block;border:1px solid #3f5546;background:#0f1c16}
 .mr-spark-grid{stroke:#415847;stroke-width:1;stroke-dasharray:3 4}
 .mr-spark-line{fill:none;stroke:#8fd6a0;stroke-width:2.5;stroke-linejoin:round}
@@ -1317,3 +1322,22 @@
 @media(max-width:680px){.mr-shell{padding:14px 10px 28px}.mr-header{align-items:flex-start}.mr-header-actions{width:100%}.mr-header-actions button{flex:1 1 auto}.mr-form{grid-template-columns:1fr 1fr}.mr-metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.mr-market-list{max-height:260px}}
 @media(max-width:420px){.mr-form{grid-template-columns:1fr}.mr-decision-numbers{gap:6px}}
 @media(prefers-reduced-motion:reduce){.market-research-page button.is-loading{animation:none}}
+
+/* Agent Markets station inside the Blockchain House interior. */
+.market-live{margin:10px 0 4px;border:1px solid #40585c;background:#12211f;padding:10px;display:grid;gap:8px}
+.market-live__head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;font-size:8px;letter-spacing:.08em;color:#859a95}
+.market-live__chip{display:inline-block;padding:2px 6px;border:1px solid #3d5a5e;font-weight:700;letter-spacing:.12em}
+.market-live__chip.live{color:#a8f0bd;border-color:#3f7154;background:#152a20}
+.market-live__chip.stale{color:#f2da94;border-color:#6d5c2d;background:#2a2415}
+.market-live__chip.unavailable{color:#ffbdb3;border-color:#6d3a34;background:#2a1715}
+.market-live__agents{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.market-live__agent{border:1px solid #33494c;background:#16282a;padding:6px;display:grid;gap:2px;font-size:8px;color:#a9bab5}
+.market-live__agent strong{font-size:9.5px;color:#e6efe8;letter-spacing:.04em}
+.market-live__agent span{line-height:1.35}
+.market-live__markets{display:grid;gap:4px}
+.market-live__market{display:flex;justify-content:space-between;gap:8px;border-top:1px dashed #31474a;padding-top:4px;font-size:8.5px;color:#c6d4cf}
+.market-live__market:first-child{border-top:0;padding-top:0}
+.market-live__price{white-space:nowrap;color:#9fd3ae}
+.market-live__status{margin:0;font-size:8.5px;line-height:1.5;color:#a9bab5}
+.market-live__footer{margin:0;font-size:8px;color:#7f928d}
+@media(max-width:520px){.market-live__agents{grid-template-columns:1fr}.market-live__market{flex-direction:column;gap:2px}}

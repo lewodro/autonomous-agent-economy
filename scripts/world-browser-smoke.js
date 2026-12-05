@@ -319,7 +319,7 @@ try{
  await evaluate('document.getElementById("interact").click()');
  await wait("location.pathname==='/blockchain-house'&&document.getElementById('blockchain-canvas')",10000);
  assert.equal(await evaluate("document.getElementById('exhibit-title').textContent"),'READ-ONLY EXHIBITS','the hall opens on its exhibit directory');
- assert.equal(await evaluate("document.querySelectorAll('.blockchain-legend p').length"),5,'all five read-only exhibits are listed');
+ assert.equal(await evaluate("document.querySelectorAll('.blockchain-legend p').length"),6,'all six read-only exhibits are listed, including Agent Markets');
  assert.ok(await evaluate("document.getElementById('blockchain-canvas').width===832&&document.body.textContent.includes('NO TRANSACTIONS')"),'the interior renders at its authored pixel size and states its read-only scope');
  await wait("!document.getElementById('entry-loader')",6000);
  await screenshot('blockchain-house-directory');
@@ -332,6 +332,15 @@ try{
  assert.ok(await evaluate("document.getElementById('exhibit-body').textContent.includes('does not sign')"),'the terminal promises no signing or settlement');
  assert.equal(await evaluate("document.querySelector('#exhibit-actions a')?.getAttribute('href') ?? null"),null,'the network terminal does not link to a transaction backend');
  await screenshot('blockchain-house-exhibit');
+ // The Agent Markets desk is a real station with a live read-only panel.
+ await evaluate("(()=>{const c=document.getElementById('blockchain-canvas'),r=c.getBoundingClientRect();c.dispatchEvent(new PointerEvent('pointerdown',{clientX:r.left+580/832*r.width,clientY:r.top+432/512*r.height,bubbles:true}))})()");
+ await wait("document.getElementById('blockchain-prompt').textContent.includes('AGENT MARKETS')",10000);
+ await send('Input.dispatchKeyEvent',{type:'keyDown',key:'e',code:'KeyE',windowsVirtualKeyCode:69,nativeVirtualKeyCode:69});
+ await send('Input.dispatchKeyEvent',{type:'keyUp',key:'e',code:'KeyE',windowsVirtualKeyCode:69,nativeVirtualKeyCode:69});
+ await wait("document.getElementById('exhibit-title').textContent==='AGENT MARKETS'");
+ await wait("document.querySelector('.market-live')",10000);
+ assert.equal(await evaluate("document.querySelector('#exhibit-actions a')?.getAttribute('href') ?? null"),'/market-research','the market desk links to the existing terminal');
+ await screenshot('blockchain-house-agent-markets');
  // The south threshold is a real exit back to the world.
  await evaluate("(()=>{const c=document.getElementById('blockchain-canvas'),r=c.getBoundingClientRect();c.dispatchEvent(new PointerEvent('pointerdown',{clientX:r.left+416/832*r.width,clientY:r.top+462/512*r.height,bubbles:true}))})()");
  await wait("document.getElementById('blockchain-prompt').textContent.includes('RETURN TO LAST SEAT')",10000);

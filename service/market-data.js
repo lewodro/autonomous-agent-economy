@@ -179,11 +179,50 @@ export function normalizeForecast(payload, {fetchedAt = Date.now()} = {}) {
     history.push({at: new Date(at * 1000).toISOString(), probabilityYes: round(value, 4)});
   }
   history.sort((a, b) => a.at.localeCompare(b.at));
+  const trimmed = history.slice(-120);
   return {
     marketId: typeof rows[0]?.market_ticker === 'string' ? rows[0].market_ticker : null,
     interval: Number.isSafeInteger(rows[0]?.period_interval) ? rows[0].period_interval : null,
-    history: history.slice(-120),
+    history: trimmed,
+    trend: summarizeHistory(trimmed, {now: fetchedAt}),
     source: {provider: 'jupiter-forecast', kind: 'live', fetchedAt: new Date(fetchedAt).toISOString()},
+  };
+}
+
+/**
+ * Derive a small, honest trend summary from the market's own recorded
+ * probability series. Every number here is computed from the rows returned by
+ * Jupiter; when a window has no samples the field is null rather than zero.
+ */
+export function summarizeHistory(history, {now = Date.now()} = {}) {
+  if (!Array.isArray(history) || !history.length) return null;
+  const rows = history
+    .map(row => ({t: Date.parse(row?.at), p: Number(row?.probabilityYes)}))
+    .filter(row => Number.isFinite(row.t) && Number.isFinite(row.p))
+    .sort((a, b) => a.t - b.t);
+  if (!rows.length) return null;
+  const latest = rows[rows.length - 1];
+  const sampleAt = ms => {
+    const cutoff = latest.t - ms;
+    for (let i = rows.length - 1; i >= 0; i--) if (rows[i].t <= cutoff) return rows[i].p;
+    return null;
+  };
+  const change = value => (value === null ? null : round(latest.p - value, 4));
+  const windowRows = rows.filter(row => row.t >= latest.t - 24 * 60 * 60_000);
+  const values = windowRows.map(row => row.p);
+  const mean = values.reduce((sum, value) => sum + value, 0) / values.length;
+  const variance = values.reduce((sum, value) => sum + (value - mean) ** 2, 0) / values.length;
+  return {
+    latest: round(latest.p, 4),
+    asOf: new Date(latest.t).toISOString(),
+    samples: rows.length,
+    windowSamples: values.length,
+    min24h: values.length ? round(Math.min(...values), 4) : null,
+    max24h: values.length ? round(Math.max(...values), 4) : null,
+    change1h: change(sampleAt(60 * 60_000)),
+    change6h: change(sampleAt(6 * 60 * 60_000)),
+    change24h: change(sampleAt(24 * 60 * 60_000)),
+    volatility24h: values.length > 1 ? round(Math.sqrt(variance), 4) : null,
   };
 }
 
@@ -352,13 +391,27 @@ export class JupiterMarketDataClient {
   }
 
   /**
-   * Select a small, liquid, unresolved set of markets. One market per event is
-   * preferred so a single election does not fill the whole research round.
+   * Select a small, liquid, unresolved set of markets, preferring markets that
+   * close soon enough that a resolution can actually be observed. One market
+   * per event is preferred so a single election does not fill the whole round.
    */
-  async discoverMarkets({limit = 4, filter = 'trending', category = null, includeOrderbook = true, minVolumeUsd = 1_000, maxPerEvent = 1} = {}) {
-    const pageEnd = Math.max(8, Math.min(30, limit * 5));
+  async discoverMarkets({
+    limit = 4,
+    filter = 'trending',
+    category = null,
+    includeOrderbook = true,
+    includeHistory = true,
+    minVolumeUsd = 1_000,
+    maxPerEvent = 1,
+    maxDaysToClose = 5,
+    preferClosingWithinDays = 2,
+  } = {}) {
+    const pageEnd = Math.max(8, Math.min(50, limit * 8));
     const listing = await this.listEvents({filter, category, start: 0, end: pageEnd, includeMarkets: true});
-    const nowSeconds = Math.floor(this.now() / 1000);
+    const nowMs = this.now();
+    const nowSeconds = Math.floor(nowMs / 1000);
+    const horizonDays = Number.isFinite(maxDaysToClose) && maxDaysToClose > 0 ? maxDaysToClose : null;
+    const nearbyDays = Number.isFinite(preferClosingWithinDays) && preferClosingWithinDays > 0 ? preferClosingWithinDays : 2;
     const candidates = [];
     for (const event of listing.events) {
       if (!Array.isArray(event.markets)) continue;
@@ -366,6 +419,8 @@ export class JupiterMarketDataClient {
         if (!market || market.status !== 'open' || market.result) continue;
         const close = seconds(market.closeTime);
         if (!close || close <= nowSeconds) continue;
+        const daysToClose = (close - nowSeconds) / 86_400;
+        if (horizonDays && daysToClose > horizonDays) continue;
         const buyYes = probability(market.pricing?.buyYesPriceUsd);
         const buyNo = probability(market.pricing?.buyNoPriceUsd);
         if (buyYes === null && buyNo === null) continue;
@@ -376,11 +431,15 @@ export class JupiterMarketDataClient {
         const rawVolume = Number(market.pricing?.volume);
         const volume = Number.isFinite(rawVolume) && rawVolume >= 0 ? rawVolume : (microUsd(event.volumeUsd) ?? microUsd(event.volume24hr) ?? 0);
         if (volume < minVolumeUsd) continue;
-        candidates.push({market, event, implied, volume});
+        // Closer markets are more useful for a demonstrable research loop, but
+        // volume still matters: a dead market resolving tonight is poor evidence.
+        const urgency = 1 + 2 * (1 - Math.min(daysToClose / (horizonDays || nearbyDays), 1));
+        const near = daysToClose <= nearbyDays ? 1 : 0;
+        candidates.push({market, event, implied, volume, daysToClose, score: volume * urgency, near});
       }
     }
     const perEvent = new Map();
-    const ranked = candidates.sort((a, b) => b.volume - a.volume);
+    const ranked = candidates.sort((a, b) => (b.near - a.near) || (b.score - a.score));
     const selected = [];
     for (const candidate of ranked) {
       if (selected.length >= limit) break;
@@ -391,6 +450,7 @@ export class JupiterMarketDataClient {
       selected.push(candidate);
     }
     const markets = [];
+    let historyFetched = 0;
     for (const candidate of selected) {
       let orderbook = null;
       let orderbookSource = null;
@@ -404,19 +464,51 @@ export class JupiterMarketDataClient {
           this.logger?.warn?.(JSON.stringify({event: 'market_orderbook_unavailable', code: error.code || error.name}));
         }
       }
+      let history = [];
+      let trend = null;
+      let historySource = null;
+      if (includeHistory) {
+        try {
+          const result = await this.getForecast(candidate.market.marketId);
+          history = result.history || [];
+          trend = result.trend || null;
+          historySource = result.source;
+          historyFetched += 1;
+        } catch (error) {
+          // A trend is extra context, never a prerequisite for a forecast.
+          this.logger?.warn?.(JSON.stringify({event: 'market_history_unavailable', code: error.code || error.name}));
+        }
+      }
       const normalized = normalizeJupiterMarket(candidate.market, candidate.event, {
-        fetchedAt: this.now(),
+        fetchedAt: nowMs,
         orderbook,
         sourceNote: orderbook ? 'Live market and orderbook snapshot.' : 'Live market snapshot; orderbook unavailable.',
       });
-      normalized.source = {...normalized.source, ...(listing.source || {}), ...(orderbookSource ? {liquidityFetchedAt: orderbookSource.fetchedAt} : {})};
+      normalized.history = history.slice(-40);
+      normalized.trend = trend;
+      normalized.daysToClose = round(candidate.daysToClose, 3);
+      normalized.source = {
+        ...normalized.source,
+        ...(listing.source || {}),
+        ...(orderbookSource ? {liquidityFetchedAt: orderbookSource.fetchedAt} : {}),
+        ...(historySource ? {historyFetchedAt: historySource.fetchedAt} : {}),
+      };
       markets.push(normalized);
     }
     return {
       markets,
       pagination: listing.pagination,
-      source: {...listing.source, selected: markets.length, candidates: candidates.length, unit: 'USD', priceUnit: 'USD per contract'},
-      fetchedAt: new Date(this.now()).toISOString(),
+      source: {
+        ...listing.source,
+        selected: markets.length,
+        candidates: candidates.length,
+        historyFetched,
+        horizonDays,
+        preferClosingWithinDays: nearbyDays,
+        unit: 'USD',
+        priceUnit: 'USD per contract',
+      },
+      fetchedAt: new Date(nowMs).toISOString(),
     };
   }
 }

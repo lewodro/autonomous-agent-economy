@@ -6,6 +6,7 @@ import {
   microUsd,
   normalizeForecast,
   normalizeJupiterMarket,
+  summarizeHistory,
 } from '../service/market-data.js';
 import {
   BASELINE_PROFILE,
@@ -118,6 +119,7 @@ function jsonResponse(value) {
   const bytes = new TextEncoder().encode(JSON.stringify(value));
   return {
     ok: true,
+    async json() { return structuredClone(value); },
     body: {
       getReader() {
         let done = false;
@@ -388,6 +390,12 @@ test('forecast validation rejects invented or malformed output', () => {
   assert.equal(valid.probabilityYes, 0.63);
   assert.equal(valid.rationale, 'The rules and base rate support YES.');
   assert.deepEqual(valid.evidence, ['market price']);
+  const messyEvidence = validateForecast({
+    probability_yes: 0.63, confidence: 0.7, action: 'abstain',
+    rationale: 'The rules and base rate support YES.',
+    evidence: [{ text: 'market price' }, 12, null, '  trend  '],
+  });
+  assert.deepEqual(messyEvidence.evidence, ['market price', '12', 'trend']);
   for (const bad of [
     { probability_yes: 1.4, confidence: 0.5, action: 'buy_yes', rationale: 'long enough text' },
     { probability_yes: 0.5, confidence: 2, action: 'buy_yes', rationale: 'long enough text' },
@@ -607,4 +615,142 @@ test('a genuine model forecast with real edge opens a paper position through the
   const analyst = snapshot.agents.find(agent => agent.id === 'agent-4');
   assert.equal(analyst.status.kind, 'ready');
   assert.equal(analyst.metrics.decisions, 1);
+});
+
+// -------------------------------------------------- near-term + audit trail
+
+test('history summary reports real changes and leaves missing windows null', () => {
+  const now = Date.UTC(2026, 11, 3, 12, 0, 0);
+  const at = (hoursAgo) => new Date(now - hoursAgo * 60 * 60_000).toISOString();
+  const summary = summarizeHistory([
+    { at: at(25), probabilityYes: 0.40 },
+    { at: at(24), probabilityYes: 0.50 },
+    { at: at(6), probabilityYes: 0.55 },
+    { at: at(1), probabilityYes: 0.60 },
+    { at: at(0), probabilityYes: 0.65 },
+  ], { now });
+  assert.equal(summary.latest, 0.65);
+  assert.equal(summary.change1h, 0.05);
+  assert.equal(summary.change6h, 0.1);
+  assert.equal(summary.change24h, 0.15);
+  assert.equal(summary.samples, 5);
+  assert.equal(summary.volatility24h !== null, true);
+
+  const sparse = summarizeHistory([{ at: at(0), probabilityYes: 0.42 }], { now });
+  assert.equal(sparse.change1h, null);
+  assert.equal(sparse.change24h, null);
+  assert.equal(summarizeHistory([], { now }), null);
+});
+
+test('discovery prefers a near-term liquid market and attaches a recorded trend', async () => {
+  const now = Date.UTC(2026, 11, 3, 12, 0, 0);
+  const soon = Math.floor(now / 1000) + 36 * 60 * 60;
+  const far = Math.floor(now / 1000) + 200 * 24 * 60 * 60;
+  const event = (market) => ({
+    eventId: 'EV-ALL',
+    metadata: { title: 'Test event' },
+    category: 'test',
+    markets: [market],
+  });
+  const near = jupiterMarket({ marketId: 'NEAR-1', title: 'Near market', closeTime: soon, pricing: { buyYesPriceUsd: 600_000, buyNoPriceUsd: 400_000, volume: 9_000 } });
+  const distant = jupiterMarket({ marketId: 'FAR-1', title: 'Far market', closeTime: far, pricing: { buyYesPriceUsd: 600_000, buyNoPriceUsd: 400_000, volume: 9_000_000 } });
+  const client = new JupiterMarketDataClient({
+    now: () => now,
+    minRequestIntervalMs: 0,
+    fetchImpl: async (url) => {
+      const path = String(url).replace('https://api.jup.ag/prediction/v1', '');
+      if (path.startsWith('/events')) return jsonResponse({ data: [event(distant), event(near)], pagination: null });
+      if (path.startsWith('/orderbook')) return jsonResponse({ yes_dollars: [[0.61, 100]], no_dollars: [[0.38, 100]] });
+      if (path.startsWith('/forecast')) return jsonResponse({ forecast_history: [
+        { market_ticker: 'NEAR-1', numerical_forecast: 55, end_period_ts: Math.floor(now / 1000) - 3600, period_interval: 5 },
+        { market_ticker: 'NEAR-1', numerical_forecast: 60, end_period_ts: Math.floor(now / 1000), period_interval: 5 },
+      ] });
+      throw new Error(`unexpected ${path}`);
+    },
+  });
+  const result = await client.discoverMarkets({ limit: 1 });
+  assert.equal(result.markets.length, 1);
+  assert.equal(result.markets[0].marketId, 'NEAR-1', 'near-term market outranks a far-dated higher-volume market');
+  assert.equal(result.markets[0].trend.latest, 0.6);
+  assert.equal(result.markets[0].trend.change1h, 0.05);
+  assert.equal(result.markets[0].daysToClose > 0, true);
+  assert.equal(result.source.historyFetched, 1);
+});
+
+test('the resolution watchlist scores a market after it rotates out of discovery', async () => {
+  let now = Date.UTC(2026, 11, 3, 12, 0, 0);
+  const expiring = liveMarket({ marketId: 'MKT-ROTATE', question: 'Rotates out?', closeTime: Math.floor(now / 1000) - 60 });
+  const other = liveMarket({ marketId: 'MKT-NEXT', question: 'Next market?' });
+  const marketData = stubMarketData(expiring);
+  const service = new MarketResearchService({
+    store: new MemoryStore(),
+    marketData,
+    modelConfig: { configured: false, enabled: false, reason: 'No model in test', provider: null, model: null },
+    clock: () => now,
+  });
+  await service.open();
+  const { snapshot } = await service.runRound({ trigger: 'test' });
+  const decisionId = snapshot.recentDecisions.find(item => item.marketId === 'MKT-ROTATE').id;
+  assert.equal(snapshot.watchlist.some(entry => entry.marketId === 'MKT-ROTATE'), true);
+
+  // Discovery now returns a different market, so resolution can only be found
+  // by polling the persisted watchlist after the 10-minute poll cooldown.
+  now += 11 * 60_000;
+  marketData.discoverMarkets = async () => ({ markets: [other], source: { provider: 'jupiter-prediction', kind: 'live', fetchedAt: new Date(now).toISOString() }, fetchedAt: new Date(now).toISOString() });
+  marketData.getMarket = async (marketId) => {
+    assert.equal(marketId, 'MKT-ROTATE');
+    return { market: liveMarket({ marketId, result: 'yes', resolved: true, status: 'closed', closeTime: Math.floor(now / 1000) - 60 }), source: expiring.source };
+  };
+  await service.refresh({ force: true });
+  const resolved = service.snapshot();
+  assert.equal(resolved.resolutions.length, 1);
+  assert.equal(resolved.resolutions[0].marketId, 'MKT-ROTATE');
+  const decision = resolved.recentDecisions.find(item => item.id === decisionId);
+  assert.equal(decision.outcome.result, 'yes');
+  assert.equal(resolved.watchlist.find(entry => entry.marketId === 'MKT-ROTATE').result, 'yes');
+});
+
+test('forecasts carry a deterministic pre-outcome hash that can be committed', async () => {
+  const marketData = stubMarketData();
+  const service = new MarketResearchService({
+    store: new MemoryStore(),
+    marketData,
+    modelConfig: { configured: false, enabled: false, reason: 'No model in test', provider: null, model: null },
+    clock: () => Date.UTC(2026, 11, 3, 12, 0, 0),
+  });
+  await service.open();
+  const { snapshot } = await service.runRound({ trigger: 'test' });
+  const decision = snapshot.recentDecisions[0];
+  assert.match(decision.commitment.hash, /^[a-f0-9]{64}$/);
+  assert.equal(decision.commitment.preOutcome, true);
+  assert.equal(decision.commitment.payload.probabilityYes, decision.forecast.probabilityYes);
+  assert.equal(decision.commitment.payload.marketImpliedYes, 0.62);
+
+  const signature = '1111111111111111111111111111111111111111111111111111111111111111';
+  const recorded = await service.recordCommitment({ decisionId: decision.id, signature, cluster: 'devnet', explorerUrl: `https://explorer.solana.com/tx/${signature}?cluster=devnet` });
+  assert.equal(recorded.commitment.onChain.signature, signature);
+  const after = service.snapshot();
+  assert.equal(after.commitments.hashed, 1);
+  assert.equal(after.commitments.onChain, 1);
+  await assert.rejects(() => service.recordCommitment({ decisionId: 'missing', signature }), error => error.code === 'UNKNOWN_DECISION');
+  await assert.rejects(() => service.recordCommitment({ decisionId: decision.id, signature: 'not-a-signature' }), error => error.code === 'INVALID_SIGNATURE');
+});
+
+test('the public API view filters forecasts by agent and market', async () => {
+  const marketData = stubMarketData();
+  const service = new MarketResearchService({
+    store: new MemoryStore(),
+    marketData,
+    modelConfig: { configured: false, enabled: false, reason: 'No model in test', provider: null, model: null },
+    clock: () => Date.UTC(2026, 11, 3, 12, 0, 0),
+  });
+  await service.open();
+  await service.runRound({ trigger: 'test' });
+  const all = service.publicDecisions({ limit: 10 });
+  assert.equal(all.length >= 1, true);
+  const baseline = service.publicAgent('market-implied');
+  assert.equal(baseline.profile.baseline, true);
+  assert.equal(service.publicAgent('missing'), null);
+  const filtered = service.publicDecisions({ agentId: 'baseline-market', marketId: 'MKT-1' });
+  assert.equal(filtered.every(item => item.agentId === 'baseline-market' && item.marketId === 'MKT-1'), true);
 });

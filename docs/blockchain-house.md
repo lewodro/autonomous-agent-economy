@@ -55,7 +55,7 @@ not reset the visitor to the plaza spawn.
 
 ## Exhibits
 
-All five stations are educational and read-only.
+All six stations are educational and read-only. The Agent Markets desk reads the public Agent Markets API and links to the existing terminal; it cannot trade, sign or move funds.
 
 | Station | Accent | Topic |
 |---|---|---|
