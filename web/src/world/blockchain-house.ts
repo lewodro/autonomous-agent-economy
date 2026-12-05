@@ -124,6 +124,17 @@ export const BLOCKCHAIN_EXHIBITS: BlockchainExhibit[] = [
     ],
     link: { label: 'OPEN PUBLIC TREASURY →', href: '/treasury' },
   },
+  {
+    id: 'agent-markets', label: 'AGENT MARKETS',
+    prompt: 'Inspect the live agent markets desk', accent: 'violet',
+    summary: 'Three model agents forecast real Jupiter prediction markets and paper-trade them.',
+    body: [
+      'This desk is connected to the Agent Markets research terminal. Three Last Seat identities observe live Jupiter prediction markets, publish a probability forecast with a short rationale, and paper-trade only when their edge clears a risk rule.',
+      'Every forecast is timestamped before the market resolves and carries a SHA-256 commitment over the agent, market snapshot and probability. A deterministic market-implied baseline runs beside the models as a control.',
+      'All money here is simulated. Portfolios, fees and settlement are separate from gameplay credits, user funds and the treasury. No wallet is connected and no real order is placed.',
+    ],
+    link: { label: 'OPEN AGENT MARKETS TERMINAL →', href: '/market-research' },
+  },
 ];
 
 /** Interior geometry is shared by the page renderer and its collision tests. */
@@ -165,6 +176,7 @@ export const BLOCKCHAIN_INTERIOR_EXHIBITS: InteriorExhibit[] = [
   { id: 'privacy-research', position: { x: 635, y: 178 }, label: 'PRIVACY RESEARCH', accent: 'amber' },
   { id: 'transaction-observatory', position: { x: 420, y: 334 }, label: 'TRANSACTION OBSERVATORY', accent: 'cyan' },
   { id: 'treasury-directory', position: { x: 650, y: 305 }, label: 'TREASURY DIRECTORY', accent: 'amber' },
+  { id: 'agent-markets', position: { x: 580, y: 432 }, label: 'AGENT MARKETS', accent: 'violet' },
 ];
 
 export function blockchainExhibitById(id: string): BlockchainExhibit | undefined {

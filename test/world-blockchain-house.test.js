@@ -111,7 +111,7 @@ test('the Blockchain House is an authored, solid, reachable institution', () => 
 });
 
 test('Blockchain House exhibits are distinct, read-only and reuse public pages', () => {
-  assert.equal(BLOCKCHAIN_EXHIBITS.length, 5);
+  assert.equal(BLOCKCHAIN_EXHIBITS.length, 6);
   assert.equal(new Set(BLOCKCHAIN_EXHIBITS.map(exhibit => exhibit.id)).size, BLOCKCHAIN_EXHIBITS.length);
   for (const exhibit of BLOCKCHAIN_EXHIBITS) {
     assert.ok(exhibit.label.length > 4);
@@ -119,14 +119,17 @@ test('Blockchain House exhibits are distinct, read-only and reuse public pages',
     assert.ok(exhibit.body.length >= 3);
     assert.equal(blockchainExhibitById(exhibit.id)?.label, exhibit.label);
     if (exhibit.link) {
-      assert.equal(exhibit.link.href, '/treasury', 'the directory links to the existing public treasury page');
+      assert.ok(['/treasury', '/market-research'].includes(exhibit.link.href), 'links reuse existing public pages');
       assert.equal(exhibit.link.href.startsWith('/api/'), false, 'no exhibit calls a private backend');
     }
   }
-  assert.equal(BLOCKCHAIN_EXHIBITS.filter(exhibit => exhibit.link).length, 1, 'only the directory carries a link');
+  assert.equal(BLOCKCHAIN_EXHIBITS.filter(exhibit => exhibit.link).length, 2, 'the treasury and market desk carry public links');
   const treasury = blockchainExhibitById('treasury-directory');
   assert.ok(treasury?.body.some(line => line.includes('does not hold a second ledger')));
   assert.ok(treasury?.body.some(line => line.includes('does not') && line.includes('withdrawals')));
+  const markets = blockchainExhibitById('agent-markets');
+  assert.ok(markets?.body.some(line => line.includes('SHA-256')));
+  assert.ok(markets?.body.some(line => line.includes('No wallet is connected')));
 });
 
 test('the interior is walkable and every station has a reachable interaction point', () => {
