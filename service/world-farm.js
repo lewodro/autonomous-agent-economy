@@ -937,6 +937,12 @@ export class WorldFarm {
     // never claim the same completion a second time.
     for (const id of guest.discovery?.sites || []) if (!target.discovery.sites.includes(id)) target.discovery.sites.push(id);
     for (const id of guest.discovery?.rewarded_groups || []) if (!target.discovery.rewarded_groups.includes(id)) target.discovery.rewarded_groups.push(id);
+    // Quest completion is an account-level reward receipt. Carry it with guest
+    // credits so signing in cannot claim the same quest a second time.
+    target.quests ||= {};
+    for (const [id, completion] of Object.entries(guest.quests || {})) {
+      if (!target.quests[id]) target.quests[id] = structuredClone(completion);
+    }
     for (const tile of Object.values(this.state.tiles)) if (tile.owner === visitorKey) tile.owner = identity.key;
     this.state.merge_receipts.push({ key: receiptKey, guest_key: visitorKey, account_key: identity.key, user_id: target.user_id, merged_at: new Date(this.now()).toISOString() });
     this.state.merge_receipts = this.state.merge_receipts.slice(-5_000);
