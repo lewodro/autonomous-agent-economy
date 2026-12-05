@@ -4,3 +4,8 @@ export function isPayoutAdmin(accountKey, allowlist) {
   const subject=accountKey.slice('clerk:'.length);
   return subject.length>0&&allowlist instanceof Set&&allowlist.has(subject);
 }
+
+/** Viewing account preflight never grants transaction execution on its own. */
+export function mayExecutePayout(accountKey, viewAllowlist, executorAllowlist) {
+  return isPayoutAdmin(accountKey, viewAllowlist) && isPayoutAdmin(accountKey, executorAllowlist);
+}
