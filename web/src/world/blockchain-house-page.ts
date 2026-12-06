@@ -1,6 +1,6 @@
 import {
   BLOCKCHAIN_EXHIBITS, BLOCKCHAIN_INTERIOR, BLOCKCHAIN_INTERIOR_EXHIBITS,
-  BLOCKCHAIN_INTERIOR_WALLS, blockchainExhibitById, nearInteriorPoint,
+  BLOCKCHAIN_INTERIOR_WALLS, BLOCKCHAIN_RESEARCH_INTERACTION, blockchainExhibitById, nearInteriorPoint,
 } from './blockchain-house.js';
 import { paintBlockchainInteriorAmbient, paintBlockchainInteriorBase } from './blockchain-house-art.js';
 import type { Position } from './model.js';
@@ -60,6 +60,15 @@ function nearExit(): boolean {
   return nearInteriorPoint(player, exit, exitRadius);
 }
 
+function nearResearchDoor(): boolean {
+  return nearInteriorPoint(player, BLOCKCHAIN_RESEARCH_INTERACTION, 44);
+}
+
+function enterResearchWing(): void {
+  document.body.classList.add('leaving');
+  setTimeout(() => location.assign('/blockchain-house/research'), reducedQuery.matches ? 0 : 160);
+}
+
 function returnToWorld(): void {
   document.body.classList.add('leaving');
   setTimeout(() => location.assign('/world?return=blockchain-house'), reducedQuery.matches ? 0 : 200);
@@ -96,7 +105,7 @@ function showExhibit(id: string): void {
 function showDirectory(): void {
   activeExhibit = null;
   title.textContent = 'READ-ONLY EXHIBITS';
-  summary.textContent = 'Five stations line the hall. Walk close to one and press E, Enter or READ.';
+  summary.textContent = 'Five stations line the hall. Walk close to one and press E, Enter or READ. The cyan door on the east wall opens the connected Agent Markets research wing.';
   body.replaceChildren();
   actions.replaceChildren();
   const list = document.createElement('div');
@@ -107,12 +116,21 @@ function showDirectory(): void {
     list.append(row);
   }
   body.append(list);
+  const wing = document.createElement('a');
+  wing.className = 'button primary';
+  wing.href = '/blockchain-house/research';
+  wing.textContent = 'ENTER RESEARCH WING →';
+  actions.append(wing);
 }
 
 function interact(): void {
   const exhibit = nearestExhibit();
   if (exhibit) {
     showExhibit(exhibit.id);
+    return;
+  }
+  if (nearResearchDoor()) {
+    enterResearchWing();
     return;
   }
   if (nearExit()) {
@@ -127,6 +145,9 @@ function updatePrompt(): void {
   if (exhibit) {
     prompt.hidden = false;
     prompt.textContent = `E · ${exhibit.label}`;
+  } else if (nearResearchDoor()) {
+    prompt.hidden = false;
+    prompt.textContent = 'E · ENTER AGENT MARKETS RESEARCH WING';
   } else if (nearExit()) {
     prompt.hidden = false;
     prompt.textContent = 'E · RETURN TO LAST SEAT';
@@ -267,8 +288,8 @@ document.querySelector<HTMLButtonElement>('[data-interact]')?.addEventListener('
 
 // Keep the read-only promise visible even if someone lands here directly.
 hint.textContent = reducedQuery.matches
-  ? 'WASD / arrows move · E read · motion reduced'
-  : 'WASD / arrows move · E read · or tap the floor to walk';
+  ? 'WASD / arrows move · E read or enter the research wing · motion reduced'
+  : 'WASD / arrows move · E read or enter the research wing · or tap the floor to walk';
 
 showDirectory();
 draw();

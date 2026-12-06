@@ -366,10 +366,10 @@ test('metrics report Brier, calibration, drawdown and baseline comparison', () =
 test('the market-implied baseline is deterministic and trades the favourite only', () => {
   const favourite = baselineForecast(liveMarket());
   assert.equal(favourite.probabilityYes, 0.62);
-  assert.equal(favourite.action, 'buy_yes');
+  assert.equal('action' in favourite, false, 'direction is derived by the deterministic policy');
   assert.ok(favourite.rationale.includes('62.0%'));
   const coinFlip = baselineForecast(liveMarket({ impliedYes: 0.5 }));
-  assert.equal(coinFlip.action, 'abstain');
+  assert.equal('action' in coinFlip, false);
   const assessment = assessForecast({ profile: BASELINE_PROFILE, market: liveMarket(), forecast: favourite });
   assert.equal(assessment.action, 'buy_yes');
   assert.equal(assessment.reason, 'executed');
@@ -607,4 +607,44 @@ test('a genuine model forecast with real edge opens a paper position through the
   const analyst = snapshot.agents.find(agent => agent.id === 'agent-4');
   assert.equal(analyst.status.kind, 'ready');
   assert.equal(analyst.metrics.decisions, 1);
+});
+
+test('a failed later attempt is reported as degraded without erasing the last genuine forecast', async () => {
+  const store = new MemoryStore();
+  const marketData = stubMarketData();
+  const service = new MarketResearchService({
+    store,
+    marketData,
+    modelConfig: { configured: true, enabled: true, reason: null, provider: 'stub-model', model: 'stub-1' },
+    clock: () => Date.UTC(2026, 0, 5),
+  });
+  await service.open();
+  service.model = {
+    available: true,
+    async forecast() {
+      return {
+        ok: true,
+        forecast: { probabilityYes: 0.8, confidence: 0.9, rationale: 'Rules and a clear reference class support the estimate.', evidence: ['rules'], uncertainties: [] },
+        meta: { provider: 'stub-model', model: 'stub-1', latencyMs: 5, usage: null, attempts: 1 },
+      };
+    },
+  };
+  await service.runRound({ trigger: 'first', force: true });
+  const first = service.snapshot().agents.find(agent => agent.id === 'agent-4');
+  assert.equal(first.status.kind, 'ready');
+  assert.ok(first.current);
+
+  service.model = {
+    available: true,
+    async forecast() {
+      return { ok: false, code: 'MODEL_INVALID_OUTPUT', error: 'Invalid list item', meta: { provider: 'stub-model', model: 'stub-1', latencyMs: 7, attempts: 1 } };
+    },
+  };
+  await service.runRound({ trigger: 'second', force: true });
+  const degraded = service.snapshot().agents.find(agent => agent.id === 'agent-4');
+  assert.equal(degraded.status.kind, 'model_degraded');
+  assert.equal(degraded.status.message, 'Latest attempt failed; showing the last recorded forecast.');
+  assert.equal(degraded.status.error, 'Invalid list item');
+  assert.equal(degraded.current.decisionId, first.current.decisionId, 'the last real forecast is not erased');
+  assert.equal(degraded.runs[0].ok, false);
 });

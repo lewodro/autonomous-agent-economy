@@ -1,0 +1,367 @@
+/**
+ * Lightweight, read-only forecast commitments for Solana.
+ *
+ * A forecast is canonicalized, SHA-256 hashed and written to Solana as a Memo
+ * transaction. The memo carries the hash and (when it fits) the canonical
+ * payload, so anyone can fetch the transaction from an explorer, recompute the
+ * hash from the revealed forecast and compare it with the on-chain memo.
+ *
+ * This module never trades, never touches the treasury and never asks for a
+ * wallet. It signs only with an isolated development key supplied through
+ * MARKET_COMMITMENT_KEYFILE. In production the feature is off unless an
+ * operator explicitly enables a dedicated commitment key.
+ */
+
+import { createHash, createPrivateKey, createPublicKey, sign } from 'node:crypto';
+import { readFile, stat } from 'node:fs/promises';
+import path from 'node:path';
+
+const MEMO_PROGRAM_ID = 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr';
+const ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+const DEFAULT_RPC = {
+  devnet: 'https://api.devnet.solana.com',
+  'mainnet-beta': 'https://api.mainnet-beta.solana.com',
+};
+const MAX_MEMO_BYTES = 700;
+
+export class CommitmentError extends Error {
+  constructor(message, code = 'COMMITMENT_FAILED') {
+    super(message);
+    this.name = 'CommitmentError';
+    this.code = code;
+  }
+}
+
+export function encodeBase58(bytes) {
+  const source = Buffer.from(bytes);
+  let number = 0n;
+  for (const byte of source) number = number * 256n + BigInt(byte);
+  let encoded = '';
+  while (number > 0n) {
+    encoded = ALPHABET[Number(number % 58n)] + encoded;
+    number /= 58n;
+  }
+  for (const byte of source) {
+    if (byte !== 0) break;
+    encoded = `1${encoded}`;
+  }
+  return encoded || '1';
+}
+
+export function decodeBase58(value) {
+  if (typeof value !== 'string' || value.length < 1 || value.length > 128) throw new CommitmentError('Invalid base58 value', 'INVALID_BASE58');
+  let number = 0n;
+  for (const character of value) {
+    const digit = ALPHABET.indexOf(character);
+    if (digit < 0) throw new CommitmentError('Invalid base58 value', 'INVALID_BASE58');
+    number = number * 58n + BigInt(digit);
+  }
+  const bytes = [];
+  while (number > 0n) {
+    bytes.push(Number(number & 255n));
+    number >>= 8n;
+  }
+  for (const character of value) {
+    if (character === '1') bytes.push(0);
+    else break;
+  }
+  return Buffer.from(bytes.reverse());
+}
+
+export function sha256Hex(value) {
+  return createHash('sha256').update(value).digest('hex');
+}
+
+/** Stable JSON with recursively sorted keys, used for every commitment hash. */
+export function canonicalJson(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(item => canonicalJson(item)).join(',')}]`;
+  const keys = Object.keys(value).sort();
+  return `{${keys.map(key => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(',')}}`;
+}
+
+/**
+ * Identify the exact market observation used for a forecast. A later price or
+ * source refresh produces a different id, so a committed hash cannot silently
+ * be paired with a newer snapshot.
+ */
+export function marketSnapshotId(market) {
+  return sha256Hex(canonicalJson({
+    marketId: market.marketId,
+    eventId: market.eventId ?? null,
+    impliedYes: market.impliedYes ?? null,
+    prices: market.prices ?? null,
+    closeTime: market.closeTime ?? null,
+    status: market.status ?? null,
+    sourceFetchedAt: market.source?.fetchedAt ?? null,
+    historyFetchedAt: market.historyFetchedAt ?? null,
+  }));
+}
+
+/**
+ * Canonical payload for one committed forecast. These are exactly the fields a
+ * verifier needs; anything else in the decision is presentation metadata.
+ */
+export function forecastCommitmentPayload(decision, market) {
+  if (!decision?.id || !decision?.agentId || !decision?.marketId) throw new CommitmentError('Decision is missing commitment identity fields', 'INVALID_DECISION');
+  if (!Number.isFinite(decision?.forecast?.probabilityYes)) throw new CommitmentError('Decision has no forecast probability', 'INVALID_FORECAST');
+  return {
+    v: 1,
+    forecastId: decision.id,
+    agentId: decision.agentId,
+    modelId: `${decision.model?.provider || 'unknown'}/${decision.model?.model || 'unknown'}`,
+    marketId: decision.marketId,
+    marketSnapshotId: marketSnapshotId(market),
+    probabilityYes: decision.forecast.probabilityYes,
+    confidence: Number.isFinite(decision.forecast.confidence) ? decision.forecast.confidence : null,
+    createdAt: decision.createdAt,
+    rationaleSha256: sha256Hex(decision.forecast.rationale || ''),
+  };
+}
+
+export function hashCommitmentPayload(payload) {
+  return sha256Hex(canonicalJson(payload));
+}
+
+export function verifyCommitmentPayload(payload, expectedHash) {
+  if (typeof expectedHash !== 'string' || !/^[a-f0-9]{64}$/.test(expectedHash)) return false;
+  return hashCommitmentPayload(payload) === expectedHash;
+}
+
+/** Compact-u16 encoding used by Solana transaction messages. */
+function shortVector(value) {
+  if (!Number.isSafeInteger(value) || value < 0) throw new CommitmentError('Invalid Solana vector length');
+  const bytes = [];
+  let remaining = value;
+  while (remaining >= 0x80) {
+    bytes.push((remaining & 0x7f) | 0x80);
+    remaining >>>= 7;
+  }
+  bytes.push(remaining);
+  return Buffer.from(bytes);
+}
+
+/**
+ * Compile a single-instruction Memo transaction message. The fee payer is the
+ * only signer; the memo program is a read-only unsigned account.
+ */
+export function memoMessage({feePayer, memo, blockhash}) {
+  if (typeof memo !== 'string' || !memo.length) throw new CommitmentError('Memo must be a non-empty string', 'INVALID_MEMO');
+  const memoBytes = Buffer.from(memo, 'utf8');
+  if (memoBytes.length > MAX_MEMO_BYTES) throw new CommitmentError('Memo is too large for one transaction', 'MEMO_TOO_LARGE');
+  const payer = decodeBase58(feePayer);
+  const program = decodeBase58(MEMO_PROGRAM_ID);
+  if (payer.length !== 32 || program.length !== 32) throw new CommitmentError('Invalid public key', 'INVALID_PUBLIC_KEY');
+  const hash = decodeBase58(blockhash);
+  if (hash.length !== 32) throw new CommitmentError('Invalid recent blockhash', 'INVALID_BLOCKHASH');
+  return Buffer.concat([
+    Buffer.from([1, 0, 1]),
+    shortVector(2), payer, program, hash,
+    shortVector(1), Buffer.from([1]), shortVector(1), Buffer.from([0]),
+    shortVector(memoBytes.length), memoBytes,
+  ]);
+}
+
+export function signedTransaction(message, signature) {
+  const sig = Buffer.from(signature);
+  if (sig.length !== 64) throw new CommitmentError('Ed25519 signature must contain 64 bytes', 'INVALID_SIGNATURE');
+  return Buffer.concat([shortVector(1), sig, Buffer.from(message)]);
+}
+
+export function memoForCommitment(hash, payload) {
+  const prefix = `lastseat:forecast:v1:${hash}:`;
+  const canonical = canonicalJson(payload);
+  const full = `${prefix}${canonical}`;
+  return Buffer.byteLength(full, 'utf8') <= MAX_MEMO_BYTES ? full : prefix;
+}
+
+export async function loadCommitmentKeypair(keyFile) {
+  if (typeof keyFile !== 'string' || !path.isAbsolute(keyFile)) throw new CommitmentError('MARKET_COMMITMENT_KEYFILE must be an absolute path', 'INVALID_KEYFILE');
+  const info = await stat(keyFile);
+  if ((info.mode & 0o077) !== 0) throw new CommitmentError('Commitment key file permissions must be 0600', 'INVALID_KEY_PERMISSIONS');
+  const parsed = JSON.parse(await readFile(keyFile, 'utf8'));
+  if (!Array.isArray(parsed) || parsed.length !== 64 || parsed.some(value => !Number.isInteger(value) || value < 0 || value > 255)) {
+    throw new CommitmentError('Commitment key file must contain a 64-byte Solana keypair array', 'INVALID_KEYFILE');
+  }
+  const secret = Buffer.from(parsed);
+  const privateKey = createPrivateKey({
+    key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), secret.subarray(0, 32)]),
+    format: 'der',
+    type: 'pkcs8',
+  });
+  const publicKey = createPublicKey(privateKey).export({format: 'der', type: 'spki'}).subarray(-32);
+  if (!publicKey.equals(secret.subarray(32))) throw new CommitmentError('Commitment keypair public key does not match its seed', 'INVALID_KEYPAIR');
+  return {privateKey, publicKey, address: encodeBase58(publicKey)};
+}
+
+export function commitmentConfig(env = process.env, {production = false} = {}) {
+  const cluster = env.MARKET_COMMITMENT_CLUSTER === 'mainnet-beta' ? 'mainnet-beta' : 'devnet';
+  const enabled = env.MARKET_COMMITMENTS_ENABLED === '1';
+  const keyFile = env.MARKET_COMMITMENT_KEYFILE || '';
+  const rpcUrl = env.MARKET_COMMITMENT_RPC_URL || DEFAULT_RPC[cluster];
+  const explorerBase = env.MARKET_COMMITMENT_EXPLORER_BASE
+    || (cluster === 'devnet' ? 'https://solscan.io/tx' : 'https://solscan.io/tx');
+  const explorerSuffix = cluster === 'devnet' ? '?cluster=devnet' : '';
+  return {
+    enabled: enabled && Boolean(keyFile),
+    requested: enabled,
+    cluster,
+    rpcUrl,
+    keyFile,
+    explorerBase,
+    explorerSuffix,
+    production,
+    // Production commitments are allowed only on devnet unless an operator
+    // deliberately names mainnet-beta and supplies a dedicated key.
+    transportAllowed: !production || cluster === 'devnet' || env.MARKET_COMMITMENT_ALLOW_MAINNET === '1',
+    reason: !enabled
+      ? 'On-chain commitments are disabled. Set MARKET_COMMITMENTS_ENABLED=1 and provide MARKET_COMMITMENT_KEYFILE.'
+      : !keyFile
+        ? 'MARKET_COMMITMENT_KEYFILE is not configured.'
+        : null,
+  };
+}
+
+async function rpcCall(fetchImpl, url, method, params, timeoutMs = 15_000) {
+  const response = await fetchImpl(url, {
+    method: 'POST',
+    redirect: 'error',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({jsonrpc: '2.0', id: 1, method, params}),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!response.ok) throw new CommitmentError(`Solana RPC HTTP ${response.status}`, 'RPC_HTTP_ERROR');
+  const body = await response.json();
+  if (body.error) throw new CommitmentError(body.error.message || 'Solana RPC request failed', 'RPC_ERROR');
+  return body.result;
+}
+
+export class ForecastCommitmentService {
+  constructor({config, fetchImpl = globalThis.fetch, now = () => Date.now(), logger = console} = {}) {
+    this.config = config || commitmentConfig();
+    this.fetchImpl = fetchImpl;
+    this.now = now;
+    this.logger = logger;
+    this.keypair = null;
+    this.openError = null;
+  }
+
+  async open() {
+    if (!this.config.enabled || !this.config.transportAllowed) return this;
+    try {
+      this.keypair = await loadCommitmentKeypair(this.config.keyFile);
+    } catch (error) {
+      this.openError = error;
+      this.logger?.warn?.(JSON.stringify({event: 'market_commitment_key_unavailable', code: error.code || error.name}));
+    }
+    return this;
+  }
+
+  get address() { return this.keypair?.address || null; }
+  get available() { return Boolean(this.config.enabled && this.config.transportAllowed && this.keypair); }
+
+  build(decision, market) {
+    const payload = forecastCommitmentPayload(decision, market);
+    const canonical = canonicalJson(payload);
+    const hash = hashCommitmentPayload(payload);
+    return {payload, canonical, hash, memo: memoForCommitment(hash, payload)};
+  }
+
+  offchain(decision, market, note = null) {
+    const built = this.build(decision, market);
+    return {
+      status: 'offchain',
+      hash: built.hash,
+      canonical: built.canonical,
+      payload: built.payload,
+      memo: built.memo,
+      cluster: this.config.cluster,
+      note: note || this.config.reason || 'Commitment hash recorded off-chain; no Solana transaction was submitted.',
+      committedAt: null,
+      signature: null,
+      explorerUrl: null,
+    };
+  }
+
+  async commit(decision, market) {
+    const built = this.build(decision, market);
+    if (!this.available) {
+      return this.offchain(decision, market, this.openError
+        ? `Commitment key could not be opened (${this.openError.code || this.openError.name}); hash recorded off-chain.`
+        : null);
+    }
+    const base = {
+      status: 'failed',
+      hash: built.hash,
+      canonical: built.canonical,
+      payload: built.payload,
+      memo: built.memo,
+      cluster: this.config.cluster,
+      committedAt: null,
+      signature: null,
+      explorerUrl: null,
+    };
+    try {
+      const latest = await rpcCall(this.fetchImpl, this.config.rpcUrl, 'getLatestBlockhash', [{commitment: 'confirmed'}]);
+      const blockhash = latest?.value?.blockhash;
+      if (typeof blockhash !== 'string') throw new CommitmentError('Solana RPC returned no blockhash', 'RPC_NO_BLOCKHASH');
+      const message = memoMessage({feePayer: this.keypair.address, memo: built.memo, blockhash});
+      const signature = sign(null, message, this.keypair.privateKey);
+      const raw = signedTransaction(message, signature);
+      const txSignature = await rpcCall(this.fetchImpl, this.config.rpcUrl, 'sendTransaction', [
+        raw.toString('base64'),
+        {encoding: 'base64', skipPreflight: false, preflightCommitment: 'confirmed', maxRetries: 2},
+      ]);
+      if (typeof txSignature !== 'string' || !/^[1-9A-HJ-NP-Za-km-z]{40,100}$/.test(txSignature)) {
+        throw new CommitmentError('Solana RPC returned an invalid transaction signature', 'INVALID_TX_SIGNATURE');
+      }
+      const at = new Date(this.now()).toISOString();
+      const status = await this._confirm(txSignature);
+      const explorerUrl = `${this.config.explorerBase}/${txSignature}${this.config.explorerSuffix}`;
+      return {
+        ...base,
+        status,
+        signature: txSignature,
+        signer: this.keypair.address,
+        rpcUrl: this.config.rpcUrl,
+        committedAt: at,
+        confirmedAt: status === 'committed' ? at : null,
+        explorerUrl,
+      };
+    } catch (error) {
+      this.logger?.warn?.(JSON.stringify({event: 'market_commitment_failed', code: error.code || error.name}));
+      return {
+        ...base,
+        errorCode: error.code || error.name || 'COMMITMENT_FAILED',
+        error: String(error.message || error).slice(0, 240),
+        signer: this.keypair.address,
+      };
+    }
+  }
+
+  async _confirm(signature) {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      try {
+        const result = await rpcCall(this.fetchImpl, this.config.rpcUrl, 'getSignatureStatuses', [[signature], {searchTransactionHistory: true}]);
+        const status = result?.value?.[0];
+        if (status?.err) return 'failed';
+        if (status?.confirmationStatus === 'confirmed' || status?.confirmationStatus === 'finalized') return 'committed';
+      } catch {
+        // Submission already succeeded; confirmation can lag behind the faucet.
+      }
+      if (attempt < 3) await new Promise(resolve => setTimeout(resolve, 650));
+    }
+    return 'submitted';
+  }
+
+  health() {
+    return {
+      enabled: this.config.enabled,
+      requested: this.config.requested,
+      configured: this.available,
+      cluster: this.config.cluster,
+      address: this.address,
+      reason: this.available ? null : (this.openError?.message || this.config.reason || null),
+    };
+  }
+}

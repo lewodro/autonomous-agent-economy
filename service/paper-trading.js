@@ -111,8 +111,10 @@ export function exposureUsd(portfolio) {
 }
 
 /**
- * Choose an executable action from the agent's forecast. The model proposes a
- * direction; this function is the risk authority and may downgrade to abstain.
+ * Deterministic execution policy. The model supplies only a probability and a
+ * calibrated confidence; this function owns direction, thresholds and the
+ * final abstain decision. A forecast can therefore never contradict the trade
+ * it produces.
  */
 export function assessForecast({profile, market, forecast, at = Date.now()}) {
   const now = at instanceof Date ? at.getTime() : Number(at);
@@ -122,22 +124,20 @@ export function assessForecast({profile, market, forecast, at = Date.now()}) {
   if (market.status !== 'open') return {action: 'abstain', reason: 'market_not_open', edge: null};
   if (!Number.isFinite(market.closeTime) || market.closeTime * 1000 <= now) return {action: 'abstain', reason: 'market_expired', edge: null};
   if (market.source?.kind !== 'live') return {action: 'abstain', reason: 'market_data_not_live', edge: null};
+  if (!Number.isFinite(forecast?.probabilityYes)) return {action: 'abstain', reason: 'no_forecast_probability', edge: null};
   const edge = forecast.probabilityYes - implied;
-  if (forecast.action === 'abstain') return {action: 'abstain', reason: 'agent_abstained', edge};
   // The market-implied control has no independent edge by definition; it
   // follows the favourite and exists to measure whether the model agents add
   // anything. It still obeys confidence and direction sanity.
   if (profile.baseline) {
-    if (forecast.action === 'buy_yes' && implied < 0.5) return {action: 'abstain', reason: 'forecast_does_not_support_yes', edge};
-    if (forecast.action === 'buy_no' && implied > 0.5) return {action: 'abstain', reason: 'forecast_does_not_support_no', edge};
+    const favorite = implied >= 0.6 ? 'buy_yes' : implied <= 0.4 ? 'buy_no' : 'abstain';
+    if (favorite === 'abstain') return {action: 'abstain', reason: 'market_near_coin_flip', edge};
     if (forecast.confidence < (profile.minConfidence ?? 0)) return {action: 'abstain', reason: 'confidence_below_agent_threshold', edge};
-    return {action: forecast.action, reason: 'executed', edge};
+    return {action: favorite, reason: 'executed', edge};
   }
-  if (forecast.action === 'buy_yes' && edge <= 0) return {action: 'abstain', reason: 'forecast_does_not_support_yes', edge};
-  if (forecast.action === 'buy_no' && edge >= 0) return {action: 'abstain', reason: 'forecast_does_not_support_no', edge};
   if (Math.abs(edge) < (profile.minEdge ?? 0)) return {action: 'abstain', reason: 'edge_below_agent_threshold', edge};
   if (forecast.confidence < (profile.minConfidence ?? 0)) return {action: 'abstain', reason: 'confidence_below_agent_threshold', edge};
-  return {action: forecast.action, reason: 'executed', edge};
+  return {action: edge > 0 ? 'buy_yes' : 'buy_no', reason: 'executed', edge};
 }
 
 /**
@@ -298,6 +298,7 @@ export function portfolioSummary(portfolio, marketsById = new Map(), resolvedFor
   const totalPnl = money(equity - portfolio.startingCash);
   const resolvedPositions = portfolio.settled.length;
   const accuracy = resolvedPositions ? Math.round((portfolio.wins / resolvedPositions) * 10_000) / 10_000 : null;
+  const brier = brierScore(resolvedForecasts);
   return {
     startingCash: portfolio.startingCash,
     cash: money(portfolio.cash),
@@ -319,8 +320,12 @@ export function portfolioSummary(portfolio, marketsById = new Map(), resolvedFor
     wins: portfolio.wins,
     losses: portfolio.losses,
     accuracy,
-    brier: brierScore(resolvedForecasts),
+    brier,
+    resolvedForecasts: brier.count,
     calibration: calibrationBins(resolvedForecasts),
+    tradeFrequency: portfolio.decisions ? Math.round((portfolio.opened / portfolio.decisions) * 10_000) / 10_000 : null,
+    abstentionRate: portfolio.decisions ? Math.round((portfolio.abstentions / portfolio.decisions) * 10_000) / 10_000 : null,
+    equityCurve: portfolio.equityCurve.slice(-120),
     equityPoints: portfolio.equityCurve.length,
     updatedAt: portfolio.updatedAt,
   };

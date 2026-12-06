@@ -7,8 +7,13 @@ import {
   BLOCKCHAIN_EXHIBITS, BLOCKCHAIN_HOUSE, BLOCKCHAIN_HOUSE_DOOR, BLOCKCHAIN_HOUSE_GARDENS,
   BLOCKCHAIN_HOUSE_INTERACTION, BLOCKCHAIN_HOUSE_RADIUS, BLOCKCHAIN_HOUSE_ROADS,
   BLOCKCHAIN_INTERIOR, BLOCKCHAIN_INTERIOR_EXHIBITS, BLOCKCHAIN_INTERIOR_WALLS,
+  BLOCKCHAIN_RESEARCH_DOOR, BLOCKCHAIN_RESEARCH_INTERACTION,
   blockchainExhibitById, nearInteriorPoint,
 } from '../web/dist/world/blockchain-house.js';
+import {
+  RESEARCH_AGENTS, RESEARCH_WING, RESEARCH_WING_FURNITURE, RESEARCH_WING_WALLS,
+  RESEARCH_WORKSTATIONS, nearResearchPoint, researchStationById,
+} from '../web/dist/world/research-wing.js';
 import {
   SCENIC_CLEARINGS, SCENIC_OBSTACLES, SCENIC_SITE_BY_ID, SCENIC_SITES, SCENIC_TRAILS,
   inScenicClearing,
@@ -155,6 +160,86 @@ test('the interior is walkable and every station has a reachable interaction poi
   assert.equal(BLOCKCHAIN_INTERIOR_WALLS.some(wall => wall.y === 480 && wall.x < BLOCKCHAIN_INTERIOR.exit.x && wall.x + wall.width > BLOCKCHAIN_INTERIOR.exit.x), false,
     'the exit column stays open');
 });
+
+test('the main hall has a reachable research-wing door that is not an exhibit', () => {
+  assert.equal(interiorBlocked(BLOCKCHAIN_RESEARCH_INTERACTION.x, BLOCKCHAIN_RESEARCH_INTERACTION.y), false,
+    'the research-wing interaction point stands on the hall floor');
+  const cells = interiorReachable();
+  assert.equal(reachableNear(cells, BLOCKCHAIN_RESEARCH_INTERACTION, 44), true,
+    'the research-wing door is reachable from the hall spawn');
+  assert.equal(BLOCKCHAIN_INTERIOR_EXHIBITS.some(exhibit => exhibit.id === 'research-wing'), false,
+    'the door is an ordinary door, not a sixth exhibit');
+  assert.ok(BLOCKCHAIN_RESEARCH_DOOR.x >= BLOCKCHAIN_INTERIOR.width - 34,
+    'the door is painted on the east wall');
+  assert.equal(BLOCKCHAIN_EXHIBITS.length, 5, 'the merged five-exhibit contract is unchanged');
+});
+
+test('the research wing has six distinct, reachable workstations and three agents', () => {
+  assert.equal(RESEARCH_WORKSTATIONS.length, 6);
+  assert.equal(new Set(RESEARCH_WORKSTATIONS.map(station => station.id)).size, 6);
+  assert.deepEqual(
+    RESEARCH_WORKSTATIONS.map(station => station.id).sort(),
+    ['analyst', 'observatory', 'performance', 'quant', 'trader', 'verification'],
+  );
+  assert.equal(RESEARCH_AGENTS.length, 3);
+  assert.deepEqual(RESEARCH_AGENTS.map(agent => agent.id).sort(), ['analyst', 'quant', 'trader']);
+  for (const station of RESEARCH_WORKSTATIONS) {
+    assert.equal(researchStationById(station.id)?.label, station.label);
+    assert.ok(station.label.length > 3);
+    assert.ok(station.short.length > 8);
+    assert.equal(researchWingBlocked(station.interaction.x, station.interaction.y), false,
+      `${station.id} interaction point must stand on the floor`);
+    if (station.agent) {
+      assert.ok(RESEARCH_AGENTS.some(agent => agent.id === station.agent),
+        `${station.id} has one of the three agents at its desk`);
+    }
+  }
+  const cells = researchWingReachable();
+  assert.equal(reachableNear(cells, RESEARCH_WING.spawn, 8), true);
+  assert.equal(reachableNear(cells, RESEARCH_WING.exit, RESEARCH_WING.exitRadius), true,
+    'the door back to the hall is reachable');
+  for (const station of RESEARCH_WORKSTATIONS) {
+    assert.equal(reachableNear(cells, station.interaction, RESEARCH_WING.interactionRadius), true,
+      `${station.id} must be reachable inside the wing`);
+  }
+  // Furniture and desks are solid but never bury an interaction point.
+  for (const station of RESEARCH_WORKSTATIONS) {
+    for (const solid of [...RESEARCH_WORKSTATIONS, ...RESEARCH_WING_FURNITURE]) {
+      if (solid === station) continue;
+      const inside = station.interaction.x > solid.x && station.interaction.x < solid.x + solid.width
+        && station.interaction.y > solid.y && station.interaction.y < solid.y + solid.height;
+      assert.equal(inside, false, `${station.id} is not trapped inside another object`);
+    }
+  }
+});
+
+function researchWingBlocked(x, y, radius = 11) {
+  if (x < 18 || x > RESEARCH_WING.width - 18 || y < 74 || y > RESEARCH_WING.height - 18) return true;
+  return [...RESEARCH_WING_WALLS, ...RESEARCH_WORKSTATIONS, ...RESEARCH_WING_FURNITURE].some(solid =>
+    x + radius > solid.x && x - radius < solid.x + solid.width
+    && y + radius > solid.y && y - radius < solid.y + solid.height);
+}
+
+function researchWingReachable(step = 8) {
+  const start = {
+    x: Math.round(RESEARCH_WING.spawn.x / step),
+    y: Math.round(RESEARCH_WING.spawn.y / step),
+  };
+  const seen = new Set([`${start.x},${start.y}`]);
+  const queue = [start];
+  for (let index = 0; index < queue.length; index++) {
+    const point = queue[index];
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const next = { x: point.x + dx, y: point.y + dy };
+      const key = `${next.x},${next.y}`;
+      if (!seen.has(key) && !researchWingBlocked(next.x * step, next.y * step)) {
+        seen.add(key);
+        queue.push(next);
+      }
+    }
+  }
+  return { step, seen };
+}
 
 test('scenic destinations are composed, connected and kept clear of decoration', () => {
   const publicSites = SCENIC_SITES.filter(site => !site.hidden);

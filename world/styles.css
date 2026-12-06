@@ -1317,3 +1317,91 @@
 @media(max-width:680px){.mr-shell{padding:14px 10px 28px}.mr-header{align-items:flex-start}.mr-header-actions{width:100%}.mr-header-actions button{flex:1 1 auto}.mr-form{grid-template-columns:1fr 1fr}.mr-metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.mr-market-list{max-height:260px}}
 @media(max-width:420px){.mr-form{grid-template-columns:1fr}.mr-decision-numbers{gap:6px}}
 @media(prefers-reduced-motion:reduce){.market-research-page button.is-loading{animation:none}}
+
+/* Research status band and protocol strip ----------------------------- */
+.mr-hero{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:4px 0 8px}
+.mr-hero-stat{border:2px solid #4d6553;background:linear-gradient(180deg,#1d3128,#14231c);padding:9px 10px;min-width:0;box-shadow:3px 3px 0 #08100c}
+.mr-hero-stat span{display:block;font-size:7px;letter-spacing:.14em;color:var(--mr-muted)}
+.mr-hero-stat strong{display:block;margin:3px 0 2px;font-size:18px;line-height:1.1;color:#fff4cf;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mr-hero-stat small{display:block;font-size:8px;line-height:1.35;color:#9fb09a;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mr-hero-stat small.is-positive{color:var(--mr-green)}
+.mr-hero-stat small.is-negative{color:var(--mr-red)}
+.mr-hero-stat small.is-warn{color:#f2da94}
+.mr-protocol{margin:0 0 16px;padding:7px 10px;border-left:4px solid var(--mr-gold);background:#111f18;color:#d9c98e;font-size:8.5px;letter-spacing:.09em;line-height:1.5}
+.mr-agent-inference{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin:6px 0;padding:5px 6px;border:1px dashed #435a47;background:#111f18;font-size:8px;color:#b9cdb4}
+.mr-agent-current{margin-top:6px;padding-top:6px;border-top:1px dashed #435a47}
+.mr-evidence{margin:4px 0;padding-left:14px;color:#b9cdb4;font-size:8.5px;line-height:1.45}
+.mr-evidence li{margin:0 0 2px}
+.mr-commit-line{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:4px 0 0}
+.mr-hash{padding:1px 4px;border:1px solid #405847;background:#0f1c16;color:#b8e6c5;font-size:8px}
+.mr-solscan{color:#e8c877;font-size:8px;font-weight:700;letter-spacing:.06em;text-decoration:none;border-bottom:1px dotted #e8c877}
+.mr-solscan:hover{color:#ffe9ab}
+.mr-calibration{display:grid;gap:10px;margin-top:10px;padding-top:10px;border-top:1px dashed #435a47}
+.mr-calibration-block{border:1px solid #405847;background:#111f18;padding:8px}
+.mr-calibration-chart{width:100%;height:auto;display:block;border:1px solid #3f5546;background:#0f1c16}
+.mr-cal-dot{fill:#e8c877;stroke:#ffe9ab;stroke-width:1}
+.mr-commitments{list-style:none;margin:0;padding:0;display:grid;gap:8px;max-height:460px;overflow:auto}
+.mr-commitment{border:1px solid #405847;border-left:3px solid #b39ad6;background:#14231c;padding:8px}
+.mr-commitment-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.mr-commitment-head strong{font-size:10px;color:#fff4cf}
+
+/* Research wing page --------------------------------------------------- */
+.research-wing-page{min-height:100vh}
+.research-wing-shell{max-width:1420px;margin:auto;padding:20px 24px 42px}
+.research-wing-heading{max-width:900px;margin-bottom:16px}
+.research-wing-heading h1{font:800 clamp(26px,4.6vw,50px)/1 system-ui,sans-serif;letter-spacing:-1px;color:#eef1e4;margin:6px 0 8px}
+.research-wing-heading>p:last-child{font-size:12px;line-height:1.7;color:#aab6ad;max-width:800px}
+.research-wing-layout{display:grid;grid-template-columns:minmax(0,1.75fr) minmax(320px,.85fr);gap:20px;align-items:start}
+.research-wing-map-wrap{position:relative;padding:10px;border:2px solid #536653;background:#172922;box-shadow:8px 8px 0 #142821}
+#research-canvas{display:block;width:100%;height:auto;aspect-ratio:960/560;border:2px solid #6f7d63;background:#1a2425;image-rendering:pixelated;image-rendering:crisp-edges;touch-action:none;cursor:crosshair}
+.research-state-legend{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:8px 2px 0;color:#9fb0a6;font-size:8px;letter-spacing:.06em}
+.research-state-legend .dot{margin-right:3px}
+.research-wing-panel{min-height:600px;max-height:none;overflow:visible}
+.research-wing-panel-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.research-wing-body{display:grid;gap:9px;margin-top:8px}
+.research-wing-body h3{margin:0;font-size:10px;letter-spacing:.14em;color:var(--mr-gold)}
+.research-wing-body p{font-size:10px;line-height:1.6;color:#b8c7b2;margin:0}
+.research-wing-body .mr-metric-grid{grid-template-columns:repeat(4,minmax(0,1fr));margin:2px 0}
+.research-wing-body .mr-facts{grid-template-columns:auto minmax(0,1fr);font-size:8.5px}
+.research-wing-body .mr-facts dd{word-break:break-word;text-align:right}
+.rw-section-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:5px;padding-top:7px;border-top:1px dashed #35483e}
+.rw-section-head:first-child{border-top:0;padding-top:0;margin-top:0}
+.rw-agent-head{display:flex;gap:6px;flex-wrap:wrap}
+.rw-current,.rw-positions,.rw-recent,.rw-market-detail,.rw-calibration,.rw-commitment{border:1px solid #405847;background:#122019;padding:8px}
+.rw-current-question{margin:4px 0!important;color:#dbe7d5!important;font-size:10px!important}
+.rw-market-list{display:grid;gap:5px;max-height:270px;overflow:auto}
+.rw-market-row{width:100%;text-align:left;background:#1c3027;border:1px solid #4d6553;padding:7px;cursor:pointer;color:#e6ebda}
+.rw-market-row.is-selected{border-color:var(--mr-gold);background:#2d4939;box-shadow:inset 3px 0 0 var(--mr-gold)}
+.rw-market-top{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}
+.rw-market-top strong{font-size:10px;line-height:1.35;font-weight:600}
+.rw-perf-table td,.rw-perf-table th{font-size:8px}
+.rw-calibration-chart{width:100%;height:auto;display:block;border:1px solid #3f5546;background:#0f1c16;margin-top:4px}
+.rw-commitment{margin:0}
+.rw-commitment-head{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center}
+.rw-commitment-head strong{font-size:10px;color:#fff4cf}
+.rw-commit-line{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:4px 0}
+.rw-hash{padding:1px 4px;border:1px solid #405847;background:#0f1c16;color:#b8e6c5;font-size:8px}
+.rw-solscan{color:#e8c877;font-size:8px;font-weight:700;text-decoration:none;border-bottom:1px dotted #e8c877}
+.rw-evidence{margin:4px 0;padding-left:14px;color:#b9cdb4;font-size:8.5px;line-height:1.45}
+.rw-evidence li{margin:0 0 2px}
+.research-wing-body .mr-decision{padding:6px}
+.research-wing-body .mr-table{font-size:8px}
+.research-wing-panel .blockchain-summary{font-size:11px}
+.research-wing-panel .mr-status{margin:8px 0 4px;font-size:9px}
+.research-wing-panel .mr-status.is-ok{border-color:#4f9a67;color:#a8f0bd}
+.research-wing-legend{grid-template-columns:1fr 1fr}
+@media(max-width:1080px){
+  .research-wing-layout{grid-template-columns:1fr}
+  .research-wing-panel{min-height:0}
+  .mr-hero{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media(max-width:720px){
+  .research-wing-shell{padding:14px 10px 30px}
+  .research-wing-map-wrap{padding:6px;box-shadow:4px 4px 0 #142821}
+  .research-wing-panel{padding:14px}
+  .research-wing-body .mr-metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .research-wing-legend{grid-template-columns:1fr}
+  .mr-hero{grid-template-columns:1fr 1fr}
+  .mr-protocol{font-size:7.5px}
+}
+@media(max-width:460px){.mr-hero{grid-template-columns:1fr}}

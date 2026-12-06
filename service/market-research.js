@@ -16,6 +16,11 @@ import {
   marketModelConfig,
   profileById,
 } from './market-model.js';
+import {
+  ForecastCommitmentService,
+  commitmentConfig,
+  verifyCommitmentPayload,
+} from './forecast-commitment.js';
 
 const ALL_PROFILES = [...MARKET_AGENT_PROFILES, BASELINE_PROFILE];
 const STATE_VERSION = 1;
@@ -149,6 +154,7 @@ export class MarketResearchService {
     autoMs = 0,
     autoRounds = false,
     production = false,
+    commitmentService = null,
   } = {}) {
     if (!store) throw new Error('MarketResearchService requires a WorldStore');
     if (!marketData) throw new Error('MarketResearchService requires a market data client');
@@ -164,6 +170,12 @@ export class MarketResearchService {
     this.production = Boolean(production);
     this.modelConfig = modelConfig || marketModelConfig(process.env, {production});
     this.model = new MarketForecastAdapter({config: this.modelConfig, fetchImpl, now: clock, logger});
+    this.commitments = commitmentService || new ForecastCommitmentService({
+      config: commitmentConfig(process.env, {production}),
+      fetchImpl,
+      now: clock,
+      logger,
+    });
     this.state = null;
     this.queue = Promise.resolve();
     this.timer = null;
@@ -175,6 +187,7 @@ export class MarketResearchService {
     this.state = hydrateState(saved, {startingCash: this.startingCash, clock: this.clock});
     this._markets = new Map(this.state.markets.map(market => [market.marketId, market]));
     await this._restoreFeedbackAggregate();
+    await this.commitments.open?.();
     if (!saved) await this.save();
     return this;
   }
@@ -336,9 +349,18 @@ export class MarketResearchService {
     const profile = agent.profile;
     const last = this._lastDecision(profile.id, market.marketId);
     const openOnMarket = agent.portfolio.positions.filter(position => position.marketId === market.marketId);
+    const history = Array.isArray(market.history) ? market.history : [];
+    const first = history[0];
+    const latest = history[history.length - 1];
+    const recentMove = first && latest && Number.isFinite(first.probabilityYes) && Number.isFinite(latest.probabilityYes)
+      ? Math.round((latest.probabilityYes - first.probabilityYes) * 1_000) / 1_000
+      : null;
+    const hoursToExpiry = Number.isFinite(market.closeTime)
+      ? Math.round((market.closeTime * 1000 - this.clock()) / 36_000) / 100
+      : null;
     return {
       asOf: nowIso(this.clock),
-      agent: {id: profile.id, name: profile.name, strategy: profile.strategy, temperament: profile.temperament},
+      agent: {id: profile.id, name: profile.name, strategy: profile.strategy, temperament: profile.temperament, focus: profile.focus},
       market: {
         marketId: market.marketId,
         eventId: market.eventId,
@@ -348,11 +370,16 @@ export class MarketResearchService {
         status: market.status,
         closeTime: market.closeTime,
         expiry: market.expiry,
+        hoursToExpiry,
         rules: market.rules,
-        prices: market.prices,
-        impliedYes: market.impliedYes,
         volumeUsd: market.volumeUsd,
         liquidity: market.liquidity,
+        // Deliberately no prices or impliedYes: the forecast is blind so the
+        // model cannot simply copy the market number. Only the direction of
+        // recent repricing is exposed, not the price level.
+        recentMarketMove: recentMove,
+        recentMarketDirection: recentMove === null ? 'unknown' : recentMove > 0.01 ? 'up' : recentMove < -0.01 ? 'down' : 'flat',
+        historyPoints: history.length,
         source: {kind: market.source?.kind, fetchedAt: market.source?.fetchedAt},
       },
       portfolio: {
@@ -364,8 +391,8 @@ export class MarketResearchService {
       previousDecision: last ? {
         createdAt: last.createdAt,
         probabilityYes: last.forecast?.probabilityYes ?? null,
-        action: last.forecast?.action ?? null,
         execution: last.execution?.status ?? null,
+        assessmentReason: last.assessment?.reason ?? null,
       } : null,
     };
   }
@@ -408,7 +435,18 @@ export class MarketResearchService {
     } else {
       const call = await this.model.forecast(agent.profile, observation);
       if (!call.ok) {
-        agent.status = {kind: 'model_unavailable', code: call.code, message: call.error, at};
+        // A failed attempt does not erase an earlier recorded forecast. If this
+        // agent has already produced decisions, report a degraded status so the
+        // terminal shows the last genuine forecast rather than claiming the
+        // whole model is offline.
+        const hasEarlierForecast = this.state.decisions.some(decision => decision.agentId === agent.profile.id);
+        agent.status = {
+          kind: hasEarlierForecast ? 'model_degraded' : 'model_unavailable',
+          code: call.code,
+          message: hasEarlierForecast ? 'Latest attempt failed; showing the last recorded forecast.' : call.error,
+          error: call.error,
+          at,
+        };
         agent.runs.unshift({at, marketId: market.marketId, ok: false, code: call.code, error: call.error, meta: call.meta || null});
         agent.runs = agent.runs.slice(0, MAX_AGENT_RUNS);
         return {skipped: true, reason: call.code, error: call.error};
@@ -450,6 +488,18 @@ export class MarketResearchService {
         decision.execution = {status: 'rejected', reason: opened.reason, side, positionId: null};
       }
     }
+    // Commit every model forecast, including abstentions: the probability is
+    // the scientific claim, not only the trades. The baseline is a deterministic
+    // control and is labelled as such rather than presented as model output.
+    if (agent.profile.baseline) {
+      decision.commitment = this.commitments.offchain(decision, market, 'Deterministic market-implied control; not a model forecast.');
+    } else {
+      try {
+        decision.commitment = await this.commitments.commit(decision, market);
+      } catch (error) {
+        decision.commitment = this.commitments.offchain(decision, market, `Commitment failed safely: ${error.code || error.name}`);
+      }
+    }
     agent.portfolio.decisions += 1;
     if (decision.execution.status !== 'filled') agent.portfolio.abstentions += 1;
     pushEquityPoint(agent.portfolio, this._markets, at);
@@ -476,6 +526,27 @@ export class MarketResearchService {
     });
   }
 
+  /**
+   * Attach a short, real forecast-price history to each selected market so the
+   * blind prompt can describe recent direction without revealing the level.
+   * Failures are non-fatal; the forecast simply runs without a trend.
+   */
+  async _attachHistoryUnsafe(markets) {
+    const now = this.clock();
+    for (const market of markets) {
+      const fetchedAt = market.historyFetchedAt ? Date.parse(market.historyFetchedAt) : 0;
+      if (fetchedAt && now - fetchedAt < 10 * 60_000 && Array.isArray(market.history)) continue;
+      try {
+        const result = await this.marketData.getForecast(market.marketId);
+        market.history = Array.isArray(result.history) ? result.history.slice(-120) : [];
+        market.historyFetchedAt = nowIso(this.clock);
+        market.historySource = result.source || null;
+      } catch (error) {
+        this.logger?.warn?.(JSON.stringify({event: 'market_history_unavailable', marketId: market.marketId, code: error.code || error.name}));
+      }
+    }
+  }
+
   async _runRoundUnsafe({marketIds, trigger, force, modelUnavailable}) {
     if (this.state.decisions.length >= MAX_DECISIONS) {
       throw Object.assign(new Error('Market research decision capacity reached for this MVP'), {code: 'MARKET_RESEARCH_CAPACITY', status: 409});
@@ -490,6 +561,7 @@ export class MarketResearchService {
     if (!selected.length) {
       throw Object.assign(new Error('No open prediction markets are available from Jupiter'), {code: 'NO_OPEN_MARKETS', status: 503});
     }
+    await this._attachHistoryUnsafe(selected);
     const round = {
       id: `round-${this.clock().toString(36)}-${randomUUID().slice(0, 6)}`,
       at: nowIso(this.clock),
@@ -594,11 +666,31 @@ export class MarketResearchService {
     const agents = Object.values(this.state.agents).map(agent => {
       const forecasts = this._resolvedForecasts(agent);
       const metrics = portfolioSummary(agent.portfolio, this._markets, forecasts);
-      const recent = this.state.decisions
+      const allRecent = this.state.decisions
         .filter(decision => decision.agentId === agent.profile.id)
-        .slice(-5)
-        .reverse()
-        .map(publicDecision);
+        .slice(-12)
+        .reverse();
+      const recent = allRecent.slice(0, 6).map(publicDecision);
+      const lastRun = agent.runs?.[0]?.meta || null;
+      const lastDecision = allRecent[0] || null;
+      // Normalize older persisted states: a failed latest attempt on an agent
+      // that already has genuine forecasts is degraded, not fully offline.
+      const status = agent.status?.kind === 'model_unavailable' && lastDecision
+        ? {
+            kind: 'model_degraded',
+            code: agent.status.code,
+            message: 'Latest attempt failed; showing the last recorded forecast.',
+            error: agent.status.error || agent.status.message,
+            at: agent.status.at,
+          }
+        : agent.status;
+      const lastCommitment = allRecent.find(decision => decision.commitment)?.commitment || null;
+      const modelLatencies = allRecent
+        .map(decision => decision.model?.latencyMs)
+        .filter(value => Number.isFinite(value) && value > 0);
+      const costValues = allRecent
+        .map(decision => decision.model?.costUsd)
+        .filter(value => Number.isFinite(value));
       return {
         id: agent.profile.id,
         profile: {
@@ -614,9 +706,40 @@ export class MarketResearchService {
             riskFraction: agent.profile.riskFraction,
           },
         },
-        status: agent.status,
+        status,
         lastRunAt: agent.lastRunAt,
         metrics,
+        risk: {
+          exposureUsd: metrics.invested,
+          maxExposureUsd: agent.profile.maxExposureUsd ?? null,
+          maxPositionUsd: agent.profile.maxPositionUsd ?? null,
+          openPositions: metrics.openPositions,
+        },
+        inference: {
+          configured: this.model.available,
+          provider: lastRun?.provider || (agent.profile.baseline ? 'deterministic-baseline' : null),
+          model: lastRun?.model || (agent.profile.baseline ? 'market-implied-v1' : null),
+          latencyMs: lastRun?.latencyMs ?? null,
+          averageLatencyMs: modelLatencies.length
+            ? Math.round(modelLatencies.reduce((sum, value) => sum + value, 0) / modelLatencies.length)
+            : null,
+          costUsd: costValues.length ? Math.round(costValues.reduce((sum, value) => sum + value, 0) * 1_000_000) / 1_000_000 : null,
+          lastAttemptAt: agent.runs?.[0]?.at || null,
+          lastOutcome: agent.runs?.[0]?.ok === false ? 'failed' : agent.runs?.[0] ? 'ok' : null,
+        },
+        current: lastDecision ? {
+          decisionId: lastDecision.id,
+          marketId: lastDecision.marketId,
+          question: lastDecision.question,
+          createdAt: lastDecision.createdAt,
+          impliedYes: lastDecision.market?.impliedYes ?? null,
+          probabilityYes: lastDecision.forecast?.probabilityYes ?? null,
+          confidence: lastDecision.forecast?.confidence ?? null,
+          action: lastDecision.assessment?.action ?? null,
+          execution: lastDecision.execution?.status ?? null,
+          rationale: lastDecision.forecast?.rationale ?? null,
+        } : null,
+        lastCommitment: publicCommitment(lastCommitment),
         positions: agent.portfolio.positions.map(position => ({
           id: position.id,
           marketId: position.marketId,
@@ -630,11 +753,13 @@ export class MarketResearchService {
             ? position.contracts * this._markets.get(position.marketId).prices[position.side === 'yes' ? 'sellYes' : 'sellNo']
             : position.costUsd,
         })),
+        settled: agent.portfolio.settled.slice(-6).reverse(),
         recentDecisions: recent,
         runs: agent.runs.slice(0, 5),
       };
     });
     const leaderboard = [...agents].sort((a, b) => {
+      if (a.profile.baseline !== b.profile.baseline) return a.profile.baseline ? 1 : -1;
       const aScore = a.metrics.brier.count ? a.metrics.brier.score : Number.POSITIVE_INFINITY;
       const bScore = b.metrics.brier.count ? b.metrics.brier.score : Number.POSITIVE_INFINITY;
       if (aScore !== bScore) return aScore - bScore;
@@ -648,11 +773,31 @@ export class MarketResearchService {
       roi: agent.metrics.roi,
       brier: agent.metrics.brier,
       accuracy: agent.metrics.accuracy,
+      resolvedForecasts: agent.metrics.resolvedForecasts,
       maxDrawdownPct: agent.metrics.maxDrawdownPct,
       decisions: agent.metrics.decisions,
+      abstentions: agent.metrics.abstentions,
+      opened: agent.metrics.opened,
+      tradeFrequency: agent.metrics.tradeFrequency,
+      abstentionRate: agent.metrics.abstentionRate,
+      averageLatencyMs: agent.inference.averageLatencyMs,
     }));
     const recentDecisions = this.state.decisions.slice(-30).reverse().map(publicDecision);
     const resolutions = Object.values(this.state.resolutions).sort((a, b) => b.observedAt.localeCompare(a.observedAt)).slice(0, 20);
+    const commitments = this.state.decisions
+      .filter(decision => decision.commitment)
+      .slice(-40)
+      .reverse()
+      .map(decision => ({
+        decisionId: decision.id,
+        agentId: decision.agentId,
+        agentName: decision.agentName,
+        marketId: decision.marketId,
+        question: decision.question,
+        probabilityYes: decision.forecast?.probabilityYes ?? null,
+        createdAt: decision.createdAt,
+        commitment: publicCommitment(decision.commitment),
+      }));
     const feedback = this.state.feedback;
     return {
       simulated: true,
@@ -666,6 +811,16 @@ export class MarketResearchService {
       leaderboard,
       recentDecisions,
       resolutions,
+      commitments,
+      experiment: {
+        forecastMode: 'blind-market-price-withheld',
+        execution: 'deterministic-risk-policy',
+        baseline: 'market-implied-favourite',
+        replay: {
+          available: false,
+          note: 'Jupiter exposes no resolved-market archive. Replay will use locally recorded snapshots once outcomes are observed; no synthetic performance is shown.',
+        },
+      },
       rounds: this.state.rounds.slice(0, 10),
       feedback: {
         count: feedback.count,
@@ -682,6 +837,7 @@ export class MarketResearchService {
         marketLimit: this.marketLimit,
         decisionCapacity: MAX_DECISIONS,
         decisionsRecorded: this.state.decisions.length,
+        commitments: this.commitments.health(),
       },
     };
   }
@@ -757,8 +913,10 @@ export class MarketResearchService {
       markets: this.state?.markets?.length || 0,
       decisions: this.state?.decisions?.length || 0,
       modelsConfigured: this.model.available,
+      modelName: this.model.available ? this.modelConfig.model : null,
       source: this.state?.marketSource?.kind || 'unavailable',
       feedback: this.state?.feedback?.count || 0,
+      commitments: this.commitments.health(),
     };
   }
 }
@@ -781,18 +939,40 @@ function publicDecision(decision) {
     forecast: decision.forecast ? {
       probabilityYes: decision.forecast.probabilityYes,
       confidence: decision.forecast.confidence,
-      action: decision.forecast.action,
       rationale: decision.forecast.rationale,
       evidence: decision.forecast.evidence,
+      uncertainties: decision.forecast.uncertainties || [],
     } : null,
     model: decision.model ? {
       provider: decision.model.provider,
       model: decision.model.model,
       latencyMs: decision.model.latencyMs,
+      costUsd: decision.model.costUsd ?? null,
+      usage: decision.model.usage ?? null,
       attempts: decision.model.attempts ?? null,
     } : null,
     assessment: decision.assessment ? {action: decision.assessment.action, edge: decision.assessment.edge === null ? null : Math.round(decision.assessment.edge * 10_000) / 10_000, reason: decision.assessment.reason} : null,
     execution: decision.execution ? {...decision.execution} : null,
+    commitment: publicCommitment(decision.commitment),
     outcome: decision.outcome ? {...decision.outcome} : null,
+  };
+}
+
+function publicCommitment(commitment) {
+  if (!commitment) return null;
+  return {
+    status: commitment.status,
+    hash: commitment.hash ?? null,
+    signature: commitment.signature ?? null,
+    cluster: commitment.cluster ?? null,
+    explorerUrl: commitment.explorerUrl ?? null,
+    committedAt: commitment.committedAt ?? null,
+    confirmedAt: commitment.confirmedAt ?? null,
+    signer: commitment.signer ?? null,
+    note: commitment.note ?? null,
+    errorCode: commitment.errorCode ?? null,
+    payload: commitment.payload ?? null,
+    canonical: commitment.canonical ?? null,
+    verifies: commitment.payload && commitment.hash ? verifyCommitmentPayload(commitment.payload, commitment.hash) : null,
   };
 }

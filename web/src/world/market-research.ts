@@ -44,9 +44,25 @@ interface Market {
 interface Forecast {
   probabilityYes: number;
   confidence: number;
-  action: 'buy_yes' | 'buy_no' | 'abstain';
   rationale: string;
   evidence?: string[];
+  uncertainties?: string[];
+}
+
+interface Commitment {
+  status?: string;
+  hash?: string | null;
+  signature?: string | null;
+  cluster?: string | null;
+  explorerUrl?: string | null;
+  committedAt?: string | null;
+  confirmedAt?: string | null;
+  signer?: string | null;
+  note?: string | null;
+  errorCode?: string | null;
+  payload?: {marketSnapshotId?: string; modelId?: string; probabilityYes?: number; createdAt?: string} | null;
+  canonical?: string | null;
+  verifies?: boolean | null;
 }
 
 interface Decision {
@@ -59,9 +75,10 @@ interface Decision {
   createdAt: string;
   market?: {impliedYes?: number | null; closeTime?: number | null; expiry?: string | null; source?: MarketSource | null};
   forecast?: Forecast | null;
-  model?: {provider?: string; model?: string; latencyMs?: number; attempts?: number | null} | null;
+  model?: {provider?: string; model?: string; latencyMs?: number; costUsd?: number | null; attempts?: number | null} | null;
   assessment?: {action?: string; edge?: number | null; reason?: string} | null;
   execution?: {status?: string; reason?: string; side?: 'yes' | 'no' | null; contracts?: number; entryPrice?: number; feeUsd?: number; costUsd?: number} | null;
+  commitment?: Commitment | null;
   outcome?: {result?: 'yes' | 'no'; brier?: number | null; correctSide?: boolean | null} | null;
 }
 
@@ -81,7 +98,11 @@ interface Metrics {
   losses: number;
   accuracy: number | null;
   brier: {score: number | null; count: number};
+  resolvedForecasts?: number;
+  tradeFrequency?: number | null;
+  abstentionRate?: number | null;
   calibration?: Array<{from: number; to: number; count: number; meanForecast: number | null; observedRate: number | null}>;
+  equityCurve?: Array<{at: string; equity: number}>;
 }
 
 interface Position {
@@ -102,7 +123,12 @@ interface Agent {
   status?: {kind?: string; message?: string; at?: string};
   lastRunAt?: string | null;
   metrics: Metrics;
+  risk?: {exposureUsd: number; maxExposureUsd: number | null; maxPositionUsd: number | null; openPositions: number} | null;
+  inference?: {configured: boolean; provider: string | null; model: string | null; latencyMs: number | null; averageLatencyMs: number | null; costUsd: number | null; lastAttemptAt: string | null; lastOutcome: string | null} | null;
+  current?: {decisionId: string; marketId: string; question: string; createdAt: string; impliedYes: number | null; probabilityYes: number | null; confidence: number | null; action: string | null; execution: string | null; rationale: string | null} | null;
+  lastCommitment?: Commitment | null;
   positions: Position[];
+  settled?: Array<{marketId: string; question: string; side: string; result: string; payoutUsd: number; realizedPnl: number; settledAt: string}>;
   recentDecisions: Decision[];
   runs?: Array<{at: string; marketId: string; ok: boolean; code?: string | null; meta?: {provider?: string; model?: string} | null}>;
 }
@@ -118,6 +144,22 @@ interface LeaderboardRow {
   accuracy: number | null;
   maxDrawdownPct: number;
   decisions: number;
+  abstentions?: number;
+  opened?: number;
+  tradeFrequency?: number | null;
+  abstentionRate?: number | null;
+  averageLatencyMs?: number | null;
+}
+
+interface CommitmentRow {
+  decisionId: string;
+  agentId: string;
+  agentName: string;
+  marketId: string;
+  question: string;
+  probabilityYes: number | null;
+  createdAt: string;
+  commitment: Commitment;
 }
 
 interface Snapshot {
@@ -132,6 +174,13 @@ interface Snapshot {
   leaderboard: LeaderboardRow[];
   recentDecisions: Decision[];
   resolutions: Array<{marketId: string; question: string; result: 'yes' | 'no'; observedAt: string; resolveAt?: string | null}>;
+  commitments?: CommitmentRow[];
+  experiment?: {
+    forecastMode: string;
+    execution: string;
+    baseline: string;
+    replay: {available: boolean; note: string};
+  };
   feedback: {count: number; averageRating: number | null; comparisons: {a: number; b: number; tie: number}};
   capabilities: {
     modelsConfigured: boolean;
@@ -142,6 +191,7 @@ interface Snapshot {
     decisionsRecorded?: number;
     decisionCapacity?: number;
     autoRefreshMs?: number;
+    commitments?: {enabled: boolean; configured: boolean; cluster: string; address: string | null; reason: string | null};
   };
 }
 
@@ -191,6 +241,25 @@ function shortTime(iso: string | null | undefined): string {
   const date = new Date(iso);
   if (!Number.isFinite(date.getTime())) return '—';
   return date.toLocaleString([], {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'});
+}
+
+function timeAgo(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const date = new Date(iso);
+  if (!Number.isFinite(date.getTime())) return '—';
+  const seconds = Math.max(0, Math.round((Date.now() - date.getTime()) / 1000));
+  if (seconds < 60) return `${seconds}s ago`;
+  if (seconds < 3600) return `${Math.round(seconds / 60)}m ago`;
+  if (seconds < 86400) return `${Math.round(seconds / 3600)}h ago`;
+  return `${Math.round(seconds / 86400)}d ago`;
+}
+
+function statusChip(agent: Agent): HTMLSpanElement {
+  const kind = agent.status?.kind;
+  if (kind === 'model_unavailable' && !agent.current) return chip('MODEL OFFLINE', 'mr-badge--unavailable');
+  if (kind === 'model_unavailable' || kind === 'model_degraded') return chip('MODEL DEGRADED', 'mr-badge--unavailable');
+  if (kind === 'stale_data') return chip('STALE DATA', 'mr-badge--stale');
+  return chip('MODEL', 'mr-badge--live');
 }
 
 function truncate(value: string | null | undefined, max: number): string {
@@ -271,6 +340,56 @@ function renderStatus(data: Snapshot): void {
   $('mr-feedback-count').textContent = data.feedback.count
     ? `${data.feedback.count} · avg ${data.feedback.averageRating ?? '—'}`
     : '0';
+  renderHero(data);
+}
+
+/**
+ * Five honest at-a-glance numbers. Aggregates are summed across the recorded
+ * paper portfolios; nothing is projected, annualised or presented as live
+ * trading performance.
+ */
+function renderHero(data: Snapshot): void {
+  const kind = sourceKind(data.source);
+  $('mr-hero-source').textContent = kind === 'live' ? 'LIVE' : kind === 'stale' ? 'STALE' : 'UNAVAILABLE';
+  $('mr-hero-fresh').textContent = data.marketsFetchedAt ? `Snapshot ${shortTime(data.marketsFetchedAt)}` : 'No snapshot yet';
+  $('mr-hero-fresh').className = kind === 'unavailable' ? 'is-negative' : kind === 'stale' ? 'is-warn' : 'is-positive';
+
+  const totalEquity = data.agents.reduce((sum, agent) => sum + (Number.isFinite(agent.metrics.equity) ? agent.metrics.equity : 0), 0);
+  const totalStart = data.agents.reduce((sum, agent) => sum + (Number.isFinite(agent.metrics.equity - agent.metrics.totalPnl) ? agent.metrics.equity - agent.metrics.totalPnl : 0), 0);
+  const roi = totalStart > 0 ? (totalEquity - totalStart) / totalStart : null;
+  $('mr-hero-equity').textContent = data.agents.length ? money(totalEquity) : '—';
+  $('mr-hero-roi').textContent = data.agents.length
+    ? `${signedPct(roi)} simulated · ${data.agents.length} portfolios`
+    : 'Simulated portfolios';
+  $('mr-hero-roi').className = roi == null ? '' : roi >= 0 ? 'is-positive' : 'is-negative';
+
+  const modelAgents = data.agents.filter(agent => !agent.profile.baseline);
+  const scored = modelAgents.filter(agent => (agent.metrics.brier.score != null) && (agent.metrics.brier.count > 0));
+  const count = scored.reduce((sum, agent) => sum + agent.metrics.brier.count, 0);
+  const weighted = count
+    ? scored.reduce((sum, agent) => sum + (agent.metrics.brier.score as number) * agent.metrics.brier.count, 0) / count
+    : null;
+  $('mr-hero-brier').textContent = weighted == null ? '—' : weighted.toFixed(3);
+  $('mr-hero-resolved').textContent = count ? `${count} resolved forecast${count === 1 ? '' : 's'}` : 'No resolved forecasts';
+
+  const rows = data.commitments ?? [];
+  const onchain = rows.filter(row => row.commitment.status === 'committed' || row.commitment.status === 'submitted').length;
+  $('mr-hero-commit').textContent = rows.length ? `${onchain} / ${rows.length}` : '—';
+  const health = data.capabilities.commitments;
+  $('mr-hero-commit-state').textContent = health?.configured
+    ? `On-chain ready · ${health.cluster}`
+    : health?.enabled
+      ? 'Enabled but key not ready · hashes only'
+      : 'Hash-only fallback · commitments off';
+
+  const experiment = data.experiment;
+  $('mr-protocol').textContent = [
+    experiment ? experiment.forecastMode.replace(/-/g, ' ').toUpperCase() : 'BLIND FORECAST',
+    experiment ? experiment.execution.replace(/-/g, ' ').toUpperCase() : 'DETERMINISTIC EXECUTION',
+    'BASELINE CONTROL',
+    experiment?.replay.available ? 'REPLAY AVAILABLE' : 'REPLAY NOT YET AVAILABLE',
+    'NO WALLET PATH',
+  ].join(' · ');
 }
 
 function renderMarkets(data: Snapshot): void {
@@ -420,9 +539,15 @@ function renderDecision(decision: Decision, compact = false): HTMLElement {
     el('span', '', `forecast ${pct(forecast)}`),
     el('span', '', `market ${pct(implied)}`),
     el('span', '', `edge ${decision.assessment?.edge == null ? '—' : signedPct(decision.assessment.edge)}`),
+    el('span', '', `confidence ${pct(decision.forecast?.confidence, 0)}`),
   );
   row.append(numbers);
   if (decision.forecast?.rationale) row.append(el('p', 'mr-rationale', decision.forecast.rationale));
+  if (decision.forecast?.evidence?.length) {
+    const evidence = el('ul', 'mr-evidence');
+    for (const item of decision.forecast.evidence.slice(0, 3)) evidence.append(el('li', '', item));
+    row.append(evidence);
+  }
   const execution = decision.execution;
   if (execution) {
     const label = execution.status === 'filled'
@@ -432,9 +557,27 @@ function renderDecision(decision: Decision, compact = false): HTMLElement {
         : `REJECTED · ${execution.reason || 'risk limit'}`;
     row.append(el('p', `mr-execution mr-execution--${execution.status || 'unknown'}`, label));
   }
-  if (decision.model) row.append(el('p', 'mr-subtle', `${decision.model.provider || 'model'} · ${decision.model.model || '—'}${decision.model.latencyMs ? ` · ${decision.model.latencyMs} ms` : ''}`));
+  if (decision.model) row.append(el('p', 'mr-subtle', `${decision.model.provider || 'model'} · ${decision.model.model || '—'}${decision.model.latencyMs ? ` · ${decision.model.latencyMs} ms` : ''}${decision.model.costUsd != null ? ` · $${decision.model.costUsd.toFixed(4)}` : ''}`));
   if (decision.outcome) row.append(el('p', 'mr-outcome', `resolved ${decision.outcome.result?.toUpperCase()}${decision.outcome.brier == null ? '' : ` · Brier ${decision.outcome.brier}`}`));
+  if (decision.commitment) row.append(commitmentLine(decision.commitment));
   return row;
+}
+
+function commitmentLine(commitment: Commitment): HTMLDivElement {
+  const line = el('div', 'mr-commit-line');
+  const onchain = commitment.status === 'committed' || commitment.status === 'submitted';
+  const offchainLabel = commitment.status === 'failed' ? 'SUBMIT FAILED' : 'HASH ONLY';
+  line.append(chip(onchain ? `ON-CHAIN · ${(commitment.cluster || 'devnet').toUpperCase()}` : `OFF-CHAIN · ${offchainLabel}`, onchain ? 'mr-badge--live' : 'mr-badge--neutral'));
+  if (commitment.hash) line.append(el('code', 'mr-hash', truncate(commitment.hash, 18)));
+  if (commitment.explorerUrl) {
+    const link = el('a', 'mr-solscan', 'SOLSCAN ↗');
+    link.href = commitment.explorerUrl;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    line.append(link);
+  }
+  if (commitment.note) line.append(el('span', 'mr-subtle', commitment.note));
+  return line;
 }
 
 function renderAgents(data: Snapshot): void {
@@ -448,10 +591,13 @@ function renderAgents(data: Snapshot): void {
     identity.append(el('p', 'mr-subtle', agent.profile.strategy));
     head.append(identity);
     if (agent.profile.baseline) head.append(chip('CONTROL', 'mr-badge--neutral'));
-    else head.append(chip(agent.status?.kind === 'model_unavailable' ? 'MODEL OFFLINE' : 'MODEL', agent.status?.kind === 'model_unavailable' ? 'mr-badge--unavailable' : 'mr-badge--live'));
+    else head.append(statusChip(agent));
     card.append(head);
 
     if (agent.status?.message) card.append(el('p', 'mr-agent-status', agent.status.message));
+    if (agent.status?.kind === 'model_degraded' && agent.current?.createdAt) {
+      card.append(el('p', 'mr-subtle', `Last genuine forecast ${timeAgo(agent.current.createdAt)}.`));
+    }
 
     const metrics = el('div', 'mr-metric-grid');
     const metric = (label: string, value: string, extra = '') => {
@@ -466,8 +612,39 @@ function renderAgents(data: Snapshot): void {
       metric('ACCURACY', pct(agent.metrics.accuracy)),
       metric('MAX DD', pct(agent.metrics.maxDrawdownPct)),
       metric('DECISIONS', String(agent.metrics.decisions)),
+      metric('TRADE FREQ', pct(agent.metrics.tradeFrequency)),
+      metric('RESOLVED', String(agent.metrics.resolvedForecasts ?? agent.metrics.brier.count)),
+      metric('LATENCY', agent.inference?.averageLatencyMs == null ? '—' : `${agent.inference.averageLatencyMs} ms`),
     );
     card.append(metrics);
+
+    if (agent.inference) {
+      const inference = el('p', 'mr-agent-inference');
+      inference.append(
+        chip(agent.inference.configured ? 'MODEL CONFIGURED' : 'NOT CONFIGURED', agent.inference.configured ? 'mr-badge--live' : 'mr-badge--unavailable'),
+        el('span', '', `${agent.inference.provider || '—'} · ${agent.inference.model || '—'}`),
+        el('span', '', agent.inference.costUsd == null ? 'cost not priced' : `recorded cost $${agent.inference.costUsd.toFixed(4)}`),
+        el('span', '', agent.inference.lastOutcome === 'failed' ? 'last attempt failed' : agent.inference.lastOutcome === 'ok' ? 'last attempt ok' : 'no attempts yet'),
+      );
+      card.append(inference);
+    }
+
+    if (agent.current) {
+      const current = el('div', 'mr-agent-current');
+      current.append(el('h4', '', 'LATEST BLIND FORECAST'));
+      current.append(el('p', 'mr-decision-question', agent.current.question));
+      const lines = el('div', 'mr-decision-numbers');
+      lines.append(
+        el('span', '', `forecast ${pct(agent.current.probabilityYes)}`),
+        el('span', '', `market ${pct(agent.current.impliedYes)}`),
+        el('span', '', `confidence ${pct(agent.current.confidence, 0)}`),
+        el('span', '', `risk ${(agent.current.action || '—').replace('_', ' ').toUpperCase()}`),
+      );
+      current.append(lines);
+      if (agent.current.rationale) current.append(el('p', 'mr-rationale', agent.current.rationale));
+      if (agent.lastCommitment) current.append(commitmentLine(agent.lastCommitment));
+      card.append(current);
+    }
 
     if (agent.positions.length) {
       const positions = el('div', 'mr-position-list');
@@ -498,7 +675,7 @@ function renderLeaderboard(data: Snapshot): void {
   const table = el('table', 'mr-table');
   const thead = el('thead');
   const headRow = el('tr');
-  for (const label of ['#', 'AGENT', 'EQUITY', 'ROI', 'BRIER', 'ACC', 'MAX DD', 'N']) headRow.append(el('th', '', label));
+  for (const label of ['#', 'AGENT', 'EQUITY', 'ROI', 'BRIER', 'ACC', 'TRADE', 'N']) headRow.append(el('th', '', label));
   thead.append(headRow);
   const tbody = el('tbody');
   for (const row of data.leaderboard) {
@@ -510,13 +687,86 @@ function renderLeaderboard(data: Snapshot): void {
       el('td', row.roi >= 0 ? 'is-positive' : 'is-negative', signedPct(row.roi)),
       el('td', '', row.brier.score == null ? '—' : row.brier.score.toFixed(3)),
       el('td', '', pct(row.accuracy)),
-      el('td', '', pct(row.maxDrawdownPct)),
+      el('td', '', pct(row.tradeFrequency)),
       el('td', '', String(row.decisions)),
     );
     tbody.append(tr);
   }
   table.append(thead, tbody);
   box.append(table);
+}
+
+function renderCalibration(data: Snapshot): void {
+  const box = $('mr-calibration');
+  box.replaceChildren();
+  const agents = data.agents.filter(agent => (agent.metrics.calibration ?? []).some(bin => bin.count > 0));
+  if (!agents.length) {
+    box.append(el('p', 'mr-empty', 'Calibration appears after forecasts resolve. No resolved forecasts are being invented.'));
+    return;
+  }
+  for (const agent of agents) {
+    const block = el('div', 'mr-calibration-block');
+    const head = el('div', 'mr-panel-head');
+    head.append(el('h2', '', `${agent.profile.name.toUpperCase()} · CALIBRATION`));
+    head.append(el('span', 'mr-chip', `${agent.metrics.resolvedForecasts ?? agent.metrics.brier.count} RESOLVED`));
+    block.append(head);
+    block.append(calibrationChart(agent.metrics.calibration ?? []));
+    box.append(block);
+  }
+}
+
+function calibrationChart(bins: Array<{from: number; to: number; count: number; meanForecast: number | null; observedRate: number | null}>): SVGSVGElement {
+  const width = 420, height = 130, pad = 20;
+  const svg = svgEl('svg', {viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': 'Forecast calibration chart', class: 'mr-calibration-chart'});
+  svg.append(svgEl('line', {x1: String(pad), y1: String(height - pad), x2: String(width - pad), y2: String(height - pad), class: 'mr-spark-grid'}));
+  svg.append(svgEl('line', {x1: String(pad), y1: String(pad), x2: String(pad + 2), y2: String(height - pad), class: 'mr-spark-grid'}));
+  svg.append(svgEl('line', {x1: String(pad), y1: String(height - pad), x2: String(width - pad), y2: String(pad), class: 'mr-spark-grid'}));
+  for (const bin of bins) {
+    if (!bin.count || bin.meanForecast == null || bin.observedRate == null) continue;
+    const x = pad + bin.meanForecast * (width - pad * 2);
+    const y = height - pad - bin.observedRate * (height - pad * 2);
+    svg.append(svgEl('circle', {cx: String(x), cy: String(y), r: String(Math.min(9, 3 + Math.sqrt(bin.count) * 2)), class: 'mr-cal-dot'}));
+  }
+  const note = svgEl('text', {x: String(width - pad), y: String(pad + 4), class: 'mr-spark-label', 'text-anchor': 'end'});
+  note.textContent = 'observed vs forecast';
+  svg.append(note);
+  return svg;
+}
+
+function renderCommitments(data: Snapshot): void {
+  const list = $('mr-commitments');
+  list.replaceChildren();
+  const rows = data.commitments ?? [];
+  $('mr-commit-count').textContent = rows.length
+    ? `${rows.filter(row => row.commitment.status === 'committed' || row.commitment.status === 'submitted').length} ON-CHAIN / ${rows.length}`
+    : '0 RECORDED';
+  if (!rows.length) {
+    list.append(el('li', 'mr-empty', 'No forecast commitments recorded yet. Run a research round to create one; without a funded devnet key the hash is still recorded off-chain.'));
+    return;
+  }
+  for (const row of rows.slice(0, 12)) {
+    const item = el('li', 'mr-commitment');
+    const head = el('div', 'mr-commitment-head');
+    head.append(el('strong', '', `${row.agentName} · ${pct(row.probabilityYes)} YES`));
+    head.append(el('span', 'mr-subtle', shortTime(row.createdAt)));
+    item.append(head);
+    item.append(el('p', 'mr-decision-question', truncate(row.question, 88)));
+    item.append(commitmentLine(row.commitment));
+    const payload = row.commitment.payload;
+    if (payload) {
+      const facts = el('dl', 'mr-facts');
+      facts.append(
+        el('dt', '', 'Snapshot'),
+        el('dd', '', truncate(payload.marketSnapshotId || '—', 20)),
+        el('dt', '', 'Model'),
+        el('dd', '', payload.modelId || '—'),
+        el('dt', '', 'Hash verifies'),
+        el('dd', '', row.commitment.verifies === true ? 'yes' : row.commitment.verifies === false ? 'NO' : 'not checked'),
+      );
+      item.append(facts);
+    }
+    list.append(item);
+  }
 }
 
 function renderFeed(data: Snapshot): void {
@@ -587,6 +837,8 @@ function render(data: Snapshot): void {
   renderMarkets(data);
   renderAgents(data);
   renderLeaderboard(data);
+  renderCalibration(data);
+  renderCommitments(data);
   renderFeed(data);
   renderResolutions(data);
   renderFeedbackControls(data);

@@ -63,7 +63,19 @@ export function marketModelConfig(env = process.env, {production = false} = {}) 
     maxTokens: Math.max(64, Math.min(2_000, Number(env.MARKET_MODEL_MAX_TOKENS) || 420)),
     retries: Math.max(0, Math.min(3, Number(env.MARKET_MODEL_RETRIES ?? 1))),
     temperature: Math.max(0, Math.min(1.5, Number(env.MARKET_MODEL_TEMPERATURE ?? 0.2))),
+    inputCostPerMTok: Math.max(0, Number(env.MARKET_MODEL_INPUT_COST_PER_MTOK) || 0),
+    outputCostPerMTok: Math.max(0, Number(env.MARKET_MODEL_OUTPUT_COST_PER_MTOK) || 0),
   };
+}
+
+function usageCostUsd(config, usage) {
+  if (!usage) return null;
+  const prompt = Number(usage.prompt_tokens);
+  const completion = Number(usage.completion_tokens);
+  if (!Number.isFinite(prompt) && !Number.isFinite(completion)) return null;
+  const cost = (Number.isFinite(prompt) ? prompt : 0) / 1_000_000 * config.inputCostPerMTok
+    + (Number.isFinite(completion) ? completion : 0) / 1_000_000 * config.outputCostPerMTok;
+  return Math.round(cost * 1_000_000) / 1_000_000;
 }
 
 export const MARKET_AGENT_PROFILES = Object.freeze([
@@ -73,8 +85,9 @@ export const MARKET_AGENT_PROFILES = Object.freeze([
     name: 'Trader',
     strategy: 'Pattern trader',
     temperament: 'Reads momentum, crowding and recent repricing. Willing to disagree with the crowd when the move looks stretched, but avoids thin markets.',
-    minEdge: 0.08,
-    minConfidence: 0.5,
+    focus: 'Look for stale or crowded pricing. Treat momentum as a hypothesis, not as proof, and demand a concrete reason before taking the other side.',
+    minEdge: 0.05,
+    minConfidence: 0.55,
     riskFraction: 0.04,
     maxPositionUsd: 55,
     maxExposureUsd: 240,
@@ -85,8 +98,9 @@ export const MARKET_AGENT_PROFILES = Object.freeze([
     name: 'Analyst',
     strategy: 'Statistical analyst',
     temperament: 'Anchors on base rates, resolution wording and the evidence in the rules. Prefers abstaining to inventing a reason.',
-    minEdge: 0.06,
-    minConfidence: 0.52,
+    focus: 'Weigh base rates and the exact resolution wording. Long-dated markets deserve wide uncertainty; a precise rule can still be ambiguous in practice.',
+    minEdge: 0.045,
+    minConfidence: 0.55,
     riskFraction: 0.035,
     maxPositionUsd: 50,
     maxExposureUsd: 220,
@@ -97,8 +111,9 @@ export const MARKET_AGENT_PROFILES = Object.freeze([
     name: 'Quant',
     strategy: 'Probability modeler',
     temperament: 'Treats the market price as a prior, updates only for concrete evidence and expresses uncertainty explicitly.',
-    minEdge: 0.05,
-    minConfidence: 0.5,
+    focus: 'Start from a reference-class base rate, then update only for supplied evidence. Confidence should describe calibration, not bravado.',
+    minEdge: 0.04,
+    minConfidence: 0.55,
     riskFraction: 0.03,
     maxPositionUsd: 45,
     maxExposureUsd: 200,
@@ -127,41 +142,53 @@ export function profileById(id) {
 export function baselineForecast(market) {
   const p = market?.impliedYes;
   if (!Number.isFinite(p)) {
-    return {probabilityYes: 0.5, confidence: 0, action: 'abstain', rationale: 'No usable market probability in the snapshot.', evidence: []};
+    return {probabilityYes: 0.5, confidence: 0, rationale: 'No usable market probability in the snapshot.', evidence: [], uncertainties: []};
   }
   const favorite = p >= 0.6 ? 'buy_yes' : p <= 0.4 ? 'buy_no' : 'abstain';
   const confidence = Math.min(1, Math.abs(p - 0.5) * 2);
   const rationale = favorite === 'abstain'
     ? `Market is near a coin flip (${(p * 100).toFixed(1)}% YES); the baseline has no edge.`
     : `Market prices YES at ${(p * 100).toFixed(1)}%; the baseline follows the favourite and buys ${favorite === 'buy_yes' ? 'YES' : 'NO'} when the price is away from 50%.`;
-  return {probabilityYes: p, confidence, action: favorite, rationale, evidence: [`Market-implied YES probability ${(p * 100).toFixed(1)}%`]};
+  return {probabilityYes: p, confidence, rationale, evidence: [`Market-implied YES probability ${(p * 100).toFixed(1)}%`], uncertainties: []};
 }
 
 export function forecastSystemPrompt(profile) {
   return [
     `You are ${profile.name}, the ${profile.strategy} research agent in Last Seat's paper-trading prediction-market lab.`,
     profile.temperament,
-    'You observe a real Jupiter prediction market. Estimate the probability that the market resolves YES.',
-    'Use only the supplied observation. Do not invent news, sources or statistics. If the evidence is thin, stay close to the market probability and choose abstain.',
-    'Give your own probability, not a verbatim copy of impliedYes. Then choose the action that matches it: probability_yes above impliedYes means buy_yes, below impliedYes means buy_no, and a genuine lack of view means abstain.',
+    profile.focus || '',
+    'You observe a real prediction market. Estimate the probability that the market resolves YES.',
+    'This is a blind forecast: the current market price is deliberately withheld from this prompt so that you cannot anchor on it. The server will compare your independent estimate with the market afterwards.',
+    'Work in this order: (1) state the reference-class base rate for this kind of event, (2) identify the specific facts in the supplied rules that move it, (3) decide how much those facts justify updating, (4) state the uncertainty. Use only the supplied observation. Do not invent news, sources, statistics or an outcome.',
+    'If the market is long-dated, thinly traded, or the resolution rule is ambiguous, say so and keep confidence low. A low-confidence forecast is valuable; a confident guess is not.',
+    'Use this confidence rubric so the number is comparable across agents: 0.05–0.20 almost no usable information; 0.20–0.35 weak or indirect evidence; 0.35–0.55 a clear reference class with one or two concrete facts; 0.55–0.75 strong, specific evidence; 0.75–1.00 near-certainty. Do not default to a middle number when the rubric points lower or higher.',
+    'It is valid to conclude that the evidence is insufficient. The execution policy, not you, decides whether a trade is allowed.',
     'This is research only: you cannot place real orders, move funds or receive payouts.',
     'Return one JSON object and nothing else, with this exact shape:',
-    '{"probability_yes":0.00,"confidence":0.00,"action":"buy_yes|buy_no|abstain","rationale":"one or two concise sentences","evidence":["short evidence item"]}',
-    'probability_yes must be between 0.01 and 0.99. confidence must be between 0 and 1.',
-  ].join(' ');
+    '{"probability_yes":0.00,"confidence":0.00,"rationale":"two or three concise sentences explaining the base rate and the update","evidence":["short supplied fact that moved the estimate"],"key_uncertainties":["short unresolved question"]}',
+    'probability_yes must be between 0.01 and 0.99. confidence must be between 0 and 1 and should reflect how much the supplied evidence supports the estimate, not how strongly you want to trade.',
+  ].filter(Boolean).join(' ');
 }
 
 export function forecastUserPrompt(profile, observation) {
   return JSON.stringify({
-    agent: {id: profile.id, name: profile.name, strategy: profile.strategy},
-    task: 'Forecast the YES probability, then choose whether the paper portfolio should buy YES, buy NO, or abstain.',
+    agent: {id: profile.id, name: profile.name, strategy: profile.strategy, focus: profile.focus},
+    task: 'Produce an independent YES probability and calibrated confidence. Do not choose a trade direction; the deterministic risk policy does that.',
     observation,
     constraints: {
-      evidence: 'Use only observation fields; do not add outside facts.',
-      sizing: 'The server sizes the position; action only expresses direction.',
+      evidence: 'Use only observation fields; do not add outside facts or claim knowledge of the result.',
+      price: 'The current market-implied probability is intentionally not supplied. Do not try to guess it from the volume or liquidity fields.',
+      confidence: 'Use low confidence when the evidence is thin, the market is long-dated, or the rule is ambiguous.',
       resolution: 'The market result is unknown at decision time. Never assume the outcome.',
     },
   });
+}
+
+function cleanList(value, maxItems, maxLength) {
+  const list = Array.isArray(value) ? value : [];
+  if (list.length > maxItems) throw new Error('Too many list items');
+  if (list.some(item => typeof item !== 'string' || item.length > maxLength)) throw new Error('Invalid list item');
+  return list.map(item => item.trim().replace(/\s+/g, ' ').slice(0, maxLength)).filter(Boolean).slice(0, maxItems);
 }
 
 export function validateForecast(value) {
@@ -170,16 +197,13 @@ export function validateForecast(value) {
   const confidence = value.confidence;
   if (typeof probability !== 'number' || !Number.isFinite(probability) || probability < 0.01 || probability > 0.99) throw new Error('Invalid probability_yes');
   if (typeof confidence !== 'number' || !Number.isFinite(confidence) || confidence < 0 || confidence > 1) throw new Error('Invalid confidence');
-  if (!['buy_yes', 'buy_no', 'abstain'].includes(value.action)) throw new Error('Invalid action');
-  if (typeof value.rationale !== 'string' || value.rationale.trim().length < 8 || value.rationale.length > 500) throw new Error('Invalid rationale');
-  const evidence = Array.isArray(value.evidence) ? value.evidence : [];
-  if (evidence.length > 5 || evidence.some(item => typeof item !== 'string' || item.length > 240)) throw new Error('Invalid evidence');
+  if (typeof value.rationale !== 'string' || value.rationale.trim().length < 20 || value.rationale.length > 700) throw new Error('Invalid rationale');
   return {
     probabilityYes: Math.round(probability * 10_000) / 10_000,
     confidence: Math.round(confidence * 10_000) / 10_000,
-    action: value.action,
-    rationale: value.rationale.trim().replace(/\s+/g, ' ').slice(0, 500),
-    evidence: evidence.map(item => item.trim().replace(/\s+/g, ' ').slice(0, 240)).filter(Boolean).slice(0, 5),
+    rationale: value.rationale.trim().replace(/\s+/g, ' ').slice(0, 700),
+    evidence: cleanList(value.evidence, 5, 240),
+    uncertainties: cleanList(value.key_uncertainties, 4, 240),
   };
 }
 
@@ -270,6 +294,7 @@ export class MarketForecastAdapter {
         const content = data?.choices?.[0]?.message?.content;
         const parsed = parseModelJson(content);
         const forecast = validateForecast(parsed);
+        const usage = data?.usage ? {promptTokens: data.usage.prompt_tokens ?? null, completionTokens: data.usage.completion_tokens ?? null} : null;
         return {
           ok: true,
           forecast,
@@ -277,7 +302,9 @@ export class MarketForecastAdapter {
             provider: this.config.provider,
             model: this.config.model,
             latencyMs: this.now() - started,
-            usage: data?.usage ? {promptTokens: data.usage.prompt_tokens ?? null, completionTokens: data.usage.completion_tokens ?? null} : null,
+            usage,
+            costUsd: usageCostUsd(this.config, data?.usage),
+            finishReason: data?.choices?.[0]?.finish_reason ?? null,
             attempts: attempt + 1,
           },
         };
