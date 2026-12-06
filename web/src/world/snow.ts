@@ -341,12 +341,33 @@ function exitCave(ejected = false): void {
   if (!ejected) flash('BACK IN THE WIND · THE CAVE MOUTH BEHIND YOU');
   updateHud();
 }
+const SESSION_KEY='frostgate-session-v1';
+interface FrostgateSession { local:Position; facing:'up'|'down'|'left'|'right'; mode:'exterior'|'interior'|'cave'; activeCaveId:string|null; activeInteriorId:string|null; exteriorReturn:Position|null; caveReturn:Position|null; activeDoor:string|null; health:number; safeSpot:Position; cold:number; }
+function sessionStores():Storage[]{const out:Storage[]=[];try{if(typeof sessionStorage!=='undefined')out.push(sessionStorage);}catch{}try{if(typeof localStorage!=='undefined')out.push(localStorage);}catch{}return out;}
+function saveSession():void{
+  const value:FrostgateSession={local:{...local},facing,mode,activeCaveId:activeCave?.id??null,activeInteriorId:activeInterior?.id??null,exteriorReturn:exteriorReturn?{...exteriorReturn}:null,caveReturn:caveReturn?{...caveReturn}:null,activeDoor,health,safeSpot:{...safeSpot},cold};
+  const json=JSON.stringify(value);for(const store of sessionStores()){try{store.setItem(SESSION_KEY,json);}catch{}}
+}
+function restoreSession():void{
+  let raw:string|null=null;for(const store of sessionStores()){try{raw=store.getItem(SESSION_KEY);if(raw)break;}catch{}}
+  if(!raw)return;let value:FrostgateSession;try{value=JSON.parse(raw) as FrostgateSession;}catch{return;}
+  const finite=(p:Position|null|undefined):p is Position=>Boolean(p)&&Number.isFinite(p!.x)&&Number.isFinite(p!.y);
+  if(!finite(value.local))return;
+  local={x:value.local.x,y:value.local.y};camera=cameraFor(local);
+  if(value.facing==='up'||value.facing==='down'||value.facing==='left'||value.facing==='right')facing=value.facing;
+  health=Math.max(0,Math.min(PLAYER_MAX_HP,Number.isFinite(value.health)?value.health:health));cold=Math.max(0,Math.min(1,Number.isFinite(value.cold)?value.cold:0));if(finite(value.safeSpot))safeSpot={...value.safeSpot};
+  if(value.mode==='cave'){const cave=ICE_CAVES.find(c=>c.id===value.activeCaveId);if(cave){mode='cave';activeCave=cave;caveReturn=finite(value.caveReturn)?{...value.caveReturn!}:null;}}else if(value.mode==='interior'){const interior=value.activeInteriorId?INTERIORS[value.activeInteriorId]:null;if(interior){mode='interior';activeInterior=interior;exteriorReturn=finite(value.exteriorReturn)?{...value.exteriorReturn!}:null;activeDoor=value.activeDoor;}}else mode='exterior';
+  updateHud();
+}
+window.addEventListener('beforeunload',()=>saveSession());window.addEventListener('visibilitychange',()=>{if(document.hidden)saveSession();});
 function returnToWorld(): void {
   if (stopped) return;
-  stopped = true;
+  // Physical survival region: you leave by walking back to the Frostgate gate.
+  if (!inReturnGate()) { flash('WALK BACK TO THE FROSTGATE GATE TO RETURN TO LAST SEAT'); return; }
+  stopped = true;saveSession();
   keyboard.destroy();
   touch.destroy();
-  location.assign('/world?return=snow');
+  location.assign('/world?return=frostgate-pass');
 }
 function enterBuilding(id: string): void {
   const building = FROSTGATE_BUILDINGS.find(value => value.id === id);
@@ -1433,17 +1454,9 @@ function frame(time: number): void {
 
 actionButton.addEventListener('click', () => interact());
 canvas.addEventListener('pointerdown', pointerTarget);
-$<HTMLAnchorElement>('snow-return').addEventListener('click', event => {
-  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-  event.preventDefault();
-  returnToWorld();
-});
-$<HTMLAnchorElement>('snow-brand-link')?.addEventListener('click', event => {
-  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-  event.preventDefault();
-  returnToWorld();
-});
-window.addEventListener('pagehide', () => { stopped = true; keyboard.destroy(); touch.destroy(); });
+// No unrestricted teleport-out shortcuts: leave Frostgate by walking back to
+// the gate. Browser navigation/reload must not bypass survival or reset state.
+window.addEventListener('pagehide', () => { stopped = true; saveSession(); keyboard.destroy(); touch.destroy(); });
 
 // Deterministic lab-style hook for browser regression coverage. It only moves
 // the local visitor; it cannot change discoveries, server state or other plays.
@@ -1521,4 +1534,5 @@ if (!hasRevealedRegion('frostgate')) {
     });
   }, 560);
 }
+restoreSession();
 requestAnimationFrame(frame);
