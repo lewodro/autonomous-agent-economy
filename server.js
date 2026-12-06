@@ -45,13 +45,15 @@ import { DevnetFileSigner, RemotePayoutSigner } from './service/solana-signer.js
 import { SolanaRpc } from './service/solana-rpc.js';
 import { SolanaPayoutService } from './service/solana-payout-service.js';
 import { WORLD_QUESTS, questById, verifyQuestEvidence } from './service/world-quests.js';
-import { isPayoutAdmin } from './service/payout-admin-auth.js';
+import { isPayoutAdmin, mayExecutePayout } from './service/payout-admin-auth.js';
+import { PayoutOperatorPreflight } from './service/payout-operator-preflight.js';
 const root = fileURLToPath(new URL('.', import.meta.url));
 const avatarManifest = JSON.parse(await readFile(path.join(root, 'assets/avatars/index.json'), 'utf8'));
 const approvedAvatarIds = avatarManifest.avatars?.filter(avatar => avatar.approved === true).map(avatar => avatar.id) || [];
 const deployment = validateDeploymentConfig();
 const payoutConfig=readPayoutConfig();
 const payoutAdminClerkIds=new Set(String(process.env.WORLD_PAYOUT_ADMIN_CLERK_IDS||'').split(',').map(value=>value.trim()).filter(Boolean));
+const payoutExecutorClerkIds=new Set(String(process.env.WORLD_PAYOUT_EXECUTOR_CLERK_IDS||'').split(',').map(value=>value.trim()).filter(Boolean));
 const { production, publicDevnet, publicOrigins, publicModelInferenceEnabled } = deployment;
 const walletVerificationDomain=process.env.WORLD_PUBLIC_DOMAIN||(production?'lastseat.ing':null);
 const fundedApiEnabled=!production||process.env.ECONOMY_LAB==='1'||publicDevnet;
@@ -114,6 +116,7 @@ const worldFarm=new WorldFarm(worldStore,{
   payoutsEnabled:payoutConfig.enabled,
 });
 let payoutService=null;
+const payoutPreflight = new PayoutOperatorPreflight(worldStore);
 const caveService=new CaveService({
   onDefeat: async({runId,credential})=>{
     const farm=await worldFarm.forfeitCredits(credential.farmIdentity,{reason:'cave_defeat',request_id:runId});
@@ -199,11 +202,17 @@ const server = http.createServer(async (req, res) => {
       if(!bearer||!clerk.configured)return json(res,401,{error:'A current Clerk session is required'});
       let operatorIdentity;try{operatorIdentity=await clerk.verify(bearer[1]);}catch{return json(res,401,{error:'Clerk session could not be verified'});}
       if(!isPayoutAdmin(operatorIdentity.key,payoutAdminClerkIds)||payoutAdminActor!==operatorIdentity.key)return json(res,403,{error:'Operator access denied'});
-      if(!payoutService)return json(res,503,{error:'Payout service is not configured'});
       if(route==='/api/operator/payouts'){
         if(req.method!=='GET')return json(res,405,{error:'Method not allowed'});
-        return json(res,200,{...await payoutService.operatorSnapshot(),network:payoutConfig.cluster,mode:payoutConfig.mode,treasury_address:payoutConfig.publicTreasuryAddress,signer_address:payoutConfig.operationalAddress});
+        let snapshot;
+        if(payoutService){
+          snapshot={enabled:true,...await payoutService.operatorSnapshot()};
+          await payoutService.auditAdmin({actor:operatorIdentity.key,action:'inspect_operator_dashboard'});
+        }else snapshot=await payoutPreflight.snapshot(operatorIdentity.key);
+        return json(res,200,{...snapshot,can_execute:Boolean(payoutService&&mayExecutePayout(operatorIdentity.key,payoutAdminClerkIds,payoutExecutorClerkIds)),network:payoutConfig.cluster,mode:payoutConfig.mode,treasury_address:payoutConfig.publicTreasuryAddress,signer_address:payoutConfig.operationalAddress});
       }
+      if(!payoutService)return json(res,503,{error:'Payout execution is disabled'});
+      if(!mayExecutePayout(operatorIdentity.key,payoutAdminClerkIds,payoutExecutorClerkIds))return json(res,403,{error:'Payout execution permission denied'});
       if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
       const data=await body(req,32_768), actor=operatorIdentity.key;
       if(route==='/api/operator/payouts/pause'){
@@ -659,6 +668,7 @@ try{
   // the cumulative document before the live schedulers start.
   await worldStore.open();
   await worldFarm.restore();
+  await payoutPreflight.open();
   if(payoutConfig.enabled){
     const signer=payoutConfig.mode==='manual'?null:payoutConfig.signer.mode==='devnet-file'
       ?await new DevnetFileSigner({cluster:payoutConfig.cluster,keyFile:payoutConfig.signer.keyFile}).open()

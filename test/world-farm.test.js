@@ -391,6 +391,26 @@ test('guest adoption is idempotent and preserves one stable internal user', asyn
   try{const visitor=farm.account(guest);visitor.credits=7;visitor.payout_eligible_credits=7;visitor.payout_eligible_inventory.wheat=1;const first=await farm.adopt(guest.key,member);const userId=first.account.user_id;const retry=await farm.adopt(guest.key,member);assert.equal(retry.already_merged,true);assert.equal(retry.account.credits,7);assert.equal(retry.account.payout_eligible_credits,0,'guest credits never become redeemable through account adoption');assert.equal(retry.account.user_id,userId);assert.equal(farm.state.merge_receipts.length,1);}finally{await close();}
 });
 
+test('guest quest completion follows sign-in and cannot award credits twice after restart', async () => {
+  const { farm, store, directory } = await setup();
+  const member = { key: 'clerk:quest_owner', provider: 'clerk', subject: 'quest_owner', name: 'Quest owner' };
+  try {
+    await farm.awardQuest(guest, { quest_id: 'plaza-faces', request_id: 'guest-quest-0001' });
+    const guestCredits = farm.view(guest).credits;
+    const merged = await farm.adopt(guest.key, member);
+    assert.equal(merged.account.credits, guestCredits);
+    assert.equal(merged.account.payout_eligible_credits, 0);
+    assert.equal(merged.account.quests['plaza-faces'].status, 'complete');
+    await assert.rejects(() => farm.awardQuest(member, { quest_id: 'plaza-faces', request_id: 'signed-quest-0001' }), { code: 'QUEST_ALREADY_COMPLETED' });
+    await farm.close();
+    const restored = new WorldFarm(store);
+    await restored.restore();
+    assert.equal(restored.view(member).quests['plaza-faces'].status, 'complete');
+    await assert.rejects(() => restored.awardQuest(member, { quest_id: 'plaza-faces', request_id: 'signed-quest-0002' }), { code: 'QUEST_ALREADY_COMPLETED' });
+    await restored.close();
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
 test('signing in merges guest progress, plots and inventory', async () => {
   const { farm, advance, close } = await setup();
   try {
