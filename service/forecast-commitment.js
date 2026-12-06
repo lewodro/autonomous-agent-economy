@@ -11,6 +11,7 @@
  */
 
 import { createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto';
+import { forecastCommitmentHash, forecastCommitmentPayload } from './market-research.js';
 
 export const MEMO_PROGRAM_ID = 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr';
 export const DEVNET_RPC = 'https://api.devnet.solana.com';
@@ -148,6 +149,9 @@ export class DevnetRpc {
     return this.call('sendTransaction', [base58Encode(transaction), { encoding: 'base58', preflightCommitment: 'confirmed' }]);
   }
   async status(signature) { return this.call('getSignatureStatuses', [[signature], { searchTransactionHistory: true }]); }
+  async transaction(signature, commitment = 'finalized') {
+    return this.call('getTransaction', [signature, { encoding: 'jsonParsed', commitment, maxSupportedTransactionVersion: 0 }]);
+  }
 }
 
 /**
@@ -160,6 +164,7 @@ export async function commitForecastHash({
   rpc = new DevnetRpc(),
   payer = null,
   airdrop = true,
+  requireFinalized = false,
   airdropLamports = 10_000_000,
   waitMs = 400,
   retries = 30,
@@ -203,7 +208,9 @@ export async function commitForecastHash({
   for (let attempt = 0; attempt < retries; attempt++) {
     const statuses = await rpc.status(signature);
     const status = statuses?.value?.[0];
-    if (status && (status.confirmationStatus === 'confirmed' || status.confirmationStatus === 'finalized')) {
+    const finalized = status?.confirmationStatus === 'finalized';
+    const confirmed = finalized || status?.confirmationStatus === 'confirmed';
+    if (confirmed && (!requireFinalized || finalized)) {
       if (status.err) throw new Error('Devnet transaction failed on chain');
       confirmation = status;
       break;
@@ -211,17 +218,19 @@ export async function commitForecastHash({
     await sleep(waitMs);
   }
   if (!confirmation) {
-    const error = new Error('Devnet transaction was submitted but not confirmed before the deadline');
+    const error = new Error(`Devnet transaction was submitted but not ${requireFinalized ? 'finalized' : 'confirmed'} before the deadline`);
     error.code = 'CONFIRMATION_TIMEOUT';
     error.signature = signature;
     throw error;
   }
-  logger?.info?.(JSON.stringify({ event: 'forecast_commitment', decisionId, signature, slot: confirmation.slot }));
+  logger?.info?.(JSON.stringify({ event: 'forecast_commitment', decisionId, signature, slot: confirmation.slot, status: confirmation.confirmationStatus }));
   return {
     network: 'devnet',
     cluster: 'devnet',
     signature,
     slot: confirmation.slot ?? null,
+    confirmationStatus: confirmation.confirmationStatus,
+    finalizedAt: new Date().toISOString(),
     blockhash,
     lastValidBlockHeight: lastValidBlockHeight ?? null,
     memo,
@@ -235,5 +244,61 @@ export async function commitForecastHash({
     instructions: ['memo'],
     noTransfer: true,
     committedAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Independently recompute a forecast hash and, when supplied with a finalized
+ * Devnet transaction, verify the memo contains that exact hash. No network call
+ * is made here: the caller decides whether to fetch the transaction.
+ */
+export function verifyForecastProof(decision, {transaction = null} = {}) {
+  if (!decision?.commitment?.hash) return {ok: false, reason: 'NO_COMMITMENT'};
+  const payload = decision.commitment.payload || forecastCommitmentPayload(decision);
+  const storedHash = decision.commitment.hash;
+  const recomputedHash = forecastCommitmentHash(payload);
+  const hashMatches = storedHash === recomputedHash;
+  const onChain = decision.commitment.onChain || null;
+  let memoMatches = null;
+  if (onChain?.memo && storedHash) memoMatches = String(onChain.memo).includes(storedHash);
+  if (transaction) {
+    const instructions = transaction?.transaction?.message?.instructions || [];
+    const memo = instructions.find(item => item.program === 'spl-memo' || /memo/i.test(String(item.programId || '')));
+    const text = memo?.parsed ?? memo?.data ?? null;
+    if (typeof text === 'string') memoMatches = text.includes(storedHash);
+  }
+  const finalized = Boolean(transaction) && transaction?.transaction?.message != null;
+  return {
+    ok: hashMatches && memoMatches !== false && (!transaction || finalized),
+    storedHash,
+    recomputedHash,
+    hashMatches,
+    memoMatches,
+    signature: onChain?.signature || null,
+    cluster: onChain?.cluster || null,
+    finalized,
+    reason: !hashMatches ? 'HASH_MISMATCH'
+      : memoMatches === false ? 'MEMO_MISMATCH'
+        : !onChain?.signature ? 'NOT_COMMITTED_ON_CHAIN'
+          : transaction && !finalized ? 'NOT_FINALIZED' : null,
+  };
+}
+
+/** Demonstrate that changing any forecast field breaks the commitment. */
+export function tamperedForecastProof(decision, {probabilityDelta = 0.01} = {}) {
+  const original = decision?.commitment?.payload || null;
+  if (!original) return {ok: false, reason: 'NO_COMMITMENT'};
+  const changed = {
+    ...original,
+    probabilityYes: Math.min(0.99, Math.max(0.01, Number(original.probabilityYes) + probabilityDelta)),
+  };
+  const tamperedHash = forecastCommitmentHash(changed);
+  return {
+    ok: tamperedHash !== decision.commitment.hash,
+    originalHash: decision.commitment.hash,
+    tamperedHash,
+    changedField: 'probabilityYes',
+    originalValue: original.probabilityYes,
+    tamperedValue: changed.probabilityYes,
   };
 }
