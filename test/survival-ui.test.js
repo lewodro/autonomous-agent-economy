@@ -15,6 +15,15 @@ test('Survival snapshot accepts bounded, authoritative render data and selects a
  assert.deepEqual(hitTest(state,160,120,displayed),{kind:'fight',id:'ember-atlas'},'fight selection follows its displayed line');
 });
 
+test('Survival inspection accepts bounded decision evidence from the server',()=>{
+ const state=snapshot();state.agents[0].insight={state:'retreating',objective:'Survive local threat',decision:'Withdrew from Atlas',reason:'2 nearby threats; 25 HP',threat:'2 nearby opponents',recent_events:['Took 12 damage from Atlas']};
+ assert.equal(parseSurvivalSnapshot(state).agents[0].insight.reason,'2 nearby threats; 25 HP');
+ state.agents[0].insight.recent_events=Array(7).fill('fabricated');
+ assert.throws(()=>parseSurvivalSnapshot(state),/Survival/);
+ state.agents[0].insight.recent_events=[];state.agents[0].insight.reason='x'.repeat(181);
+ assert.throws(()=>parseSurvivalSnapshot(state),/Survival/);
+});
+
 test('Survival snapshot rejects invalid authority, references, bounds, and unregistered sprite URLs',()=>{
  for(const mutate of [
   s=>s.agents.push(agent('third',50)),
