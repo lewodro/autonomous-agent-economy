@@ -1257,6 +1257,11 @@
 .mr-rules h4,.mr-chart h4,.mr-detail-forecasts h4,.mr-agent-card h4{margin:10px 0 5px;font-size:9px;letter-spacing:.13em;color:var(--mr-gold)}
 .mr-rules p{margin:0 0 6px;color:#c2d1bd;font-size:9px;line-height:1.5}
 .mr-chart{margin-top:6px}
+.mr-trend{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin:4px 0 8px}
+.mr-trend__item{display:flex;flex-direction:column;gap:2px;border:1px solid #354b3d;background:#122019;padding:5px 6px}
+.mr-trend__label{font-size:7.5px;letter-spacing:.12em;color:var(--mr-muted)}
+.mr-trend__item strong{font-size:10px;color:#c9ded0}
+.mr-trend__item strong.is-up{color:#9fe2a8}
 .mr-sparkline{width:100%;height:auto;display:block;border:1px solid #3f5546;background:#0f1c16}
 .mr-spark-grid{stroke:#415847;stroke-width:1;stroke-dasharray:3 4}
 .mr-spark-line{fill:none;stroke:#8fd6a0;stroke-width:2.5;stroke-linejoin:round}
@@ -1405,3 +1410,45 @@
   .mr-protocol{font-size:7.5px}
 }
 @media(max-width:460px){.mr-hero{grid-template-columns:1fr}}
+/* Agent Markets station inside the Blockchain House interior. */
+.market-live{margin:10px 0 4px;border:1px solid #40585c;background:#12211f;padding:10px;display:grid;gap:8px}
+.market-live__head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;font-size:8px;letter-spacing:.08em;color:#859a95}
+.market-live__chip{display:inline-block;padding:2px 6px;border:1px solid #3d5a5e;font-weight:700;letter-spacing:.12em}
+.market-live__chip.live{color:#a8f0bd;border-color:#3f7154;background:#152a20}
+.market-live__chip.stale{color:#f2da94;border-color:#6d5c2d;background:#2a2415}
+.market-live__chip.unavailable{color:#ffbdb3;border-color:#6d3a34;background:#2a1715}
+.market-live__agents{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.market-live__agent{border:1px solid #33494c;background:#16282a;padding:6px;display:grid;gap:2px;font-size:8px;color:#a9bab5}
+.market-live__agent strong{font-size:9.5px;color:#e6efe8;letter-spacing:.04em}
+.market-live__agent span{line-height:1.35}
+.market-live__markets{display:grid;gap:4px}
+.market-live__market{display:flex;justify-content:space-between;gap:8px;border-top:1px dashed #31474a;padding-top:4px;font-size:8.5px;color:#c6d4cf}
+.market-live__market:first-child{border-top:0;padding-top:0}
+.market-live__price{white-space:nowrap;color:#9fd3ae}
+.market-live__status{margin:0;font-size:8.5px;line-height:1.5;color:#a9bab5}
+.market-live__footer{margin:0;font-size:8px;color:#7f928d}
+@media(max-width:520px){.market-live__agents{grid-template-columns:1fr}.market-live__market{flex-direction:column;gap:2px}}
+
+/* First-time visitor demo mode and explicit evidence boundaries. */
+.mr-mode-switch{display:flex;gap:6px;margin:8px 0}
+.mr-mode-switch button{font-size:9px;letter-spacing:.1em;padding:6px 10px;border:1px solid #3d5546;background:#122019;color:#9bb39e}
+.mr-mode-switch button.is-active{background:#27412e;color:#e9f3df;border-color:#6ba176;font-weight:700}
+.mr-mode-banner{margin:0 0 8px;padding:7px 10px;border-left:3px solid #8fc8dd;background:#142521;color:#bfe4ea;font-size:9px;line-height:1.5;letter-spacing:.04em}
+.mr-mode-banner--evidence{border-left-color:#e7b56b;background:#2a2214;color:#f0d9a4}
+.mr-demo-panel{padding:12px 14px;margin-bottom:12px}
+.mr-demo-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:10px}
+.mr-demo-kicker{font-size:8px;letter-spacing:.16em;color:var(--mr-gold)}
+.mr-demo-head h2{margin:0;font-size:13px;letter-spacing:.08em;color:#e9f1df}
+.mr-demo-steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:10px 0}
+.mr-demo-step{border:1px solid #3a5142;background:#122019;padding:7px 9px}
+.mr-demo-step strong{display:block;font-size:9px;letter-spacing:.08em;color:#a8d8b4;margin-bottom:4px}
+.mr-demo-step p{margin:0;font-size:8.5px;line-height:1.5;color:#aabdae}
+.mr-demo-verification{border-top:1px dashed #405a47;padding-top:8px;font-size:9px;color:#b8cbbb}
+.mr-demo-verification strong{display:block;color:var(--mr-gold);font-size:9px;letter-spacing:.13em;margin-bottom:4px}
+.mr-demo-verification p{margin:2px 0;line-height:1.5}
+.mr-demo-verification code{display:inline-block;font-size:8px;color:#8fd6a0;margin-right:8px}
+.mr-demo-verification a{color:#9fd3ae;font-size:8px}
+.mr-demo-note{margin:8px 0 0;font-size:8px;color:#7f9386;line-height:1.5}
+.mr-recorded-detail .mr-detail-head{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}
+@media(max-width:1000px){.mr-demo-steps{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:520px){.mr-demo-steps{grid-template-columns:1fr}.mr-mode-switch button{flex:1}}

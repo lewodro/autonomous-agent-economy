@@ -21,12 +21,16 @@ import {
   commitmentConfig,
   verifyCommitmentPayload,
 } from './forecast-commitment.js';
+import { InferenceBudget } from './model-adapter.js';
 
 const ALL_PROFILES = [...MARKET_AGENT_PROFILES, BASELINE_PROFILE];
 const STATE_VERSION = 1;
 const MAX_DECISIONS = 5_000;
 const MAX_ROUNDS = 60;
 const MAX_AGENT_RUNS = 40;
+const MAX_WATCHLIST = 60;
+const WATCHLIST_POLL_MS = 10 * 60_000;
+const MAX_WATCHLIST_POLLS = 3;
 
 const clampInt = (value, min, max, fallback) => {
   const number = Number(value);
@@ -34,6 +38,33 @@ const clampInt = (value, min, max, fallback) => {
 };
 
 function nowIso(clock) { return new Date(clock()).toISOString(); }
+
+/** Deterministic JSON so a forecast hash can be recomputed by a third party. */
+function stableStringify(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
+  const keys = Object.keys(value).sort();
+  return `{${keys.map(key => `${JSON.stringify(key)}:${stableStringify(value[key])}`).join(',')}}`;
+}
+
+export function forecastCommitmentPayload({agentId, marketId, createdAt, forecast, market, model}) {
+  return {
+    version: 1,
+    agentId,
+    marketId,
+    createdAt,
+    probabilityYes: forecast?.probabilityYes ?? null,
+    confidence: forecast?.confidence ?? null,
+    action: forecast?.action ?? null,
+    marketImpliedYes: market?.impliedYes ?? null,
+    marketCloseTime: market?.closeTime ?? null,
+    model: model?.model ?? null,
+  };
+}
+
+export function forecastCommitmentHash(payload) {
+  return createHash('sha256').update(stableStringify(payload)).digest('hex');
+}
 
 function compactMarket(market) {
   return {
@@ -53,6 +84,8 @@ function compactMarket(market) {
     impliedNo: market.impliedNo,
     volumeUsd: market.volumeUsd,
     liquidity: market.liquidity ? {...market.liquidity} : null,
+    trend: market.trend ? {...market.trend} : null,
+    daysToClose: Number.isFinite(market.daysToClose) ? market.daysToClose : null,
     rules: Array.isArray(market.rules) ? market.rules.slice(0, 2) : [],
     outcomes: Array.isArray(market.outcomes) ? market.outcomes.slice(0, 4) : ['Yes', 'No'],
     source: {...market.source},
@@ -108,6 +141,8 @@ function hydrateState(saved, {startingCash, clock}) {
       agents,
       decisions: [],
       resolutions: {},
+      watchlist: [],
+      scheduler: {lastTickAt: null, lastSuccessAt: null, lastRoundAt: null, lastError: null, ticks: 0, rounds: 0},
       rounds: [],
       feedback: {count: 0, ratingSum: 0, comparisons: {a: 0, b: 0, tie: 0}},
       config: {startingCash},
@@ -119,6 +154,10 @@ function hydrateState(saved, {startingCash, clock}) {
     markets: Array.isArray(saved.markets) ? saved.markets : [],
     decisions: Array.isArray(saved.decisions) ? saved.decisions : [],
     resolutions: saved.resolutions && typeof saved.resolutions === 'object' ? saved.resolutions : {},
+    watchlist: Array.isArray(saved.watchlist) ? saved.watchlist.slice(0, MAX_WATCHLIST) : [],
+    scheduler: saved.scheduler && typeof saved.scheduler === 'object'
+      ? {lastTickAt: null, lastSuccessAt: null, lastRoundAt: null, lastError: null, ticks: 0, rounds: 0, ...saved.scheduler}
+      : {lastTickAt: null, lastSuccessAt: null, lastRoundAt: null, lastError: null, ticks: 0, rounds: 0},
     rounds: Array.isArray(saved.rounds) ? saved.rounds.slice(0, MAX_ROUNDS) : [],
     agents: saved.agents && typeof saved.agents === 'object' ? saved.agents : {},
     feedback: saved.feedback && typeof saved.feedback === 'object'
@@ -169,7 +208,11 @@ export class MarketResearchService {
     this.autoRounds = Boolean(autoRounds);
     this.production = Boolean(production);
     this.modelConfig = modelConfig || marketModelConfig(process.env, {production});
-    this.model = new MarketForecastAdapter({config: this.modelConfig, fetchImpl, now: clock, logger});
+    this.budget = new InferenceBudget({
+      requests: clampInt(process.env.MARKET_INFERENCE_MAX_REQUESTS, 1, 100_000, 200),
+      tokens: clampInt(process.env.MARKET_INFERENCE_MAX_TOKENS, 1_000, 100_000_000, 128_000),
+    });
+    this.model = new MarketForecastAdapter({config: this.modelConfig, budget: this.budget, fetchImpl, now: clock, logger});
     this.commitments = commitmentService || new ForecastCommitmentService({
       config: commitmentConfig(process.env, {production}),
       fetchImpl,
@@ -237,13 +280,20 @@ export class MarketResearchService {
       const result = await this.marketData.discoverMarkets({
         limit: this.marketLimit,
         includeOrderbook: true,
+        includeHistory: true,
         filter: process.env.MARKET_RESEARCH_FILTER || 'trending',
         category: process.env.MARKET_RESEARCH_CATEGORY || null,
+        maxDaysToClose: Number(process.env.MARKET_RESEARCH_MAX_DAYS || 5),
+        preferClosingWithinDays: Number(process.env.MARKET_RESEARCH_NEAR_DAYS || 2),
       });
       this.state.markets = result.markets;
       this.state.marketSource = {...result.source, kind: 'live'};
       this.state.marketsFetchedAt = result.fetchedAt || nowIso(this.clock);
       this._markets = new Map(this.state.markets.map(market => [market.marketId, market]));
+      this._mergeWatchlistUnsafe(result.markets);
+      // Resolutions often appear after a market has rotated out of the active
+      // set. Polling the persisted watchlist keeps the evidence trail intact.
+      await this._pollWatchlistUnsafe();
       await this._reconcileUnsafe();
       await this.save();
       return {markets: this.state.markets, source: this.state.marketSource, cached: false};
@@ -265,6 +315,63 @@ export class MarketResearchService {
     }
   }
 
+  _mergeWatchlistUnsafe(markets) {
+    const at = nowIso(this.clock);
+    const byId = new Map(this.state.watchlist.map(entry => [entry.marketId, entry]));
+    for (const market of markets) {
+      const existing = byId.get(market.marketId) || {addedAt: at};
+      byId.set(market.marketId, {
+        ...existing,
+        marketId: market.marketId,
+        eventId: market.eventId || existing.eventId || null,
+        question: market.question,
+        closeTime: market.closeTime ?? existing.closeTime ?? null,
+        expiry: market.expiry ?? existing.expiry ?? null,
+        impliedYes: market.impliedYes ?? existing.impliedYes ?? null,
+        result: market.result || existing.result || null,
+        resolvedAt: market.result ? (existing.resolvedAt || at) : (existing.resolvedAt || null),
+        lastSeenAt: at,
+      });
+    }
+    this.state.watchlist = [...byId.values()]
+      .sort((a, b) => {
+        const aResolved = a.result ? 1 : 0;
+        const bResolved = b.result ? 1 : 0;
+        if (aResolved !== bResolved) return aResolved - bResolved;
+        return (a.closeTime ?? Number.MAX_SAFE_INTEGER) - (b.closeTime ?? Number.MAX_SAFE_INTEGER);
+      })
+      .slice(0, MAX_WATCHLIST);
+  }
+
+  async _pollWatchlistUnsafe() {
+    const now = this.clock();
+    const due = this.state.watchlist
+      .filter(entry => !entry.result
+        && Number.isFinite(entry.closeTime)
+        && entry.closeTime * 1000 <= now
+        && (!entry.lastCheckedAt || now - Date.parse(entry.lastCheckedAt) >= WATCHLIST_POLL_MS))
+      .sort((a, b) => a.closeTime - b.closeTime)
+      .slice(0, MAX_WATCHLIST_POLLS);
+    for (const entry of due) {
+      try {
+        const {market} = await this.marketData.getMarket(entry.marketId);
+        entry.lastCheckedAt = nowIso(this.clock);
+        entry.status = market.status;
+        if (market.result) {
+          entry.result = market.result;
+          entry.resolvedAt = nowIso(this.clock);
+          this._recordResolutionUnsafe(market, nowIso(this.clock));
+        }
+      } catch (error) {
+        entry.lastCheckedAt = nowIso(this.clock);
+        entry.lastError = error?.code || error?.name || 'WATCHLIST_POLL_FAILED';
+        this.logger?.warn?.(JSON.stringify({event: 'market_watchlist_poll_failed', marketId: entry.marketId, code: entry.lastError}));
+      }
+    }
+    if (due.length) await this.save();
+    return {polled: due.length};
+  }
+
   async refresh({force = true} = {}) {
     return this._serialize(async () => {
       const result = await this._refreshUnsafe({force});
@@ -272,40 +379,54 @@ export class MarketResearchService {
     });
   }
 
-  async _reconcileUnsafe() {
-    const at = nowIso(this.clock);
+  _recordResolutionUnsafe(market, at) {
+    if (!market || !['yes', 'no'].includes(market.result)) return false;
     let changed = false;
-    for (const market of this.state.markets) {
-      if (!['yes', 'no'].includes(market.result)) continue;
-      const existing = this.state.resolutions[market.marketId];
-      if (existing && existing.result === market.result) continue;
+    const existing = this.state.resolutions[market.marketId];
+    if (!existing || existing.result !== market.result) {
       this.state.resolutions[market.marketId] = {
         marketId: market.marketId,
         question: market.question,
         result: market.result,
         resolveAt: market.resolveAt || null,
         observedAt: at,
-        source: {...market.source, kind: 'live', note: 'Resolution observed after market close.'},
+        source: {...(market.source || {}), kind: 'live', note: 'Resolution observed after market close.'},
       };
       changed = true;
-      for (const agent of Object.values(this.state.agents)) {
-        const settled = settleMarketPositions(agent.portfolio, market.marketId, market.result, at);
-        if (settled.length) {
-          pushEquityPoint(agent.portfolio, this._markets, at);
-          changed = true;
-        }
-      }
-      for (const decision of this.state.decisions) {
-        if (decision.marketId !== market.marketId || decision.outcome) continue;
-        const probability = decision.forecast?.probabilityYes;
-        decision.outcome = {
-          result: market.result,
-          correctSide: decision.execution?.side ? decision.execution.side === market.result : null,
-          brier: Number.isFinite(probability) ? Math.round(((probability - (market.result === 'yes' ? 1 : 0)) ** 2) * 10_000) / 10_000 : null,
-          observedAt: at,
-        };
+    }
+    for (const agent of Object.values(this.state.agents)) {
+      const settled = settleMarketPositions(agent.portfolio, market.marketId, market.result, at);
+      if (settled.length) {
+        pushEquityPoint(agent.portfolio, this._markets, at);
         changed = true;
       }
+    }
+    for (const decision of this.state.decisions) {
+      if (decision.marketId !== market.marketId || decision.outcome) continue;
+      const probability = decision.forecast?.probabilityYes;
+      decision.outcome = {
+        result: market.result,
+        correctSide: decision.execution?.side ? decision.execution.side === market.result : null,
+        brier: Number.isFinite(probability) ? Math.round(((probability - (market.result === 'yes' ? 1 : 0)) ** 2) * 10_000) / 10_000 : null,
+        observedAt: at,
+      };
+      changed = true;
+    }
+    return changed;
+  }
+
+  _reconcileUnsafe() {
+    const at = nowIso(this.clock);
+    let changed = false;
+    const seen = new Set();
+    for (const market of this.state.markets) {
+      if (!['yes', 'no'].includes(market.result)) continue;
+      seen.add(market.marketId);
+      if (this._recordResolutionUnsafe(market, at)) changed = true;
+    }
+    for (const resolution of Object.values(this.state.resolutions)) {
+      if (seen.has(resolution.marketId)) continue;
+      if (this._recordResolutionUnsafe(resolution, at)) changed = true;
     }
     return changed;
   }
@@ -398,7 +519,7 @@ export class MarketResearchService {
   }
 
   _baseDecision({agent, market, forecast, meta, assessment, at}) {
-    return {
+    const decision = {
       id: `dec-${this.clock().toString(36)}-${randomUUID().slice(0, 8)}`,
       agentId: agent.profile.id,
       agentName: agent.profile.name,
@@ -416,6 +537,24 @@ export class MarketResearchService {
       execution: {status: 'abstained', reason: assessment.reason, side: null, positionId: null},
       outcome: null,
     };
+    // A deterministic hash over the pre-outcome forecast makes the record
+    // tamper-evident and is the exact value an optional Devnet memo commits to.
+    const payload = forecastCommitmentPayload({
+      agentId: decision.agentId,
+      marketId: decision.marketId,
+      createdAt: decision.createdAt,
+      forecast,
+      market,
+      model: meta,
+    });
+    decision.commitment = {
+      algorithm: 'sha256',
+      hash: forecastCommitmentHash(payload),
+      payload,
+      preOutcome: true,
+      onChain: null,
+    };
+    return decision;
   }
 
   async _runAgentOnMarket(agent, market, {trigger, force}) {
@@ -631,9 +770,12 @@ export class MarketResearchService {
       } : market.liquidity;
     }
     const history = forecastResult.status === 'fulfilled' ? forecastResult.value.history : [];
+    const trend = forecastResult.status === 'fulfilled' ? forecastResult.value.trend || null : null;
+    market.trend = trend;
     const result = {
       market: publicMarket(market),
       history,
+      trend,
       orderbook: market.orderbook || null,
       sources: {
         market: marketResult.value.source,
@@ -658,6 +800,9 @@ export class MarketResearchService {
         leaderboard: [],
         recentDecisions: [],
         resolutions: [],
+        watchlist: [],
+        scheduler: {autoRefreshMs: this.autoMs, autoRounds: this.autoRounds, running: Boolean(this.timer)},
+        commitments: {hashed: 0, onChain: 0},
         rounds: [],
         feedback: {count: 0, averageRating: null, comparisons: {a: 0, b: 0, tie: 0}},
         capabilities: {modelsConfigured: false, modelReason: 'Service starting', canOperate: false},
@@ -799,6 +944,12 @@ export class MarketResearchService {
         commitment: publicCommitment(decision.commitment),
       }));
     const feedback = this.state.feedback;
+    const commitmentSummary = this.state.decisions.reduce((summary, decision) => {
+      if (!decision.commitment?.hash) return summary;
+      summary.hashed += 1;
+      if (decision.commitment.onChain?.signature) summary.onChain += 1;
+      return summary;
+    }, {hashed: 0, onChain: 0});
     return {
       simulated: true,
       notice: 'All portfolios, fees and payouts are simulated. No wallets, gameplay credits, user funds or treasury assets are used.',
@@ -812,6 +963,7 @@ export class MarketResearchService {
       recentDecisions,
       resolutions,
       commitments,
+      commitmentSummary,
       experiment: {
         forecastMode: 'blind-market-price-withheld',
         execution: 'deterministic-risk-policy',
@@ -820,6 +972,16 @@ export class MarketResearchService {
           available: false,
           note: 'Jupiter exposes no resolved-market archive. Replay will use locally recorded snapshots once outcomes are observed; no synthetic performance is shown.',
         },
+      },
+      watchlist: this.state.watchlist ? this.state.watchlist.slice(0, 40) : [],
+      scheduler: {
+        ...this.state.scheduler,
+        autoRefreshMs: this.autoMs,
+        autoRounds: this.autoRounds,
+        running: Boolean(this.timer),
+        nextTickAt: this.timer && this.state.scheduler?.lastTickAt
+          ? new Date(Date.parse(this.state.scheduler.lastTickAt) + this.autoMs).toISOString()
+          : null,
       },
       rounds: this.state.rounds.slice(0, 10),
       feedback: {
@@ -835,17 +997,55 @@ export class MarketResearchService {
         autoRefreshMs: this.autoMs,
         autoRounds: this.autoRounds,
         marketLimit: this.marketLimit,
+        marketHorizonDays: Number(process.env.MARKET_RESEARCH_MAX_DAYS || 5),
+        watchlistSize: this.state.watchlist?.length || 0,
         decisionCapacity: MAX_DECISIONS,
         decisionsRecorded: this.state.decisions.length,
         commitments: this.commitments.health(),
+        inferenceBudget: this.budget.view(),
       },
     };
   }
 
   snapshot() { return this.snapshotInternal(); }
 
-  async submitFeedback({visitorId, decisionId, comparisonDecisionId = null, rating = null, preference = null, comment = ''} = {}) {
-    if (!this.feedbackCollection) throw Object.assign(new Error('Feedback storage is unavailable'), {code: 'FEEDBACK_UNAVAILABLE', status: 503});
+  publicDecisions({limit = 100, agentId = null, marketId = null} = {}) {
+    const capped = Math.min(500, Math.max(1, Number(limit) || 100));
+    return this.state.decisions
+      .filter(decision => (!agentId || decision.agentId === agentId) && (!marketId || decision.marketId === marketId))
+      .slice(-capped)
+      .reverse()
+      .map(publicDecision);
+  }
+
+  publicAgent(slug) {
+    const snapshot = this.snapshotInternal();
+    const agent = snapshot.agents.find(item => item.profile.slug === slug || item.id === slug);
+    if (!agent) return null;
+    return {...agent, decisions: this.publicDecisions({limit: 200, agentId: agent.id})};
+  }
+
+  async recordCommitment({decisionId, signature, cluster = 'devnet', explorerUrl = null, slot = null, memo = null} = {}) {
+    return this._serialize(async () => {
+      if (typeof decisionId !== 'string' || !decisionId) throw Object.assign(new Error('decisionId is required'), {code: 'INVALID_DECISION_ID', status: 400});
+      if (typeof signature !== 'string' || !/^[1-9A-HJ-NP-Za-km-z]{40,120}$/.test(signature)) throw Object.assign(new Error('Invalid Solana signature'), {code: 'INVALID_SIGNATURE', status: 400});
+      const decision = this.state.decisions.find(item => item.id === decisionId);
+      if (!decision) throw Object.assign(new Error('Unknown decision'), {code: 'UNKNOWN_DECISION', status: 404});
+      if (!decision.commitment?.hash) throw Object.assign(new Error('Decision has no forecast hash'), {code: 'NO_COMMITMENT', status: 409});
+      decision.commitment.onChain = {
+        cluster: typeof cluster === 'string' ? cluster.slice(0, 24) : 'devnet',
+        signature,
+        explorerUrl: typeof explorerUrl === 'string' ? explorerUrl.slice(0, 300) : null,
+        slot: Number.isSafeInteger(slot) ? slot : null,
+        memo: typeof memo === 'string' ? memo.slice(0, 200) : null,
+        committedAt: nowIso(this.clock),
+      };
+      await this.save();
+      return {decisionId, commitment: decision.commitment};
+    });
+  }
+
+  async submitFeedback({visitorId, decisionId, comparisonDecisionId = null, rating = null, preference = null, comment = ''} = {}) {    if (!this.feedbackCollection) throw Object.assign(new Error('Feedback storage is unavailable'), {code: 'FEEDBACK_UNAVAILABLE', status: 503});
     const decision = this.state.decisions.find(item => item.id === decisionId);
     if (!decision) throw Object.assign(new Error('Unknown decision'), {code: 'UNKNOWN_DECISION', status: 404});
     if (comparisonDecisionId !== null) {
@@ -891,15 +1091,29 @@ export class MarketResearchService {
   start() {
     if (!this.autoMs || this.timer) return;
     const tick = async () => {
+      this.state.scheduler.lastTickAt = nowIso(this.clock);
+      this.state.scheduler.ticks += 1;
       try {
         await this.refresh({force: true});
-        if (this.autoRounds) await this.runRound({trigger: 'scheduled'});
+        if (this.autoRounds) {
+          await this.runRound({trigger: 'scheduled'});
+          this.state.scheduler.lastRoundAt = nowIso(this.clock);
+          this.state.scheduler.rounds += 1;
+        }
+        this.state.scheduler.lastSuccessAt = nowIso(this.clock);
+        this.state.scheduler.lastError = null;
       } catch (error) {
+        this.state.scheduler.lastError = {code: error.code || error.name || 'AUTO_TICK_FAILED', message: error.message, at: nowIso(this.clock)};
         this.logger?.warn?.(JSON.stringify({event: 'market_research_auto_failed', code: error.code || error.name}));
       }
+      await this.save().catch(() => {});
     };
     this.timer = setInterval(tick, this.autoMs);
     if (typeof this.timer.unref === 'function') this.timer.unref();
+    // Persist the schedule so a restarted process can report when it last ran.
+    this.state.scheduler.startedAt = nowIso(this.clock);
+    this.state.scheduler.autoRefreshMs = this.autoMs;
+    this.save().catch(() => {});
   }
 
   stop() {
@@ -911,10 +1125,14 @@ export class MarketResearchService {
     return {
       status: this.state ? 'ready' : 'starting',
       markets: this.state?.markets?.length || 0,
+      watchlist: this.state?.watchlist?.length || 0,
       decisions: this.state?.decisions?.length || 0,
+      commitments: this.state?.decisions?.filter(decision => decision.commitment?.hash).length || 0,
+      resolutions: this.state ? Object.keys(this.state.resolutions).length : 0,
       modelsConfigured: this.model.available,
       modelName: this.model.available ? this.modelConfig.model : null,
       source: this.state?.marketSource?.kind || 'unavailable',
+      scheduler: this.state?.scheduler || null,
       feedback: this.state?.feedback?.count || 0,
       commitments: this.commitments.health(),
     };
@@ -950,6 +1168,7 @@ function publicDecision(decision) {
       costUsd: decision.model.costUsd ?? null,
       usage: decision.model.usage ?? null,
       attempts: decision.model.attempts ?? null,
+      usage: decision.model.usage ? {...decision.model.usage} : null,
     } : null,
     assessment: decision.assessment ? {action: decision.assessment.action, edge: decision.assessment.edge === null ? null : Math.round(decision.assessment.edge * 10_000) / 10_000, reason: decision.assessment.reason} : null,
     execution: decision.execution ? {...decision.execution} : null,
@@ -962,6 +1181,8 @@ function publicCommitment(commitment) {
   if (!commitment) return null;
   return {
     status: commitment.status,
+    algorithm: commitment.algorithm ?? 'sha256',
+    preOutcome: commitment.preOutcome !== false,
     hash: commitment.hash ?? null,
     signature: commitment.signature ?? null,
     cluster: commitment.cluster ?? null,
@@ -973,6 +1194,7 @@ function publicCommitment(commitment) {
     errorCode: commitment.errorCode ?? null,
     payload: commitment.payload ?? null,
     canonical: commitment.canonical ?? null,
+    onChain: commitment.onChain ?? null,
     verifies: commitment.payload && commitment.hash ? verifyCommitmentPayload(commitment.payload, commitment.hash) : null,
   };
 }

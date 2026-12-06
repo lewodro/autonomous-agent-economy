@@ -191,6 +191,29 @@ function cleanList(value, maxItems, maxLength) {
   return list.map(item => item.trim().replace(/\s+/g, ' ').slice(0, maxLength)).filter(Boolean).slice(0, maxItems);
 }
 
+/**
+ * Evidence is presentation, not authority. Small local models sometimes emit
+ * strings, numbers or objects; coerce the useful text and drop the rest rather
+ * than discarding an otherwise valid probability forecast.
+ */
+function cleanEvidence(value) {
+  const list = Array.isArray(value) ? value : [];
+  if (list.length > 12) throw new Error('Invalid evidence');
+  return list
+    .map(item => {
+      if (typeof item === 'string') return item;
+      if (typeof item === 'number' && Number.isFinite(item)) return String(item);
+      if (item && typeof item === 'object') {
+        const text = item.text ?? item.label ?? item.evidence ?? item.reason;
+        return typeof text === 'string' ? text : '';
+      }
+      return '';
+    })
+    .map(item => item.replace(/\s+/g, ' ').trim().slice(0, 240))
+    .filter(Boolean)
+    .slice(0, 5);
+}
+
 export function validateForecast(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Forecast must be a JSON object');
   const probability = value.probability_yes;
@@ -202,7 +225,7 @@ export function validateForecast(value) {
     probabilityYes: Math.round(probability * 10_000) / 10_000,
     confidence: Math.round(confidence * 10_000) / 10_000,
     rationale: value.rationale.trim().replace(/\s+/g, ' ').slice(0, 700),
-    evidence: cleanList(value.evidence, 5, 240),
+    evidence: cleanEvidence(value.evidence),
     uncertainties: cleanList(value.key_uncertainties, 4, 240),
   };
 }

@@ -493,3 +493,41 @@ The in-house east-wall door in the unchanged Blockchain House hall:
 - The module is not a public trading service and does not claim hackathon
   eligibility. Check the official rules, jurisdiction and submission
   requirements before making any eligibility statement.
+
+## Merged parallel work (evidence, demo mode, comparison, watchlist)
+
+This module incorporates the parallel Agent Markets work while keeping the
+**blind forecast policy** above as the source of truth (the model is not shown
+the market price or trend level; it returns probability only and the server
+owns the action).
+
+- **Recorded evidence mode** — `GET /api/agent-markets/v1/evidence` serves the
+  versioned, pre-outcome `docs/evidence/market-research-evidence.json`; the
+  terminal offers a "RECORDED EVIDENCE · NOT LIVE" mode that never counts as
+  live performance. `GET /api/agent-markets/v1/model-comparison` serves a
+  controlled local-vs-hosted comparison artifact.
+- **First-visit guide / demo** — a 60-second walkthrough and a clear
+  live-vs-recorded boundary are shown in the terminal.
+- **Resolution watchlist** — `GET /api/agent-markets/v1/watchlist` exposes
+  markets tracked so a resolution can be scored after they rotate out of
+  discovery; `GET .../resolutions` lists observed real resolutions.
+- **Scheduler telemetry** — `snapshot.scheduler` reports ticks, rounds,
+  lastTickAt, lastSuccessAt, lastError, nextTickAt and running; scheduling is a
+  single in-process timer.
+- **Public read API** — `/api/agent-markets/v1/...` exposes snapshot, agents,
+  markets, forecasts, resolutions, watchlist, schema and health plus a
+  `verification` summary (`hashed`, `onChain`, `latest`). `verifyForecastProof`
+  recomputes the hash and checks the on-chain memo. `recordCommitment`
+  (operator only) attaches a confirmed on-chain signature to a stored decision.
+- **Commitment shapes** — commitments carry both the canonical local payload
+  (`v`, `forecastId`, `agentId`, `modelId`, `marketId`, `marketSnapshotId`,
+  `probabilityYes`, `confidence`, `createdAt`, `rationaleSha256`) and, when
+  submitted, `onChain`. `verifyForecastProof` accepts this shape.
+- **Inference budget** — `MARKET_INFERENCE_MAX_REQUESTS` /
+  `MARKET_INFERENCE_MAX_TOKENS` bound per-process inference; `snapshot.capabilities.inferenceBudget`
+  reports remaining budget; `MODEL_BUDGET_EXHAUSTED` when exhausted.
+
+See also `docs/agent-markets-hackathon.md`, `docs/agent-markets-production.md`
+and `docs/hackathon-submission.md`, plus the standalone tools
+`scripts/market-commitment-demo.js`, `scripts/verify-forecast-commitment.js`
+and `scripts/market-model-comparison.js`.

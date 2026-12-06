@@ -423,13 +423,13 @@ export function paintBlockchainInteriorBase(c: CanvasRenderingContext2D): void {
     rect(c, exhibit.position.x - 10, exhibit.position.y + 2, 20, 2, '#2b3a3d');
     rect(c, exhibit.position.x - 8, exhibit.position.y + 4, 16, 1, exhibit.accent === 'cyan' ? CYAN : exhibit.accent === 'violet' ? VIOLET : AMBER);
   }
-  // A low directory board near the entrance repeats the five exhibits.
+  // A low directory board near the entrance repeats the exhibit hall.
   rect(c, 520, 438, 172, 30, '#2b373a');
   rect(c, 524, 442, 164, 22, '#3d4d50');
   c.fillStyle = CYAN; c.font = 'bold 6px monospace';
   c.fillText('EXHIBITS · READ ONLY · NO TRANSACTIONS', 606, 452);
   c.fillStyle = '#c9b184';
-  c.fillText('NETWORK · AGENTS · PRIVACY · OBSERVATORY · TREASURY', 606, 460);
+  c.fillText('NETWORK · AGENTS · MARKETS · OBSERVATORY · TREASURY', 606, 460);
 }
 
 /** Animated interior details: server lights, packets, sconces and screens. */
