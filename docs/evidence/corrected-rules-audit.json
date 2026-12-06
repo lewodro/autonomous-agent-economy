@@ -1,0 +1,130 @@
+{
+  "generatedAt": "2026-12-06T20:31:30.681Z",
+  "note": "Original evidence preserved unchanged. Recorded paper fills re-checked against corrected executable-liquidity + freshness + quote-expiry rules. Disclosed here; originals not edited.",
+  "correctedRules": [
+    "reject when executable liquidity missing/insufficient/zero",
+    "explicit quote expiration",
+    "LIVE/STALE/UNAVAILABLE derived from timestamps",
+    "revalidate after inference"
+  ],
+  "totalRecordedFills": 6,
+  "stillQualify": 0,
+  "noLongerQualify": 6,
+  "onchainCommitmentIsAbstainNotFill": true,
+  "results": [
+    {
+      "source": "docs/evidence/quant-live-trade.json",
+      "costUsd": 47.42,
+      "originalSide": "yes",
+      "recordedKind": "live",
+      "kindAsOfRecordedTime": "stale",
+      "orderbookTotalUsd": 0,
+      "liquidityTotalUsd": 0,
+      "executableLiquidity": {
+        "ok": false,
+        "reason": "no_executable_liquidity",
+        "availableUsd": 0,
+        "contracts": 0
+      },
+      "quoteFreshEnoughAsOfRecorded": false,
+      "qualifiesUnderCorrectedRules": false,
+      "agent": "Quant",
+      "question": "Up"
+    },
+    {
+      "source": "artifacts/market-research-demo-final",
+      "agent": "Analyst",
+      "question": "Under",
+      "costUsd": 52.83,
+      "originalSide": "yes",
+      "recordedKind": "live",
+      "kindAsOfRecordedTime": "stale",
+      "orderbookTotalUsd": 0,
+      "liquidityTotalUsd": 0,
+      "executableLiquidity": {
+        "ok": false,
+        "reason": "no_executable_liquidity",
+        "availableUsd": 0,
+        "contracts": 0
+      },
+      "quoteFreshEnoughAsOfRecorded": false,
+      "qualifiesUnderCorrectedRules": false
+    },
+    {
+      "source": "artifacts/market-research-demo-final",
+      "agent": "Market-Implied Baseline",
+      "question": "FK Kharkiv",
+      "costUsd": 11.88,
+      "originalSide": "yes",
+      "recordedKind": "live",
+      "kindAsOfRecordedTime": "stale",
+      "orderbookTotalUsd": 0,
+      "liquidityTotalUsd": 0,
+      "executableLiquidity": {
+        "ok": false,
+        "reason": "no_executable_liquidity",
+        "availableUsd": 0,
+        "contracts": 0
+      },
+      "quoteFreshEnoughAsOfRecorded": false,
+      "qualifiesUnderCorrectedRules": false
+    },
+    {
+      "source": "artifacts/market-research-demo-final",
+      "agent": "Trader",
+      "question": "Ryan Seggerman",
+      "costUsd": 58.23,
+      "originalSide": "yes",
+      "recordedKind": "live",
+      "kindAsOfRecordedTime": "stale",
+      "orderbookTotalUsd": 0,
+      "liquidityTotalUsd": 0,
+      "executableLiquidity": {
+        "ok": false,
+        "reason": "no_executable_liquidity",
+        "availableUsd": 0,
+        "contracts": 0
+      },
+      "quoteFreshEnoughAsOfRecorded": false,
+      "qualifiesUnderCorrectedRules": false
+    },
+    {
+      "source": "artifacts/market-research-demo-final",
+      "agent": "Analyst",
+      "question": "Ryan Seggerman",
+      "costUsd": 52.94,
+      "originalSide": "yes",
+      "recordedKind": "live",
+      "kindAsOfRecordedTime": "stale",
+      "orderbookTotalUsd": 0,
+      "liquidityTotalUsd": 0,
+      "executableLiquidity": {
+        "ok": false,
+        "reason": "no_executable_liquidity",
+        "availableUsd": 0,
+        "contracts": 0
+      },
+      "quoteFreshEnoughAsOfRecorded": false,
+      "qualifiesUnderCorrectedRules": false
+    },
+    {
+      "source": "artifacts/market-research-demo-final",
+      "agent": "Quant",
+      "question": "Ryan Seggerman",
+      "costUsd": 47.64,
+      "originalSide": "yes",
+      "recordedKind": "live",
+      "kindAsOfRecordedTime": "stale",
+      "orderbookTotalUsd": 0,
+      "liquidityTotalUsd": 0,
+      "executableLiquidity": {
+        "ok": false,
+        "reason": "no_executable_liquidity",
+        "availableUsd": 0,
+        "contracts": 0
+      },
+      "quoteFreshEnoughAsOfRecorded": false,
+      "qualifiesUnderCorrectedRules": false
+    }
+  ]
+}

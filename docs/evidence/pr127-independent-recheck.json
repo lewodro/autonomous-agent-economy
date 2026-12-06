@@ -1,0 +1,38 @@
+{
+  "checkedAt": "2026-12-06T20:30:08.925Z",
+  "command": "node scripts/verify-forecast-commitment.js --decision docs/evidence/pr127-onchain-forecast.json",
+  "rpc": "https://api.devnet.solana.com",
+  "commitment": "finalized",
+  "note": "Independent recheck of PR #127 on-chain forecast. Public Devnet data only; no keys or production funds.",
+  "status": "verified",
+  "reports": [
+    {
+      "decisionId": "dec-mx9x2pim-668a3ef7",
+      "agentId": "agent-13",
+      "question": "↓ 40,000",
+      "createdAt": "2026-12-05T04:32:53.189Z",
+      "proof": {
+        "ok": true,
+        "storedHash": "aa0e9a3f986645f08e341ef3b3e003936428bc541472444096562ec48b1e6d0d",
+        "recomputedHash": "aa0e9a3f986645f08e341ef3b3e003936428bc541472444096562ec48b1e6d0d",
+        "hashMatches": true,
+        "memoMatches": true,
+        "signature": "5bUDttoCK2pGL6uqiExJBBFpeQqjZHXHfPftRm6YkoR13C7Wy7Bd7Q6gdvd16A1BmU9emNE1UJ63czfGPKNv8iFH",
+        "cluster": "devnet",
+        "transactionSuccess": true,
+        "finalized": true,
+        "reason": null
+      },
+      "tamper": {
+        "ok": true,
+        "changedField": "probabilityYes",
+        "originalValue": 0.312,
+        "tamperedValue": 0.322,
+        "originalHash": "aa0e9a3f986645f08e341ef3b3e003936428bc541472444096562ec48b1e6d0d",
+        "tamperedHash": "7de52e142e232bf8d3ed041af9bddbe67551cc5243791d60613d1ca6cdb824cc",
+        "invalidatesCommitment": true
+      },
+      "explorerUrl": "https://solscan.io/tx/5bUDttoCK2pGL6uqiExJBBFpeQqjZHXHfPftRm6YkoR13C7Wy7Bd7Q6gdvd16A1BmU9emNE1UJ63czfGPKNv8iFH?cluster=devnet"
+    }
+  ]
+}

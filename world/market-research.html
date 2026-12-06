@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#101d18">
+  <title>Last Seat · Agent Markets</title>
+  <link rel="stylesheet" href="/world/styles.css">
+</head>
+<body class="market-research-page">
+  <main class="mr-shell">
+    <header class="mr-header">
+      <div>
+        <p class="eyebrow">BLOCKCHAIN HOUSE · RESEARCH WING · READ ONLY</p>
+        <h1>AGENT MARKETS</h1>
+        <p class="mr-lede">Live Jupiter prediction-market data feeds three autonomous research agents and a market-implied control. Every portfolio, fee and payout on this floor is simulated. No wallet, gameplay credit, user fund or treasury asset is touched.</p>
+      </div>
+      <div class="mr-header-actions">
+        <a class="world-link" href="/world?return=market-research">← Return to world</a>
+        <button id="mr-refresh" type="button">REFRESH MARKETS</button>
+        <button id="mr-round" type="button" class="primary">RUN RESEARCH ROUND</button>
+      </div>
+    </header>
+
+    <div id="mr-mode-switch" class="mr-mode-switch" role="group" aria-label="Demonstration view">
+      <button id="mr-live-view" type="button" class="is-active">LIVE TERMINAL</button>
+      <button id="mr-evidence-view" type="button">RECORDED EVIDENCE</button>
+    </div>
+    <div id="mr-mode-banner" class="mr-mode-banner" role="status"></div>
+    <section id="mr-demo-guide" class="mr-panel mr-demo-panel" aria-label="First-time visitor guide"></section>
+
+    <p id="mr-status" class="mr-status" role="status" aria-live="polite">Reading the research ledger…</p>
+    <p id="mr-notice" class="mr-notice"></p>
+
+    <section class="mr-hero" aria-label="Research status at a glance">
+      <div class="mr-hero-stat">
+        <span>MARKET SOURCE</span>
+        <strong id="mr-hero-source">—</strong>
+        <small id="mr-hero-fresh">No snapshot yet</small>
+      </div>
+      <div class="mr-hero-stat">
+        <span>PAPER EQUITY</span>
+        <strong id="mr-hero-equity">—</strong>
+        <small id="mr-hero-roi">Simulated portfolios</small>
+      </div>
+      <div class="mr-hero-stat">
+        <span>MODEL CALIBRATION</span>
+        <strong id="mr-hero-brier">—</strong>
+        <small id="mr-hero-resolved">No resolved forecasts</small>
+      </div>
+      <div class="mr-hero-stat">
+        <span>FORECAST COMMITMENTS</span>
+        <strong id="mr-hero-commit">—</strong>
+        <small id="mr-hero-commit-state">Hash-only fallback</small>
+      </div>
+      <div class="mr-hero-stat">
+        <span>EXECUTION MODE</span>
+        <strong>PAPER</strong>
+        <small id="mr-hero-mode">Blind forecast · deterministic risk</small>
+      </div>
+    </section>
+
+    <p id="mr-protocol" class="mr-protocol">BLIND FORECAST · DETERMINISTIC EXECUTION · BASELINE CONTROL · REPLAY NOT YET AVAILABLE · NO WALLET PATH</p>
+
+    <section class="mr-top" aria-label="Markets and agents">
+      <section class="mr-panel mr-markets-panel">
+        <div class="mr-panel-head">
+          <h2>LIVE MARKETS</h2>
+          <span id="mr-market-count" class="mr-chip">—</span>
+        </div>
+        <div id="mr-markets" class="mr-market-list"></div>
+        <div id="mr-market-detail" class="mr-market-detail" aria-live="polite">
+          <p class="mr-empty">Select a market to inspect its prices, rules and recorded agent forecasts.</p>
+        </div>
+      </section>
+
+      <section class="mr-panel mr-agents-panel">
+        <div class="mr-panel-head">
+          <h2>RESEARCH MINDS</h2>
+          <span id="mr-model-chip" class="mr-chip">—</span>
+        </div>
+        <div id="mr-agents" class="mr-agent-grid"></div>
+      </section>
+    </section>
+
+    <section class="mr-bottom" aria-label="Evaluation and feedback">
+      <section class="mr-panel">
+        <div class="mr-panel-head">
+          <h2>MEASURED LEADERBOARD</h2>
+          <span class="mr-chip">LOWER BRIER IS BETTER</span>
+        </div>
+        <div id="mr-leaderboard" class="mr-leaderboard"></div>
+        <div id="mr-calibration" class="mr-calibration"></div>
+      </section>
+
+      <section class="mr-panel">
+        <div class="mr-panel-head">
+          <h2>FORECAST COMMITMENTS</h2>
+          <span id="mr-commit-count" class="mr-chip">—</span>
+        </div>
+        <p class="mr-help">Every model forecast is canonicalized and hashed. A Solana Memo transaction is written only when a dedicated commitment key is configured; otherwise the hash is clearly labelled off-chain. The baseline control is never presented as on-chain model output.</p>
+        <ol id="mr-commitments" class="mr-commitments"></ol>
+      </section>
+
+      <section class="mr-panel">
+        <div class="mr-panel-head">
+          <h2>DECISION FEED</h2>
+          <span id="mr-feed-count" class="mr-chip">—</span>
+        </div>
+        <ol id="mr-feed" class="mr-feed"></ol>
+      </section>
+
+      <section class="mr-panel">
+        <div class="mr-panel-head">
+          <h2>RESOLUTIONS</h2>
+          <span class="mr-chip">OBSERVED AFTER CLOSE</span>
+        </div>
+        <ol id="mr-resolutions" class="mr-resolutions"></ol>
+      </section>
+
+      <section class="mr-panel mr-feedback-panel">
+        <div class="mr-panel-head">
+          <h2>HUMAN EVALUATION</h2>
+          <span id="mr-feedback-count" class="mr-chip">—</span>
+        </div>
+        <p class="mr-help">Rate a forecast or compare two analyses. Feedback is stored separately from portfolios and never creates wagering, cash rewards or gameplay credit.</p>
+        <form id="mr-feedback-form" class="mr-form" autocomplete="off">
+          <label>DECISION
+            <select id="mr-feedback-decision" name="decisionId" required></select>
+          </label>
+          <label>RATING
+            <select id="mr-feedback-rating" name="rating">
+              <option value="">No rating</option>
+              <option value="5">5 · convincing</option>
+              <option value="4">4 · useful</option>
+              <option value="3">3 · neutral</option>
+              <option value="2">2 · weak</option>
+              <option value="1">1 · not credible</option>
+            </select>
+          </label>
+          <label>COMPARE WITH
+            <select id="mr-feedback-compare" name="comparisonDecisionId">
+              <option value="">No comparison</option>
+            </select>
+          </label>
+          <label>PREFERENCE
+            <select id="mr-feedback-preference" name="preference">
+              <option value="">No preference</option>
+              <option value="a">Prefer the first analysis</option>
+              <option value="b">Prefer the comparison</option>
+              <option value="tie">Equally useful</option>
+            </select>
+          </label>
+          <label class="mr-form-wide">NOTE (OPTIONAL, 280 CHARS)
+            <input id="mr-feedback-comment" name="comment" maxlength="280" placeholder="What made this analysis useful or unconvincing?">
+          </label>
+          <button type="submit" class="primary mr-form-wide">SUBMIT FEEDBACK</button>
+          <p id="mr-feedback-status" class="mr-form-status mr-form-wide" role="status" aria-live="polite"></p>
+        </form>
+      </section>
+    </section>
+
+    <footer class="mr-footer">
+      <p>Market data: Jupiter Prediction Market API (beta). Prices are real; positions, fills, fees and payouts are simulated research accounting.</p>
+      <p>This terminal is an isolated module. It does not place orders, sign transactions, move funds or affect world progression.</p>
+    </footer>
+  </main>
+  <script type="module" src="/web/dist/world/market-research.js"></script>
+</body>
+</html>
