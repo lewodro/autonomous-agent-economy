@@ -42,7 +42,7 @@ import { createClerkVerifier, accountCookie, clearAccountCookie, accountSession 
 import { TreasuryLedger } from './service/treasury.js';
 import { JupiterMarketDataClient } from './service/market-data.js';
 import { MarketResearchService } from './service/market-research.js';
-import { verifyForecastProof } from './service/forecast-commitment.js';
+import { verifyForecastProof, DevnetRpc } from './service/forecast-commitment.js';
 import { WORLD_QUESTS, questById, verifyQuestEvidence } from './service/world-quests.js';
 const root = fileURLToPath(new URL('.', import.meta.url));
 const avatarManifest = JSON.parse(await readFile(path.join(root, 'assets/avatars/index.json'), 'utf8'));
@@ -116,12 +116,25 @@ const marketRounds=new SlidingWindowLimiter({limit:2,windowMs:60_000});
 const marketFeedbackSubmissions=new SlidingWindowLimiter({limit:30,windowMs:60_000});
 const marketCommitments=new SlidingWindowLimiter({limit:10,windowMs:60_000});
 function marketCommitmentSummary(decisions = []) {
-  const hashed = decisions.filter(decision => decision?.commitment?.hash);
+  const hashed = decisions
+    .filter(decision => decision?.commitment?.hash)
+    .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+  const latestOnChain = [...hashed].reverse().find(decision => decision.commitment.onChain?.signature) || null;
   const latest = hashed[hashed.length - 1] || null;
+  const target = latestOnChain || latest;
+  const summarize = decision => ({
+    decisionId: decision.id,
+    ...verifyForecastProof(decision),
+    explorerUrl: decision.commitment?.onChain?.explorerUrl || null,
+    solscanUrl: decision.commitment?.onChain?.solscanUrl || decision.commitment?.onChain?.explorerUrl || null,
+    confirmationStatus: decision.commitment?.onChain?.confirmationStatus || null,
+    finalizedAt: decision.commitment?.onChain?.finalizedAt || null,
+  });
   return {
     hashed: hashed.length,
     onChain: hashed.filter(decision => decision.commitment.onChain?.signature).length,
-    latest: latest ? {decisionId: latest.id, ...verifyForecastProof(latest), explorerUrl: latest.commitment?.onChain?.explorerUrl || null} : null,
+    latest: target ? summarize(target) : null,
+    latestOnChain: latestOnChain ? summarize(latestOnChain) : null,
   };
 }
 function marketResearchOperator(req){
@@ -437,13 +450,14 @@ const server = http.createServer(async (req, res) => {
           '/api/agent-markets/v1/agents/{slug}',
           '/api/agent-markets/v1/markets',
           '/api/agent-markets/v1/forecasts?limit=100&agentId=&marketId=',
+          '/api/agent-markets/v1/verify/{id}',
           '/api/agent-markets/v1/resolutions',
           '/api/agent-markets/v1/watchlist',
           '/api/agent-markets/v1/schema',
         ]});
       }
       if(sub==='health')return json(res,200,{...base,health:marketResearch.health()});
-      if(sub==='schema')return json(res,200,{...base,openapi:'3.1.0',info:{title:'Last Seat Agent Markets API',version:'1.0.0',description:'Read-only, simulated forecast and paper-trading records. No wallet, funds or real orders.'},servers:[{url:'/api/agent-markets/v1'}],paths:{'/snapshot':{get:{summary:'Full public research snapshot'}},'/agents':{get:{summary:'Agent profiles and metrics'}},'/agents/{slug}':{get:{summary:'One agent with decision history'}},'/markets':{get:{summary:'Active market snapshots'}},'/forecasts':{get:{summary:'Timestamped forecasts with hashes and outcomes'}},'/resolutions':{get:{summary:'Observed real market resolutions'}},'/health':{get:{summary:'Service and scheduler health'}}}});
+      if(sub==='schema')return json(res,200,{...base,openapi:'3.1.0',info:{title:'Last Seat Agent Markets API',version:'1.0.0',description:'Read-only, simulated forecast and paper-trading records. No wallet, funds or real orders.'},servers:[{url:'/api/agent-markets/v1'}],paths:{'/snapshot':{get:{summary:'Full public research snapshot'}},'/agents':{get:{summary:'Agent profiles and metrics'}},'/agents/{slug}':{get:{summary:'One agent with decision history'}},'/markets':{get:{summary:'Active market snapshots'}},'/forecasts':{get:{summary:'Timestamped forecasts with hashes and outcomes'}},'/verify/{id}':{get:{summary:'Independent hash and on-chain memo verification'}},'/resolutions':{get:{summary:'Observed real market resolutions'}},'/health':{get:{summary:'Service and scheduler health'}}}});
       if(sub==='snapshot')return json(res,200,{...snapshot,apiVersion:'v1',verification:marketCommitmentSummary(snapshot.recentDecisions)});
       if(sub==='evidence'){
         try {
@@ -459,6 +473,29 @@ const server = http.createServer(async (req, res) => {
         } catch {
           return json(res,503,{error:'Model comparison evidence is unavailable',code:'EVIDENCE_UNAVAILABLE'});
         }
+      }
+      if(sub.startsWith('verify/')){
+        const id=decodeURIComponent(sub.slice('verify/'.length));
+        const decision=marketResearch.publicDecisions({limit:500}).find(item=>item.id===id||(item.commitment?.hash||'').startsWith(id));
+        if(!decision)return json(res,404,{error:'Unknown forecast',code:'UNKNOWN_DECISION'});
+        const signature=decision.commitment?.onChain?.signature||null;
+        let transaction=null;let transactionError=null;
+        if(signature){
+          try {
+            const rpc=new DevnetRpc({endpoint:process.env.SOLANA_DEVNET_RPC||undefined,logger:null});
+            transaction=await rpc.transaction(signature,'finalized');
+          } catch (error) { transactionError=error.message; }
+        }
+        const proof=verifyForecastProof(decision,{transaction});
+        return json(res,200,{
+          ...base,
+          decisionId:decision.id,
+          signature,
+          solscanUrl:decision.commitment?.onChain?.solscanUrl||decision.commitment?.onChain?.explorerUrl||null,
+          proof,
+          transactionError,
+          transaction:transaction?'fetched-finalized':null,
+        });
       }
       if(sub==='markets'){
         const status=url.searchParams.get('status');
@@ -531,8 +568,11 @@ const server = http.createServer(async (req, res) => {
         signature:typeof data.signature==='string'?data.signature:null,
         cluster:typeof data.cluster==='string'?data.cluster:'devnet',
         explorerUrl:typeof data.explorerUrl==='string'?data.explorerUrl:null,
+        solscanUrl:typeof data.solscanUrl==='string'?data.solscanUrl:null,
         slot:Number.isSafeInteger(data.slot)?data.slot:null,
         memo:typeof data.memo==='string'?data.memo:null,
+        confirmationStatus:typeof data.confirmationStatus==='string'?data.confirmationStatus:null,
+        finalizedAt:typeof data.finalizedAt==='string'?data.finalizedAt:null,
       }));
     }
     if(route==='/api/treasury/public'){

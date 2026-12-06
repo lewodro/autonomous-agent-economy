@@ -100,8 +100,11 @@ async function register(signature, result) {
       signature,
       cluster: 'devnet',
       explorerUrl: result.explorerUrl,
+      solscanUrl: result.solscanUrl || result.explorerUrl,
       slot: result.slot,
       memo: result.memo,
+      confirmationStatus: result.confirmationStatus,
+      finalizedAt: result.finalizedAt,
     }),
   });
   const payload = await response.json();

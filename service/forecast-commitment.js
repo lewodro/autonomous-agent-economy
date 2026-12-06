@@ -15,7 +15,7 @@ import { forecastCommitmentHash, forecastCommitmentPayload } from './market-rese
 
 export const MEMO_PROGRAM_ID = 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr';
 export const DEVNET_RPC = 'https://api.devnet.solana.com';
-export const EXPLORER = 'https://explorer.solana.com';
+export const EXPLORER = 'https://solscan.io';
 
 const BASE58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
 
@@ -240,6 +240,7 @@ export async function commitForecastHash({
     airdropSignature,
     airdropError: airdropError ? String(airdropError.message || airdropError) : null,
     explorerUrl: `${EXPLORER}/tx/${signature}?cluster=devnet`,
+    solscanUrl: `${EXPLORER}/tx/${signature}?cluster=devnet`,
     program: MEMO_PROGRAM_ID,
     instructions: ['memo'],
     noTransfer: true,
