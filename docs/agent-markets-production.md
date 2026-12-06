@@ -141,8 +141,13 @@ at a 2.1 s floor (~0.5 RPS), which is the practical ceiling on discovery.
 
 - **No funded Devnet payer.** The memo committer is implemented and unit-tested,
   but the public Devnet faucet is closed. A confirmed demonstration needs test
-  SOL sent to the isolated payer address recorded in the evidence notes. No
-  production treasury or payout key is involved.
+  SOL sent to the isolated payer address
+  `BhAYXich4daBCDcEPmg1BpjYnLvsybiDKcRaFMrxGKJX` (network `devnet`, memo fee
+  payer only — never a player or treasury wallet). Required: **0.01 test SOL**
+  (10,000,000 lamports), which covers a 5,000-lamport memo transaction with a
+  large retry buffer. Fund it at `https://faucet.solana.com`, then re-run
+  `scripts/market-commitment-demo.js` with the payer seed to produce a real
+  signature. No production treasury or payout key is involved.
 - **No durable scheduler or monitoring.** The in-process timer is not sufficient
   for continuous operation on a free Render instance.
 - **No pinned model/prompt version in a hosted deployment.** The local evidence

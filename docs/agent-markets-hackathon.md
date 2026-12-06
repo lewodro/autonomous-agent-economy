@@ -209,4 +209,24 @@ not support.
   model versions, operator auth, independently anchored commitments and a
   legal/jurisdictional review of prediction-market content.
 
-No eligibility claim is made; the organizers' current rules govern.
+## Submission checklist and eligibility
+
+The official hackathon page (read 2026-12-05) states:
+
+- **Deadline:** Tuesday 8 December 2026, 4:00pm ET. Judging runs through 15 December.
+- **Submit:** register, then submit the project before the deadline. Include at least
+  one link (GitHub, live demo or video). Edits are allowed until submissions close.
+- **Existing projects:** new features on an existing project are welcome, but the
+  description must say what was added during the hackathon. This document and the
+  "Work completed during the hackathon" section do that.
+- **Judging:** a real user and problem, a working end-to-end demo, a reason the
+  product belongs on Solana, and quality of execution. Traction is weighted, so the
+  submission should show real usage rather than projections.
+- **Prizes:** main-track prizes are awarded by the Solana Foundation; sponsor
+  bounties are judged separately. This project does not claim any bounty.
+
+**Eligibility is not self-certified.** Qualification depends on the organizers'
+review, the current rules and jurisdiction. The project is an open-source
+extension of an existing world, and all hackathon-specific work is identified in
+this document and the PR. The Devnet memo is not claimed as a confirmed
+transaction while the faucet is closed.
