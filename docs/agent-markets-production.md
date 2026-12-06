@@ -155,3 +155,51 @@ at a 2.1 s floor (~0.5 RPS), which is the practical ceiling on discovery.
   model identifier and revision.
 - **Legal review.** Prediction-market content and any public leaderboard need a
   jurisdictional review before launch. Nothing here is investment advice.
+
+## Exact Render environment requirements (Agent Markets)
+
+Verified against `render.yaml`, `service/market-model.js`, `service/forecast-commitment.js`,
+`service/market-research.js`, `service/market-data.js`, `server.js`. **Secrets
+are set in the Render dashboard (`sync: false`); never in code, logs, or the
+browser. No treasury/payout/wallet key. Do not buy credits or change secrets.**
+
+### Already in render.yaml (safe defaults; no secret value)
+- `NODE_ENV=production`, `DATABASE_URL=<Render Postgres>`, `MATCHES_DIR=/data/matches`, `DEPLOYMENT_MODE=POSTGRES_DURABLE`
+- `ENABLE_PUBLIC_MODEL_INFERENCE=false`, `PREDICTIONS_ENABLED=false`
+- `MARKET_RESEARCH_MARKET_LIMIT=4`, `MARKET_RESEARCH_AUTO_MS=0`, `MARKET_RESEARCH_AUTO_ROUNDS=0`
+- `MARKET_MODELS_ENABLED=0`, `MARKET_MODEL_TIMEOUT_MS=30000`, `MARKET_MODEL_MAX_TOKENS=800`, `MARKET_MODEL_RETRIES=1`
+- `MARKET_COMMITMENTS_ENABLED=0`, `MARKET_COMMITMENT_CLUSTER=devnet`, `MARKET_COMMITMENT_ALLOW_MAINNET=0`
+- secrets `sync: false` placeholders: `MARKET_RESEARCH_OPERATOR_TOKEN`, `MARKET_MODEL_BASE_URL`, `MARKET_MODEL_NAME`
+
+### Required for read-only paper research (no secrets)
+- `DATABASE_URL` (single-writer; one instance). Read APIs need nothing else.
+
+### Required only if enabling hosted inference (operator opt-in)
+- `MARKET_MODELS_ENABLED=1`
+- `MARKET_MODEL_BASE_URL=https://<approved-openai-compatible-host>/v1` — **production requires HTTPS + non-loopback**; loopback rejected.
+- `MARKET_MODEL_NAME=<exact model id>`
+- `MARKET_MODEL_API_KEY_ENV=OPENAI_API_KEY` (name of key var; default `OPENAI_API_KEY`) + secret `OPENAI_API_KEY=<SECRET>` (server-side; or a custom named var referenced by `MARKET_MODEL_API_KEY_ENV`)
+- `MARKET_MODEL_TIMEOUT_MS`, `MARKET_MODEL_MAX_TOKENS`, `MARKET_MODEL_RETRIES`, `MARKET_MODEL_TEMPERATURE`
+- `MARKET_MODEL_INPUT_COST_PER_MTOK`, `MARKET_MODEL_OUTPUT_COST_PER_MTOK` (optional; recorded-cost estimate; 0 = unpriced)
+- **Cost limits**: `MARKET_INFERENCE_MAX_REQUESTS`, `MARKET_INFERENCE_MAX_TOKENS` (per-process budget; `MODEL_BUDGET_EXHAUSTED`); rounds only operator-triggered or `MARKET_RESEARCH_AUTO_ROUNDS=1`; `MARKET_RESEARCH_AUTO_MS` scheduling. Model calls are opt-in; public visitors cannot trigger inference.
+- **Public-inference note**: repo `ENABLE_PUBLIC_MODEL_INFERENCE=false` is separate; this module gates on `MARKET_MODELS_ENABLED` + operator auth; neither exposes keys to the browser.
+
+### Jupiter (market data)
+- optional secret `JUPITER_PREDICTION_API_KEY=<SECRET>`; keyless works at 0.5 RPS (2.1s spacing; 250ms with key). `MARKET_RESEARCH_FILTER`, `MARKET_RESEARCH_CATEGORY`, `MARKET_RESEARCH_MAX_DAYS`.
+- relevant free-RPC sponsors can be pointed at RPC URLs without code changes.
+
+### Required only if enabling Solana Memo commitments (operator opt-in; devnet default; no real funds path for trading)
+- `MARKET_COMMITMENTS_ENABLED=1`
+- `MARKET_COMMITMENT_CLUSTER=devnet` (default) ; mainnet requires `MARKET_COMMITMENT_ALLOW_MAINNET=1` AND `MARKET_COMMITMENT_CLUSTER=mainnet-beta`
+- `MARKET_COMMITMENT_KEYFILE=/absolute/path/mode-0600/isolated-64-byte-keypair.json` (isolated commitment key; **never treasury/payout/user wallet**)
+- `MARKET_COMMITMENT_RPC_URL=https://api.devnet.solana.com` (or approved devnet RPC; mainnet URL only with opt-in)
+- `MARKET_COMMITMENT_EXPLORER_BASE=https://solscan.io/tx`
+- **Funded signer**: account must hold test SOL for memo fees; off-chain hash-only fallback if unfunded/unavailable. On-chain only after RPC accept + confirmation.
+- remote recorded-evidence variant uses `SOLANA_DEVNET_RPC` + isolated ephemeral payer seed (not production treasury).
+
+### Write-endpoint auth (required in production)
+- `MARKET_RESEARCH_OPERATOR_TOKEN=<SECRET>`; `x-market-research-token` header; else `403 OPERATOR_REQUIRED`. (`MARKET_RESEARCH_OPERATOR_TOKEN` secret; not browser.)
+- commitment registration uses the same operator token.
+
+### Scaling / scheduling
+- **Single instance** (Render free = single); one in-process scheduler; FIFO queue; no horizontal scaling without external lease. `MARKET_RESEARCH_AUTO_MS=0` default. Postgres is persistence, not multi-writer safe by itself.
