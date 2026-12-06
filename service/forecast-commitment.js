@@ -2,9 +2,10 @@
  * Minimal, dependency-free Solana forecast commitment.
  *
  * This module builds exactly one instruction: a SPL Memo containing the SHA-256
- * hash of a pre-outcome forecast. The fee payer is an ephemeral keypair funded
- * only by a Devnet airdrop. There is no transfer, no token, no custody, no
- * wallet connection and no mainnet path. It cannot move value.
+ * hash of a pre-outcome forecast. The fee payer is a Devnet-only keypair
+ * (pre-funded existing wallet, isolated seed, or ephemeral fallback). There is
+ * no transfer, no token, no custody, no user wallet connection and no mainnet
+ * path. It cannot move value beyond the 5,000-lamport memo fee on Devnet.
  *
  * The transaction is assembled against the documented Solana wire format:
  * https://solana.com/docs/core/transactions
@@ -144,7 +145,12 @@ export class DevnetRpc {
   async health() { return this.call('getHealth'); }
   async airdrop(address, lamports = 10_000_000) { return this.call('requestAirdrop', [address, lamports]); }
   async balance(address) { return this.call('getBalance', [address, { commitment: 'confirmed' }]); }
-  async latestBlockhash() { return this.call('getLatestBlockhash', [{ commitment: 'finalized' }]); }
+  async latestBlockhash() {
+    const result = await this.call('getLatestBlockhash', [{ commitment: 'finalized' }]);
+    // Real Solana RPC wraps the blockhash in `value`; tests and adapters may
+    // return the compact shape directly.
+    return result?.value ? { ...result, ...result.value } : result;
+  }
   async sendTransaction(transaction) {
     return this.call('sendTransaction', [base58Encode(transaction), { encoding: 'base58', preflightCommitment: 'confirmed' }]);
   }
@@ -268,15 +274,17 @@ export function verifyForecastProof(decision, {transaction = null} = {}) {
     const text = memo?.parsed ?? memo?.data ?? null;
     if (typeof text === 'string') memoMatches = text.includes(storedHash);
   }
-  const finalized = Boolean(transaction) && transaction?.transaction?.message != null;
+  const transactionSuccess = !transaction || transaction?.meta?.err == null;
+  const finalized = Boolean(transaction) && transaction?.transaction?.message != null && transactionSuccess;
   return {
-    ok: hashMatches && memoMatches !== false && (!transaction || finalized),
+    ok: hashMatches && memoMatches !== false && transactionSuccess && (!transaction || finalized),
     storedHash,
     recomputedHash,
     hashMatches,
     memoMatches,
     signature: onChain?.signature || null,
     cluster: onChain?.cluster || null,
+    transactionSuccess,
     finalized,
     reason: !hashMatches ? 'HASH_MISMATCH'
       : memoMatches === false ? 'MEMO_MISMATCH'

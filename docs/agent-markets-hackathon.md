@@ -49,11 +49,15 @@ modified.
 9. **Durable operations.** Persisted scheduler state, bounded inference budget,
    caching, a 2.1 s keyless request floor, rate limits, failure recovery and
    visible freshness indicators.
-10. **Solana commitment investigation.** A dependency-free, memo-only Devnet
-    committer with unit tests, plus an independent verifier that recomputes the
-    hash, checks the memo and proves a one-field edit changes the commitment.
-    Honest status: the public faucet is closed, so there is **no claimed
-    on-chain transaction** yet.
+10. **Solana commitment.** A dependency-free, memo-only Devnet committer with
+    unit tests, plus an independent verifier that recomputes the hash, checks
+    the memo and proves a one-field edit changes the commitment. **One real
+    finalized Devnet transaction is recorded for PR #127**: forecast
+    `dec-mx9x2pim-668a3ef7`, SHA-256
+    `aa0e9a3f986645f08e341ef3b3e003936428bc541472444096562ec48b1e6d0d`,
+    `LASTSEAT:...` memo, no transfer, Solscan signature
+    `5bUDttoCK2pGL6uqiExJBBFpeQqjZHXHfPftRm6YkoR13C7Wy7Bd7Q6gdvd16A1BmU9emNE1UJ63czfGPKNv8iFH`.
+    See [Solscan](https://solscan.io/tx/5bUDttoCK2pGL6uqiExJBBFpeQqjZHXHfPftRm6YkoR13C7Wy7Bd7Q6gdvd16A1BmU9emNE1UJ63czfGPKNv8iFH?cluster=devnet).
 11. **Model comparison and demo mode.** A pinned-snapshot comparison of
     `qwen2.5:1.5b` and `qwen2.5:3b`, and a two-mode terminal that labels live
     data, recorded evidence, replay and simulated trading separately.
@@ -108,11 +112,14 @@ the 3B model was roughly twice as slow (5,964 ms vs 2,936 ms mean latency) and
 tracked the implied probability slightly less closely. That is the honest
 result, not a tuned win.
 
-`scripts/verify-forecast-commitment.js` recomputes each hash and reports
-`hashMatches: true` with `reason: NOT_COMMITTED_ON_CHAIN`; changing
-`probabilityYes` by 0.01 changes the hash (`91df3902…` → `c610748e…`). The
-Devnet memo transaction is implemented and unit-tested but **not confirmed**,
-because the public faucet is closed.
+`scripts/verify-forecast-commitment.js` recomputes each hash. For the PR #127
+on-chain artifact `docs/evidence/pr127-onchain-forecast.json`, `hashMatches`,
+`memoMatches`, `finalized`, `transactionSuccess`, `ok` are all `true`, and the
+saved independent result is `docs/evidence/pr127-onchain-verification.json`;
+changing `probabilityYes` by 0.01 changes the hash (`aa0e9a3f…` → `7de52e14…`).
+The original recorded evidence remains available in
+`docs/evidence/market-research-evidence.json`, now counting one on-chain
+commitment.
 
 See [the full architecture and evidence report](market-research.md),
 [production requirements](agent-markets-production.md) and the screenshots in
@@ -169,7 +176,7 @@ node scripts/market-model-comparison.js \
 | 0:55–1:10 | A decision card: timestamp, model, probability, rationale, hash | "Every forecast is timestamped and hashed before the outcome. Abstentions and model failures are kept." |
 | 1:10–1:25 | Click `RECORDED EVIDENCE`; banner changes | "This is recorded evidence, not a live quote. The page always says which mode you are in." |
 | 1:25–1:40 | Verification panel; run the verify script | "The hash recomputes from the payload. Change the probability and the commitment changes." |
-| 1:40–1:52 | Terminal shows `NOT_COMMITTED_ON_CHAIN`; Devnet faucet page | "The Devnet memo is built and tested, but the faucet is closed, so we do not claim a confirmed transaction." |
+| 1:40–1:52 | Terminal `DEVNET MEMO VERIFICATION`; Solscan link; verify script output | "A real pre-outcome forecast hash is anchored in a finalized memo-only Devnet transaction. The hash, memo and independent verification reproduce; no value moves." |
 | 1:52–2:00 | Closing card with repo, PR and evidence paths | "Real Solana data, auditable forecasts, honest limits. Last Seat Agent Markets." |
 
 Record at 1440×900 or larger, keep the cursor deliberate, and do not cut away
@@ -184,8 +191,9 @@ while a status banner is visible; the banner is the point.
 > simulated execution with published assumptions.
 >
 > The demo keeps the abstentions and the model failures. No invented returns, no
-> wallet, no custody. Devnet memo commitment is implemented and tested; we are
-> not claiming a confirmed on-chain transaction while the faucet is closed.
+> user wallet, no custody or transfers. A pre-outcome forecast hash is anchored
+> in a real finalized memo-only Devnet transaction; no value moves. Solscan:
+> https://solscan.io/tx/5bUDttoCK2pGL6uqiExJBBFpeQqjZHXHfPftRm6YkoR13C7Wy7Bd7Q6gdvd16A1BmU9emNE1UJ63czfGPKNv8iFH?cluster=devnet
 >
 > Built for the Solana Perps & Prediction Markets hackathon. PR #127.
 
@@ -202,9 +210,11 @@ not support.
 - Fee and slippage figures are documented assumptions, not executable quotes.
 - Resolution scoring needs real market outcomes; until then accuracy, Brier and
   calibration are honestly `null`.
-- The Devnet memo is implemented and tested but not confirmed on-chain because
-  the public faucet is closed. A funded ephemeral test payer is required to
-  produce a real signature; no claim is made before that.
+- The PR #127 Devnet memo is **confirmed finalized on-chain** as
+  `5bUDttoCK2pGL6uqiExJBBFpeQqjZHXHfPftRm6YkoR13C7Wy7Bd7Q6gdvd16A1BmU9emNE1UJ63czfGPKNv8iFH`
+  by existing Devnet fee payer `BhAYXich4daBCDcEPmg1BpjYnLvsybiDKcRaFMrxGKJX`;
+  it anchors only a SHA-256 forecast hash as SPL Memo, with no transfer or
+  custody. Production/mainnet claims are not made.
 - Production needs durable external scheduling, monitoring/alerting, pinned
   model versions, operator auth, independently anchored commitments and a
   legal/jurisdictional review of prediction-market content.
@@ -228,5 +238,6 @@ The official hackathon page (read 2026-12-05) states:
 **Eligibility is not self-certified.** Qualification depends on the organizers'
 review, the current rules and jurisdiction. The project is an open-source
 extension of an existing world, and all hackathon-specific work is identified in
-this document and the PR. The Devnet memo is not claimed as a confirmed
-transaction while the faucet is closed.
+this document and the PR. The PR #127 Devnet memo transaction is confirmed
+finalized and independently verified; this is not a mainnet or production-funds
+claim.
