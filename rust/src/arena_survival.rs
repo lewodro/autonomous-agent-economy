@@ -5,11 +5,12 @@ use std::collections::VecDeque;
 pub const MAP_WIDTH: u16 = 960;
 pub const MAP_HEIGHT: u16 = 640;
 const TILE: u16 = 32;
-const MOVE_PER_TICK: u16 = 16;
 const ATTACK_RANGE: u32 = 34;
 const ATTACK_COOLDOWN: u8 = 4;
 const EVENT_LIMIT: usize = 512;
 const MAX_AGENTS: usize = 20;
+mod intelligence;
+use intelligence::{decide, navigate, observe, remember_attack, remember_hit, Behavior, Mind};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -113,6 +114,8 @@ pub struct AgentState {
     pub cooldown: u8,
     pub cornered: bool,
     pub metrics: Metrics,
+    #[serde(default)]
+    pub mind: Mind,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -306,7 +309,14 @@ pub fn start(config: Config, updated_at: String) -> Result<Simulation, String> {
         }
     }
     let obstacles = arena_obstacles();
-    let slots = spawn_slots();
+    let mut slots = spawn_slots();
+    let mut spawn_rng = config.seed;
+    for i in (1..slots.len()).rev() {
+        spawn_rng ^= spawn_rng << 13;
+        spawn_rng ^= spawn_rng >> 17;
+        spawn_rng ^= spawn_rng << 5;
+        slots.swap(i, spawn_rng as usize % (i + 1));
+    }
     let agents = config
         .agents
         .iter()
@@ -333,6 +343,7 @@ pub fn start(config: Config, updated_at: String) -> Result<Simulation, String> {
                 cooldown: 0,
                 cornered: false,
                 metrics: Metrics::default(),
+                mind: Mind::new(config.seed, index),
             }
         })
         .collect::<Vec<_>>();
@@ -434,78 +445,11 @@ fn aggressive(agent: &AgentConfig) -> bool {
         .iter()
         .any(|p| s.contains(p))
 }
-fn cautious(agent: &AgentConfig) -> bool {
-    let s = agent.strategy.to_ascii_lowercase();
-    [
-        "defen", "conserv", "observer", "mentor", "builder", "careful",
-    ]
-    .iter()
-    .any(|p| s.contains(p))
-}
 fn opportunist(agent: &AgentConfig) -> bool {
     let s = agent.strategy.to_ascii_lowercase();
     ["opportun", "analyst", "strateg", "quant", "trader", "adapt"]
         .iter()
         .any(|p| s.contains(p))
-}
-
-fn target_for(sim: &Simulation, index: usize) -> Option<usize> {
-    let actor = &sim.agents[index];
-    let cfg = &sim.config.agents[index];
-    let previous = actor.target_id.as_ref().and_then(|id| {
-        sim.agents
-            .iter()
-            .position(|a| &a.id == id && a.status == AgentStatus::Alive)
-    });
-    let mut candidates = sim
-        .agents
-        .iter()
-        .enumerate()
-        .filter(|(j, a)| *j != index && a.status == AgentStatus::Alive)
-        .map(|(j, a)| {
-            let d = dist(actor, a) as i64;
-            let low_hp = (100 - a.hp) as i64;
-            let mut score = d;
-            if opportunist(cfg) {
-                score -= low_hp * 2;
-            }
-            if aggressive(cfg) {
-                score -= low_hp / 2;
-            }
-            if cfg
-                .research_hint
-                .as_ref()
-                .is_some_and(|h| h.avoid_surrounded)
-            {
-                let nearby = sim
-                    .agents
-                    .iter()
-                    .filter(|other| {
-                        other.id != a.id
-                            && other.status == AgentStatus::Alive
-                            && dist(a, other) < 100
-                    })
-                    .count() as i64;
-                score += nearby * 80;
-            }
-            (score, j)
-        })
-        .collect::<Vec<_>>();
-    candidates.sort_by(|a, b| {
-        a.0.cmp(&b.0)
-            .then_with(|| sim.agents[a.1].id.cmp(&sim.agents[b.1].id))
-    });
-    if let Some(old) = previous {
-        let old_score = candidates.iter().find(|(_, j)| *j == old).map(|(s, _)| *s);
-        if old_score.is_some_and(|score| {
-            candidates
-                .first()
-                .is_some_and(|(best, _)| score <= *best + 60)
-        }) {
-            return Some(old);
-        }
-    }
-    candidates.first().map(|(_, j)| *j)
 }
 
 fn cell_for(x: u16, y: u16) -> usize {
@@ -534,78 +478,6 @@ fn neighbors(cell: usize) -> [Option<usize>; 4] {
         if x > 0 { Some(cell - 1) } else { None },
     ]
 }
-fn path_next(sim: &Simulation, from: &AgentState, target: &AgentState) -> Option<(u16, u16)> {
-    let start = cell_for(from.x, from.y);
-    let total = ((MAP_WIDTH / TILE) * (MAP_HEIGHT / TILE)) as usize;
-    let mut parents = vec![usize::MAX; total];
-    let mut queue = VecDeque::new();
-    parents[start] = start;
-    queue.push_back(start);
-    while let Some(cell) = queue.pop_front() {
-        let (x, y) = cell_xy(cell);
-        let dx = x as i32 - target.x as i32;
-        let dy = y as i32 - target.y as i32;
-        if ((dx * dx + dy * dy) as f64).sqrt() as u32 <= ATTACK_RANGE {
-            let mut cursor = cell;
-            while parents[cursor] != start && cursor != start {
-                cursor = parents[cursor];
-            }
-            return Some(cell_xy(cursor));
-        }
-        for next in neighbors(cell).into_iter().flatten() {
-            if parents[next] != usize::MAX {
-                continue;
-            }
-            let (nx, ny) = cell_xy(next);
-            if blocked(nx, ny, &sim.obstacles) {
-                continue;
-            }
-            parents[next] = cell;
-            queue.push_back(next);
-        }
-    }
-    None
-}
-fn move_toward(agent: &mut AgentState, destination: (u16, u16)) {
-    let dx = destination.0 as i32 - agent.x as i32;
-    let dy = destination.1 as i32 - agent.y as i32;
-    let distance = ((dx * dx + dy * dy) as f64).sqrt();
-    if distance < 1.0 {
-        return;
-    }
-    let step = (MOVE_PER_TICK as f64).min(distance);
-    let x = (agent.x as f64 + dx as f64 / distance * step).round() as u16;
-    let y = (agent.y as f64 + dy as f64 / distance * step).round() as u16;
-    agent.direction = if dx.abs() > dy.abs() {
-        if dx < 0 {
-            "left"
-        } else {
-            "right"
-        }
-    } else if dy < 0 {
-        "up"
-    } else {
-        "down"
-    }
-    .into();
-    agent.x = x.min(MAP_WIDTH - 12);
-    agent.y = y.min(MAP_HEIGHT - 12);
-}
-fn retreat_to(sim: &Simulation, index: usize, target: usize) -> Option<(u16, u16)> {
-    let agent = &sim.agents[index];
-    let enemy = &sim.agents[target];
-    let current = dist(agent, enemy);
-    neighbors(cell_for(agent.x, agent.y))
-        .into_iter()
-        .flatten()
-        .map(cell_xy)
-        .filter(|(x, y)| !blocked(*x, *y, &sim.obstacles))
-        .max_by_key(|(x, y)| {
-            let dx = *x as i32 - enemy.x as i32;
-            let dy = *y as i32 - enemy.y as i32;
-            ((dx * dx + dy * dy) as u32).saturating_sub(current * current / 2)
-        })
-}
 fn add_action(engagement: &mut Engagement, action: String) {
     engagement.recent_actions.push(action);
     if engagement.recent_actions.len() > 6 {
@@ -630,119 +502,66 @@ pub fn advance(sim: &mut Simulation, updated_at: String) -> Result<Vec<Event>, S
             sim.agents[i].cooldown -= 1;
         }
     }
+    // Decisions are staggered and event-triggered; steering still advances each agent every tick.
     let mut target_indices = vec![None; sim.agents.len()];
     for &i in &alive {
-        let old_target = sim.agents[i].target_id.clone();
-        let target = target_for(sim, i);
-        target_indices[i] = target;
-        let new_target = target.map(|j| sim.agents[j].id.clone());
-        if old_target != new_target {
-            if old_target.is_some() {
-                sim.agents[i].metrics.target_changes += 1;
-            }
-            sim.agents[i].target_id = new_target.clone();
-            let event = if old_target.is_some() {
-                EventType::TargetChanged
-            } else {
-                EventType::TargetSelected
-            };
-            let name = target
-                .map(|j| sim.config.agents[j].name.as_str())
-                .unwrap_or("opponent");
-            emit(
-                sim,
-                event,
-                sim.agents[i].id.clone(),
-                new_target.clone(),
-                format!(
-                    "{} selected {} as a target",
-                    sim.config.agents[i].name, name
-                ),
-            );
+        let profile = intelligence::personality(&sim.config.agents[i]);
+        let perception = observe(sim, i, profile);
+        let lost_target = sim.agents[i].target_id.is_some()
+            && !perception.target_visible
+            && sim
+                .round
+                .saturating_sub(sim.agents[i].mind.last_target_seen)
+                >= 3;
+        let new_threat = perception.threats >= 2
+            && !sim.agents[i]
+                .mind
+                .threat
+                .starts_with(&format!("{} ", perception.threats));
+        let new_encounter = sim.agents[i].mind.state != Behavior::Observing
+            && perception.visible.len() > sim.agents[i].mind.last_visible_count as usize;
+        if sim.round >= sim.agents[i].mind.next_decision_round
+            || lost_target
+            || new_threat
+            || new_encounter
+            || (perception.vulnerable.is_some() && sim.agents[i].mind.state == Behavior::Exploring)
+        {
+            decide(sim, i, &perception, profile);
         }
+        if perception.target_visible {
+            sim.agents[i].mind.last_target_seen = sim.round;
+        }
+        sim.agents[i].mind.last_visible_count = perception.visible.len() as u8;
+        target_indices[i] = sim.agents[i].target_id.as_ref().and_then(|id| {
+            sim.agents
+                .iter()
+                .position(|a| &a.id == id && a.status == AgentStatus::Alive)
+        });
     }
-    // Decide movement from a shared turn snapshot, then apply every move before resolving melee.
-    let start_positions = sim.agents.clone();
-    let mut planned = vec![None; sim.agents.len()];
-    let mut intents = vec![MovementIntent::Idle; sim.agents.len()];
-    for &i in &alive {
-        let Some(j) = target_indices[i] else { continue };
-        let actor = &start_positions[i];
-        let enemy = &start_positions[j];
-        let crowd = sim
-            .agents
-            .iter()
-            .filter(|other| {
-                other.id != actor.id
-                    && other.status == AgentStatus::Alive
-                    && dist(actor, other) < 92
-            })
-            .count();
-        let low = actor.hp <= 28;
-        let should_retreat = low
-            && (cautious(&sim.config.agents[i])
-                || crowd >= 3
-                || sim.config.agents[i]
-                    .research_hint
-                    .as_ref()
-                    .is_some_and(|h| h.avoid_surrounded && crowd >= 2));
-        if should_retreat {
-            intents[i] = MovementIntent::Retreat;
-            planned[i] = retreat_to(sim, i, j);
-        } else if dist(actor, enemy) > ATTACK_RANGE {
-            intents[i] = MovementIntent::Chase;
-            planned[i] = path_next(sim, actor, enemy);
+    // Navigate from a shared position snapshot, then apply proposed moves with collision checks.
+    let proposals = alive
+        .iter()
+        .map(|&i| (i, navigate(sim, i)))
+        .collect::<Vec<_>>();
+    for offset in 0..proposals.len() {
+        let (i, candidate) = &proposals[(offset + sim.round as usize) % proposals.len()];
+        let i = *i;
+        let overlaps = sim.agents.iter().enumerate().any(|(j, other)| {
+            i != j
+                && other.status == AgentStatus::Alive
+                && (candidate.x as i32 - other.x as i32).pow(2)
+                    + (candidate.y as i32 - other.y as i32).pow(2)
+                    < 20 * 20
+        });
+        if !overlaps {
+            sim.agents[i].x = candidate.x;
+            sim.agents[i].y = candidate.y;
+            sim.agents[i].direction = candidate.direction.clone();
+            sim.agents[i].mind = candidate.mind.clone();
         } else {
-            intents[i] = MovementIntent::Idle;
-        }
-    }
-    for &i in &alive {
-        if let Some(j) = target_indices[i] {
-            let prior = sim.agents[i].recent_action.clone();
-            let intent = intents[i];
-            let target_id = sim.agents[j].id.clone();
-            let actor_name = sim.config.agents[i].name.clone();
-            let new_action = match intent {
-                MovementIntent::Chase => format!("Chasing {}", sim.config.agents[j].name),
-                MovementIntent::Retreat => format!("Retreating from {}", sim.config.agents[j].name),
-                MovementIntent::Reposition => "Repositioning around cover".into(),
-                MovementIntent::Idle => format!("Engaging {}", sim.config.agents[j].name),
-            };
-            if intent == MovementIntent::Retreat {
-                sim.agents[i].metrics.retreat_count += u32::from(!prior.starts_with("Retreating"));
-                if !prior.starts_with("Retreating") {
-                    emit(
-                        sim,
-                        EventType::RetreatStarted,
-                        sim.agents[i].id.clone(),
-                        Some(target_id.clone()),
-                        format!("{} disengages to protect low HP", actor_name),
-                    );
-                }
-            }
-            if intent == MovementIntent::Chase && !prior.starts_with("Chasing") {
-                emit(
-                    sim,
-                    EventType::ChaseStarted,
-                    sim.agents[i].id.clone(),
-                    Some(target_id.clone()),
-                    format!("{} closes on {}", actor_name, sim.config.agents[j].name),
-                );
-            }
-            sim.agents[i].movement_intent = intent;
-            sim.agents[i].recent_action = new_action;
-        }
-    }
-    for &i in &alive {
-        if let Some(destination) = planned[i] {
-            let old = (sim.agents[i].x, sim.agents[i].y);
-            move_toward(&mut sim.agents[i], destination);
-            if (sim.agents[i].x, sim.agents[i].y) != old
-                && blocked(sim.agents[i].x, sim.agents[i].y, &sim.obstacles)
-            {
-                sim.agents[i].x = old.0;
-                sim.agents[i].y = old.1;
-            }
+            sim.agents[i].mind.velocity = (0, 0);
+            sim.agents[i].mind.waypoint = None;
+            sim.agents[i].mind.next_decision_round = sim.round + 1;
         }
     }
     let mut cornered_events = vec![];
@@ -759,12 +578,7 @@ pub fn advance(sim: &mut Simulation, updated_at: String) -> Result<Vec<Event>, S
                     && dist(&sim.agents[i], other) < 84
             })
             .count();
-        let no_path = target_indices[i].is_some_and(|j| {
-            dist(&sim.agents[i], &sim.agents[j]) > ATTACK_RANGE
-                && path_next(sim, &sim.agents[i], &sim.agents[j]).is_none()
-        });
-        let is_cornered =
-            (threats >= 3 || no_path) && sim.agents[i].movement_intent != MovementIntent::Retreat;
+        let is_cornered = threats >= 3 && sim.agents[i].movement_intent != MovementIntent::Retreat;
         let was = sim.agents[i].cornered;
         if is_cornered && !was {
             sim.agents[i].metrics.times_cornered += 1;
@@ -841,6 +655,9 @@ pub fn advance(sim: &mut Simulation, updated_at: String) -> Result<Vec<Event>, S
         );
         let actual = damage.min(sim.agents[j].hp);
         sim.agents[j].hp -= actual;
+        remember_hit(sim, j, i, actual);
+        remember_attack(sim, i, j, actual);
+        sim.agents[i].mind.next_decision_round = sim.round + 1;
         sim.agents[i].metrics.damage_dealt += actual as u32;
         sim.agents[j].metrics.damage_taken += actual as u32;
         sim.agents[i].recent_action = format!("Hit {} for {}", sim.config.agents[j].name, actual);
@@ -882,6 +699,11 @@ pub fn advance(sim: &mut Simulation, updated_at: String) -> Result<Vec<Event>, S
                 .count()) as u8;
             sim.agents[j].status = AgentStatus::Eliminated;
             sim.agents[j].target_id = None;
+            sim.agents[j].mind.state = Behavior::Eliminated;
+            sim.agents[j].mind.objective = "Match complete".into();
+            sim.agents[j].mind.decision = format!("Eliminated by {}", sim.config.agents[i].name);
+            sim.agents[j].mind.reason = "HP reached zero".into();
+            sim.agents[j].mind.destination = None;
             sim.agents[j].metrics.final_placement = Some(place);
             sim.agents[i].metrics.eliminations += 1;
             emit(
@@ -966,6 +788,11 @@ fn finish(sim: &mut Simulation) -> Result<(), String> {
             } else if sim.agents[i].status == AgentStatus::Alive {
                 sim.agents[i].status = AgentStatus::Eliminated;
                 sim.agents[i].hp = 0;
+                sim.agents[i].mind.state = Behavior::Eliminated;
+                sim.agents[i].mind.objective = "Match complete".into();
+                sim.agents[i].mind.decision = "Lost at round limit".into();
+                sim.agents[i].mind.reason = "Lower health or damage at round limit".into();
+                sim.agents[i].mind.destination = None;
                 sim.agents[i].losses += 1;
                 sim.agents[i].metrics.final_placement = Some(2);
                 emit(
@@ -1141,6 +968,34 @@ pub fn validate(sim: &Simulation) -> Result<(), String> {
                 .final_placement
                 .is_some_and(|place| place == 0 || place as usize > sim.agents.len())
             || a.research.as_ref().is_some_and(|text| text.len() > 240)
+            || a.mind.recent_events.len() > 6
+            || a.mind.visits.len() > 6
+            || a.mind.objective.len() > 120
+            || a.mind.reason.len() > 180
+            || a.mind.decision.len() > 180
+            || a.mind.threat.len() > 120
+            || a.mind.next_decision_round > sim.round.saturating_add(10)
+            || a.mind
+                .destination
+                .is_some_and(|(x, y)| x > MAP_WIDTH || y > MAP_HEIGHT)
+            || a.mind
+                .waypoint
+                .is_some_and(|(x, y)| x > MAP_WIDTH || y > MAP_HEIGHT)
+            || a.mind
+                .last_attacker
+                .as_ref()
+                .is_some_and(|id| !ids.contains(id.as_str()))
+            || a.mind.recent_events.iter().any(|event| event.len() > 180)
+            || a.mind.last_visible_count as usize >= sim.agents.len()
+            || a.mind
+                .last_danger
+                .is_some_and(|(x, y, round)| x > MAP_WIDTH || y > MAP_HEIGHT || round > sim.round)
+            || a.mind
+                .visits
+                .iter()
+                .any(|(x, y)| *x > MAP_WIDTH || *y > MAP_HEIGHT)
+            || a.mind.velocity.0.abs() > 250
+            || a.mind.velocity.1.abs() > 250
         {
             return Err("Invalid Survival agent state".into());
         }
@@ -1258,6 +1113,35 @@ mod tests {
         }
     }
     #[test]
+    fn seeded_spawns_and_staggered_decisions_resolve_without_round_limit() {
+        let mut winners = std::collections::BTreeSet::new();
+        let mut spawns = std::collections::BTreeSet::new();
+        for seed in [41, 73, 997] {
+            let mut c = config(20);
+            c.seed = seed;
+            let mut sim = start(c, "now".into()).unwrap();
+            spawns.insert((sim.agents[0].x, sim.agents[0].y));
+            assert!(
+                sim.agents
+                    .iter()
+                    .map(|a| a.mind.next_decision_round)
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .len()
+                    > 1
+            );
+            while sim.status == MatchStatus::Live && sim.round < 1000 {
+                advance(&mut sim, "now".into()).unwrap();
+            }
+            assert_eq!(sim.status, MatchStatus::Finished, "seed {seed} stalled");
+            winners.insert(sim.leader_id.unwrap());
+        }
+        assert!(
+            spawns.len() > 1,
+            "one identity should not keep the same advantageous spawn"
+        );
+        assert!(winners.len() > 1, "seeds should produce different outcomes");
+    }
+    #[test]
     fn memory_hint_is_recorded_and_changes_crowd_avoidance_policy() {
         let mut c = config(4);
         c.agents[0].research_hint = Some(ResearchHint {
@@ -1265,20 +1149,6 @@ mod tests {
             summary: "avoid multi-agent pressure".into(),
             source_match: Some("survival-76-1".into()),
         });
-        let mut without_memory = start(config(4), "now".into()).unwrap();
-        let mut with_memory = start(c.clone(), "now".into()).unwrap();
-        for sim in [&mut without_memory, &mut with_memory] {
-            for (agent, (x, y)) in
-                sim.agents
-                    .iter_mut()
-                    .zip([(110, 100), (200, 100), (260, 100), (800, 500)])
-            {
-                agent.x = x;
-                agent.y = y;
-            }
-        }
-        assert_eq!(target_for(&without_memory, 0), Some(1));
-        assert_eq!(target_for(&with_memory, 0), Some(2));
 
         let mut s = start(c, "now".into()).unwrap();
         assert_eq!(
@@ -1298,6 +1168,10 @@ mod tests {
                 .unwrap()
                 .avoid_surrounded
         );
+        assert!(
+            intelligence::personality(&s.config.agents[0]).caution
+                > intelligence::personality(&config(4).agents[0]).caution
+        );
     }
     #[test]
     fn semantic_damage_and_elimination_order_is_valid() {
@@ -1305,6 +1179,12 @@ mod tests {
         while s.status != MatchStatus::Finished {
             advance(&mut s, "now".into()).unwrap();
         }
+        assert!(s
+            .agents
+            .iter()
+            .filter(|a| a.status == AgentStatus::Eliminated)
+            .all(|a| a.mind.state == Behavior::Eliminated
+                && a.mind.decision.starts_with("Eliminated by")));
         let landed = s
             .events
             .iter()
@@ -1375,5 +1255,45 @@ mod tests {
         let mut unsafe_sprite = initial;
         unsafe_sprite.config.agents[0].sprite = "https://example.invalid/agent.png".into();
         assert!(validate(&unsafe_sprite).is_err());
+    }
+    #[test]
+    fn legacy_checkpoint_without_mind_resumes_the_same_match() {
+        let mut original = start(config(4), "now".into()).unwrap();
+        for _ in 0..12 {
+            advance(&mut original, "now".into()).unwrap();
+        }
+        let mut raw = serde_json::to_value(&original).unwrap();
+        for agent in raw["agents"].as_array_mut().unwrap() {
+            agent.as_object_mut().unwrap().remove("mind");
+        }
+        let mut restored: Simulation = serde_json::from_value(raw).unwrap();
+        validate(&restored).unwrap();
+        assert_eq!(restored.match_id, original.match_id);
+        assert_eq!(restored.round, original.round);
+        advance(&mut restored, "now".into()).unwrap();
+        assert_eq!(restored.round, original.round + 1);
+    }
+    #[test]
+    fn decisions_keep_chase_and_retreat_transition_events() {
+        let mut sim = start(config(3), "now".into()).unwrap();
+        for (agent, (x, y)) in sim
+            .agents
+            .iter_mut()
+            .zip([(100, 100), (155, 100), (190, 100)])
+        {
+            agent.x = x;
+            agent.y = y;
+            agent.mind.next_decision_round = 1;
+        }
+        sim.agents[0].hp = 50;
+        advance(&mut sim, "now".into()).unwrap();
+        assert!(sim
+            .events
+            .iter()
+            .any(|event| event.event_type == EventType::RetreatStarted
+                && event.agent_id == "agent-1"));
+        assert!(sim.events.iter().any(
+            |event| event.event_type == EventType::ChaseStarted && event.agent_id == "agent-3"
+        ));
     }
 }
