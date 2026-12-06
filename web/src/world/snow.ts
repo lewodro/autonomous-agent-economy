@@ -21,7 +21,7 @@ import {
   SNOW_WORLD, SNOW_SPAWN, SNOW_RETURN, SNOW_RETURN_RADIUS, SNOW_WALK_SPEED, SNOW_FOOT_RADIUS,
   TERRACES, CLIFFS, CLIMB_STEPS, SNOW_TRAIL, terraceAt, elevationAt, regionAtElevation, cliffBlocks, climbAt, cliffRoute,
   FROSTGATE_LANDMARKS, FROSTGATE_BUILDINGS, INTERIORS, SNOW_OBSTACLES,
-  SNOW_PINES, SNOW_ROCKS, SNOW_SHRUBS, SNOW_ICE,
+  SNOW_PINES, SNOW_ROCKS, SNOW_SHRUBS, SNOW_ICE, SNOW_PONDS,
   ICE_CAVES, caveAt, caveChestAt, caveBlocks, caveChestCount,
   interiorBlocks, buildingAt,
   type Interior, type InteriorProp, type FrostgateLandmark, type IceCave, type CaveChest,
@@ -540,6 +540,13 @@ function paintExteriorSurface(c: CanvasRenderingContext2D, bounds: Bounds): void
     paint(point.x - 9, point.y - 3, 18, 11, '#6b7d86');
     paint(point.x - 6, point.y - 9, 12, 8, '#84969f');
     paint(point.x - 7, point.y - 10, 14, 3, '#e3eff4');
+  }
+  // Small frozen ponds: scenic, collision-free.
+  for (const pond of SNOW_PONDS) {
+    if (pond.x > right || pond.x + pond.width < bounds.x || pond.y > bottom || pond.y + pond.height < bounds.y) continue;
+    paint(pond.x, pond.y, pond.width, pond.height, '#bcd6e2');
+    paint(pond.x + 4, pond.y + 3, pond.width - 8, pond.height - 6, '#d4e8f1');
+    paint(pond.x + 7, pond.y + pond.height / 2, pond.width - 14, 2, '#eef8fc');
   }
   // Frozen ground detail.
   for (const patch of SNOW_ICE) {
