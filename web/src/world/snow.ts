@@ -360,6 +360,8 @@ function restoreSession():void{
   updateHud();
 }
 window.addEventListener('beforeunload',()=>saveSession());window.addEventListener('visibilitychange',()=>{if(document.hidden)saveSession();});
+// Gated return: only acts at the Frostgate gate (checked inside returnToWorld).
+document.getElementById('snow-return')?.addEventListener('click',()=>returnToWorld());
 function returnToWorld(): void {
   if (stopped) return;
   // Physical survival region: you leave by walking back to the Frostgate gate.
