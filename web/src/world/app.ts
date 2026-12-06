@@ -51,7 +51,9 @@ const venueReturns=new Set(['arena','treasury','compound','duel','cave','snow','
 const returningFromVenue=venueReturns.has(returnTarget??'')||['/arena','/treasury','/compound','/duel','/cave','/snow','/blockchain-house'].some(path=>referrerPath===path||referrerPath.startsWith(path+'/'));
 if(!returningFromVenue&&navigation?.type!=='reload'&&!['/world','/labs/world'].includes(referrerPath)){settings.position={...MAP.spawn};saveSettings(settings);}
 let initialFacing:Facing='down';
-if(returningFromVenue&&savedReturn){
+const savedReturnParam=savedReturn?new URLSearchParams(new URL(savedReturn.returnUrl,location.href).search).get('return'):null;
+const savedReturnMatches=Boolean(savedReturn)&&(savedReturnParam===(returnTarget??'')||savedReturn!.entranceId===(returnTarget??'')||!returnTarget);
+if(returningFromVenue&&savedReturn&&savedReturnMatches){
   // Restore the safe spot just outside the same entrance, not plaza/arbitrary.
   settings.position=safeReturnPosition({preferred:savedReturn.position,fallback:savedReturn.position});
   saveSettings(settings);initialFacing=savedReturn.facing;
@@ -1627,8 +1629,8 @@ async function showResearch():Promise<void> {
   }catch{if(dialog.open&&version===interactionVersion){content.replaceChildren();text('p','Arena statistics are temporarily unavailable. Close this panel and try again.');}}
 }
 function portal(target?:Interactable):void {
-  const id=target?.id??'arena-door',pos=target?.position??{x:928,y:674},radius=target?.radius??72;
-  enterVenue(id,pos,`/world?return=${id}`,{avoidRadius:radius});resetInput();void leavePresence();emit({type:'world:entered-arena',actorId:player.id});document.body.classList.add('leaving');
+  const id=target?.id??'arena-door',pos=target?.position??{x:928,y:674};
+  enterVenue(id,pos,'/world?return=arena',{avoidRadius:0});resetInput();void leavePresence();emit({type:'world:entered-arena',actorId:player.id});document.body.classList.add('leaving');
   setTimeout(()=>location.assign('/arena'),matchMedia('(prefers-reduced-motion: reduce)').matches?0:220);
 }
 async function enterCave(siteId:string,entrance:Position={...player.position}):Promise<void>{
@@ -1686,7 +1688,7 @@ async function interact(target:Interactable|undefined=nearby):Promise<void> {
       showProfile(target.id,thought);
     }else showProfile(target.id);
   }else if(target.type==='quest')showQuestGiver();else if(target.type==='research')await showResearch();else if(target.type==='zone'){
-    if(target.id==='blockchain-house'){enterVenue('blockchain-house',target.position,'/world?return=blockchain-house',{avoidRadius:target.radius});resetInput();void leavePresence();document.body.classList.add('leaving');setTimeout(()=>location.assign('/blockchain-house'),reducedMotion?0:220);return;}
+    if(target.id==='blockchain-house'){enterVenue('blockchain-house',target.position,'/world?return=blockchain-house',{avoidRadius:0});resetInput();void leavePresence();document.body.classList.add('leaving');setTimeout(()=>location.assign('/blockchain-house'),reducedMotion?0:220);return;}
     if(target.id==='compound-entrance'){enterVenue('compound-entrance',target.position,'/world?return=compound',{avoidRadius:target.radius});resetInput();void leavePresence();document.body.classList.add('leaving');setTimeout(()=>location.assign('/compound'),220);return;}
     if(target.id==='treasury-house'){enterVenue('treasury-house',target.position,'/world?return=treasury',{avoidRadius:target.radius});resetInput();void leavePresence();document.body.classList.add('leaving');setTimeout(()=>location.assign('/treasury'),220);return;}
     if(target.id==='south-market'){await showBazaar();return;}
@@ -1747,7 +1749,7 @@ async function interact(target:Interactable|undefined=nearby):Promise<void> {
         text('p','The trail beyond the arch leaves the overworld and opens onto the northern snowfield. Your world position is saved before you cross.');
         const actions=document.createElement('div');actions.className='cave-entry-actions';content.append(actions);
         const enter=document.createElement('button');enter.type='button';enter.className='primary';enter.textContent='CROSS THE PASS';
-        enter.onclick=()=>{enterVenue(site.id,site.position,`/world?return=${site.id}`,{avoidRadius:site.radius,outward:'down'});resetInput();void leavePresence();document.body.classList.add('leaving');setTimeout(()=>location.assign('/snow'),reducedMotion?0:220);};
+        enter.onclick=()=>{enterVenue(site.id,site.position,`/world?return=${site.id}`,{avoidRadius:0});resetInput();void leavePresence();document.body.classList.add('leaving');setTimeout(()=>location.assign('/snow'),reducedMotion?0:220);};
         const cancel=document.createElement('button');cancel.type='button';cancel.textContent='NOT YET';
         cancel.onclick=()=>{if(dialog.open&&version===interactionVersion)dialog.close();};
         actions.append(enter,cancel);
