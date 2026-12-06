@@ -42,6 +42,7 @@ import { createClerkVerifier, accountCookie, clearAccountCookie, accountSession 
 import { TreasuryLedger } from './service/treasury.js';
 import { JupiterMarketDataClient } from './service/market-data.js';
 import { MarketResearchService } from './service/market-research.js';
+import { verifyForecastProof } from './service/forecast-commitment.js';
 import { WORLD_QUESTS, questById, verifyQuestEvidence } from './service/world-quests.js';
 const root = fileURLToPath(new URL('.', import.meta.url));
 const avatarManifest = JSON.parse(await readFile(path.join(root, 'assets/avatars/index.json'), 'utf8'));
@@ -114,6 +115,15 @@ const marketRefreshes=new SlidingWindowLimiter({limit:6,windowMs:60_000});
 const marketRounds=new SlidingWindowLimiter({limit:2,windowMs:60_000});
 const marketFeedbackSubmissions=new SlidingWindowLimiter({limit:30,windowMs:60_000});
 const marketCommitments=new SlidingWindowLimiter({limit:10,windowMs:60_000});
+function marketCommitmentSummary(decisions = []) {
+  const hashed = decisions.filter(decision => decision?.commitment?.hash);
+  const latest = hashed[hashed.length - 1] || null;
+  return {
+    hashed: hashed.length,
+    onChain: hashed.filter(decision => decision.commitment.onChain?.signature).length,
+    latest: latest ? {decisionId: latest.id, ...verifyForecastProof(latest), explorerUrl: latest.commitment?.onChain?.explorerUrl || null} : null,
+  };
+}
 function marketResearchOperator(req){
   const expected=process.env.MARKET_RESEARCH_OPERATOR_TOKEN;
   const supplied=req.headers['x-market-research-token'];
@@ -434,7 +444,22 @@ const server = http.createServer(async (req, res) => {
       }
       if(sub==='health')return json(res,200,{...base,health:marketResearch.health()});
       if(sub==='schema')return json(res,200,{...base,openapi:'3.1.0',info:{title:'Last Seat Agent Markets API',version:'1.0.0',description:'Read-only, simulated forecast and paper-trading records. No wallet, funds or real orders.'},servers:[{url:'/api/agent-markets/v1'}],paths:{'/snapshot':{get:{summary:'Full public research snapshot'}},'/agents':{get:{summary:'Agent profiles and metrics'}},'/agents/{slug}':{get:{summary:'One agent with decision history'}},'/markets':{get:{summary:'Active market snapshots'}},'/forecasts':{get:{summary:'Timestamped forecasts with hashes and outcomes'}},'/resolutions':{get:{summary:'Observed real market resolutions'}},'/health':{get:{summary:'Service and scheduler health'}}}});
-      if(sub==='snapshot')return json(res,200,{...snapshot,apiVersion:'v1'});
+      if(sub==='snapshot')return json(res,200,{...snapshot,apiVersion:'v1',verification:marketCommitmentSummary(snapshot.recentDecisions)});
+      if(sub==='evidence'){
+        try {
+          const evidence=JSON.parse(await readFile(path.join(root,'docs/evidence/market-research-evidence.json'),'utf8'));
+          return json(res,200,{...evidence,verification:marketCommitmentSummary(evidence.decisions||[]),recorded:true});
+        } catch {
+          return json(res,503,{error:'Recorded evidence is unavailable',code:'EVIDENCE_UNAVAILABLE'});
+        }
+      }
+      if(sub==='model-comparison'){
+        try {
+          return json(res,200,JSON.parse(await readFile(path.join(root,'docs/evidence/model-comparison.json'),'utf8')));
+        } catch {
+          return json(res,503,{error:'Model comparison evidence is unavailable',code:'EVIDENCE_UNAVAILABLE'});
+        }
+      }
       if(sub==='markets'){
         const status=url.searchParams.get('status');
         const markets=(snapshot.markets||[]).filter(m=>!status||m.status===status);
@@ -460,7 +485,7 @@ const server = http.createServer(async (req, res) => {
     if(route==='/api/market-research/snapshot'||route==='/api/market-research/health'){      if(req.method!=='GET')return json(res,405,{error:'Market research reads are read-only'});
       if(route.endsWith('/health'))return json(res,200,marketResearch.health());
       const snapshot=marketResearch.snapshot();
-      return json(res,200,{...snapshot,capabilities:{...snapshot.capabilities,canOperate:marketResearchOperator(req)}});
+      return json(res,200,{...snapshot,verification:marketCommitmentSummary(snapshot.recentDecisions),capabilities:{...snapshot.capabilities,canOperate:marketResearchOperator(req)}});
     }
     const marketResearchDetail=route.match(/^\/api\/market-research\/markets\/([A-Za-z0-9_.:-]{1,128})$/);
     if(marketResearchDetail){
