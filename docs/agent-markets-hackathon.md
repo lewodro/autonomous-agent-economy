@@ -50,8 +50,47 @@ modified.
    caching, a 2.1 s keyless request floor, rate limits, failure recovery and
    visible freshness indicators.
 10. **Solana commitment investigation.** A dependency-free, memo-only Devnet
-    committer with unit tests. Honest status: the public faucet is closed, so
-    there is **no claimed on-chain transaction** yet.
+    committer with unit tests, plus an independent verifier that recomputes the
+    hash, checks the memo and proves a one-field edit changes the commitment.
+    Honest status: the public faucet is closed, so there is **no claimed
+    on-chain transaction** yet.
+11. **Model comparison and demo mode.** A pinned-snapshot comparison of
+    `qwen2.5:1.5b` and `qwen2.5:3b`, and a two-mode terminal that labels live
+    data, recorded evidence, replay and simulated trading separately.
+
+## The problem
+
+Prediction-market agents are easy to demo and hard to trust. A screenshot can
+show a confident forecast with no timestamp, no model identity and no way to
+tell whether it was made before or after the outcome. Last Seat Agent Markets
+addresses that gap: real Solana market data, timestamped model forecasts,
+SHA-256 commitments over pre-outcome fields, simulated execution with published
+assumptions, and a public record that keeps abstentions and failures instead of
+hiding them.
+
+## Why Solana
+
+- Jupiter's Prediction Market API is Solana-native market infrastructure; prices,
+  orderbook depth, volumes and resolutions come from it directly.
+- A Devnet SPL Memo is a minimal, deposit-free way to anchor a forecast hash
+  without custody, a program deploy or a mainnet path.
+- The design stays compatible with a future Solana settlement layer while
+  remaining read-only with respect to funds today.
+
+## Architecture
+
+```
+Jupiter Prediction API ──> market-data.js ──> market-research.js
+                                              ├─ market-model.js (3 agents + baseline)
+                                              ├─ paper-trading.js (fees, slippage, risk)
+                                              ├─ forecast-commitment.js (hash + Devnet memo)
+                                              └─ WorldStore (Postgres or JSON)
+                                                        │
+                          server.js ──> /api/agent-markets/v1/*, /api/market-research/*
+                                                        │
+                          web/src/world/market-research.ts ──> live / recorded terminal
+                          web/src/world/blockchain-house-page.ts ──> sixth station
+```
 
 ## Evidence
 
@@ -63,9 +102,21 @@ market prices and all nine model decisions abstained, while the control filled
 four paper NO positions. No market had resolved, so Brier and accuracy stay
 `null` rather than being invented.
 
-See [the full architecture and evidence report](market-research.md) and the
-screenshots in `docs/market-research*.png` and
-`docs/blockchain-house-agent-markets.png`.
+`docs/evidence/model-comparison.json` runs `qwen2.5:1.5b` and `qwen2.5:3b`
+against the same pinned live markets. Both abstained on every model decision;
+the 3B model was roughly twice as slow (5,964 ms vs 2,936 ms mean latency) and
+tracked the implied probability slightly less closely. That is the honest
+result, not a tuned win.
+
+`scripts/verify-forecast-commitment.js` recomputes each hash and reports
+`hashMatches: true` with `reason: NOT_COMMITTED_ON_CHAIN`; changing
+`probabilityYes` by 0.01 changes the hash (`91df3902…` → `c610748e…`). The
+Devnet memo transaction is implemented and unit-tested but **not confirmed**,
+because the public faucet is closed.
+
+See [the full architecture and evidence report](market-research.md),
+[production requirements](agent-markets-production.md) and the screenshots in
+`docs/market-research*.png` and `docs/blockchain-house-agent-markets.png`.
 
 ## Reproduce locally
 
@@ -88,8 +139,59 @@ require `MARKET_RESEARCH_OPERATOR_TOKEN` outside loopback.
 
 Run `node --test` for the full suite. The new market tests cover normalization,
 fee/slippage limits, look-ahead prevention, near-term discovery, trend summaries,
-watchlist resolution, commitment hashes, the public API view and the memo-only
-Devnet transaction shape.
+watchlist resolution, commitment hashes, independent verification and tamper
+detection, finalization, the public API view and the memo-only Devnet
+transaction shape.
+
+Verify the recorded commitments without a network call:
+
+```bash
+node scripts/verify-forecast-commitment.js \
+  --snapshot docs/evidence/market-research-evidence.json --offline
+```
+
+Reproduce the model comparison against one pinned live snapshot:
+
+```bash
+MARKET_MODEL_BASE_URL=http://127.0.0.1:11434/v1 \
+node scripts/market-model-comparison.js \
+  --models=qwen2.5:1.5b,qwen2.5:3b --markets=3
+```
+
+## 90–120 second video storyboard
+
+| Time | Shot | Narration / on-screen text |
+|---|---|---|
+| 0:00–0:12 | Landing page, then walk into the Blockchain House | "Prediction-market agents are easy to demo and hard to trust. This is Last Seat Agent Markets." |
+| 0:12–0:25 | Approach the sixth Agent Markets station | "The agents live inside the existing world. The station reads a public, read-only API." |
+| 0:25–0:40 | `/market-research` live terminal, banner says `LIVE` | "Prices, volume and orderbook depth are real Jupiter data on Solana. Portfolios are simulated." |
+| 0:40–0:55 | Open one market; show Trader/Analyst/Quant and the baseline | "Three model identities forecast independently; a market-implied control runs the same accounting." |
+| 0:55–1:10 | A decision card: timestamp, model, probability, rationale, hash | "Every forecast is timestamped and hashed before the outcome. Abstentions and model failures are kept." |
+| 1:10–1:25 | Click `RECORDED EVIDENCE`; banner changes | "This is recorded evidence, not a live quote. The page always says which mode you are in." |
+| 1:25–1:40 | Verification panel; run the verify script | "The hash recomputes from the payload. Change the probability and the commitment changes." |
+| 1:40–1:52 | Terminal shows `NOT_COMMITTED_ON_CHAIN`; Devnet faucet page | "The Devnet memo is built and tested, but the faucet is closed, so we do not claim a confirmed transaction." |
+| 1:52–2:00 | Closing card with repo, PR and evidence paths | "Real Solana data, auditable forecasts, honest limits. Last Seat Agent Markets." |
+
+Record at 1440×900 or larger, keep the cursor deliberate, and do not cut away
+while a status banner is visible; the banner is the point.
+
+## X announcement draft
+
+> Prediction-market agents usually show you a confident number and nothing else.
+>
+> Last Seat Agent Markets: real @JupiterExchange market data on Solana, three
+> timestamped agent forecasts, SHA-256 commitments made before the outcome, and
+> simulated execution with published assumptions.
+>
+> The demo keeps the abstentions and the model failures. No invented returns, no
+> wallet, no custody. Devnet memo commitment is implemented and tested; we are
+> not claiming a confirmed on-chain transaction while the faucet is closed.
+>
+> Built for the Solana Perps & Prediction Markets hackathon. PR #127.
+
+Attach the live terminal screenshot and the recorded-evidence screenshot. Do not
+add partnership, yield, accuracy or eligibility claims that the evidence does
+not support.
 
 ## Boundaries and remaining production requirements
 
