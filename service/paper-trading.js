@@ -15,6 +15,84 @@ export const PAPER_TRADING_DEFAULTS = Object.freeze({
   maxEquityPoints: 5_000,
 });
 
+/** How long a snapshot is `live`, and how long `stale` before `unavailable`. */
+export const LIVE_TTL_MS = 15_000;
+export const STALE_TTL_MS = 600_000;
+/** A quote/orderbook is only executable if it was fetched within this window. */
+export const QUOTE_MAX_AGE_MS = 15_000;
+
+/**
+ * Derive LIVE / STALE / UNAVAILABLE from ACTUAL timestamps, not a stored label.
+ * A restored or hour-old snapshot is not `live` just because it says so. We can
+ * only call it `live` if `fetchedAt` parses AND is within LIVE_TTL_MS. Stale is
+ * honest but cannot trade. Explicit `unavailable` always wins; missing timestamp
+ * for a `live` claim is `unavailable`.
+ */
+export function freshnessKind(source, now = Date.now(), {liveMs = LIVE_TTL_MS, staleMs = STALE_TTL_MS} = {}) {
+  if (!source) return 'unavailable';
+  if (source.kind === 'unavailable') return 'unavailable';
+  const fetchedAt = Date.parse(source.fetchedAt || '');
+  if (!Number.isFinite(fetchedAt)) return source.kind === 'live' ? 'unavailable' : (source.kind || 'unavailable');
+  const age = now - fetchedAt;
+  if (age < -liveMs) return 'live'; // future-dated source; treat as live (can't be staler than fresh)
+  if (age <= liveMs) return 'live';
+  if (age <= staleMs) return 'stale';
+  return 'unavailable';
+}
+
+/** Effective source kind for execution, recomputed from timestamps. */
+export function effectiveSourceKind(market, now = Date.now()) {
+  return freshnessKind(market?.source, now);
+}
+
+/** A quote/orderbook older than QUOTE_MAX_AGE_MS is not executable. */
+export function quoteFreshEnough(market, now = Date.now(), maxAgeMs = QUOTE_MAX_AGE_MS) {
+  const stamps = [market?.source?.fetchedAt, market?.source?.liquidityFetchedAt].filter(Boolean).map(s => Date.parse(s));
+  const relevant = stamps.filter(Number.isFinite);
+  if (!relevant.length) return false;
+  // require the orderbook/liquidity timestamp to be recent when orderbook is used
+  const orderbookStamp = market?.source?.liquidityFetchedAt ? Date.parse(market.source.liquidityFetchedAt) : null;
+  const priceStamp = market?.source?.fetchedAt ? Date.parse(market.source.fetchedAt) : null;
+  const newest = Math.max(...relevant);
+  const orderbookOk = market?.orderbook ? (Number.isFinite(orderbookStamp) && now - orderbookStamp <= maxAgeMs) : true;
+  const priceOk = Number.isFinite(priceStamp) && now - priceStamp <= maxAgeMs;
+  return priceOk && orderbookOk && newest >= 0;
+}
+
+/**
+ * Executable liquidity. Jupiter `GET /orderbook/{marketId}` returns BIDS on
+ * both sides (`yes_dollars`/`no_dollars`, price+quantity, ascending). Buying
+ * YES consumes NO-side bids; buying NO consumes YES-side bids; `buyYesPriceUsd`
+ * /`buyNoPriceUsd` are the executable asks. We conservatively require positive
+ * orderbook depth AND usable USD, and enough size for the simulated notional.
+ * If orderbook is unavailable we only fall back to recorded `liquidity` totals;
+ * a missing/empty/zero book is NOT executable.
+ */
+export function executableLiquidity(market, side, notionalUsd) {
+  const need = Number(notionalUsd) || 0;
+  const ob = market?.orderbook;
+  if (ob) {
+    const totalContracts = (Number(ob.yes?.contracts) || 0) + (Number(ob.no?.contracts) || 0);
+    const totalUsd = Number(ob.totalUsd) || 0;
+    const sideBook = side === 'yes' ? (ob.no || ob.yes) : (ob.yes || ob.no);
+    const sideUsd = Number(sideBook?.usd) || 0;
+    const sideContracts = Number(sideBook?.contracts) || 0;
+    const availableUsd = Math.max(totalUsd, sideUsd);
+    if (totalContracts <= 0 || availableUsd <= 0) return {ok: false, reason: 'no_executable_liquidity', availableUsd: 0, contracts: totalContracts};
+    if (sideContracts <= 0 && sideUsd <= 0) return {ok: false, reason: 'no_executable_liquidity', availableUsd, contracts: totalContracts};
+    if (availableUsd + 1e-9 < need) return {ok: false, reason: 'insufficient_liquidity', availableUsd, contracts: totalContracts};
+    return {ok: true, availableUsd, contracts: totalContracts};
+  }
+  const liq = market?.liquidity;
+  if (liq) {
+    const usd = Number(liq.totalUsd) || ((Number(liq.yesUsd) || 0) + (Number(liq.noUsd) || 0));
+    if (usd <= 0) return {ok: false, reason: 'no_executable_liquidity', availableUsd: 0, contracts: 0};
+    if (usd + 1e-9 < need) return {ok: false, reason: 'insufficient_liquidity', availableUsd: usd, contracts: 0};
+    return {ok: true, availableUsd: usd, contracts: 0};
+  }
+  return {ok: false, reason: 'no_executable_liquidity', availableUsd: 0, contracts: 0};
+}
+
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const money = value => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
 const ratio = value => Math.round((Number(value) + Number.EPSILON) * 10_000) / 10_000;
@@ -123,7 +201,7 @@ export function assessForecast({profile, market, forecast, at = Date.now()}) {
   if (market.result !== null && market.result !== undefined) return {action: 'abstain', reason: 'market_already_resolved', edge: null};
   if (market.status !== 'open') return {action: 'abstain', reason: 'market_not_open', edge: null};
   if (!Number.isFinite(market.closeTime) || market.closeTime * 1000 <= now) return {action: 'abstain', reason: 'market_expired', edge: null};
-  if (market.source?.kind !== 'live') return {action: 'abstain', reason: 'market_data_not_live', edge: null};
+  if (effectiveSourceKind(market, now) !== 'live') return {action: 'abstain', reason: 'market_data_not_live', edge: null};
   if (!Number.isFinite(forecast?.probabilityYes)) return {action: 'abstain', reason: 'no_forecast_probability', edge: null};
   const edge = forecast.probabilityYes - implied;
   // The market-implied control has no independent edge by definition; it
@@ -151,7 +229,9 @@ export function openPaperPosition({portfolio, profile, market, side, forecast, d
   if (!market || market.result !== null && market.result !== undefined) return {ok: false, reason: 'market_already_resolved'};
   if (market.status !== 'open') return {ok: false, reason: 'market_not_open'};
   if (!Number.isFinite(market.closeTime) || market.closeTime * 1000 <= now) return {ok: false, reason: 'market_expired'};
-  if (market.source?.kind !== 'live') return {ok: false, reason: 'market_data_not_live'};
+  if (effectiveSourceKind(market, now) !== 'live') return {ok: false, reason: 'market_data_not_live'};
+  // explicit quote expiration: price + orderbook must be fresh, not just 'live'-labelled
+  if (!quoteFreshEnough(market, now)) return {ok: false, reason: 'quote_expired'};
   const referencePrice = side === 'yes' ? market.prices?.buyYes : market.prices?.buyNo;
   const oppositePrice = side === 'yes' ? market.prices?.sellYes : market.prices?.sellNo;
   if (!Number.isFinite(referencePrice) || referencePrice <= 0.005 || referencePrice >= 0.995) return {ok: false, reason: 'unusable_price'};
@@ -191,6 +271,9 @@ export function openPaperPosition({portfolio, profile, market, side, forecast, d
   if (costUsd < merged.minStakeUsd - 0.01 || costUsd > portfolio.cash + 0.009) return {ok: false, reason: 'insufficient_cash'};
   const contracts = Math.floor((notional / entryPrice) * 10_000) / 10_000;
   if (contracts <= 0) return {ok: false, reason: 'size_too_small'};
+  // reject simulated fills when executable liquidity is missing, insufficient or zero
+  const liquidity = executableLiquidity(market, side, contracts * entryPrice);
+  if (!liquidity.ok) return {ok: false, reason: liquidity.reason, availableLiquidityUsd: liquidity.availableUsd ?? 0};
 
   const position = {
     id: `pos-${portfolio.opened + 1}-${Date.now().toString(36)}`,

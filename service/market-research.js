@@ -7,6 +7,8 @@ import {
   portfolioSummary,
   pushEquityPoint,
   settleMarketPositions,
+  effectiveSourceKind,
+  freshnessKind,
 } from './paper-trading.js';
 import {
   BASELINE_PROFILE,
@@ -92,9 +94,14 @@ function compactMarket(market) {
   };
 }
 
-function publicMarket(market) {
+function publicMarket(market, now = Date.now()) {
+  const compact = compactMarket(market);
+  // recompute LIVE/STALE/UNAVAILABLE from actual timestamps; a restored
+  // snapshot that says `live` but is old is not live.
+  const source = {...compact.source, kind: effectiveSourceKind(market, now)};
   return {
-    ...compactMarket(market),
+    ...compact,
+    source,
     orderbook: market.orderbook ? {
       yes: {...market.orderbook.yes},
       no: {...market.orderbook.no},
@@ -557,6 +564,37 @@ export class MarketResearchService {
     return decision;
   }
 
+  /**
+   * Re-fetch the market + orderbook after model inference and recompute
+   * freshness from timestamps. Returns null when we cannot revalidate a
+   * still-live, executable market (caller must not execute).
+   */
+  async _revalidateExecutableMarket(original) {
+    let m;
+    try {
+      const r = await this.marketData.getMarket(original.marketId);
+      if (!r?.market) return null;
+      m = r.market;
+    } catch {
+      return null; // cannot revalidate -> cannot execute
+    }
+    try {
+      const ob = await this.marketData.getOrderbook(original.marketId);
+      if (ob?.orderbook) {
+        m = {
+          ...m,
+          orderbook: ob.orderbook,
+          source: {...m.source, ...(ob.source || {}), liquidityFetchedAt: ob.source?.fetchedAt || m.source?.liquidityFetchedAt},
+        };
+      }
+    } catch { /* keep market; orderbook re-fetch is best-effort */ }
+    // if orderbook couldn't be refreshed, retain original depth/liquidity + ts
+    if (!m.orderbook && original.orderbook) {
+      m = {...m, orderbook: original.orderbook, liquidity: original.liquidity, source: {...m.source, liquidityFetchedAt: original.source?.liquidityFetchedAt}};
+    }
+    return m;
+  }
+
   async _runAgentOnMarket(agent, market, {trigger, force}) {
     const at = nowIso(this.clock);
     const decisionGate = this._shouldReevaluate(agent.profile.id, market, {force});
@@ -594,18 +632,27 @@ export class MarketResearchService {
       meta = call.meta;
       agent.status = {kind: 'ready', message: 'Model forecast recorded.', at};
     }
-    const assessment = assessForecast({profile: agent.profile, market, forecast, at: this.clock()});
+    // Revalidate the market and execution quote AFTER inference, before any
+    // execution. Serial model calls can take tens of seconds; the original
+    // snapshot above is preserved for scientific evaluation, but execution
+    // uses a freshly re-fetched, still-live, still-liquid market.
+    const execAt = nowIso(this.clock);
+    const execMarket = await this._revalidateExecutableMarket(market);
+    const assessment = execMarket
+      ? assessForecast({profile: agent.profile, market: execMarket, forecast, at: this.clock()})
+      : {action: 'abstain', reason: 'market_revalidation_failed', edge: null};
+    // original pre-inference market snapshot is preserved for evaluation
     const decision = this._baseDecision({agent, market, forecast, meta, assessment, at});
-    if (assessment.action !== 'abstain') {
+    if (assessment.action !== 'abstain' && execMarket) {
       const side = assessment.action === 'buy_yes' ? 'yes' : 'no';
       const opened = openPaperPosition({
         portfolio: agent.portfolio,
         profile: agent.profile,
-        market,
+        market: execMarket,
         side,
         forecast,
         decisionId: decision.id,
-        at,
+        at: execAt,
         config: {
           minStakeUsd: 10,
           maxSlippageBps: 400,
@@ -955,9 +1002,9 @@ export class MarketResearchService {
       notice: 'All portfolios, fees and payouts are simulated. No wallets, gameplay credits, user funds or treasury assets are used.',
       generatedAt: nowIso(this.clock),
       startingCash: this.state.startingCash,
-      source: this.state.marketSource,
+      source: {...this.state.marketSource, kind: this.state.marketSource ? freshnessKind(this.state.marketSource, this.clock()) : 'unavailable'},
       marketsFetchedAt: this.state.marketsFetchedAt,
-      markets: this.state.markets.map(publicMarket),
+      markets: this.state.markets.map(m => publicMarket(m, this.clock())),
       agents,
       leaderboard,
       recentDecisions,
