@@ -872,7 +872,7 @@ export class MarketResearchService {
     return {...agent, decisions: this.publicDecisions({limit: 200, agentId: agent.id})};
   }
 
-  async recordCommitment({decisionId, signature, cluster = 'devnet', explorerUrl = null, slot = null, memo = null} = {}) {
+  async recordCommitment({decisionId, signature, cluster = 'devnet', explorerUrl = null, solscanUrl = null, slot = null, memo = null, confirmationStatus = null, finalizedAt = null} = {}) {
     return this._serialize(async () => {
       if (typeof decisionId !== 'string' || !decisionId) throw Object.assign(new Error('decisionId is required'), {code: 'INVALID_DECISION_ID', status: 400});
       if (typeof signature !== 'string' || !/^[1-9A-HJ-NP-Za-km-z]{40,120}$/.test(signature)) throw Object.assign(new Error('Invalid Solana signature'), {code: 'INVALID_SIGNATURE', status: 400});
@@ -883,8 +883,11 @@ export class MarketResearchService {
         cluster: typeof cluster === 'string' ? cluster.slice(0, 24) : 'devnet',
         signature,
         explorerUrl: typeof explorerUrl === 'string' ? explorerUrl.slice(0, 300) : null,
+        solscanUrl: typeof solscanUrl === 'string' ? solscanUrl.slice(0, 300) : (typeof explorerUrl === 'string' ? explorerUrl.slice(0, 300) : null),
         slot: Number.isSafeInteger(slot) ? slot : null,
         memo: typeof memo === 'string' ? memo.slice(0, 200) : null,
+        confirmationStatus: typeof confirmationStatus === 'string' ? confirmationStatus.slice(0, 24) : null,
+        finalizedAt: typeof finalizedAt === 'string' ? finalizedAt.slice(0, 40) : null,
         committedAt: nowIso(this.clock),
       };
       await this.save();
