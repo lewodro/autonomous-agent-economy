@@ -8,24 +8,54 @@ see exactly what is live, simulated, stale, unavailable or blocked.
 
 ## Eligibility and official requirements
 
-**Eligibility is not verified or claimed.** No official hackathon rulebook URL
-or eligibility text is present in this repository, and this environment could
-not retrieve one. Before submitting:
+**Eligibility facts below are taken from the official rules at
+https://hackathons.solana.com/hackathons/perps-and-prediction-markets
+("Perps and Prediction Markets", Solana Foundation, LIVE). This is NOT a claim
+that this project will win, is eligible in any particular jurisdiction, or has
+been verified by the organizer; the individual/team submitter must confirm and
+agree to the official rules at submission time.**
 
-- [ ] Identify the exact hackathon and read its current official rules.
-- [ ] Confirm the submission deadline, track, team/individual eligibility and
-      jurisdiction restrictions.
-- [ ] Confirm whether the project must be newly built during the event and how
-      prior code must be disclosed (this module builds on the existing Last Seat
-      repository and opens PR #127).
-- [ ] Confirm required links (live demo, repo, video, X post) and any API/usage
-      limits.
-- [ ] Confirm that simulated prediction-market research is permitted and that
-      no real-money trading or custody is required.
-- [ ] Only then add an eligibility statement to the submission.
+Verified from official rules:
 
-Nothing in this pack depends on a particular hackathon's rules. The demo is a
-research/evaluation artifact, not a real trading product.
+- **Track:** Perpetuals / Prediction Markets on Solana. We build a prediction-
+  market research product; "paper-only" does not conflict — the rules allow new
+  features on existing projects and paper tooling, and require honest disclosure
+  of what was built during the hackathon. We do not claim real-money trading.
+- **Submissions close:** Tuesday 8 December 2026, 4:00pm ET.
+- **Eligibility:** Individuals and teams; one submission per team; new projects
+  AND new features on existing projects; work must be built during the hackathon;
+  open-source components fine if stated. **Disclose** what was added during the
+  hackathon (this is a new feature on the existing Last Seat repo, PR #127; the
+  parallel Agent Markets work merged on the branch is disclosed).
+- **Judging:** real product people would use; real user/problem; working
+  end-to-end demo; reason it belongs on Solana; quality of execution; what's
+  new during the hackathon. **No requirement for profitability, live trading,
+  or on-chain proof.** We do not claim profitable performance, resolved-market
+  accuracy, or on-chain verification.
+- **Required links:** at least one of GitHub / live demo / video. We provide
+  repo + docs + recorded evidence + storyboard; a live demo and video are to be
+  added by the submitter.
+- **Sponsor bounties** (separate, sponsor-judged; not claimed): best use of
+  pm-AMM by PREDICTSpark; free RPC (OrbitFlare / Helius). Relevant RPC endpoints
+  can be pointed at `MARKET_RESEARCH_*`/`MARKET_COMMITMENT_RPC_URL`/
+  `SOLANA_DEVNET_RPC` without code changes.
+- **Reason it belongs on Solana:** reads real Jupiter prediction markets on
+  Solana; optional Solana **Memo** forecast commitment on devnet; no off-Solana
+  trading.
+- **What it is NOT:** not a real-money product; portfolios simulated; no wallet,
+  custody, treasury, or payout; no realized-accuracy or profit claims.
+
+Submission checklist:
+
+- [x] Official rules read (URL above).
+- [x] Track chosen: prediction markets on Solana.
+- [x] Disclose existing base + what's new during hackathon.
+- [ ] Submitter confirms individual/team eligibility + jurisdiction.
+- [ ] Submitter registers + submits ≥1 link before Dec 8 2026 16:00 ET.
+- [ ] (Optional) add live demo URL + video (see storyboard).
+- [ ] (Optional, blocked here) fund isolated devnet signer for on-chain memo.
+
+The demo is a research/evaluation artifact, not a real trading product.
 
 ## One-paragraph description
 
@@ -239,7 +269,7 @@ Open:
 7. **70–82 s — Terminal.** Show the professional overview, experiment protocol,
    freshness and mobile layout.
 8. **82–90 s — Close.** "Paper-only research, real Solana data, timestamped
-   claims. PR #127." Do not claim eligibility before rules are verified.
+   claims. PR #127." Paper-only; do not claim profit, resolved accuracy or on-chain verification.
 
 ## X / social draft
 
@@ -255,7 +285,7 @@ Open:
 >
 > PR #127 · paper only.
 
-Only post after eligibility and official rules are verified.
+Official rules verified; submitter must still confirm eligibility and submit before deadline. Do not claim profitable performance, resolved-market accuracy, or on-chain verification.
 
 ## Production checklist
 
@@ -288,8 +318,9 @@ Only post after eligibility and official rules are verified.
 5. **Local model quality** — a 3B model produced plausible but variable
    reasoning and one later invalid-output failure; the UI exposes degraded
    state rather than hiding it.
-6. **Hackathon eligibility** — unverified; no official rules were available in
-   the repository or environment.
+6. **Hackathon eligibility** — official rules read; submitter must still confirm
+   individual/team eligibility + jurisdiction and submit before the deadline.
+   Not a claim of winning.
 7. **Single-writer assumption** — Postgres persistence is real, but horizontal
    scaling needs an external lease.
 
