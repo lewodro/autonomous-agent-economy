@@ -1,0 +1,229 @@
+{
+  "generatedAt": "2026-12-05T05:29:37.001Z",
+  "simulated": true,
+  "disclaimer": "Local models only. No hosted API key was used. Model output was never overridden; abstentions and failures are recorded verbatim.",
+  "endpoint": "http://127.0.0.1:11434/v1",
+  "liveSource": {
+    "provider": "jupiter-prediction",
+    "kind": "live",
+    "fetchedAt": "2026-12-05T05:28:35.531Z",
+    "ageMs": 0,
+    "keyless": true,
+    "selected": 2,
+    "candidates": 7,
+    "historyFetched": 2,
+    "horizonDays": 5,
+    "preferClosingWithinDays": 2,
+    "unit": "USD",
+    "priceUnit": "USD per contract"
+  },
+  "markets": [
+    {
+      "marketId": "POLY-7581272",
+      "question": "↓ 40,000",
+      "impliedYes": 0.255,
+      "closeTime": 1796619600,
+      "trend": {
+        "latest": 0.2555,
+        "asOf": "2026-12-05T05:27:25.000Z",
+        "samples": 120,
+        "windowSamples": 120,
+        "min24h": 0.0285,
+        "max24h": 0.5235,
+        "change1h": -0.079,
+        "change6h": -0.1,
+        "change24h": null,
+        "volatility24h": 0.1561
+      }
+    },
+    {
+      "marketId": "POLY-7411773",
+      "question": "240-259",
+      "impliedYes": 0.1,
+      "closeTime": 1796749200,
+      "trend": {
+        "latest": 0.105,
+        "asOf": "2026-12-05T05:24:12.000Z",
+        "samples": 120,
+        "windowSamples": 120,
+        "min24h": 0.085,
+        "max24h": 0.165,
+        "change1h": 0.01,
+        "change6h": -0.06,
+        "change24h": null,
+        "volatility24h": 0.0267
+      }
+    }
+  ],
+  "marketIds": [
+    "POLY-7581272",
+    "POLY-7411773"
+  ],
+  "results": [
+    {
+      "model": "qwen2.5:1.5b",
+      "configured": true,
+      "provider": "local-openai-compatible",
+      "round": {
+        "id": "round-mx9z2gam-85fde9",
+        "decisions": 6,
+        "skipped": 2,
+        "errors": [
+          {
+            "agentId": "agent-2",
+            "marketId": "POLY-7411773",
+            "code": "MODEL_INVALID_OUTPUT",
+            "error": "Model returned invalid JSON"
+          },
+          {
+            "agentId": "agent-4",
+            "marketId": "POLY-7411773",
+            "code": "MODEL_INVALID_OUTPUT",
+            "error": "Model returned invalid JSON"
+          }
+        ]
+      },
+      "modelDecisions": {
+        "count": 4,
+        "abstentions": 4,
+        "fills": 0,
+        "meanAbsoluteDeviationFromImplied": 0.0012,
+        "meanLatencyMs": 2935.75,
+        "meanRationaleLength": 245.25,
+        "decisions": [
+          {
+            "agentId": "agent-13",
+            "marketId": "POLY-7411773",
+            "probabilityYes": 0.105,
+            "impliedYes": 0.1,
+            "action": "buy_yes",
+            "execution": "abstained",
+            "rationale": "The market price is 0.105, which is slightly above the impliedYes of 0.1. The trend shows a slight increase, indicating that the crowd is slightly more confident in the YES outcome. This slight increase in confidence suggests a higher probability of the market resolving YES.",
+            "latencyMs": 2686
+          },
+          {
+            "agentId": "agent-13",
+            "marketId": "POLY-7581272",
+            "probabilityYes": 0.255,
+            "impliedYes": 0.255,
+            "action": "buy_yes",
+            "execution": "abstained",
+            "rationale": "The market price is 25.5% and the trend is 25.55%, which is close to the impliedYes of 25.5%, indicating a high likelihood of the market resolving YES.",
+            "latencyMs": 2458
+          },
+          {
+            "agentId": "agent-4",
+            "marketId": "POLY-7581272",
+            "probabilityYes": 0.255,
+            "impliedYes": 0.255,
+            "action": "buy_yes",
+            "execution": "abstained",
+            "rationale": "The market price is 0.255, and the trend is 0.2555, indicating a slight increase in probability over time. The recent history shows a consistent upward trend, suggesting that the market is likely to resolve YES.",
+            "latencyMs": 2735
+          },
+          {
+            "agentId": "agent-2",
+            "marketId": "POLY-7581272",
+            "probabilityYes": 0.255,
+            "impliedYes": 0.255,
+            "action": "buy_yes",
+            "execution": "abstained",
+            "rationale": "The market price is 0.255, which is close to the impliedYes of 0.255, indicating a slight overretraction from the impliedYes. The recent history shows a consistent upward trend, suggesting that the market is likely to resolve YES. The thinness of the market suggests that the probability is close to the impliedYes, so the action is to buy YES.",
+            "latencyMs": 3864
+          }
+        ]
+      },
+      "baseline": {
+        "count": 2,
+        "fills": 2,
+        "meanAbsoluteDeviationFromImplied": 0
+      }
+    },
+    {
+      "model": "qwen2.5:3b",
+      "configured": true,
+      "provider": "local-openai-compatible",
+      "round": {
+        "id": "round-mx9z2tqw-a7cab1",
+        "decisions": 8,
+        "skipped": 0,
+        "errors": []
+      },
+      "modelDecisions": {
+        "count": 6,
+        "abstentions": 6,
+        "fills": 0,
+        "meanAbsoluteDeviationFromImplied": 0.0026,
+        "meanLatencyMs": 5964.3333,
+        "meanRationaleLength": 242.1667,
+        "decisions": [
+          {
+            "agentId": "agent-13",
+            "marketId": "POLY-7411773",
+            "probabilityYes": 0.095,
+            "impliedYes": 0.1,
+            "action": "buy_no",
+            "execution": "abstained",
+            "rationale": "The recent trend suggests a slight decrease in the probability of YES, aligning with the current market price of 0.1, indicating a preference for a cautious approach.",
+            "latencyMs": 5432
+          },
+          {
+            "agentId": "agent-4",
+            "marketId": "POLY-7411773",
+            "probabilityYes": 0.095,
+            "impliedYes": 0.1,
+            "action": "buy_no",
+            "execution": "abstained",
+            "rationale": "The market probability is close to the recent trend, suggesting a potential shift towards a lower probability of YES. The recent history shows a slight decrease in probability of YES, indicating a possible move towards NO.",
+            "latencyMs": 5259
+          },
+          {
+            "agentId": "agent-2",
+            "marketId": "POLY-7411773",
+            "probabilityYes": 0.095,
+            "impliedYes": 0.1,
+            "action": "buy_no",
+            "execution": "abstained",
+            "rationale": "The recent trend suggests a slight decline, and the market price is close to the lower end of the impliedYes range, indicating a potential underpricing of the YES outcome.",
+            "latencyMs": 5123
+          },
+          {
+            "agentId": "agent-13",
+            "marketId": "POLY-7581272",
+            "probabilityYes": 0.255,
+            "impliedYes": 0.255,
+            "action": "buy_no",
+            "execution": "abstained",
+            "rationale": "The market price is currently at 0.255, which is the current implied probability of YES. The recent trend shows a slight decrease, suggesting the market may be moving towards a lower probability of YES. Given the current price and trend, the probability of the market resolving to YES is low.",
+            "latencyMs": 6669
+          },
+          {
+            "agentId": "agent-4",
+            "marketId": "POLY-7581272",
+            "probabilityYes": 0.255,
+            "impliedYes": 0.255,
+            "action": "buy_no",
+            "execution": "abstained",
+            "rationale": "The market is currently at a 25.5% probability of resolving to 'YES', and the recent trend has been slightly decreasing, suggesting a potential shift towards 'NO'. Given the current price and trend, the portfolio should be positioned to avoid the current probability.",
+            "latencyMs": 5700
+          },
+          {
+            "agentId": "agent-2",
+            "marketId": "POLY-7581272",
+            "probabilityYes": 0.2555,
+            "impliedYes": 0.255,
+            "action": "buy_no",
+            "execution": "abstained",
+            "rationale": "The market is currently at a low probability of YES (25.55%) and the trend is slightly negative, suggesting the market may be oversold. The recent history shows a fluctuation around this probability, indicating the crowd is evenly split or slightly leaning towards NO. Given the thin market liquidity, it's prudent to avoid a position.",
+            "latencyMs": 7603
+          }
+        ]
+      },
+      "baseline": {
+        "count": 2,
+        "fills": 2,
+        "meanAbsoluteDeviationFromImplied": 0
+      }
+    }
+  ]
+}
