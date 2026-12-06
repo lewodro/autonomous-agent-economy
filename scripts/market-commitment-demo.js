@@ -3,13 +3,13 @@
  * Demonstrate a lightweight Devnet forecast commitment.
  *
  * The script commits the SHA-256 hash of an already-recorded pre-outcome
- * forecast as a Solana memo. It never signs a transfer, touches a wallet,
- * connects to a player account or moves value. The only account involved is an
- * ephemeral Devnet-only keypair with at most a few airdropped lamports.
+ * forecast as a Solana memo. It never signs a transfer, connects to a player
+ * account or moves value. The only account involved is a Devnet-only fee payer
+ * (existing funded wallet via --seed/saved seed, or an ephemeral fallback).
  *
- * Important: the public Devnet RPC faucet is closed (HTTP 410). If the test
- * payer has no SOL, the script prints the exact address to fund with a web
- * faucet and exits honestly without claiming an on-chain result.
+ * If the payer has no test SOL, the script prints the exact address to fund
+ * and exits honestly without claiming an on-chain result. No new wallet is
+ * needed for the PR #127 recorded run; it reuses the funded devnet payer.
  *
  * Usage:
  *   node scripts/market-commitment-demo.js --snapshot artifacts/evidence/live-round.json
@@ -100,8 +100,11 @@ async function register(signature, result) {
       signature,
       cluster: 'devnet',
       explorerUrl: result.explorerUrl,
+      solscanUrl: result.solscanUrl || result.explorerUrl,
       slot: result.slot,
       memo: result.memo,
+      confirmationStatus: result.confirmationStatus,
+      finalizedAt: result.finalizedAt,
     }),
   });
   const payload = await response.json();

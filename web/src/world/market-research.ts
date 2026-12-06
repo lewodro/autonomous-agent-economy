@@ -172,18 +172,24 @@ interface CommitmentRow {
 interface VerificationSummary {
   hashed: number;
   onChain: number;
-  latest?: {
-    decisionId?: string;
-    ok?: boolean;
-    reason?: string | null;
-    storedHash?: string;
-    recomputedHash?: string;
-    hashMatches?: boolean;
-    memoMatches?: boolean | null;
-    signature?: string | null;
-    cluster?: string | null;
-    explorerUrl?: string | null;
-  } | null;
+  latest?: VerificationProof | null;
+  latestOnChain?: VerificationProof | null;
+}
+
+interface VerificationProof {
+  decisionId?: string;
+  ok?: boolean;
+  reason?: string | null;
+  storedHash?: string;
+  recomputedHash?: string;
+  hashMatches?: boolean;
+  memoMatches?: boolean | null;
+  signature?: string | null;
+  cluster?: string | null;
+  explorerUrl?: string | null;
+  solscanUrl?: string | null;
+  confirmationStatus?: string | null;
+  finalizedAt?: string | null;
 }
 
 type ViewMode = 'live' | 'evidence';
@@ -423,18 +429,19 @@ function renderGuide(data: Snapshot): void {
     proof.append(el('p', '', 'No forecast commitment information is available yet.'));
   } else {
     proof.append(el('p', '', `${verification.hashed} hashed forecast${verification.hashed === 1 ? '' : 's'} · ${verification.onChain} with a Devnet memo signature.`));
-    const latest = verification.latest;
+    const latest = verification.latestOnChain || verification.latest;
     if (latest) {
       const status = latest.reason === 'NOT_COMMITTED_ON_CHAIN'
         ? 'Hash recomputes correctly; no on-chain memo has been confirmed.'
         : latest.hashMatches
-          ? `Hash recomputes correctly. Status: ${latest.reason || 'verified'}.`
+          ? `Hash recomputes correctly. Status: ${latest.reason || latest.confirmationStatus || 'verified'}.`
           : 'Stored hash does not match its payload.';
       proof.append(el('p', '', status));
       proof.append(el('code', '', String(latest.storedHash || '').slice(0, 24)));
-      if (latest.signature && latest.explorerUrl) {
+      const solscan = latest.solscanUrl || latest.explorerUrl;
+      if (latest.signature && solscan) {
         const link = el('a', '', 'VIEW ON SOLSCAN');
-        link.href = latest.explorerUrl;
+        link.href = solscan;
         link.target = '_blank';
         link.rel = 'noopener noreferrer';
         proof.append(link);

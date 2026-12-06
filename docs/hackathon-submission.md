@@ -139,7 +139,7 @@ Key source files:
 | Scientific metrics | Brier, calibration, accuracy, ROI, drawdown, resolved, frequency, latency, cost | terminal + metrics tests |
 | Historical replay | Explicitly unavailable from Jupiter; local recording path documented | experiment protocol panel |
 | No look-ahead | Stored market forces `result: null`; settlement only after later refresh | look-ahead test |
-| Solana commitment | Canonical hash + Memo builder + signature/confirm + Solscan | commitment tests; hash-only run |
+| Solana commitment | Canonical hash + Memo builder + signature/confirm + Solscan | commitment tests; **finalized Devnet memo verified** + off-chain fallback |
 | Production readiness | Durable store, Postgres, single timer, queue, rate limits, freshness, operator auth | `render.yaml`, service code |
 | Professional UI | Hero metrics, protocol strip, per-agent cards, commitments, mobile layout | screenshots |
 | No fabricated stats | `—` until real resolutions; replay `not available`; degraded status | terminal + E2E checks |
@@ -171,16 +171,34 @@ Artifact: `artifacts/market-research-demo-final/market-research-demo.json`.
 - Implemented and covered by nine tests: canonical hashing, snapshot binding,
   memo encoding, key permissions, transaction signing, RPC submission,
   confirmation and verification.
-- Recorded run: 14/14 commitments hash-verified, 14/14 `OFF-CHAIN · HASH ONLY`.
-- Devnet RPC health was reachable. A throwaway unfunded keypair signed and
-  submitted a real Memo transaction; Devnet simulation rejected it with
-  `This account may not be used to pay transaction fees`. Submission is
-  **blocked only by the absence of a funded devnet signer**: the RPC faucet was
-  closed and `faucet.solana.com` required GitHub authentication. No treasury,
-  payout or user key was used.
-- Exact unblock step: create an isolated devnet keypair, fund it from an
-  authenticated faucet, write the 64-byte JSON to an absolute path with mode
-  `0600`, then set:
+- Recorded paper run: 14/14 commitments hash-verified (14/14 `OFF-CHAIN · HASH ONLY`); off-chain is always an honest fallback.
+- **A real finalized Solana Devnet commitment now exists.** A pre-outcome
+  forecast SHA-256 (`aa0e9a3f...6d0d`) was written as an SPL Memo on the funded
+  existing Devnet wallet `BhAYXich4daBCDcEPmg1BpjYnLvsybiDKcRaFMrxGKJX`.
+  Transaction `5bUDttoCK2pGL6uqiExJBBFpeQqjZHXHfPftRm6YkoR13C7Wy7Bd7Q6gdvd16A1BmU9emNE1UJ63czfGPKNv8iFH`,
+  `confirmationStatus=finalized`, no transfer, Memo program
+  `MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr`.
+  Solscan: https://solscan.io/tx/5bUDttoCK2pGL6uqiExJBBFpeQqjZHXHfPftRm6YkoR13C7Wy7Bd7Q6gdvd16A1BmU9emNE1UJ63czfGPKNv8iFH?cluster=devnet
+  Evidence `docs/evidence/pr127-onchain-forecast.json`, verification
+  `docs/evidence/pr127-onchain-verification.json`.
+- Independently re-verified through Devnet RPC + `scripts/verify-forecast-commitment.js`:
+  `hashMatches`, `memoMatches`, `transactionSuccess`, `finalized`, `reason:null`;
+  tampering `probabilityYes` invalidates. Terminal shows `ON-CHAIN · DEVNET` +
+  `SOLSCAN ↗` + verification.
+- **Committed before outcome known:** `createdAt` and on-chain `finalizedAt`
+  precede market close; market `result=null`, `outcome=null`, `preOutcome=true`
+  at capture. This is at minimum an **integrity commitment** (recorded forecast
+  can't be altered); it does NOT claim profitable performance or resolved-market
+  accuracy. NOTE: this on-chain run came from the parallel agent on its
+  pre-merge base; it was NOT blind and emitted a `buy_yes` hint, while the
+  server still recorded `abstain`. Our merged service uses blind forecasting +
+  no model action; this evidence is preserved as-is, not relabelled.
+- **Obsolete funding blocker removed:** no longer requires a funded devnet
+  signer for this evidence. Production mainnet/devnet funding + isolated
+  `MARKET_COMMITMENT_KEYFILE` remains an operator requirement for NEW on-chain
+  submissions; no treasury/payout/user key; no mainnet attempted here.
+- To reproduce on your own funded isolated devnet key (NOT done here; no new
+  wallet generated/spent), set:
 
 ```bash
 MARKET_COMMITMENTS_ENABLED=1
@@ -190,7 +208,9 @@ MARKET_COMMITMENT_KEYFILE=/absolute/path/to/devnet-commitment-keypair.json
 ```
 
 Never use a treasury, payout or user wallet key. No mainnet submission was
-attempted.
+attempted. The funded `BhAYXich4daBCDcEPmg1BpjYnLvsybiDKcRaFMrxGKJX` is the
+other agent's existing isolated Devnet key; we did not generate or spend with a
+new one.
 
 ## Reproducible demo
 
@@ -269,7 +289,7 @@ Open:
 7. **70–82 s — Terminal.** Show the professional overview, experiment protocol,
    freshness and mobile layout.
 8. **82–90 s — Close.** "Paper-only research, real Solana data, timestamped
-   claims. PR #127." Paper-only; do not claim profit, resolved accuracy or on-chain verification.
+   claims. PR #127." Paper-only; do not claim profit or resolved accuracy; on-chain integrity is separate from forecast correctness.
 
 ## X / social draft
 
@@ -285,7 +305,7 @@ Open:
 >
 > PR #127 · paper only.
 
-Official rules verified; submitter must still confirm eligibility and submit before deadline. Do not claim profitable performance, resolved-market accuracy, or on-chain verification.
+Official rules verified; submitter must still confirm eligibility and submit before deadline. Do not claim profitable performance or resolved-market accuracy. On-chain integrity (a recorded forecast can't be altered) is separate from forecast correctness.
 
 ## Production checklist
 
@@ -306,13 +326,15 @@ Official rules verified; submitter must still confirm eligibility and submit bef
 
 ## Known blockers and limitations
 
-1. **No funded devnet signer** — the signed Memo transaction reached Devnet
-   simulation and was rejected only for fee payment; the recorded run is
-   hash-only until a funded account is supplied.
+1. **On-chain (Devnet) evidence exists; production funding still operator-set**
+   — a finalized Devnet Memo commitment is verified (see Solana commitment
+   result). NOT a claim of profit/accuracy. For NEW production on-chain
+   submissions a funded isolated `MARKET_COMMITMENT_KEYFILE` (+ optional
+   mainnet opt-in) is required; off-chain hash fallback otherwise. No mainnet.
 2. **No resolved-market archive from Jupiter** — historical replay cannot be
    reconstructed; the UI says so instead of fabricating performance.
 3. **No resolved forecasts yet** — Brier, accuracy and calibration are empty by
-   design.
+   design. The on-chain market `POLY-7581272` is still `open`/`result=null`.
 4. **Illiquid best bid** — one open position marked at $0 because the best bid
    was zero; equity is conservative and the caveat is documented.
 5. **Local model quality** — a 3B model produced plausible but variable

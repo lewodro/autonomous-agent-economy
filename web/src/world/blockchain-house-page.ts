@@ -94,7 +94,30 @@ interface LiveSnapshot {
     trend?: { change24h?: number | null } | null;
   }>;
   commitments?: { hashed?: number; onChain?: number };
+  verification?: {
+    hashed?: number;
+    onChain?: number;
+    latest?: VerificationSummary | null;
+    latestOnChain?: VerificationSummary | null;
+  };
   scheduler?: { running?: boolean };
+}
+
+interface VerificationSummary {
+  decisionId?: string;
+  ok?: boolean;
+  reason?: string | null;
+  storedHash?: string;
+  recomputedHash?: string;
+  hashMatches?: boolean;
+  memoMatches?: boolean | null;
+  signature?: string | null;
+  cluster?: string | null;
+  finalized?: boolean;
+  explorerUrl?: string | null;
+  solscanUrl?: string | null;
+  confirmationStatus?: string | null;
+  finalizedAt?: string | null;
 }
 
 let exhibitRequest = 0;
@@ -179,6 +202,35 @@ async function renderAgentMarkets(target: HTMLDivElement, token: number): Promis
     const onChain = data.commitments?.onChain ?? 0;
     footer.textContent = `${hashed} hashed forecasts · ${onChain} Devnet commitments · ${data.scheduler?.running ? 'scheduler running' : 'scheduler idle'}`;
     panel.append(footer);
+
+    const verification = data.verification?.latestOnChain || data.verification?.latest;
+    if (verification) {
+      const proof = document.createElement('div');
+      proof.className = 'market-live__verification';
+      const title = document.createElement('strong');
+      title.textContent = onChain > 0 ? 'DEVNET MEMO VERIFICATION' : 'FORECAST HASH VERIFICATION';
+      const status = document.createElement('span');
+      status.textContent = `hash ${verification.hashMatches ? 'matches' : 'does not match'} · memo ${verification.memoMatches === true ? 'matches' : verification.memoMatches === false ? 'does not match' : 'not checked on chain'} · ${verification.confirmationStatus || verification.reason || 'not on chain'}`;
+      proof.append(title, status);
+      const hash = document.createElement('code');
+      hash.textContent = (verification.storedHash || '').slice(0, 32);
+      proof.append(hash);
+      if (verification.signature) {
+        const link = document.createElement('a');
+        link.href = verification.solscanUrl || verification.explorerUrl || `https://solscan.io/tx/${verification.signature}?cluster=devnet`;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = 'VIEW ON SOLSCAN →';
+        proof.append(link);
+      }
+      const independent = document.createElement('a');
+      independent.href = `/api/agent-markets/v1/verify/${encodeURIComponent(verification.decisionId || '')}`;
+      independent.target = '_blank';
+      independent.rel = 'noopener noreferrer';
+      independent.textContent = 'INDEPENDENT VERIFICATION API →';
+      proof.append(independent);
+      panel.append(proof);
+    }
   } catch {
     if (token !== exhibitRequest) return;
     panel.replaceChildren();
@@ -208,7 +260,7 @@ function showExhibit(id: string): void {
     actions.append(link);
   }
   if (id === 'agent-markets') void renderAgentMarkets(body, token);
-  const note = paragraph('Read-only exhibit. No wallet connection, signature or transaction is requested.');
+  const note = paragraph('Read-only exhibit. No wallet connection or transaction signature request is made.');
   note.className = 'blockchain-disclaimer';
   body.append(note);
 }
