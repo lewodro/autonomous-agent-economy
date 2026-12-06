@@ -239,7 +239,7 @@ transport and signing path up to fee payment, but a funded signer is still
 needed for a confirmed commitment. The faucet required GitHub authentication
 and no funded key was available. The code also covers signature, submission,
 confirmation and verification through injected-RPC tests; the recorded research
-run below is honestly hash-only.
+run below is honestly hash-only; a separate finalized Devnet memo commitment is verified in `docs/evidence/`.
 
 ## Historical replay
 
@@ -340,7 +340,7 @@ not re-prompted to make the table look better.
 The remaining six decisions were policy abstentions (low edge, confidence or
 market conditions). Every one of the fourteen decisions carries a SHA-256
 commitment; all fourteen verified `yes · hash matches payload`; all fourteen
-are off-chain because no funded devnet signer was available.
+are off-chain for this paper run; a separate finalized Devnet memo commitment is verified in `docs/evidence/`.
 
 Recorded portfolio state at capture (best-bid marking, before any resolution):
 
@@ -484,10 +484,16 @@ The in-house east-wall door in the unchanged Blockchain House hall:
 - Markets are chosen from trending/live events and may not be representative.
 - Historical replay is not available from Jupiter; no synthetic performance is
   shown.
-- On-chain commitments are implemented and tested. Devnet accepted the signed
-  transaction for simulation but rejected fee payment from the unfunded probe
-  account; the recorded run is hash-only because no funded devnet signer was
-  available.
+- On-chain commitments are implemented and tested. The standalone paper run
+  recorded here is hash-only (`OFF-CHAIN · HASH ONLY`); **separately**, a real
+  **finalized Solana Devnet Memo commitment** (`docs/evidence/pr127-onchain-forecast.json`,
+  transaction `5bUDtto...iFH`, Solscan `...?cluster=devnet`, hash `aa0e9a3f...6d0d`,
+  no transfer, committed before market close + before any `result`) was
+  independently re-verified via Devnet RPC + `scripts/verify-forecast-commitment.js`
+  (`docs/evidence/pr127-onchain-verification.json`). On-chain is **integrity**,
+  not profitable performance or resolved accuracy; that on-chain run was NOT
+  blind. Off-chain hash fallback is always safe. Production on-chain needs a
+  funded isolated `MARKET_COMMITMENT_KEYFILE`; no mainnet; no treasury key.
 - The terminal is read-only with respect to funds. There is no wallet connect,
   order signing, deposit, withdrawal or payout path.
 - The module is not a public trading service and does not claim hackathon

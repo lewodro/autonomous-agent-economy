@@ -1427,6 +1427,10 @@
 .market-live__price{white-space:nowrap;color:#9fd3ae}
 .market-live__status{margin:0;font-size:8.5px;line-height:1.5;color:#a9bab5}
 .market-live__footer{margin:0;font-size:8px;color:#7f928d}
+.market-live__verification{display:grid;gap:3px;margin-top:6px;padding-top:6px;border-top:1px dashed #3a5142;font-size:8px;color:#a9bab5}
+.market-live__verification strong{color:var(--mr-gold,#e7b56b);letter-spacing:.13em}
+.market-live__verification code{font-size:7.5px;color:#8fd6a0;word-break:break-all}
+.market-live__verification a{color:#9fd3ae;font-size:8px}
 @media(max-width:520px){.market-live__agents{grid-template-columns:1fr}.market-live__market{flex-direction:column;gap:2px}}
 
 /* First-time visitor demo mode and explicit evidence boundaries. */

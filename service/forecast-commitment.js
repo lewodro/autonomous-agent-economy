@@ -1,10 +1,14 @@
 /**
  * Lightweight, read-only forecast commitments for Solana.
  *
- * A forecast is canonicalized, SHA-256 hashed and written to Solana as a Memo
- * transaction. The memo carries the hash and (when it fits) the canonical
+ * A forecast is canonicalized, SHA-256 hashed and written to Solana as an SPL
+ * Memo transaction. The memo carries the hash and (when it fits) the canonical
  * payload, so anyone can fetch the transaction from an explorer, recompute the
- * hash from the revealed forecast and compare it with the on-chain memo.
+ * hash from the revealed forecast and compare it with the on-chain memo. The
+ * fee payer is a Devnet-only keypair (pre-funded existing wallet, isolated seed,
+ * or ephemeral fallback); there is no transfer, no token, no custody, no user
+ * wallet connection and no mainnet path. It cannot move value beyond the
+ * 5,000-lamport memo fee on Devnet.
  *
  * This module never trades, never touches the treasury and never asks for a
  * wallet. It signs only with an isolated development key supplied through
@@ -18,7 +22,7 @@ import path from 'node:path';
 
 export const MEMO_PROGRAM_ID = 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr';
 export const DEVNET_RPC = 'https://api.devnet.solana.com';
-export const EXPLORER = 'https://explorer.solana.com';
+export const EXPLORER = 'https://solscan.io';
 const ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
 const DEFAULT_RPC = {
   devnet: DEVNET_RPC,
@@ -506,7 +510,12 @@ export class DevnetRpc {
   async health() { return this.call('getHealth'); }
   async airdrop(address, lamports = 10_000_000) { return this.call('requestAirdrop', [address, lamports]); }
   async balance(address) { return this.call('getBalance', [address, { commitment: 'confirmed' }]); }
-  async latestBlockhash() { return this.call('getLatestBlockhash', [{ commitment: 'finalized' }]); }
+  async latestBlockhash() {
+    const result = await this.call('getLatestBlockhash', [{ commitment: 'finalized' }]);
+    // Real Solana RPC wraps the blockhash in `value`; tests and adapters may
+    // return the compact shape directly.
+    return result?.value ? { ...result, ...result.value } : result;
+  }
   async sendTransaction(transaction) {
     return this.call('sendTransaction', [encodeBase58(transaction), { encoding: 'base58', preflightCommitment: 'confirmed' }]);
   }
@@ -602,6 +611,7 @@ export async function commitForecastHash({
     airdropSignature,
     airdropError: airdropError ? String(airdropError.message || airdropError) : null,
     explorerUrl: `${EXPLORER}/tx/${signature}?cluster=devnet`,
+    solscanUrl: `${EXPLORER}/tx/${signature}?cluster=devnet`,
     program: MEMO_PROGRAM_ID,
     instructions: ['memo'],
     noTransfer: true,
@@ -629,15 +639,17 @@ export function verifyForecastProof(decision, {transaction = null} = {}) {
     const text = memo?.parsed ?? memo?.data ?? null;
     if (typeof text === 'string') memoMatches = text.includes(storedHash);
   }
-  const finalized = Boolean(transaction) && transaction?.transaction?.message != null;
+  const transactionSuccess = !transaction || transaction?.meta?.err == null;
+  const finalized = Boolean(transaction) && transaction?.transaction?.message != null && transactionSuccess;
   return {
-    ok: hashMatches && memoMatches !== false && (!transaction || finalized),
+    ok: hashMatches && memoMatches !== false && transactionSuccess && (!transaction || finalized),
     storedHash,
     recomputedHash,
     hashMatches,
     memoMatches,
     signature: onChain?.signature || null,
     cluster: onChain?.cluster || null,
+    transactionSuccess,
     finalized,
     reason: !hashMatches ? 'HASH_MISMATCH'
       : memoMatches === false ? 'MEMO_MISMATCH'
