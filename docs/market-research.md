@@ -537,3 +537,46 @@ See also `docs/agent-markets-hackathon.md`, `docs/agent-markets-production.md`
 and `docs/hackathon-submission.md`, plus the standalone tools
 `scripts/market-commitment-demo.js`, `scripts/verify-forecast-commitment.js`
 and `scripts/market-model-comparison.js`.
+
+## Release-correctness update (no new features)
+
+Final release-blocking corrections to the simulated execution + freshness rules
+(PR #127 only). **No new wallet, no extra SOL, no on-chain repeat, production
+untouched.**
+
+1. **Executable liquidity required.** A simulated fill is rejected when
+   executable liquidity is missing, insufficient, or zero. Jupiter
+   `GET /orderbook/{marketId}` returns **bids** on both sides
+   (`yes_dollars`/`no_dollars`, `[price, quantity]`, ascending); `buyYesPriceUsd`
+   /`buyNoPriceUsd` are executable asks; buying YES consumes NO-side bids,
+   buying NO consumes YES-side bids. We require positive orderbook depth + USD
+   and enough size for the simulated notional; orderbook unavailable falls back
+   to recorded `liquidity` totals, but empty/zero is NOT executable. Reasons
+   `no_executable_liquidity` / `insufficient_liquidity`. (See `executableLiquidity`.)
+2. **Explicit quote expiration.** Price + orderbook timestamps must be within
+   `QUOTE_MAX_AGE_MS` (15s); otherwise `quote_expired`.
+3. **Revalidation after inference.** Serial model calls can take tens of
+   seconds. After inference, before any execution, the market + orderbook are
+   **re-fetched and re-validated** (still open/unresolved/live/liquid, fresh
+   quote); revalidation failure → abstain. (`_revalidateExecutableMarket`.)
+4. **Original snapshot preserved.** The pre-inference market snapshot is kept
+   for scientific evaluation + the pre-outcome commitment; execution uses the
+   revalidated quote.
+5. **Freshness from timestamps.** `LIVE`/`STALE`/`UNAVAILABLE` are derived from
+   actual `fetchedAt`/`liquidityFetchedAt`, not a stored label. `LIVE_TTL_MS`
+   15s, `STALE_TTL_MS` 10min. A **restored hour-old snapshot is not `LIVE`.**
+   Applied on `_runAgentOnMarket`, `assessForecast`, `openPaperPosition`, and
+   **public API** (`publicMarket`, snapshot `source`, `marketDetail`). `STALE`
+   cannot trigger simulated execution. (`freshnessKind`, `effectiveSourceKind`.)
+
+**Audit of previously recorded paper fills** (originals preserved, not edited):
+re-checked against corrected rules in `docs/evidence/corrected-rules-audit.json`.
+Recorded fills were made before these rules and on snapshots with **no
+executable orderbook depth** (`orderbook.totalUsd=0`, `liquidity.totalUsd=0`);
+under corrected rules **0 of 6** recorded fills would still qualify
+(`no_executable_liquidity`). Disclosed, not hidden. The **finalized Solana
+commitment is unaffected** (it commits a *forecast*, not a fill; that market was
+an **abstain**, `result=null`; on-chain integrity != forecast correctness !=
+executable liquidity). **Not** a claim of profitable performance or
+resolved-market accuracy; 0 resolved. Regression tests:
+`test/market-release-correctness.test.js`.

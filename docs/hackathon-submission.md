@@ -360,3 +360,31 @@ npx node --test \
 Focused result: **44/44 pass**. Full suite is run before the final push.
 Browser verification: **18/18 checks pass**, including walking to a station,
 pressing E and reading real data, plus hash verification of all commitments.
+
+## Release-correctness update
+
+Final release-blocking fixes (no new features). Simulated execution now:
+**rejects fills when executable liquidity is missing/insufficient/zero**
+(Jupiter orderbook bids + executable asks + recorded `liquidity`, enough size);
+**enforces explicit quote expiration** (`QUOTE_MAX_AGE_MS` 15s); **revalidates
+the market + execution quote after model inference** before executing
+(re-fetch market + orderbook; revalidation failure → abstain); **preserves the
+original pre-inference snapshot** for scientific evaluation + pre-outcome
+commitment; **derives LIVE/STALE/UNAVAILABLE from actual timestamps**
+(`LIVE_TTL_MS` 15s / `STALE_TTL_MS` 10min), including restored snapshots and
+public API responses; **stale cannot trigger simulated execution**. Regression
+tests `test/market-release-correctness.test.js`. 
+
+**Audit:** previously recorded paper fills (incl. `docs/evidence/quant-live-trade.json`
+and `artifacts/market-research-demo-final`) are **preserved unchanged** but were
+re-checked; originals were on snapshots with no executable orderbook depth;
+**0 of 6 recorded fills would still qualify** under corrected rules — disclosed
+in `docs/evidence/corrected-rules-audit.json`. **Not** claiming profitable
+performance or resolved accuracy; 0 resolved. **Finalized Solana commitment
+unaffected** (commits a *forecast*; on-chain abstain market; integrity !=
+correctness != liquidity; re-verified `docs/evidence/pr127-onchain-verification.json`).
+
+**TTT/Compound browser:** node tests `tictactoe`/`compound-game` pass;
+`scripts/world-browser-ci.js` passes on branch AND baseline `main`
+(intermittent issue not reproducible; no changes made; not unrelated feature
+work). No new feature.

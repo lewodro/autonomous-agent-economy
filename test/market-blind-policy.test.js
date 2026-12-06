@@ -11,7 +11,7 @@ const market = {
   marketId: 'POLY-1-0', question: 'Will the home team win?',
   status: 'open', closeTime: Math.floor(now / 1000) + 86_400,
   impliedYes: 0.5, result: null,
-  source: {kind: 'live', fetchedAt: '2026-12-04T09:59:00.000Z'},
+  source: {kind: 'live', fetchedAt: '2026-12-04T10:00:00.000Z'},
   rules: ['Resolves YES if the home team wins in regulation.'],
   volumeUsd: 120_000, liquidity: {totalUsd: 30_000},
 };
