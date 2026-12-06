@@ -126,6 +126,14 @@ export const BLOCKCHAIN_EXHIBITS: BlockchainExhibit[] = [
   },
 ];
 
+/**
+ * The research-wing door sits on the east wall of the main hall. It is not a
+ * sixth exhibit: it is an ordinary door to the connected annex, so the merged
+ * five-exhibit contract and paths through the hall stay intact.
+ */
+export const BLOCKCHAIN_RESEARCH_DOOR: Position = { x: 798, y: 438 };
+export const BLOCKCHAIN_RESEARCH_INTERACTION: Position = { x: 766, y: 438 };
+
 /** Interior geometry is shared by the page renderer and its collision tests. */
 export const BLOCKCHAIN_INTERIOR = {
   width: 832, height: 512, tile: 32,

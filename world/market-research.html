@@ -25,6 +25,36 @@
     <p id="mr-status" class="mr-status" role="status" aria-live="polite">Reading the research ledger…</p>
     <p id="mr-notice" class="mr-notice"></p>
 
+    <section class="mr-hero" aria-label="Research status at a glance">
+      <div class="mr-hero-stat">
+        <span>MARKET SOURCE</span>
+        <strong id="mr-hero-source">—</strong>
+        <small id="mr-hero-fresh">No snapshot yet</small>
+      </div>
+      <div class="mr-hero-stat">
+        <span>PAPER EQUITY</span>
+        <strong id="mr-hero-equity">—</strong>
+        <small id="mr-hero-roi">Simulated portfolios</small>
+      </div>
+      <div class="mr-hero-stat">
+        <span>MODEL CALIBRATION</span>
+        <strong id="mr-hero-brier">—</strong>
+        <small id="mr-hero-resolved">No resolved forecasts</small>
+      </div>
+      <div class="mr-hero-stat">
+        <span>FORECAST COMMITMENTS</span>
+        <strong id="mr-hero-commit">—</strong>
+        <small id="mr-hero-commit-state">Hash-only fallback</small>
+      </div>
+      <div class="mr-hero-stat">
+        <span>EXECUTION MODE</span>
+        <strong>PAPER</strong>
+        <small id="mr-hero-mode">Blind forecast · deterministic risk</small>
+      </div>
+    </section>
+
+    <p id="mr-protocol" class="mr-protocol">BLIND FORECAST · DETERMINISTIC EXECUTION · BASELINE CONTROL · REPLAY NOT YET AVAILABLE · NO WALLET PATH</p>
+
     <section class="mr-top" aria-label="Markets and agents">
       <section class="mr-panel mr-markets-panel">
         <div class="mr-panel-head">
@@ -53,6 +83,16 @@
           <span class="mr-chip">LOWER BRIER IS BETTER</span>
         </div>
         <div id="mr-leaderboard" class="mr-leaderboard"></div>
+        <div id="mr-calibration" class="mr-calibration"></div>
+      </section>
+
+      <section class="mr-panel">
+        <div class="mr-panel-head">
+          <h2>FORECAST COMMITMENTS</h2>
+          <span id="mr-commit-count" class="mr-chip">—</span>
+        </div>
+        <p class="mr-help">Every model forecast is canonicalized and hashed. A Solana Memo transaction is written only when a dedicated commitment key is configured; otherwise the hash is clearly labelled off-chain. The baseline control is never presented as on-chain model output.</p>
+        <ol id="mr-commitments" class="mr-commitments"></ol>
       </section>
 
       <section class="mr-panel">
