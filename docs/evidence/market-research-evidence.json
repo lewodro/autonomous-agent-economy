@@ -689,7 +689,28 @@
           "model": "qwen2.5:1.5b"
         },
         "preOutcome": true,
-        "onChain": null
+        "onChain": {
+          "network": "devnet",
+          "cluster": "devnet",
+          "signature": "5bUDttoCK2pGL6uqiExJBBFpeQqjZHXHfPftRm6YkoR13C7Wy7Bd7Q6gdvd16A1BmU9emNE1UJ63czfGPKNv8iFH",
+          "slot": 530057944,
+          "confirmationStatus": "finalized",
+          "finalizedAt": "2026-12-06T09:27:49.245Z",
+          "committedAt": "2026-12-06T09:27:49.251Z",
+          "blockhash": "GFG8SRQDmyreS3HaEzYCQVwrz226U6mqbDr9G9evCifg",
+          "lastValidBlockHeight": 517110972,
+          "memo": "LASTSEAT:aa0e9a3f986645f08e341ef3b3e003936428bc541472444096562ec48b1e6d0d",
+          "hash": "aa0e9a3f986645f08e341ef3b3e003936428bc541472444096562ec48b1e6d0d",
+          "decisionId": "dec-mx9x2pim-668a3ef7",
+          "feePayer": "BhAYXich4daBCDcEPmg1BpjYnLvsybiDKcRaFMrxGKJX",
+          "explorerUrl": "https://solscan.io/tx/5bUDttoCK2pGL6uqiExJBBFpeQqjZHXHfPftRm6YkoR13C7Wy7Bd7Q6gdvd16A1BmU9emNE1UJ63czfGPKNv8iFH?cluster=devnet",
+          "solscanUrl": "https://solscan.io/tx/5bUDttoCK2pGL6uqiExJBBFpeQqjZHXHfPftRm6YkoR13C7Wy7Bd7Q6gdvd16A1BmU9emNE1UJ63czfGPKNv8iFH?cluster=devnet",
+          "program": "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr",
+          "instructions": [
+            "memo"
+          ],
+          "noTransfer": true
+        }
       },
       "outcome": null
     },
@@ -1496,7 +1517,7 @@
   },
   "commitments": {
     "hashed": 13,
-    "onChain": 0
+    "onChain": 1
   },
   "capabilities": {
     "modelsConfigured": true,

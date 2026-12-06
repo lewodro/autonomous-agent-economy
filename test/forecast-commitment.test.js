@@ -130,3 +130,19 @@ test('finalization can be required before a commitment is reported', async () =>
   assert.ok(result.finalizedAt);
   assert.equal(calls, 2);
 });
+
+test('latestBlockhash normalizes real Solana RPC result.value shape', async () => {
+  const blockhash = base58Encode(Buffer.alloc(32, 9));
+  const rpc = new DevnetRpc({
+    fetchImpl: async () => ({
+      ok: true,
+      async json() {
+        return {jsonrpc:'2.0', id:1, result:{context:{slot:42}, value:{blockhash, lastValidBlockHeight:123}}};
+      },
+    }),
+  });
+  const latest = await rpc.latestBlockhash();
+  assert.equal(latest.blockhash, blockhash);
+  assert.equal(latest.lastValidBlockHeight, 123);
+  assert.equal(base58Decode(latest.blockhash).length, 32);
+});
