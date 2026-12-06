@@ -127,6 +127,40 @@ interface LeaderboardRow {
   decisions: number;
 }
 
+interface VerificationSummary {
+  hashed: number;
+  onChain: number;
+  latest?: {
+    decisionId?: string;
+    ok?: boolean;
+    reason?: string | null;
+    storedHash?: string;
+    recomputedHash?: string;
+    hashMatches?: boolean;
+    memoMatches?: boolean | null;
+    signature?: string | null;
+    cluster?: string | null;
+    explorerUrl?: string | null;
+  } | null;
+}
+
+type ViewMode = 'live' | 'evidence';
+
+interface Evidence {
+  generatedAt: string;
+  simulated?: boolean;
+  disclaimer?: string;
+  source?: MarketSource;
+  markets: Market[];
+  decisions: Decision[];
+  leaderboard: LeaderboardRow[];
+  resolutions?: Snapshot['resolutions'];
+  rounds?: Snapshot['rounds'];
+  feedback?: Snapshot['feedback'];
+  verification?: VerificationSummary;
+  model?: {name?: string; provider?: string};
+}
+
 interface Snapshot {
   simulated: boolean;
   notice: string;
@@ -138,6 +172,7 @@ interface Snapshot {
   agents: Agent[];
   leaderboard: LeaderboardRow[];
   recentDecisions: Decision[];
+  rounds?: Array<Record<string, unknown>>;
   resolutions: Array<{marketId: string; question: string; result: 'yes' | 'no'; observedAt: string; resolveAt?: string | null}>;
   feedback: {count: number; averageRating: number | null; comparisons: {a: number; b: number; tie: number}};
   capabilities: {
@@ -150,6 +185,8 @@ interface Snapshot {
     decisionCapacity?: number;
     autoRefreshMs?: number;
   };
+  verification?: VerificationSummary | null;
+  recorded?: boolean;
 }
 
 interface MarketDetail {
@@ -239,6 +276,8 @@ let selectedMarketId: string | null = null;
 let detail: MarketDetail | null = null;
 let busy = false;
 let autoSelected = false;
+let mode: ViewMode = 'live';
+let evidenceData: Evidence | null = null;
 
 function setStatus(message: string, error = false): void {
   const node = $('mr-status');
@@ -250,14 +289,91 @@ function setBusy(next: boolean): void {
   busy = next;
   const refresh = $<HTMLButtonElement>('mr-refresh');
   const round = $<HTMLButtonElement>('mr-round');
-  const canOperate = snapshot?.capabilities.canOperate === true;
+  const canOperate = mode === 'live' && snapshot?.capabilities.canOperate === true;
   refresh.disabled = busy || !canOperate;
   round.disabled = busy || !canOperate;
   if (!canOperate) {
-    const reason = snapshot?.capabilities.modelReason || 'Operator access is required on this deployment.';
+    const reason = mode === 'evidence'
+      ? 'Recorded evidence is read-only. Switch to the live terminal to run research actions.'
+      : (snapshot?.capabilities.modelReason || 'Operator access is required on this deployment.');
     round.title = reason;
-    refresh.title = 'Operator access is required on this deployment.';
+    refresh.title = reason;
   }
+}
+
+function renderMode(data: Snapshot): void {
+  const banner = $('mr-mode-banner');
+  banner.className = `mr-mode-banner mr-mode-banner--${mode}`;
+  if (mode === 'evidence') {
+    banner.textContent = 'RECORDED EVIDENCE · These forecasts were made at the timestamps shown. This is not live market data and no new decision is being made.';
+  } else {
+    const kind = sourceKind(data.source);
+    banner.textContent = kind === 'live'
+      ? 'LIVE TERMINAL · Prices are read from Jupiter now. Portfolios, fees and fills are simulated only.'
+      : kind === 'stale'
+        ? 'STALE SNAPSHOT · Showing the last successful market data. No new position can be opened on stale data.'
+        : 'MARKET DATA UNAVAILABLE · No current Jupiter snapshot is shown. Recorded evidence remains available from the button above.';
+  }
+  $('mr-live-view').classList.toggle('is-active', mode === 'live');
+  $('mr-evidence-view').classList.toggle('is-active', mode === 'evidence');
+  const form = document.getElementById('mr-feedback-form') as HTMLFormElement | null;
+  if (form) form.hidden = mode === 'evidence';
+}
+
+function renderGuide(data: Snapshot): void {
+  const box = $('mr-demo-guide');
+  box.replaceChildren();
+  const head = el('div', 'mr-demo-head');
+  head.append(el('span', 'mr-demo-kicker', mode === 'evidence' ? 'RECORDED EVIDENCE · NOT LIVE' : 'FIRST VISIT · 60 SECOND GUIDE'));
+  head.append(el('h2', '', mode === 'evidence' ? 'What you are looking at' : 'How this research floor works'));
+  box.append(head);
+
+  const steps = mode === 'evidence' ? [
+    ['1 · The market', 'Prices and probabilities below were captured from Jupiter at the recorded time. They are a replay, not a live quote.'],
+    ['2 · The agents', 'Three Last Seat identities and one market-implied control made the forecasts shown, with model identity and latency recorded.'],
+    ['3 · The decisions', 'Every estimate, edge decision and simulated position is historical. Abstentions and model failures are kept, not hidden.'],
+    ['4 · Verification', 'Each decision carries a SHA-256 hash. The panel below recomputes it and shows whether a Devnet memo was actually confirmed.'],
+  ] : [
+    ['1 · The market', 'Real Jupiter prices and orderbook depth appear on the left. "LIVE" means fetched in the last refresh; "STALE" means no new snapshot.'],
+    ['2 · The agents', 'Trader, Analyst and Quant observe the same market independently. The baseline simply follows the market-implied probability.'],
+    ['3 · The decision', 'A model estimate only becomes a simulated position when it clears its edge, confidence and risk limits. No wallet or real order is involved.'],
+    ['4 · The evidence', 'Use "RECORDED EVIDENCE" to inspect a committed run, or run a research round if you have operator access. Forecast hashes are auditable.'],
+  ];
+  const list = el('div', 'mr-demo-steps');
+  for (const [title, body] of steps) {
+    const item = el('div', 'mr-demo-step');
+    item.append(el('strong', '', title), el('p', '', body));
+    list.append(item);
+  }
+  box.append(list);
+
+  const verification = data.verification;
+  const proof = el('div', 'mr-demo-verification');
+  proof.append(el('strong', '', 'FORECAST VERIFICATION'));
+  if (!verification) {
+    proof.append(el('p', '', 'No forecast commitment information is available yet.'));
+  } else {
+    proof.append(el('p', '', `${verification.hashed} hashed forecast${verification.hashed === 1 ? '' : 's'} · ${verification.onChain} with a Devnet memo signature.`));
+    const latest = verification.latest;
+    if (latest) {
+      const status = latest.reason === 'NOT_COMMITTED_ON_CHAIN'
+        ? 'Hash recomputes correctly; no on-chain memo has been confirmed.'
+        : latest.hashMatches
+          ? `Hash recomputes correctly. Status: ${latest.reason || 'verified'}.`
+          : 'Stored hash does not match its payload.';
+      proof.append(el('p', '', status));
+      proof.append(el('code', '', String(latest.storedHash || '').slice(0, 24)));
+      if (latest.signature && latest.explorerUrl) {
+        const link = el('a', '', 'VIEW ON SOLSCAN');
+        link.href = latest.explorerUrl;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        proof.append(link);
+      }
+    }
+  }
+  box.append(proof);
+  box.append(el('p', 'mr-demo-note', 'Live data, recorded evidence, historical replay and simulated trading are different things. The banner above always tells you which one you are reading.'));
 }
 
 function renderStatus(data: Snapshot): void {
@@ -279,6 +395,39 @@ function renderStatus(data: Snapshot): void {
   $('mr-feedback-count').textContent = data.feedback.count
     ? `${data.feedback.count} · avg ${data.feedback.averageRating ?? '—'}`
     : '0';
+}
+
+function renderRecordedDetail(marketId: string): void {
+  const box = $('mr-market-detail');
+  const market = evidenceData?.markets.find(item => item.marketId === marketId);
+  if (!market) {
+    box.replaceChildren(el('p', 'mr-empty', 'This market is not part of the recorded evidence.'));
+    return;
+  }
+  const wrapper = el('div', 'mr-recorded-detail');
+  wrapper.append(el('p', 'mr-warning', 'RECORDED SNAPSHOT · Not a live Jupiter quote. Prices below were captured at the timestamp shown.'));
+  const head = el('div', 'mr-detail-head');
+  const title = el('div');
+  title.append(el('h3', '', market.question));
+  if (market.eventTitle) title.append(el('p', 'mr-subtle', market.eventTitle));
+  head.append(title, sourceChip({...(market.source || {}), kind: 'stale', note: 'Recorded market snapshot'}));
+  wrapper.append(head);
+  const prices = el('div', 'mr-price-grid');
+  const yes = el('div', 'mr-price-card mr-price-card--yes');
+  yes.append(el('span', 'mr-price-label', 'RECORDED YES'), el('strong', '', pct(market.impliedYes)));
+  const no = el('div', 'mr-price-card mr-price-card--no');
+  no.append(el('span', 'mr-price-label', 'RECORDED NO'), el('strong', '', pct(market.impliedNo)));
+  prices.append(yes, no);
+  wrapper.append(prices);
+  wrapper.append(el('p', 'mr-subtle', `Captured ${shortTime(market.source?.fetchedAt || evidenceData?.source?.fetchedAt)} · volume ${money(market.volumeUsd)}`));
+  const related = (evidenceData?.decisions || []).filter(decision => decision.marketId === marketId).slice(0, 8);
+  if (related.length) {
+    const forecasts = el('div', 'mr-detail-forecasts');
+    forecasts.append(el('h4', '', 'RECORDED AGENT FORECASTS'));
+    for (const decision of related) forecasts.append(renderDecision(decision, true));
+    wrapper.append(forecasts);
+  }
+  box.replaceChildren(wrapper);
 }
 
 function renderMarkets(data: Snapshot): void {
@@ -306,7 +455,8 @@ function renderMarkets(data: Snapshot): void {
       selectedMarketId = market.marketId;
       detail = null;
       renderMarkets(data);
-      void selectMarket(market.marketId);
+      if (mode === 'evidence') renderRecordedDetail(market.marketId);
+      else void selectMarket(market.marketId);
     });
     list.append(button);
   }
@@ -605,8 +755,73 @@ function renderFeedbackControls(data: Snapshot): void {
   if (submit) submit.disabled = disabled;
 }
 
+function evidenceToSnapshot(evidence: Evidence): Snapshot {
+  const decisions = evidence.decisions || [];
+  const leaderboard = evidence.leaderboard || [];
+  const agents = leaderboard.map(row => {
+    const own = decisions.filter(decision => decision.agentId === row.agentId);
+    return {
+      id: row.agentId,
+      profile: {
+        id: row.agentId,
+        slug: row.agentId,
+        name: row.name,
+        strategy: row.baseline ? 'Deterministic market-implied control' : 'Model-driven research',
+        baseline: Boolean(row.baseline),
+      },
+      status: {kind: 'recorded', message: 'Historical decisions · no inference running'},
+      metrics: {
+        equity: row.equity,
+        cash: 0,
+        openValue: 0,
+        invested: 0,
+        totalPnl: 0,
+        roi: row.roi,
+        feesPaid: 0,
+        maxDrawdownPct: row.maxDrawdownPct,
+        decisions: row.decisions,
+        openPositions: 0,
+        resolvedPositions: 0,
+        wins: 0,
+        losses: 0,
+        accuracy: row.accuracy,
+        brier: row.brier,
+        calibration: [],
+      },
+      positions: [],
+      recentDecisions: own.slice(0, 5),
+    };
+  });
+  return {
+    simulated: true,
+    notice: 'RECORDED EVIDENCE · Not live market data. Decisions were made at the timestamps shown; portfolios and fills are simulated.',
+    generatedAt: evidence.generatedAt,
+    startingCash: 1000,
+    source: {...(evidence.source || {}), kind: 'stale', note: 'Recorded evidence — not a live snapshot'},
+    marketsFetchedAt: evidence.source?.fetchedAt || null,
+    markets: (evidence.markets || []).map(market => ({...market, source: {...(market.source || {}), kind: 'stale', note: 'Recorded market snapshot'}})),
+    agents,
+    leaderboard,
+    recentDecisions: decisions.slice(0, 30),
+    resolutions: evidence.resolutions || [],
+    rounds: evidence.rounds || [],
+    feedback: evidence.feedback || {count: 0, averageRating: null, comparisons: {a: 0, b: 0, tie: 0}},
+    capabilities: {
+      modelsConfigured: true,
+      modelProvider: evidence.model?.provider || 'recorded',
+      modelName: evidence.model?.name || 'recorded',
+      modelReason: null,
+      canOperate: false,
+    },
+    verification: evidence.verification || null,
+    recorded: true,
+  };
+}
+
 function render(data: Snapshot): void {
   snapshot = data;
+  renderMode(data);
+  renderGuide(data);
   renderStatus(data);
   renderMarkets(data);
   renderAgents(data);
@@ -621,7 +836,8 @@ function render(data: Snapshot): void {
     if (first) {
       selectedMarketId = first.marketId;
       renderMarkets(data);
-      void selectMarket(first.marketId);
+      if (mode === 'evidence') renderRecordedDetail(first.marketId);
+      else void selectMarket(first.marketId);
     }
   }
 }
@@ -631,14 +847,40 @@ async function loadSnapshot(): Promise<void> {
   render(data);
 }
 
+async function loadData(): Promise<void> {
+  if (mode === 'evidence') {
+    if (!evidenceData) evidenceData = await api<Evidence>('/api/agent-markets/v1/evidence');
+    render(evidenceToSnapshot(evidenceData));
+    return;
+  }
+  await loadSnapshot();
+}
+
+async function setMode(next: ViewMode): Promise<void> {
+  if (mode === next) return;
+  mode = next;
+  autoSelected = false;
+  selectedMarketId = null;
+  detail = null;
+  setBusy(true);
+  setStatus(mode === 'evidence' ? 'Loading recorded evidence…' : 'Reading the research ledger…');
+  try {
+    await loadData();
+  } catch (error) {
+    setStatus(error instanceof Error ? error.message : 'The demonstration view could not be loaded.', true);
+  } finally {
+    setBusy(false);
+  }
+}
+
 async function runOperator(path: string, button: HTMLButtonElement): Promise<void> {
   if (busy) return;
   setBusy(true);
   button.classList.add('is-loading');
   try {
     await api(path, {method: 'POST', body: JSON.stringify({})});
-    await loadSnapshot();
-    if (detail) await selectMarket(detail.market.marketId);
+    await loadData();
+    if (mode === 'live' && detail) await selectMarket(detail.market.marketId);
   } catch (error) {
     setStatus(error instanceof Error ? error.message : 'The research action failed.', true);
   } finally {
@@ -648,6 +890,8 @@ async function runOperator(path: string, button: HTMLButtonElement): Promise<voi
 }
 
 function bind(): void {
+  $('mr-live-view').addEventListener('click', () => void setMode('live'));
+  $('mr-evidence-view').addEventListener('click', () => void setMode('evidence'));
   $('mr-refresh').addEventListener('click', () => void runOperator('/api/market-research/refresh', $<HTMLButtonElement>('mr-refresh')));
   $('mr-round').addEventListener('click', () => void runOperator('/api/market-research/round', $<HTMLButtonElement>('mr-round')));
 
@@ -685,7 +929,7 @@ function bind(): void {
     }).then(async result => {
       status.textContent = `Recorded ${result.id}. Thank you — this is evaluation data, not a wager.`;
       form.reset();
-      await loadSnapshot();
+      await loadData();
     }).catch(error => {
       status.textContent = error instanceof Error ? error.message : 'Feedback could not be recorded.';
     });
@@ -695,12 +939,12 @@ function bind(): void {
 async function start(): Promise<void> {
   bind();
   try {
-    await loadSnapshot();
+    await loadData();
   } catch (error) {
     setStatus(error instanceof Error ? error.message : 'The research terminal could not load.', true);
   }
   window.setInterval(() => {
-    if (!document.hidden && !busy) void loadSnapshot().catch(() => {});
+    if (mode === 'live' && !document.hidden && !busy) void loadSnapshot().catch(() => {});
   }, 15_000);
 }
 
