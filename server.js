@@ -7,7 +7,7 @@ import { constants } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { randomUUID, randomInt } from 'node:crypto';
+import { randomUUID, randomInt, timingSafeEqual } from 'node:crypto';
 import { Core } from './service/core.js';
 import { MatchRuntime } from './service/runtime.js';
 import { SessionStore } from './service/session-store.js';
@@ -44,6 +44,9 @@ import { readPayoutConfig } from './service/payout-config.js';
 import { DevnetFileSigner, RemotePayoutSigner } from './service/solana-signer.js';
 import { SolanaRpc } from './service/solana-rpc.js';
 import { SolanaPayoutService } from './service/solana-payout-service.js';
+import { JupiterMarketDataClient } from './service/market-data.js';
+import { MarketResearchService } from './service/market-research.js';
+import { verifyForecastProof, DevnetRpc } from './service/forecast-commitment.js';
 import { WORLD_QUESTS, questById, verifyQuestEvidence } from './service/world-quests.js';
 import { isPayoutAdmin, mayExecutePayout } from './service/payout-admin-auth.js';
 import { PayoutOperatorPreflight } from './service/payout-operator-preflight.js';
@@ -105,6 +108,56 @@ const treasury=new TreasuryLedger(treasuryStore,{
   network:process.env.SOLANA_NETWORK||null,
   payoutsEnabled:process.env.WORLD_SOL_PAYOUTS_ENABLED==='1',
 });
+const marketResearchStore=new WorldStore({directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'market-research',fileName:'market-research.json'});
+const marketDataClient=new JupiterMarketDataClient({apiKey:process.env.JUPITER_PREDICTION_API_KEY||''});
+const marketResearch=new MarketResearchService({
+  store:marketResearchStore,
+  feedbackCollection:durableDatabase.collection('market-feedback',{directory:path.join(directory,'market-feedback'),maxRecords:5000,maxBytes:16_384}),
+  marketData:marketDataClient,
+  production,
+  startingCash:Number(process.env.MARKET_RESEARCH_STARTING_CASH||1000),
+  marketLimit:Number(process.env.MARKET_RESEARCH_MARKET_LIMIT||4),
+  autoMs:Number(process.env.MARKET_RESEARCH_AUTO_MS||0),
+  autoRounds:process.env.MARKET_RESEARCH_AUTO_ROUNDS==='1',
+});
+const marketRefreshes=new SlidingWindowLimiter({limit:6,windowMs:60_000});
+const marketRounds=new SlidingWindowLimiter({limit:2,windowMs:60_000});
+const marketFeedbackSubmissions=new SlidingWindowLimiter({limit:30,windowMs:60_000});
+const marketCommitments=new SlidingWindowLimiter({limit:10,windowMs:60_000});
+function marketCommitmentSummary(decisions = []) {
+  const hashed = decisions
+    .filter(decision => decision?.commitment?.hash)
+    .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+  const latestOnChain = [...hashed].reverse().find(decision => decision.commitment.onChain?.signature) || null;
+  const latest = hashed[hashed.length - 1] || null;
+  const target = latestOnChain || latest;
+  const summarize = decision => ({
+    decisionId: decision.id,
+    ...verifyForecastProof(decision),
+    explorerUrl: decision.commitment?.onChain?.explorerUrl || null,
+    solscanUrl: decision.commitment?.onChain?.solscanUrl || decision.commitment?.onChain?.explorerUrl || null,
+    confirmationStatus: decision.commitment?.onChain?.confirmationStatus || null,
+    finalizedAt: decision.commitment?.onChain?.finalizedAt || null,
+  });
+  return {
+    hashed: hashed.length,
+    onChain: hashed.filter(decision => decision.commitment.onChain?.signature).length,
+    latest: target ? summarize(target) : null,
+    latestOnChain: latestOnChain ? summarize(latestOnChain) : null,
+  };
+}
+function marketResearchOperator(req){
+  const expected=process.env.MARKET_RESEARCH_OPERATOR_TOKEN;
+  const supplied=req.headers['x-market-research-token'];
+  if(expected){
+    if(typeof supplied!=='string')return false;
+    const left=Buffer.from(supplied),right=Buffer.from(expected);
+    return left.length===right.length&&timingSafeEqual(left,right);
+  }
+  if(production)return false;
+  const remote=req.socket.remoteAddress||'';
+  return remote==='127.0.0.1'||remote==='::1'||remote==='::ffff:127.0.0.1';
+}
 const clerk=createClerkVerifier({publishableKey:process.env.CLERK_PUBLISHABLE_KEY||null,authorizedParties:publicOrigins});
 const worldFarm=new WorldFarm(worldStore,{
   creditsPerMinute:Number(process.env.WORLD_CREDITS_PER_MINUTE||0),
@@ -438,6 +491,144 @@ const server = http.createServer(async (req, res) => {
       const result=await worldFarm.awardQuest(identity,{quest_id:quest.id,request_id:data.request_id});
       return json(res,200,{...result,quest},cookie);
     }
+    if(route==='/api/agent-markets/v1'||route.startsWith('/api/agent-markets/v1/')){
+      if(req.method!=='GET')return json(res,405,{error:'Agent Markets API is read-only',code:'READ_ONLY'});
+      const snapshot=marketResearch.snapshot();
+      const base={version:'v1',generatedAt:snapshot.generatedAt,simulated:true,notice:snapshot.notice};
+      const sub=route.replace(/^\/api\/agent-markets\/v1\/?/,'');
+      if(sub===''||sub==='index'){
+        return json(res,200,{...base,endpoints:[
+          '/api/agent-markets/v1/health',
+          '/api/agent-markets/v1/snapshot',
+          '/api/agent-markets/v1/agents',
+          '/api/agent-markets/v1/agents/{slug}',
+          '/api/agent-markets/v1/markets',
+          '/api/agent-markets/v1/forecasts?limit=100&agentId=&marketId=',
+          '/api/agent-markets/v1/verify/{id}',
+          '/api/agent-markets/v1/resolutions',
+          '/api/agent-markets/v1/watchlist',
+          '/api/agent-markets/v1/schema',
+        ]});
+      }
+      if(sub==='health')return json(res,200,{...base,health:marketResearch.health()});
+      if(sub==='schema')return json(res,200,{...base,openapi:'3.1.0',info:{title:'Last Seat Agent Markets API',version:'1.0.0',description:'Read-only, simulated forecast and paper-trading records. No wallet, funds or real orders.'},servers:[{url:'/api/agent-markets/v1'}],paths:{'/snapshot':{get:{summary:'Full public research snapshot'}},'/agents':{get:{summary:'Agent profiles and metrics'}},'/agents/{slug}':{get:{summary:'One agent with decision history'}},'/markets':{get:{summary:'Active market snapshots'}},'/forecasts':{get:{summary:'Timestamped forecasts with hashes and outcomes'}},'/verify/{id}':{get:{summary:'Independent hash and on-chain memo verification'}},'/resolutions':{get:{summary:'Observed real market resolutions'}},'/health':{get:{summary:'Service and scheduler health'}}}});
+      if(sub==='snapshot')return json(res,200,{...snapshot,apiVersion:'v1',verification:marketCommitmentSummary(snapshot.recentDecisions)});
+      if(sub==='evidence'){
+        try {
+          const evidence=JSON.parse(await readFile(path.join(root,'docs/evidence/market-research-evidence.json'),'utf8'));
+          return json(res,200,{...evidence,verification:marketCommitmentSummary(evidence.decisions||[]),recorded:true});
+        } catch {
+          return json(res,503,{error:'Recorded evidence is unavailable',code:'EVIDENCE_UNAVAILABLE'});
+        }
+      }
+      if(sub==='model-comparison'){
+        try {
+          return json(res,200,JSON.parse(await readFile(path.join(root,'docs/evidence/model-comparison.json'),'utf8')));
+        } catch {
+          return json(res,503,{error:'Model comparison evidence is unavailable',code:'EVIDENCE_UNAVAILABLE'});
+        }
+      }
+      if(sub.startsWith('verify/')){
+        const id=decodeURIComponent(sub.slice('verify/'.length));
+        const decision=marketResearch.publicDecisions({limit:500}).find(item=>item.id===id||(item.commitment?.hash||'').startsWith(id));
+        if(!decision)return json(res,404,{error:'Unknown forecast',code:'UNKNOWN_DECISION'});
+        const signature=decision.commitment?.onChain?.signature||null;
+        let transaction=null;let transactionError=null;
+        if(signature){
+          try {
+            const rpc=new DevnetRpc({endpoint:process.env.SOLANA_DEVNET_RPC||undefined,logger:null});
+            transaction=await rpc.transaction(signature,'finalized');
+          } catch (error) { transactionError=error.message; }
+        }
+        const proof=verifyForecastProof(decision,{transaction});
+        return json(res,200,{
+          ...base,
+          decisionId:decision.id,
+          signature,
+          solscanUrl:decision.commitment?.onChain?.solscanUrl||decision.commitment?.onChain?.explorerUrl||null,
+          proof,
+          transactionError,
+          transaction:transaction?'fetched-finalized':null,
+        });
+      }
+      if(sub==='markets'){
+        const status=url.searchParams.get('status');
+        const markets=(snapshot.markets||[]).filter(m=>!status||m.status===status);
+        return json(res,200,{...base,source:snapshot.source,marketsFetchedAt:snapshot.marketsFetchedAt,markets});
+      }
+      if(sub==='agents')return json(res,200,{...base,startingCash:snapshot.startingCash,agents:snapshot.agents,leaderboard:snapshot.leaderboard});
+      const agentMatch=sub.match(/^agents\/([a-z0-9-]{1,40})$/i);
+      if(agentMatch){
+        const agent=marketResearch.publicAgent(agentMatch[1]);
+        if(!agent)return json(res,404,{error:'Unknown agent',code:'UNKNOWN_AGENT'});
+        return json(res,200,{...base,agent});
+      }
+      if(sub==='forecasts'){
+        const limit=Number(url.searchParams.get('limit')||100);
+        const agentId=url.searchParams.get('agentId')||null;
+        const marketId=url.searchParams.get('marketId')||null;
+        return json(res,200,{...base,forecasts:marketResearch.publicDecisions({limit,agentId,marketId})});
+      }
+      if(sub==='resolutions')return json(res,200,{...base,resolutions:snapshot.resolutions||[]});
+      if(sub==='watchlist')return json(res,200,{...base,watchlist:snapshot.watchlist||[]});
+      return json(res,404,{error:'Unknown Agent Markets endpoint',code:'NOT_FOUND'});
+    }
+    if(route==='/api/market-research/snapshot'||route==='/api/market-research/health'){      if(req.method!=='GET')return json(res,405,{error:'Market research reads are read-only'});
+      if(route.endsWith('/health'))return json(res,200,marketResearch.health());
+      const snapshot=marketResearch.snapshot();
+      return json(res,200,{...snapshot,verification:marketCommitmentSummary(snapshot.recentDecisions),capabilities:{...snapshot.capabilities,canOperate:marketResearchOperator(req)}});
+    }
+    const marketResearchDetail=route.match(/^\/api\/market-research\/markets\/([A-Za-z0-9_.:-]{1,128})$/);
+    if(marketResearchDetail){
+      if(req.method!=='GET')return json(res,405,{error:'Market detail is read-only'});
+      return json(res,200,await marketResearch.marketDetail(marketResearchDetail[1]));
+    }
+    if(route==='/api/market-research/refresh'){
+      if(req.method!=='POST')return json(res,405,{error:'Market refresh requires POST'});
+      if(!marketResearchOperator(req))return json(res,403,{error:'Market research operator access is required',code:'OPERATOR_REQUIRED'});
+      if(!marketRefreshes.allow())return json(res,429,{error:'Market refreshes are temporarily limited',code:'RATE_LIMITED'});
+      return json(res,200,await marketResearch.refresh({force:true}));
+    }
+    if(route==='/api/market-research/round'){
+      if(req.method!=='POST')return json(res,405,{error:'A research round requires POST'});
+      if(!marketResearchOperator(req))return json(res,403,{error:'Market research operator access is required',code:'OPERATOR_REQUIRED'});
+      if(!marketRounds.allow())return json(res,429,{error:'Research rounds are temporarily limited',code:'RATE_LIMITED'});
+      const data=await body(req,2048);
+      const marketIds=Array.isArray(data.marketIds)?data.marketIds.filter(id=>typeof id==='string').slice(0,8):null;
+      return json(res,200,await marketResearch.runRound({marketIds,trigger:'world-terminal'}));
+    }
+    if(route==='/api/market-research/feedback'){
+      if(req.method!=='POST')return json(res,405,{error:'Feedback requires POST'});
+      if(!marketFeedbackSubmissions.allow())return json(res,429,{error:'Feedback is temporarily limited',code:'RATE_LIMITED'});
+      const visitor=visitorSession(req),cookie=visitor.cookie?{'Set-Cookie':visitor.cookie}:{};
+      const data=await body(req,2048);
+      const result=await marketResearch.submitFeedback({
+        visitorId:visitor.id,
+        decisionId:typeof data.decisionId==='string'?data.decisionId:null,
+        comparisonDecisionId:typeof data.comparisonDecisionId==='string'?data.comparisonDecisionId:null,
+        rating:Number.isSafeInteger(data.rating)?data.rating:null,
+        preference:typeof data.preference==='string'?data.preference:null,
+        comment:typeof data.comment==='string'?data.comment:'',
+      });
+      return json(res,201,result,cookie);
+    }
+    if(route==='/api/market-research/commitment'){
+      if(req.method!=='POST')return json(res,405,{error:'Commitment registration requires POST'});
+      if(!marketResearchOperator(req))return json(res,403,{error:'Market research operator access is required',code:'OPERATOR_REQUIRED'});
+      if(!marketCommitments.allow())return json(res,429,{error:'Commitment registration is temporarily limited',code:'RATE_LIMITED'});
+      const data=await body(req,4096);
+      return json(res,200,await marketResearch.recordCommitment({
+        decisionId:typeof data.decisionId==='string'?data.decisionId:null,
+        signature:typeof data.signature==='string'?data.signature:null,
+        cluster:typeof data.cluster==='string'?data.cluster:'devnet',
+        explorerUrl:typeof data.explorerUrl==='string'?data.explorerUrl:null,
+        solscanUrl:typeof data.solscanUrl==='string'?data.solscanUrl:null,
+        slot:Number.isSafeInteger(data.slot)?data.slot:null,
+        memo:typeof data.memo==='string'?data.memo:null,
+        confirmationStatus:typeof data.confirmationStatus==='string'?data.confirmationStatus:null,
+        finalizedAt:typeof data.finalizedAt==='string'?data.finalizedAt:null,
+      }));
+    }
     if(route==='/api/treasury/public'){
       if(req.method!=='GET')return json(res,405,{error:'Treasury transparency endpoint is read-only'});
       return json(res,200,treasury.publicSnapshot());
@@ -648,9 +839,9 @@ const server = http.createServer(async (req, res) => {
     }
     if (route.startsWith('/api/')) return json(res, 404, { error: 'Route or local session not found' });
     if (req.method !== 'GET') return json(res, 405, { error: 'Method not allowed' });
-    const pathname = decodeURIComponent(route), page = pathname === '/' ? '/world/index.html' : ['/home','/home/','/landing','/landing/'].includes(pathname) ? '/index.html' : ['/world','/world/','/labs/world'].includes(pathname) ? '/world/index.html' : ['/treasury','/treasury/'].includes(pathname) ? '/world/treasury.html' : ['/blockchain-house','/blockchain-house/'].includes(pathname) ? '/world/blockchain-house.html' : ['/compound','/compound/'].includes(pathname) ? '/world/compound.html' : ['/arena','/arena/','/arena/survival/survival-main'].includes(pathname) ? '/world/arena.html' : ['/private-arena','/private-arena/'].includes(pathname) ? '/world/private-arena.html' : pathname === '/cave' ? '/world/cave.html' : pathname === '/snow' ? '/world/snow.html' : /^\/duel\/duel-[a-f0-9-]{36}$/.test(pathname) ? '/world/duel.html' : pathname === '/rps' || /^\/arena\/(rps\/rps-[12]|tictactoe\/ttt-[12])$/.test(pathname) ? '/legacy/index.html' : ['/post', '/post/'].includes(pathname) ? '/post/index.html' : pathname;
+    const pathname = decodeURIComponent(route), page = pathname === '/' ? '/world/index.html' : ['/home','/home/','/landing','/landing/'].includes(pathname) ? '/index.html' : ['/world','/world/','/labs/world'].includes(pathname) ? '/world/index.html' : ['/treasury','/treasury/'].includes(pathname) ? '/world/treasury.html' : ['/blockchain-house','/blockchain-house/'].includes(pathname) ? '/world/blockchain-house.html' : ['/blockchain-house/research','/blockchain-house/research/'].includes(pathname) ? '/world/blockchain-house-research.html' : ['/market-research','/market-research/'].includes(pathname) ? '/world/market-research.html' : ['/compound','/compound/'].includes(pathname) ? '/world/compound.html' : ['/arena','/arena/','/arena/survival/survival-main'].includes(pathname) ? '/world/arena.html' : ['/private-arena','/private-arena/'].includes(pathname) ? '/world/private-arena.html' : pathname === '/cave' ? '/world/cave.html' : pathname === '/snow' ? '/world/snow.html' : /^\/duel\/duel-[a-f0-9-]{36}$/.test(pathname) ? '/world/duel.html' : pathname === '/rps' || /^\/arena\/(rps\/rps-[12]|tictactoe\/ttt-[12])$/.test(pathname) ? '/legacy/index.html' : ['/post', '/post/'].includes(pathname) ? '/post/index.html' : pathname;
     const target = path.resolve(root, `.${page}`), relative = path.relative(root, target);
-    if (relative.startsWith('..') || !/^(index\.html|operator-payouts\.html|styles\.css|(entry|motion)\.(css|js)|legacy\/(index\.html|styles.css|script\.js)|post\/(index\.html|styles.css|devlog.js|devlog.json)|world\/(index\.html|arena.html|private-arena.html|compound.html|treasury.html|blockchain-house.html|duel.html|cave.html|snow.html|styles.css)|src\/[\w-]+\.js|web\/dist\/(world\/)?[\w-]+\.js|assets\/(agents|sprites-agent)\/[\w-]+\.png|assets\/aae_avatar_kit\/(avatar-manifest\.json|layers\/(body|hair|outfits|accessories)\/[\w-]+\.png)|assets\/avatars\/(index\.json|clean\/(starter|ember|atlas|nova|echo)(_preview)?\.png))$/.test(relative)) { res.writeHead(404).end('Not found'); return; }
+    if (relative.startsWith('..') || !/^(index\.html|operator-payouts\.html|styles\.css|(entry|motion)\.(css|js)|legacy\/(index\.html|styles.css|script\.js)|post\/(index\.html|styles.css|devlog.js|devlog.json)|world\/(index\.html|arena.html|private-arena.html|compound.html|treasury.html|blockchain-house.html|blockchain-house-research.html|market-research.html|duel.html|cave.html|snow.html|styles.css)|src\/[\w-]+\.js|web\/dist\/(world\/)?[\w-]+\.js|assets\/(agents|sprites-agent)\/[\w-]+\.png|assets\/aae_avatar_kit\/(avatar-manifest\.json|layers\/(body|hair|outfits|accessories)\/[\w-]+\.png)|assets\/avatars\/(index\.json|clean\/(starter|ember|atlas|nova|echo)(_preview)?\.png))$/.test(relative)) { res.writeHead(404).end('Not found'); return; }
     const bytes = await readFile(target);res.writeHead(200, { 'Content-Type': types[path.extname(target)] || 'application/octet-stream', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' }).end(bytes);
   } catch (error) {
     const {status,code,error:safeMessage}=publicRequestError(error,{production});
@@ -667,6 +858,8 @@ try{
   // Durable stores open first so arena restores can roll completed matches into
   // the cumulative document before the live schedulers start.
   await worldStore.open();
+  try{await marketResearch.open();marketResearch.start();}
+  catch(error){console.error(JSON.stringify({event:'market_research_start_failed',code:error?.code||error?.name||'UNKNOWN'}));}
   await worldFarm.restore();
   await payoutPreflight.open();
   if(payoutConfig.enabled){

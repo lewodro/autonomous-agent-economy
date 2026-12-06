@@ -47,8 +47,8 @@ try{referrerPath=document.referrer?new URL(document.referrer,location.href).path
 let suppressEntranceUntil=0;let justReturnedEntry:string|null=null;
 const returnTarget=new URLSearchParams(location.search).get('return');
 const savedReturn=loadReturnLocation(RETURN_REGION);
-const venueReturns=new Set(['arena','treasury','compound','duel','cave','snow','blockchain-house','frostgate-pass','treasury-house','blockchain-house','compound-entrance','arena-door',savedReturn?.entranceId??''].filter(Boolean));
-const returningFromVenue=venueReturns.has(returnTarget??'')||['/arena','/treasury','/compound','/duel','/cave','/snow','/blockchain-house'].some(path=>referrerPath===path||referrerPath.startsWith(path+'/'));
+const venueReturns=new Set(['arena','treasury','compound','market-research','duel','cave','snow','blockchain-house','frostgate-pass','treasury-house','blockchain-house','compound-entrance','arena-door',savedReturn?.entranceId??''].filter(Boolean));
+const returningFromVenue=venueReturns.has(returnTarget??'')||['/arena','/treasury','/compound','/market-research','/duel','/cave','/snow','/blockchain-house'].some(path=>referrerPath===path||referrerPath.startsWith(path+'/'));
 if(!returningFromVenue&&navigation?.type!=='reload'&&!['/world','/labs/world'].includes(referrerPath)){settings.position={...MAP.spawn};saveSettings(settings);}
 let initialFacing:Facing='down';
 const savedReturnParam=savedReturn?new URLSearchParams(new URL(savedReturn.returnUrl,location.href).search).get('return'):null;
@@ -1709,6 +1709,19 @@ async function interact(target:Interactable|undefined=nearby):Promise<void> {
     if(target.id==='blockchain-house'){enterVenue('blockchain-house',target.position,'/world?return=blockchain-house',{avoidRadius:0});resetInput();void leavePresence();document.body.classList.add('leaving');setTimeout(()=>location.assign('/blockchain-house'),reducedMotion?0:220);return;}
     if(target.id==='compound-entrance'){enterVenue('compound-entrance',target.position,'/world?return=compound',{avoidRadius:target.radius});resetInput();void leavePresence();document.body.classList.add('leaving');setTimeout(()=>location.assign('/compound'),220);return;}
     if(target.id==='treasury-house'){enterVenue('treasury-house',target.position,'/world?return=treasury',{avoidRadius:target.radius});resetInput();void leavePresence();document.body.classList.add('leaving');setTimeout(()=>location.assign('/treasury'),220);return;}
+    if(target.id==='agent-agency'){
+      const version=show('AGENT MARKETS');
+      text('p','A quiet research floor hums behind the agency door. Three resident minds watch live Jupiter prediction markets, publish probability forecasts and run strictly simulated portfolios.');
+      text('p','Every price is real market data. Every position is paper. No wallet, gameplay credit, user fund or treasury asset is touched, and no real-money trade can be placed from here.');
+      text('p','Inside you can inspect markets, read the agents’ rationales, follow resolutions, compare strategies and leave non-financial feedback.');
+      const actions=document.createElement('div');actions.className='cave-entry-actions';content.append(actions);
+      const enter=document.createElement('button');enter.type='button';enter.className='primary';enter.textContent='ENTER RESEARCH TERMINAL';
+      enter.onclick=()=>{enterVenue('agent-agency',target.position,'/world?return=market-research',{avoidRadius:target.radius});resetInput();void leavePresence();document.body.classList.add('leaving');setTimeout(()=>location.assign('/market-research'),reducedMotion?0:220);};
+      const cancel=document.createElement('button');cancel.type='button';cancel.textContent='NOT YET';
+      cancel.onclick=()=>{if(dialog.open&&version===interactionVersion)dialog.close();};
+      actions.append(enter,cancel);
+      return;
+    }
     if(target.id==='south-market'){await showBazaar();return;}
     if(target.id==='tutorial-sign'){showTutorialSign();return;}
     if(target.id==='plaza-fountain'){
