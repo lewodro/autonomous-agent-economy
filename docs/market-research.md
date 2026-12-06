@@ -180,6 +180,70 @@ verify the transaction contains only the memo instruction and that failures are
 surfaced honestly. Nothing here should be presented as a real-money trading
 system.
 
+### Independent verification and tamper evidence
+
+`scripts/verify-forecast-commitment.js` recomputes the SHA-256 from the
+published payload instead of trusting the stored hash, checks that a Devnet memo
+contains the same value, and fetches the finalized transaction when a signature
+exists. It also mutates one field (`probabilityYes` by 0.01) and reports the new
+hash, proving that a changed forecast no longer matches the commitment.
+
+```bash
+node scripts/verify-forecast-commitment.js \
+  --snapshot docs/evidence/market-research-evidence.json --offline
+```
+
+The recorded evidence verifies with `hashMatches: true` and
+`reason: NOT_COMMITTED_ON_CHAIN` — the hash is internally consistent but has not
+been anchored, and the tool says so rather than implying a chain proof. The
+tamper check produces a different hash for the same decision
+(`91df3902…` → `c610748e…` for the first baseline forecast), demonstrating that
+editing the probability invalidates the commitment. The API exposes the same
+summary as `verification` on `/api/market-research/snapshot` and
+`/api/agent-markets/v1/evidence`, including `hashed`, `onChain`, `hashMatches`,
+`memoMatches`, `signature` and `explorerUrl`.
+
+## Model comparison
+
+`scripts/market-model-comparison.js` pins one live Jupiter snapshot and runs a
+fresh round for each model against the same markets, so differences come from
+the model rather than from market drift. It never overrides output and records
+abstentions and failures verbatim. The committed artifact is
+`docs/evidence/model-comparison.json` (2026-12-05 05:29 UTC, two live markets
+`POLY-7581272` and `POLY-7411773`):
+
+| Model | Decisions | Abstentions | Fills | Mean \|forecast − implied\| | Mean latency | Invalid-output errors |
+|---|---|---|---|---|---|---|
+| `qwen2.5:1.5b` | 4 | 4 | 0 | 0.0012 | 2,936 ms | 2 |
+| `qwen2.5:3b` | 6 | 6 | 0 | 0.0026 | 5,964 ms | 0 |
+| Market-implied baseline | 2 | 0 | 2 | 0 | — | — |
+
+Both local models tracked the market prior very closely and none cleared the
+risk gates, so the comparison is evidence of honest abstention, not of alpha.
+The 3B model was slower, produced valid JSON in this run, and did not trade. A
+hosted model could be compared with the same script by setting
+`MARKET_MODEL_BASE_URL`, `MARKET_MODEL_NAME` and its key; no hosted key was
+available here, so no hosted result is claimed.
+
+## Demo mode
+
+The terminal has two explicit modes, both reachable from the top of the page:
+
+- **Live terminal** — Jupiter prices fetched in the current refresh. The banner
+  says `LIVE`, `STALE` or `UNAVAILABLE`; a stale or missing snapshot cannot open
+  a new position. Portfolios, fees and fills remain simulated.
+- **Recorded evidence** — the committed artifact served read-only by
+  `/api/agent-markets/v1/evidence`. The banner says `RECORDED EVIDENCE`, the
+  market detail is labeled a captured snapshot, operator buttons are disabled,
+  and the guide explains that this is a replay rather than a live quote.
+
+A first-visit guide above the panels explains the market, the agents, the
+decision path and the verification status in four short steps. If inference or
+Jupiter is unavailable, the page keeps the last known state, shows the reason,
+and points to recorded evidence instead of inventing data. The distinction
+between live data, recorded evidence, historical replay and simulated trading is
+therefore visible on the page, not only in the documentation.
+
 **Hackathon eligibility is not claimed.** Qualification depends on the
 hackathon's current rules, jurisdiction, submission requirements and the
 organizers' review. Verify those before making any eligibility statement.
@@ -345,6 +409,11 @@ The same terminal at a narrow viewport:
 
 ![Agent Markets on mobile](market-research-mobile.png)
 
+The recorded-evidence mode, with the banner, first-visit guide and hash
+verification panel that distinguish a replay from live data:
+
+![Recorded evidence mode](market-research-evidence.png)
+
 The new sixth station inside the existing Blockchain House. Its live panel is
 read from the public API and reports zero on-chain commitments honestly:
 
@@ -381,6 +450,11 @@ The world entrance at the existing `agent-agency` zone. It links to
   house's read-only exhibit contract.
 
 ## Production requirements
+
+See [Agent Markets production requirements and Render audit](agent-markets-production.md)
+for the env-var matrix, supported inference providers, measured token/cost
+estimate, Postgres persistence, scheduler limits, API rate limits and
+startup/restart behavior.
 
 Before any public, continuous deployment: use a paid/keyless-rate-safe Jupiter
 endpoint with monitoring; move scheduling to a durable external worker; set an
