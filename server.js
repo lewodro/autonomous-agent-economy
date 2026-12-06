@@ -42,6 +42,7 @@ import { createClerkVerifier, accountCookie, clearAccountCookie, accountSession 
 import { TreasuryLedger } from './service/treasury.js';
 import { JupiterMarketDataClient } from './service/market-data.js';
 import { MarketResearchService } from './service/market-research.js';
+import { verifyForecastProof } from './service/forecast-commitment.js';
 import { WORLD_QUESTS, questById, verifyQuestEvidence } from './service/world-quests.js';
 const root = fileURLToPath(new URL('.', import.meta.url));
 const avatarManifest = JSON.parse(await readFile(path.join(root, 'assets/avatars/index.json'), 'utf8'));
@@ -113,6 +114,16 @@ const marketResearch=new MarketResearchService({
 const marketRefreshes=new SlidingWindowLimiter({limit:6,windowMs:60_000});
 const marketRounds=new SlidingWindowLimiter({limit:2,windowMs:60_000});
 const marketFeedbackSubmissions=new SlidingWindowLimiter({limit:30,windowMs:60_000});
+const marketCommitments=new SlidingWindowLimiter({limit:10,windowMs:60_000});
+function marketCommitmentSummary(decisions = []) {
+  const hashed = decisions.filter(decision => decision?.commitment?.hash);
+  const latest = hashed[hashed.length - 1] || null;
+  return {
+    hashed: hashed.length,
+    onChain: hashed.filter(decision => decision.commitment.onChain?.signature).length,
+    latest: latest ? {decisionId: latest.id, ...verifyForecastProof(latest), explorerUrl: latest.commitment?.onChain?.explorerUrl || null} : null,
+  };
+}
 function marketResearchOperator(req){
   const expected=process.env.MARKET_RESEARCH_OPERATOR_TOKEN;
   const supplied=req.headers['x-market-research-token'];
@@ -413,11 +424,68 @@ const server = http.createServer(async (req, res) => {
       const result=await worldFarm.awardQuest(identity,{quest_id:quest.id,request_id:data.request_id});
       return json(res,200,{...result,quest},cookie);
     }
-    if(route==='/api/market-research/snapshot'||route==='/api/market-research/health'){
-      if(req.method!=='GET')return json(res,405,{error:'Market research reads are read-only'});
+    if(route==='/api/agent-markets/v1'||route.startsWith('/api/agent-markets/v1/')){
+      if(req.method!=='GET')return json(res,405,{error:'Agent Markets API is read-only',code:'READ_ONLY'});
+      const snapshot=marketResearch.snapshot();
+      const base={version:'v1',generatedAt:snapshot.generatedAt,simulated:true,notice:snapshot.notice};
+      const sub=route.replace(/^\/api\/agent-markets\/v1\/?/,'');
+      if(sub===''||sub==='index'){
+        return json(res,200,{...base,endpoints:[
+          '/api/agent-markets/v1/health',
+          '/api/agent-markets/v1/snapshot',
+          '/api/agent-markets/v1/agents',
+          '/api/agent-markets/v1/agents/{slug}',
+          '/api/agent-markets/v1/markets',
+          '/api/agent-markets/v1/forecasts?limit=100&agentId=&marketId=',
+          '/api/agent-markets/v1/resolutions',
+          '/api/agent-markets/v1/watchlist',
+          '/api/agent-markets/v1/schema',
+        ]});
+      }
+      if(sub==='health')return json(res,200,{...base,health:marketResearch.health()});
+      if(sub==='schema')return json(res,200,{...base,openapi:'3.1.0',info:{title:'Last Seat Agent Markets API',version:'1.0.0',description:'Read-only, simulated forecast and paper-trading records. No wallet, funds or real orders.'},servers:[{url:'/api/agent-markets/v1'}],paths:{'/snapshot':{get:{summary:'Full public research snapshot'}},'/agents':{get:{summary:'Agent profiles and metrics'}},'/agents/{slug}':{get:{summary:'One agent with decision history'}},'/markets':{get:{summary:'Active market snapshots'}},'/forecasts':{get:{summary:'Timestamped forecasts with hashes and outcomes'}},'/resolutions':{get:{summary:'Observed real market resolutions'}},'/health':{get:{summary:'Service and scheduler health'}}}});
+      if(sub==='snapshot')return json(res,200,{...snapshot,apiVersion:'v1',verification:marketCommitmentSummary(snapshot.recentDecisions)});
+      if(sub==='evidence'){
+        try {
+          const evidence=JSON.parse(await readFile(path.join(root,'docs/evidence/market-research-evidence.json'),'utf8'));
+          return json(res,200,{...evidence,verification:marketCommitmentSummary(evidence.decisions||[]),recorded:true});
+        } catch {
+          return json(res,503,{error:'Recorded evidence is unavailable',code:'EVIDENCE_UNAVAILABLE'});
+        }
+      }
+      if(sub==='model-comparison'){
+        try {
+          return json(res,200,JSON.parse(await readFile(path.join(root,'docs/evidence/model-comparison.json'),'utf8')));
+        } catch {
+          return json(res,503,{error:'Model comparison evidence is unavailable',code:'EVIDENCE_UNAVAILABLE'});
+        }
+      }
+      if(sub==='markets'){
+        const status=url.searchParams.get('status');
+        const markets=(snapshot.markets||[]).filter(m=>!status||m.status===status);
+        return json(res,200,{...base,source:snapshot.source,marketsFetchedAt:snapshot.marketsFetchedAt,markets});
+      }
+      if(sub==='agents')return json(res,200,{...base,startingCash:snapshot.startingCash,agents:snapshot.agents,leaderboard:snapshot.leaderboard});
+      const agentMatch=sub.match(/^agents\/([a-z0-9-]{1,40})$/i);
+      if(agentMatch){
+        const agent=marketResearch.publicAgent(agentMatch[1]);
+        if(!agent)return json(res,404,{error:'Unknown agent',code:'UNKNOWN_AGENT'});
+        return json(res,200,{...base,agent});
+      }
+      if(sub==='forecasts'){
+        const limit=Number(url.searchParams.get('limit')||100);
+        const agentId=url.searchParams.get('agentId')||null;
+        const marketId=url.searchParams.get('marketId')||null;
+        return json(res,200,{...base,forecasts:marketResearch.publicDecisions({limit,agentId,marketId})});
+      }
+      if(sub==='resolutions')return json(res,200,{...base,resolutions:snapshot.resolutions||[]});
+      if(sub==='watchlist')return json(res,200,{...base,watchlist:snapshot.watchlist||[]});
+      return json(res,404,{error:'Unknown Agent Markets endpoint',code:'NOT_FOUND'});
+    }
+    if(route==='/api/market-research/snapshot'||route==='/api/market-research/health'){      if(req.method!=='GET')return json(res,405,{error:'Market research reads are read-only'});
       if(route.endsWith('/health'))return json(res,200,marketResearch.health());
       const snapshot=marketResearch.snapshot();
-      return json(res,200,{...snapshot,capabilities:{...snapshot.capabilities,canOperate:marketResearchOperator(req)}});
+      return json(res,200,{...snapshot,verification:marketCommitmentSummary(snapshot.recentDecisions),capabilities:{...snapshot.capabilities,canOperate:marketResearchOperator(req)}});
     }
     const marketResearchDetail=route.match(/^\/api\/market-research\/markets\/([A-Za-z0-9_.:-]{1,128})$/);
     if(marketResearchDetail){
@@ -452,6 +520,20 @@ const server = http.createServer(async (req, res) => {
         comment:typeof data.comment==='string'?data.comment:'',
       });
       return json(res,201,result,cookie);
+    }
+    if(route==='/api/market-research/commitment'){
+      if(req.method!=='POST')return json(res,405,{error:'Commitment registration requires POST'});
+      if(!marketResearchOperator(req))return json(res,403,{error:'Market research operator access is required',code:'OPERATOR_REQUIRED'});
+      if(!marketCommitments.allow())return json(res,429,{error:'Commitment registration is temporarily limited',code:'RATE_LIMITED'});
+      const data=await body(req,4096);
+      return json(res,200,await marketResearch.recordCommitment({
+        decisionId:typeof data.decisionId==='string'?data.decisionId:null,
+        signature:typeof data.signature==='string'?data.signature:null,
+        cluster:typeof data.cluster==='string'?data.cluster:'devnet',
+        explorerUrl:typeof data.explorerUrl==='string'?data.explorerUrl:null,
+        slot:Number.isSafeInteger(data.slot)?data.slot:null,
+        memo:typeof data.memo==='string'?data.memo:null,
+      }));
     }
     if(route==='/api/treasury/public'){
       if(req.method!=='GET')return json(res,405,{error:'Treasury transparency endpoint is read-only'});

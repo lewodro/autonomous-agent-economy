@@ -12,14 +12,16 @@
  * operator explicitly enables a dedicated commitment key.
  */
 
-import { createHash, createPrivateKey, createPublicKey, sign } from 'node:crypto';
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 
-const MEMO_PROGRAM_ID = 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr';
+export const MEMO_PROGRAM_ID = 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr';
+export const DEVNET_RPC = 'https://api.devnet.solana.com';
+export const EXPLORER = 'https://explorer.solana.com';
 const ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
 const DEFAULT_RPC = {
-  devnet: 'https://api.devnet.solana.com',
+  devnet: DEVNET_RPC,
   'mainnet-beta': 'https://api.mainnet-beta.solana.com',
 };
 const MAX_MEMO_BYTES = 700;
@@ -67,6 +69,10 @@ export function decodeBase58(value) {
   }
   return Buffer.from(bytes.reverse());
 }
+
+// Compatibility aliases used by the standalone verification and commit tools.
+export const base58Encode = encodeBase58;
+export const base58Decode = decodeBase58;
 
 export function sha256Hex(value) {
   return createHash('sha256').update(value).digest('hex');
@@ -271,6 +277,8 @@ export class ForecastCommitmentService {
     const built = this.build(decision, market);
     return {
       status: 'offchain',
+      algorithm: 'sha256',
+      preOutcome: true,
       hash: built.hash,
       canonical: built.canonical,
       payload: built.payload,
@@ -280,6 +288,7 @@ export class ForecastCommitmentService {
       committedAt: null,
       signature: null,
       explorerUrl: null,
+      onChain: null,
     };
   }
 
@@ -292,6 +301,8 @@ export class ForecastCommitmentService {
     }
     const base = {
       status: 'failed',
+      algorithm: 'sha256',
+      preOutcome: true,
       hash: built.hash,
       canonical: built.canonical,
       payload: built.payload,
@@ -300,6 +311,7 @@ export class ForecastCommitmentService {
       committedAt: null,
       signature: null,
       explorerUrl: null,
+      onChain: null,
     };
     try {
       const latest = await rpcCall(this.fetchImpl, this.config.rpcUrl, 'getLatestBlockhash', [{commitment: 'confirmed'}]);
@@ -327,6 +339,13 @@ export class ForecastCommitmentService {
         committedAt: at,
         confirmedAt: status === 'committed' ? at : null,
         explorerUrl,
+        onChain: {
+          cluster: this.config.cluster,
+          signature: txSignature,
+          explorerUrl,
+          memo: built.memo,
+          committedAt: at,
+        },
       };
     } catch (error) {
       this.logger?.warn?.(JSON.stringify({event: 'market_commitment_failed', code: error.code || error.name}));
@@ -364,4 +383,284 @@ export class ForecastCommitmentService {
       reason: this.available ? null : (this.openError?.message || this.config.reason || null),
     };
   }
+}
+
+// ---------------------------------------------------------------------------
+// Standalone Devnet tooling and third-party verification.
+//
+// These helpers back the `commitment-demo` and `verify-forecast-commitment`
+// scripts plus the public `/api/agent-markets/v1` verification payload. They
+// intentionally use the same canonical SHA-256 hashing as the service above
+// (recursively sorted keys) so a hash produced here matches
+// `forecastCommitmentHash` in market-research.js exactly. To avoid a circular
+// import, the payload/hash helpers are reproduced locally with identical
+// behaviour rather than importing from the service.
+// ---------------------------------------------------------------------------
+
+/** A remote-compatible forecast payload, used only as a verification fallback. */
+function legacyForecastPayload({agentId, marketId, createdAt, forecast, market, model} = {}) {
+  return {
+    version: 1,
+    agentId: agentId ?? null,
+    marketId: marketId ?? null,
+    createdAt: createdAt ?? null,
+    probabilityYes: forecast?.probabilityYes ?? null,
+    confidence: forecast?.confidence ?? null,
+    action: forecast?.action ?? null,
+    marketImpliedYes: market?.impliedYes ?? null,
+    marketCloseTime: market?.closeTime ?? null,
+    model: model?.model ?? null,
+  };
+}
+
+export function forecastCommitmentHash(payload) {
+  return hashCommitmentPayload(payload);
+}
+
+function publicKeyBytes(keyObject) {
+  const der = keyObject.export({ format: 'der', type: 'spki' });
+  return der.subarray(der.length - 32);
+}
+
+function privateSeedBytes(keyObject) {
+  const der = keyObject.export({ format: 'der', type: 'pkcs8' });
+  return der.subarray(der.length - 32);
+}
+
+function compactU16(value) {
+  if (!Number.isSafeInteger(value) || value < 0 || value > 65_535) throw new Error('Invalid compact-u16 value');
+  if (value < 128) return Buffer.from([value]);
+  return Buffer.from([(value & 0x7f) | 0x80, value >>> 7]);
+}
+
+export function createEphemeralPayer() {
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  return {
+    publicKey: publicKeyBytes(publicKey),
+    publicKeyBase58: encodeBase58(publicKeyBytes(publicKey)),
+    privateKey,
+    privateSeed: privateSeedBytes(privateKey),
+  };
+}
+
+/** Restore an ephemeral Devnet-only payer from a saved 32-byte seed. */
+export function payerFromSeed(seed) {
+  const bytes = typeof seed === 'string' ? Buffer.from(seed.replace(/^0x/, ''), 'hex') : Buffer.from(seed);
+  if (bytes.length !== 32) throw new Error('A Devnet payer seed must be 32 bytes');
+  const prefix = Buffer.from('302e020100300506032b657004220420', 'hex');
+  const privateKey = createPrivateKey({ key: Buffer.concat([prefix, bytes]), format: 'der', type: 'pkcs8' });
+  const publicKey = createPublicKey(privateKey);
+  const raw = publicKeyBytes(publicKey);
+  return { publicKey: raw, publicKeyBase58: encodeBase58(raw), privateKey, privateSeed: bytes };
+}
+
+/** Build a memo-only transaction. No other instruction can be supplied. */
+export function buildMemoTransaction({ payer, blockhash, memo }) {
+  if (!payer?.publicKey || !payer?.privateKey) throw new Error('A payer keypair is required');
+  if (typeof memo !== 'string' || !memo || Buffer.byteLength(memo) > 900) throw new Error('Memo must be 1-900 bytes');
+  const blockhashBytes = decodeBase58(blockhash);
+  if (blockhashBytes.length !== 32) throw new Error('Invalid blockhash');
+  const memoProgram = decodeBase58(MEMO_PROGRAM_ID);
+  const header = Buffer.from([1, 0, 1]);
+  const keys = Buffer.concat([compactU16(2), payer.publicKey, memoProgram]);
+  const instruction = Buffer.concat([
+    Buffer.from([1]), // memo program index
+    compactU16(1), Buffer.from([0]), // the fee payer signs the memo
+    compactU16(Buffer.byteLength(memo)), Buffer.from(memo, 'utf8'),
+  ]);
+  const message = Buffer.concat([header, keys, blockhashBytes, compactU16(1), instruction]);
+  const signature = sign(null, message, payer.privateKey);
+  return Buffer.concat([compactU16(1), signature, message]);
+}
+
+/** Tiny JSON-RPC client. All credentials and keys stay in this process. */
+export class DevnetRpc {
+  constructor({ endpoint = DEVNET_RPC, fetchImpl = globalThis.fetch, timeoutMs = 20_000, logger = console } = {}) {
+    if (typeof fetchImpl !== 'function') throw new Error('DevnetRpc requires fetch');
+    this.endpoint = endpoint;
+    this.fetchImpl = fetchImpl;
+    this.timeoutMs = timeoutMs;
+    this.logger = logger;
+    this.requestId = 0;
+  }
+
+  async call(method, params = []) {
+    const id = ++this.requestId;
+    const response = await this.fetchImpl(this.endpoint, {
+      method: 'POST',
+      redirect: 'error',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id, method, params }),
+      signal: AbortSignal.timeout(this.timeoutMs),
+    });
+    if (!response.ok) throw new Error(`Devnet RPC HTTP ${response.status}`);
+    const payload = await response.json();
+    if (payload.error) {
+      const error = new Error(payload.error.message || 'Devnet RPC error');
+      error.code = payload.error.code;
+      throw error;
+    }
+    return payload.result;
+  }
+
+  async health() { return this.call('getHealth'); }
+  async airdrop(address, lamports = 10_000_000) { return this.call('requestAirdrop', [address, lamports]); }
+  async balance(address) { return this.call('getBalance', [address, { commitment: 'confirmed' }]); }
+  async latestBlockhash() { return this.call('getLatestBlockhash', [{ commitment: 'finalized' }]); }
+  async sendTransaction(transaction) {
+    return this.call('sendTransaction', [encodeBase58(transaction), { encoding: 'base58', preflightCommitment: 'confirmed' }]);
+  }
+  async status(signature) { return this.call('getSignatureStatuses', [[signature], { searchTransactionHistory: true }]); }
+  async transaction(signature, commitment = 'finalized') {
+    return this.call('getTransaction', [signature, { encoding: 'jsonParsed', commitment, maxSupportedTransactionVersion: 0 }]);
+  }
+}
+
+/**
+ * Commit a hash to Devnet. Returns evidence only when the RPC actually accepts
+ * and confirms the transaction; otherwise it throws and the caller must say so.
+ */
+export async function commitForecastHash({
+  hash,
+  decisionId = null,
+  rpc = new DevnetRpc(),
+  payer = null,
+  airdrop = true,
+  requireFinalized = false,
+  airdropLamports = 10_000_000,
+  waitMs = 400,
+  retries = 30,
+  sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
+  logger = console,
+} = {}) {
+  if (typeof hash !== 'string' || !/^[a-f0-9]{64}$/.test(hash)) throw new Error('A 64-character SHA-256 hash is required');
+  const feePayer = payer || createEphemeralPayer();
+  const memo = `LASTSEAT:${hash}`;
+  const health = await rpc.health();
+  if (health !== 'ok') throw new Error(`Devnet RPC is not healthy: ${String(health)}`);
+  let airdropSignature = null;
+  let airdropError = null;
+  if (airdrop) {
+    try {
+      airdropSignature = await rpc.airdrop(feePayer.publicKeyBase58, airdropLamports);
+    } catch (error) {
+      // The public Devnet RPC faucet is currently closed. A pre-funded
+      // ephemeral payer can still complete the commitment.
+      airdropError = error;
+    }
+  }
+  let funded = false;
+  for (let attempt = 0; attempt < retries; attempt++) {
+    const balance = await rpc.balance(feePayer.publicKeyBase58);
+    if (balance?.value > 5_000) { funded = true; break; }
+    await sleep(waitMs);
+  }
+  if (!funded) {
+    const error = new Error('Devnet payer has no test SOL; no transaction was sent');
+    error.code = 'AIRDROP_UNAVAILABLE';
+    error.cause = airdropError;
+    error.fundingAddress = feePayer.publicKeyBase58;
+    error.airdropSignature = airdropSignature;
+    throw error;
+  }
+  const { blockhash, lastValidBlockHeight } = await rpc.latestBlockhash();
+  const transaction = buildMemoTransaction({ payer: feePayer, blockhash, memo });
+  const signature = await rpc.sendTransaction(transaction);
+  let confirmation = null;
+  for (let attempt = 0; attempt < retries; attempt++) {
+    const statuses = await rpc.status(signature);
+    const status = statuses?.value?.[0];
+    const finalized = status?.confirmationStatus === 'finalized';
+    const confirmed = finalized || status?.confirmationStatus === 'confirmed';
+    if (confirmed && (!requireFinalized || finalized)) {
+      if (status.err) throw new Error('Devnet transaction failed on chain');
+      confirmation = status;
+      break;
+    }
+    await sleep(waitMs);
+  }
+  if (!confirmation) {
+    const error = new Error(`Devnet transaction was submitted but not ${requireFinalized ? 'finalized' : 'confirmed'} before the deadline`);
+    error.code = 'CONFIRMATION_TIMEOUT';
+    error.signature = signature;
+    throw error;
+  }
+  logger?.info?.(JSON.stringify({ event: 'forecast_commitment', decisionId, signature, slot: confirmation.slot, status: confirmation.confirmationStatus }));
+  return {
+    network: 'devnet',
+    cluster: 'devnet',
+    signature,
+    slot: confirmation.slot ?? null,
+    confirmationStatus: confirmation.confirmationStatus,
+    finalizedAt: new Date().toISOString(),
+    blockhash,
+    lastValidBlockHeight: lastValidBlockHeight ?? null,
+    memo,
+    hash,
+    decisionId,
+    feePayer: feePayer.publicKeyBase58,
+    airdropSignature,
+    airdropError: airdropError ? String(airdropError.message || airdropError) : null,
+    explorerUrl: `${EXPLORER}/tx/${signature}?cluster=devnet`,
+    program: MEMO_PROGRAM_ID,
+    instructions: ['memo'],
+    noTransfer: true,
+    committedAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Independently recompute a forecast hash and, when supplied with a finalized
+ * Devnet transaction, verify the memo contains that exact hash. No network call
+ * is made here: the caller decides whether to fetch the transaction.
+ */
+export function verifyForecastProof(decision, {transaction = null} = {}) {
+  if (!decision?.commitment?.hash) return {ok: false, reason: 'NO_COMMITMENT'};
+  const payload = decision.commitment.payload || legacyForecastPayload(decision);
+  const storedHash = decision.commitment.hash;
+  const recomputedHash = hashCommitmentPayload(payload);
+  const hashMatches = storedHash === recomputedHash;
+  const onChain = decision.commitment.onChain || null;
+  let memoMatches = null;
+  if (onChain?.memo && storedHash) memoMatches = String(onChain.memo).includes(storedHash);
+  if (transaction) {
+    const instructions = transaction?.transaction?.message?.instructions || [];
+    const memo = instructions.find(item => item.program === 'spl-memo' || /memo/i.test(String(item.programId || '')));
+    const text = memo?.parsed ?? memo?.data ?? null;
+    if (typeof text === 'string') memoMatches = text.includes(storedHash);
+  }
+  const finalized = Boolean(transaction) && transaction?.transaction?.message != null;
+  return {
+    ok: hashMatches && memoMatches !== false && (!transaction || finalized),
+    storedHash,
+    recomputedHash,
+    hashMatches,
+    memoMatches,
+    signature: onChain?.signature || null,
+    cluster: onChain?.cluster || null,
+    finalized,
+    reason: !hashMatches ? 'HASH_MISMATCH'
+      : memoMatches === false ? 'MEMO_MISMATCH'
+        : !onChain?.signature ? 'NOT_COMMITTED_ON_CHAIN'
+          : transaction && !finalized ? 'NOT_FINALIZED' : null,
+  };
+}
+
+/** Demonstrate that changing any forecast field breaks the commitment. */
+export function tamperedForecastProof(decision, {probabilityDelta = 0.01} = {}) {
+  const original = decision?.commitment?.payload || null;
+  if (!original) return {ok: false, reason: 'NO_COMMITMENT'};
+  const changed = {
+    ...original,
+    probabilityYes: Math.min(0.99, Math.max(0.01, Number(original.probabilityYes) + probabilityDelta)),
+  };
+  const tamperedHash = hashCommitmentPayload(changed);
+  return {
+    ok: tamperedHash !== decision.commitment.hash,
+    originalHash: decision.commitment.hash,
+    tamperedHash,
+    changedField: 'probabilityYes',
+    originalValue: original.probabilityYes,
+    tamperedValue: changed.probabilityYes,
+  };
 }

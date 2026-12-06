@@ -60,7 +60,8 @@ Environment:
   MARKET_MODELS_ENABLED   Set to 1 to opt in on non-loopback endpoints
   JUPITER_PREDICTION_API_KEY  Optional Jupiter key; keyless works at 0.5 RPS
 
-The demo is paper-only. It cannot place real orders or move funds.`);
+The demo is paper-only. It cannot place real orders or move funds. Forecast
+hashes in the artifact can be committed with scripts/market-commitment-demo.js.`);
   process.exit(0);
 }
 
@@ -145,7 +146,13 @@ const artifactPayload = {
   source: snapshot.source,
   markets: snapshot.markets,
   leaderboard: snapshot.leaderboard,
-  decisions: snapshot.agents.flatMap(agent => agent.recentDecisions.map(decision => ({ ...decision, agentStatus: agent.status }))),
+  decisions: service.publicDecisions({ limit: 500 }),
+  rounds: snapshot.rounds,
+  resolutions: snapshot.resolutions,
+  watchlist: snapshot.watchlist,
+  scheduler: snapshot.scheduler,
+  commitments: snapshot.commitments,
+  capabilities: snapshot.capabilities,
   feedback: snapshot.feedback,
 };
 await mkdir(path.dirname(artifact), { recursive: true });
