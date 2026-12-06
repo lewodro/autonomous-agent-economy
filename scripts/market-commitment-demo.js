@@ -25,6 +25,8 @@ import {
   createEphemeralPayer,
   DevnetRpc,
   payerFromSeed,
+  tamperedForecastProof,
+  verifyForecastProof,
 } from '../service/forecast-commitment.js';
 
 function args() {
@@ -112,6 +114,21 @@ async function main() {
   const expected = decision.commitment?.hash;
   const recomputed = forecastCommitmentHash(decision.commitment?.payload);
   if (expected !== recomputed) throw new Error('The stored forecast hash does not match its payload; refusing to commit');
+  const localProof = verifyForecastProof(decision);
+  const tamper = tamperedForecastProof(decision);
+  console.log(JSON.stringify({
+    event: 'commitment_preflight',
+    decisionId: decision.id,
+    hash: expected,
+    recomputedHash: recomputed,
+    verification: localProof,
+    tamper: {
+      changedField: tamper.changedField,
+      originalHash: tamper.originalHash,
+      tamperedHash: tamper.tamperedHash,
+      invalidatesCommitment: tamper.ok,
+    },
+  }, null, 2));
   const payer = await loadPayer();
   const client = new DevnetRpc({ endpoint: options.rpc || process.env.SOLANA_DEVNET_RPC || undefined });
   let result;
@@ -122,6 +139,7 @@ async function main() {
       rpc: client,
       payer,
       airdrop: options.seed === undefined && options['no-airdrop'] !== true,
+      requireFinalized: options['require-finalized'] === true,
       retries: Number(options.retries || 25),
       waitMs: 800,
       logger: console,
@@ -142,6 +160,13 @@ async function main() {
     }
     throw error;
   }
+  let published = null;
+  try {
+    const transaction = await client.transaction(result.signature, 'finalized');
+    published = verifyForecastProof({...decision, commitment: {...decision.commitment, onChain: result}}, {transaction});
+  } catch (error) {
+    published = {ok: false, reason: 'TRANSACTION_NOT_AVAILABLE', error: error.message};
+  }
   const registration = options.register ? await register(result.signature, result) : { registered: false, reason: 'register flag not supplied' };
   const evidence = {
     status: 'committed',
@@ -150,6 +175,7 @@ async function main() {
     question: decision.question,
     agentId: decision.agentId,
     createdAt: decision.createdAt,
+    verification: published,
     registration,
   };
   await mkdir(artifactsDir, { recursive: true });
