@@ -1514,13 +1514,31 @@ function walletSection(payoutsEnabled:boolean|null,network:string,refresh:()=>Pr
     farmHud.notice('Wallet ownership verified','good');
   }).catch(error=>{status.textContent=error instanceof Error?error.message:'Wallet verification failed';}).finally(()=>connect.disabled=false);};
   if(walletAddress&&verified&&payoutsEnabled){
-    const min=farmSnapshot?.rates.min_withdrawal_credits||40;
-    const button=document.createElement('button');button.type='button';button.textContent=`Request payout · ${account.credits} CR`;button.disabled=account.credits<min;
-    button.onclick=()=>{button.disabled=true;void farmClient.post('payout',{amount_credits:account.credits}).then(result=>{mergeFarmAccount(result.account as FarmAccount|undefined);farmHud.notice('Payout queued for the treasury','good');void showBazaar();}).catch(error=>{button.disabled=false;farmHud.notice(error instanceof Error?error.message:'Payout request failed','warn');});};
+    if(farmSnapshot?.payout_mode==='manual')text('p','Initial payouts are reviewed manually. Allow time for review and final confirmation.');
+    const min=farmSnapshot?.rates.min_withdrawal_credits||50;
+    const eligible=account.payout_eligible_credits||0;
+    const amount=Math.min(eligible,farmSnapshot?.rates.max_withdrawal_credits||eligible);
+    text('p',`Redeemable: ${eligible} credits · Reserved: ${account.payout_reserved_credits||0} credits`);
+    const asset=farmSnapshot?.payout_asset;
+    const rate=asset?.base_units_per_credit||farmSnapshot?.rates.lamports_per_credit||0;
+    const decimals=asset?.decimals??9;
+    const expectedUnits=BigInt(amount)*BigInt(rate);
+    const scale=10n**BigInt(decimals);
+    const expectedAmount=`${expectedUnits/scale}.${(expectedUnits%scale).toString().padStart(decimals,'0')}`;
+    text('p',rate?`Configured rate: ${rate} base units per credit · Expected payout: ${expectedAmount} ${asset?.symbol||'SOL'}`:'Payout conversion is not configured.');
+    const button=document.createElement('button');button.type='button';button.textContent=`Request payout · ${amount} eligible CR`;button.disabled=amount<min;
+    const requestStorageKey=`lastseat.payout-request.${account.id}.${amount}`;
+    button.onclick=()=>{button.disabled=true;const requestId=sessionStorage.getItem(requestStorageKey)||crypto.randomUUID();sessionStorage.setItem(requestStorageKey,requestId);void farmClient.post('payout',{amount_credits:amount,request_id:requestId}).then(result=>{sessionStorage.removeItem(requestStorageKey);mergeFarmAccount(result.account as FarmAccount|undefined);farmHud.notice('Withdrawal reserved and queued','good');void showBazaar();}).catch(error=>{if(error&&typeof error==='object'&&'status'in error&&(error as {status:number}).status<500)sessionStorage.removeItem(requestStorageKey);button.disabled=false;farmHud.notice(error instanceof Error?error.message:'Payout request failed','warn');});};
     content.append(button);
-    if(account.credits<min)text('p',`Withdrawals open at ${min} credits.`);
+    if(eligible<min)text('p',`Withdrawals open at ${min} redeemable credits.`);
   }else if(walletAddress&&payoutsEnabled!==null){
     text('p',payoutsEnabled?'This wallet is unverified. A signed challenge is required before payout requests.':'Real payouts are disabled. Linking an address does not convert credits into SOL or create a payable balance.');
+  }
+  for(const withdrawal of farmSnapshot?.withdrawals||[]){
+    const labels:Record<string,string>={REQUESTED:'Pending review',RESERVED:'Credits reserved',REQUIRES_REVIEW:'Pending review',APPROVED:'Approved · awaiting signing',AWAITING_SIGNATURE:'Awaiting treasury signature',SUBMITTED:'Confirming on Solana',CONFIRMED:'Paid',REJECTED:'Rejected · credits released',REFUNDED:'Failed · credits returned',FAILED:'Failed'};
+    const label=labels[withdrawal.status]||withdrawal.status;
+    text('p',`${withdrawal.credits} eligible credits · ${withdrawal.asset_amount||((withdrawal.lamports/1_000_000_000).toFixed(6))} ${withdrawal.asset_symbol||'SOL'} · ${label} · ${new Date(withdrawal.created_at).toLocaleDateString()}`);
+    if(withdrawal.explorer_url){const link=document.createElement('a');link.href=withdrawal.explorer_url;link.target='_blank';link.rel='noopener noreferrer';link.textContent='VIEW TRANSACTION';content.append(link);}
   }
   for(const payout of account.payouts)text('p',`${payout.amount_credits} CR · ${payout.status} · ${new Date(payout.requested_at).toLocaleDateString()}`);
 }
@@ -1532,7 +1550,7 @@ async function showBazaar():Promise<void>{
     if(!dialog.open||version!==interactionVersion)return;
     content.replaceChildren();
     text('p','Bring produce here from the farm plots. Produce sells for internal world credits; credits are not SOL or wallet funds.');
-    farmSection();equipmentSection();accountSection();walletSection(Boolean(economy?.treasury.payouts_enabled),network,showBazaar);
+    farmSection();equipmentSection();accountSection();walletSection(farmSnapshot?.payouts_enabled===true,network,showBazaar);
     if(economy?.treasury.public_address){text('h3','PUBLIC TREASURY CONFIGURATION');text('p',economy.treasury.public_address);text('p',economy.treasury.payouts_enabled?'A separately configured real-payout program is enabled.':'Real payouts are disabled; internal credits remain in-game only.');}
     text('h3','GATHERING RECEIPTS');
     if(!economy?.receipts.length)text('p','No ore or herb gathering receipts yet.');

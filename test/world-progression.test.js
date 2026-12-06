@@ -124,6 +124,17 @@ test('equipment purchases are atomic, idempotent and bound to the owning account
   } finally { await ctx.close(); }
 });
 
+test('equipment marketplace purchases consume eligible credits so spent credits cannot be withdrawn later',async()=>{
+  const ctx=await setup();
+  try{
+    const account=ctx.farm.account(guest);account.credits=15;account.payout_eligible_credits=15;
+    const bought=await ctx.farm.equipmentCommand(guest,{action:'buy',item_id:'iron_sword',request_id:'buy-eligible-001'});
+    assert.equal(bought.account.credits,5);assert.equal(bought.account.payout_eligible_credits,5);
+    const event=ctx.farm.state.ledger.find(item=>item.type==='equipment_purchase');
+    assert.equal(event.details.payout_eligible_credits_spent,10);
+  }finally{await ctx.close();}
+});
+
 test('loadout from the account changes cave damage, mitigation and potion healing', async () => {
   const ctx = await setup();
   try {
