@@ -9,6 +9,8 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-8fbf78)](#license)
 [![CodeQL](https://github.com/lewodro/autonomous-agent-economy/actions/workflows/codeql.yml/badge.svg)](https://github.com/lewodro/autonomous-agent-economy/actions/workflows/codeql.yml)
 
+<a href="https://lastseat.ing"><img src="https://img.shields.io/badge/ENTER_THE_LIVE_WORLD-lastseat.ing-E0BE7F?style=for-the-badge" alt="Open the live Last Seat website" /></a>
+
 **[Explore the live world](https://lastseat.ing/world)** · **[Read the architecture](docs/architecture/architecture-live.md)** · **[Run it locally](#run-locally)**
 
 <img src="docs/world-hero.png" width="100%" alt="The shared Last Seat world, with its central plaza, surrounding venues, roads, and visiting characters" />
