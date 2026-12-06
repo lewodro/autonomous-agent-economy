@@ -21,7 +21,7 @@ import {
   SNOW_WORLD, SNOW_SPAWN, SNOW_RETURN, SNOW_RETURN_RADIUS, SNOW_WALK_SPEED, SNOW_FOOT_RADIUS,
   TERRACES, CLIFFS, CLIMB_STEPS, SNOW_TRAIL, terraceAt, elevationAt, regionAtElevation, cliffBlocks, climbAt, cliffRoute,
   FROSTGATE_LANDMARKS, FROSTGATE_BUILDINGS, INTERIORS, SNOW_OBSTACLES,
-  SNOW_PINES, SNOW_ROCKS, SNOW_SHRUBS, SNOW_ICE,
+  SNOW_PINES, SNOW_ROCKS, SNOW_SHRUBS, SNOW_ICE, SNOW_PONDS,
   ICE_CAVES, caveAt, caveChestAt, caveBlocks, caveChestCount,
   interiorBlocks, buildingAt,
   type Interior, type InteriorProp, type FrostgateLandmark, type IceCave, type CaveChest,
@@ -341,12 +341,35 @@ function exitCave(ejected = false): void {
   if (!ejected) flash('BACK IN THE WIND · THE CAVE MOUTH BEHIND YOU');
   updateHud();
 }
+const SESSION_KEY='frostgate-session-v1';
+interface FrostgateSession { local:Position; facing:'up'|'down'|'left'|'right'; mode:'exterior'|'interior'|'cave'; activeCaveId:string|null; activeInteriorId:string|null; exteriorReturn:Position|null; caveReturn:Position|null; activeDoor:string|null; health:number; safeSpot:Position; cold:number; }
+function sessionStores():Storage[]{const out:Storage[]=[];try{if(typeof sessionStorage!=='undefined')out.push(sessionStorage);}catch{}try{if(typeof localStorage!=='undefined')out.push(localStorage);}catch{}return out;}
+function saveSession():void{
+  const value:FrostgateSession={local:{...local},facing,mode,activeCaveId:activeCave?.id??null,activeInteriorId:activeInterior?.id??null,exteriorReturn:exteriorReturn?{...exteriorReturn}:null,caveReturn:caveReturn?{...caveReturn}:null,activeDoor,health,safeSpot:{...safeSpot},cold};
+  const json=JSON.stringify(value);for(const store of sessionStores()){try{store.setItem(SESSION_KEY,json);}catch{}}
+}
+function restoreSession():void{
+  let raw:string|null=null;for(const store of sessionStores()){try{raw=store.getItem(SESSION_KEY);if(raw)break;}catch{}}
+  if(!raw)return;let value:FrostgateSession;try{value=JSON.parse(raw) as FrostgateSession;}catch{return;}
+  const finite=(p:Position|null|undefined):p is Position=>Boolean(p)&&Number.isFinite(p!.x)&&Number.isFinite(p!.y);
+  if(!finite(value.local))return;
+  local={x:value.local.x,y:value.local.y};camera=cameraFor(local);
+  if(value.facing==='up'||value.facing==='down'||value.facing==='left'||value.facing==='right')facing=value.facing;
+  health=Math.max(0,Math.min(PLAYER_MAX_HP,Number.isFinite(value.health)?value.health:health));cold=Math.max(0,Math.min(1,Number.isFinite(value.cold)?value.cold:0));if(finite(value.safeSpot))safeSpot={...value.safeSpot};
+  if(value.mode==='cave'){const cave=ICE_CAVES.find(c=>c.id===value.activeCaveId);if(cave){mode='cave';activeCave=cave;caveReturn=finite(value.caveReturn)?{...value.caveReturn!}:null;}}else if(value.mode==='interior'){const interior=value.activeInteriorId?INTERIORS[value.activeInteriorId]:null;if(interior){mode='interior';activeInterior=interior;exteriorReturn=finite(value.exteriorReturn)?{...value.exteriorReturn!}:null;activeDoor=value.activeDoor;}}else mode='exterior';
+  updateHud();
+}
+window.addEventListener('beforeunload',()=>saveSession());window.addEventListener('visibilitychange',()=>{if(document.hidden)saveSession();});
+// Gated return: only acts at the Frostgate gate (checked inside returnToWorld).
+document.getElementById('snow-return')?.addEventListener('click',()=>returnToWorld());
 function returnToWorld(): void {
   if (stopped) return;
-  stopped = true;
+  // Physical survival region: you leave by walking back to the Frostgate gate.
+  if (!inReturnGate()) { flash('WALK BACK TO THE FROSTGATE GATE TO RETURN TO LAST SEAT'); return; }
+  stopped = true;saveSession();
   keyboard.destroy();
   touch.destroy();
-  location.assign('/world?return=snow');
+  location.assign('/world?return=frostgate-pass');
 }
 function enterBuilding(id: string): void {
   const building = FROSTGATE_BUILDINGS.find(value => value.id === id);
@@ -519,6 +542,13 @@ function paintExteriorSurface(c: CanvasRenderingContext2D, bounds: Bounds): void
     paint(point.x - 9, point.y - 3, 18, 11, '#6b7d86');
     paint(point.x - 6, point.y - 9, 12, 8, '#84969f');
     paint(point.x - 7, point.y - 10, 14, 3, '#e3eff4');
+  }
+  // Small frozen ponds: scenic, collision-free.
+  for (const pond of SNOW_PONDS) {
+    if (pond.x > right || pond.x + pond.width < bounds.x || pond.y > bottom || pond.y + pond.height < bounds.y) continue;
+    paint(pond.x, pond.y, pond.width, pond.height, '#bcd6e2');
+    paint(pond.x + 4, pond.y + 3, pond.width - 8, pond.height - 6, '#d4e8f1');
+    paint(pond.x + 7, pond.y + pond.height / 2, pond.width - 14, 2, '#eef8fc');
   }
   // Frozen ground detail.
   for (const patch of SNOW_ICE) {
@@ -1433,17 +1463,9 @@ function frame(time: number): void {
 
 actionButton.addEventListener('click', () => interact());
 canvas.addEventListener('pointerdown', pointerTarget);
-$<HTMLAnchorElement>('snow-return').addEventListener('click', event => {
-  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-  event.preventDefault();
-  returnToWorld();
-});
-$<HTMLAnchorElement>('snow-brand-link')?.addEventListener('click', event => {
-  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-  event.preventDefault();
-  returnToWorld();
-});
-window.addEventListener('pagehide', () => { stopped = true; keyboard.destroy(); touch.destroy(); });
+// No unrestricted teleport-out shortcuts: leave Frostgate by walking back to
+// the gate. Browser navigation/reload must not bypass survival or reset state.
+window.addEventListener('pagehide', () => { stopped = true; saveSession(); keyboard.destroy(); touch.destroy(); });
 
 // Deterministic lab-style hook for browser regression coverage. It only moves
 // the local visitor; it cannot change discoveries, server state or other plays.
@@ -1521,4 +1543,5 @@ if (!hasRevealedRegion('frostgate')) {
     });
   }, 560);
 }
+restoreSession();
 requestAnimationFrame(frame);
