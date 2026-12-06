@@ -16,6 +16,7 @@ import {
   marketModelConfig,
   profileById,
 } from './market-model.js';
+import { InferenceBudget } from './model-adapter.js';
 
 const ALL_PROFILES = [...MARKET_AGENT_PROFILES, BASELINE_PROFILE];
 const STATE_VERSION = 1;
@@ -201,7 +202,11 @@ export class MarketResearchService {
     this.autoRounds = Boolean(autoRounds);
     this.production = Boolean(production);
     this.modelConfig = modelConfig || marketModelConfig(process.env, {production});
-    this.model = new MarketForecastAdapter({config: this.modelConfig, fetchImpl, now: clock, logger});
+    this.budget = new InferenceBudget({
+      requests: clampInt(process.env.MARKET_INFERENCE_MAX_REQUESTS, 1, 100_000, 200),
+      tokens: clampInt(process.env.MARKET_INFERENCE_MAX_TOKENS, 1_000, 100_000_000, 128_000),
+    });
+    this.model = new MarketForecastAdapter({config: this.modelConfig, budget: this.budget, fetchImpl, now: clock, logger});
     this.state = null;
     this.queue = Promise.resolve();
     this.timer = null;
@@ -844,6 +849,7 @@ export class MarketResearchService {
         watchlistSize: this.state.watchlist?.length || 0,
         decisionCapacity: MAX_DECISIONS,
         decisionsRecorded: this.state.decisions.length,
+        inferenceBudget: this.budget.view(),
       },
     };
   }
@@ -1005,6 +1011,7 @@ function publicDecision(decision) {
       model: decision.model.model,
       latencyMs: decision.model.latencyMs,
       attempts: decision.model.attempts ?? null,
+      usage: decision.model.usage ? {...decision.model.usage} : null,
     } : null,
     assessment: decision.assessment ? {action: decision.assessment.action, edge: decision.assessment.edge === null ? null : Math.round(decision.assessment.edge * 10_000) / 10_000, reason: decision.assessment.reason} : null,
     execution: decision.execution ? {...decision.execution} : null,
