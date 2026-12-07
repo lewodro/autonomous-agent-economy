@@ -341,6 +341,21 @@ try{
  await wait("document.querySelector('.market-live')",10000);
  assert.equal(await evaluate("document.querySelector('#exhibit-actions a')?.getAttribute('href') ?? null"),'/market-research','the market desk links to the existing terminal');
  await screenshot('blockchain-house-agent-markets');
+ // The briefing lectern reuses the plaza tutorial slideshow.
+ await evaluate("(()=>{const c=document.getElementById('blockchain-canvas'),r=c.getBoundingClientRect();c.dispatchEvent(new PointerEvent('pointerdown',{clientX:r.left+360/832*r.width,clientY:r.top+440/512*r.height,bubbles:true}))})()");
+ await delay(500);
+ await evaluate("(()=>{const c=document.getElementById('blockchain-canvas'),r=c.getBoundingClientRect();c.dispatchEvent(new PointerEvent('pointerdown',{clientX:r.left+300/832*r.width,clientY:r.top+344/512*r.height,bubbles:true}))})()");
+ await wait("document.getElementById('blockchain-prompt').textContent.includes('RESEARCH BRIEFING')",10000);
+ await send('Input.dispatchKeyEvent',{type:'keyDown',key:'e',code:'KeyE',windowsVirtualKeyCode:69,nativeVirtualKeyCode:69});
+ await send('Input.dispatchKeyEvent',{type:'keyUp',key:'e',code:'KeyE',windowsVirtualKeyCode:69,nativeVirtualKeyCode:69});
+ await wait("document.getElementById('briefing-dialog').open&&document.getElementById('briefing-caption').textContent.includes('JUPITER')",10000);
+ assert.equal(await evaluate("document.querySelectorAll('#briefing-dots i').length"),6,'the briefing has six steps');
+ assert.ok(await evaluate("document.getElementById('briefing-caption').textContent.includes('read-only')"),'the first briefing step keeps the read-only promise');
+ await evaluate("document.getElementById('briefing-next').click()");
+ await wait("document.getElementById('briefing-counter').textContent.startsWith('2 /')");
+ assert.ok(await evaluate("document.getElementById('briefing-caption').textContent.includes('$1')"),'the second step explains binary contract payout');
+ await evaluate("document.getElementById('briefing-close').click()");
+ await wait("!document.getElementById('briefing-dialog').open");
  // The south threshold is a real exit back to the world.
  await evaluate("(()=>{const c=document.getElementById('blockchain-canvas'),r=c.getBoundingClientRect();c.dispatchEvent(new PointerEvent('pointerdown',{clientX:r.left+416/832*r.width,clientY:r.top+462/512*r.height,bubbles:true}))})()");
  await wait("document.getElementById('blockchain-prompt').textContent.includes('RETURN TO LAST SEAT')",10000);
@@ -911,6 +926,7 @@ try{
  await wait("location.pathname==='/snow'",10000);
  await wait("document.body.dataset.snowReady==='1'",10000);
  assert.equal(await evaluate('document.getElementById("snow-canvas").width'),480,'the snow destination keeps a bounded pixel canvas');
+ assert.equal(await evaluate('document.getElementById("snow-canvas").getContext("2d").imageSmoothingEnabled'),false,'Frostgate keeps crisp pixel scaling');
  const initialLandmarks=await evaluate("document.getElementById('snow-canvas').dataset.landmarks");
  assert.equal(await evaluate("document.getElementById('snow-landmarks').textContent"),'LANDMARKS 0 / 7',`Frostgate starts with seven unrecorded landmarks (found ${initialLandmarks})`);
  assert.equal(await evaluate("document.getElementById('snow-canvas').dataset.snow"),'frostgate');

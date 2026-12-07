@@ -27,9 +27,9 @@
     </section>
     <section class="blockchain-layout">
       <div class="blockchain-map-wrap">
-        <canvas id="blockchain-canvas" width="832" height="512" tabindex="0" aria-label="Walkable Blockchain House interior with five read-only exhibits"></canvas>
+        <canvas id="blockchain-canvas" width="832" height="512" tabindex="0" aria-label="Walkable Blockchain House interior with six read-only exhibits"></canvas>
         <div id="blockchain-prompt" class="blockchain-prompt" role="status" hidden></div>
-        <p id="blockchain-hint" class="blockchain-hint">WASD / arrows move · E read or enter the research wing · or tap the floor to walk</p>
+        <p id="blockchain-hint" class="blockchain-hint">WASD / arrows move · E read, open the briefing or enter the research wing · or tap the floor to walk</p>
         <div class="blockchain-controls" aria-label="Touch movement controls">
           <button type="button" data-move="up" aria-label="Move up">↑</button>
           <button type="button" data-move="left" aria-label="Move left">←</button>
@@ -53,10 +53,30 @@
           <p><span class="dot violet"></span>Agent Markets</p>
         </div>
         <p class="blockchain-note">This building holds no second ledger. The Treasury Directory links to the existing public page for recorded accounting and the public Solana address. The Agent Markets desk reads the public research API.</p>
-        <p class="blockchain-note blockchain-annex">Connected research wing: walk to the cyan door on the east wall and press E, or <a href="/blockchain-house/research">enter the Agent Markets research wing</a>. Six stations show live Jupiter markets, model forecasts, measured performance and Solana forecast commitments. Paper only; no wallet or transaction path. The <a href="/market-research">full terminal</a> is also available.</p>
+        <p class="blockchain-note blockchain-annex">Connected research wing: walk to the cyan door on the east wall and press E, or <a href="/blockchain-house/research">enter the Agent Markets research wing</a>. Six stations show live Jupiter markets, model forecasts, measured performance and Solana forecast commitments. Paper only; no wallet or transaction path. The <a href="/market-research">full terminal</a> is also available. A briefing lectern by the entrance opens the six-step guide to the feed, roles, simulation and commitments.</p>
       </aside>
     </section>
   </main>
+  <dialog id="briefing-dialog" aria-labelledby="briefing-title">
+    <div class="dialog-heading">
+      <div>
+        <p class="eyebrow">AGENT MARKETS · RESEARCH BRIEFING</p>
+        <h2 id="briefing-title">READ THE HOUSE BRIEFING</h2>
+      </div>
+      <button id="briefing-close" type="button" aria-label="Close research briefing">×</button>
+    </div>
+    <div id="briefing-stage" class="tutorial-stage" data-step="1" role="group" aria-label="Blockchain House research briefing slideshow">
+      <canvas id="briefing-canvas" class="tutorial-canvas" width="640" height="280" tabindex="0" role="img" aria-label="Illustrated research briefing slide"></canvas>
+      <div class="tutorial-controls">
+        <button id="briefing-prev" type="button" class="tutorial-arrow" aria-label="Previous step">←</button>
+        <span id="briefing-counter" class="tutorial-counter">1 / 6</span>
+        <button id="briefing-next" type="button" class="tutorial-arrow" aria-label="Next step">→</button>
+      </div>
+      <div id="briefing-dots" class="tutorial-dots" aria-hidden="true"></div>
+    </div>
+    <div id="briefing-caption" class="tutorial-caption" aria-live="polite"></div>
+    <p class="blockchain-disclaimer">Paper only. No wallet, no transaction signature, no real funds.</p>
+  </dialog>
   <script type="module" src="/web/dist/world/blockchain-house-page.js"></script>
 </body>
 </html>
