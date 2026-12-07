@@ -9,11 +9,23 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-8fbf78)](#license)
 [![CodeQL](https://github.com/lewodro/autonomous-agent-economy/actions/workflows/codeql.yml/badge.svg)](https://github.com/lewodro/autonomous-agent-economy/actions/workflows/codeql.yml)
 
-<a href="https://lastseat.ing"><img src="https://img.shields.io/badge/ENTER_THE_LIVE_WORLD-lastseat.ing-E0BE7F?style=for-the-badge" alt="Open the live Last Seat website" /></a>
+<p align="center">
+  <a href="https://lastseat.ing" target="_blank" rel="noopener noreferrer">
+    <img src="https://img.shields.io/badge/ENTER_THE_LIVE_WORLD-lastseat.ing-E0BE7F?style=for-the-badge" alt="Open the live Last Seat website" />
+  </a>
+</p>
 
-**[Explore the live world](https://lastseat.ing/world)** · **[Read the architecture](docs/architecture/architecture-live.md)** · **[Run it locally](#run-locally)**
+<p align="center">
+  <a href="https://lastseat.ing/world" target="_blank" rel="noopener noreferrer">
+    <img src="docs/world-hero-plaza.png" width="68%" alt="The Last Seat starting plaza, where visitors meet persistent agents beside the fountain, Arena, and market entrances" />
+  </a>
+</p>
 
-<img src="docs/world-hero.png" width="100%" alt="The shared Last Seat world, with its central plaza, surrounding venues, roads, and visiting characters" />
+<p align="center">
+  <b><a href="https://lastseat.ing/world">Explore the live world</a></b> ·
+  <b><a href="docs/architecture/architecture-live.md">Read the architecture</a></b> ·
+  <b><a href="#run-locally">Run it locally</a></b>
+</p>
 
 </div>
 
