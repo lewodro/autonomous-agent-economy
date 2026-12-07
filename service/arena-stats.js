@@ -114,6 +114,8 @@ export class ArenaCumulativeStats {
     this.lastSuccessfulWriteAt = null;
     this.lastWriteFailureAt = null;
     this.lastWriteFailed = false;
+    this.persistQueue = Promise.resolve();
+    this.reconciliationBlocked = false;
   }
 
   async restore() {
@@ -123,19 +125,67 @@ export class ArenaCumulativeStats {
     return this.state;
   }
 
-  async persist() {
-    const matches = totalMatches(this.state);
+  persist({reconcile} = {}) {
     this.pendingWrites++;
+    const task = this.persistQueue.then(async () => {
+      try {
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            if (this.reconciliationBlocked) await this.reconcileConflict(reconcile);
+            const matches = totalMatches(this.state);
+            await this.store.save(this.state);
+            this.persistedMatches = Math.max(this.persistedMatches, matches);
+            this.lastSuccessfulWriteAt = this.now();
+            this.lastWriteFailed = false;
+            this.reconciliationBlocked = false;
+            return;
+          } catch (error) {
+            if (error.code !== 'STALE_WORLD_STATE' || !reconcile || attempt === 2) throw error;
+            this.reconciliationBlocked = true;
+          }
+        }
+      } catch (error) {
+        this.lastWriteFailureAt = this.now();
+        this.lastWriteFailed = true;
+        throw error;
+      } finally { this.pendingWrites--; }
+    });
+    this.persistQueue = task.catch(() => {});
+    return task;
+  }
+
+  async reconcileConflict(reconcile) {
+    if (!reconcile) throw Object.assign(new Error('Arena reconciliation requires retained match sources'), {code: 'ARENA_RECONCILIATION_REQUIRED'});
+    const previous = this.state;
+    const latest = normalize(await this.store.load());
+    this.state = latest;
     try {
-      await this.store.save(this.state);
-      this.persistedMatches = Math.max(this.persistedMatches, matches);
-      this.lastSuccessfulWriteAt = this.now();
-      this.lastWriteFailed = false;
+      const {rooms, survival} = reconcile();
+      this.recordRooms(rooms);
+      this.recordSurvival(survival);
+      const roomEvidence = new Map((rooms || []).map(run => [run.runId, new Set((run.state?.matches || []).map(match => match.id))]));
+      const survivalEvidence = new Set((survival || []).map(item => item.match_id));
+      for (const [runId, matchId] of Object.entries(previous.cursors.rooms)) {
+        if (this.state.cursors.rooms[runId] !== matchId && !roomEvidence.get(runId)?.has(matchId)) {
+          throw Object.assign(new Error('Retained Arena sources do not cover a local room cursor'), {code: 'ARENA_RECONCILIATION_GAP', game: 'rooms'});
+        }
+      }
+      for (const matchId of previous.cursors.survival) {
+        if (!this.state.cursors.survival.includes(matchId) && !survivalEvidence.has(matchId)) {
+          throw Object.assign(new Error('Retained Arena sources do not cover a local Survival result'), {code: 'ARENA_RECONCILIATION_GAP', game: 'survival'});
+        }
+      }
+      // If bounded source history cannot account for the in-memory totals,
+      // fail closed. Replacing the row would silently discard settled results.
+      for (const game of GAME_KEYS) {
+        if (this.state.games[game].matches < previous.games[game].matches) {
+          throw Object.assign(new Error('Retained Arena sources cannot reconcile all unsettled writes'), {code: 'ARENA_RECONCILIATION_GAP', game});
+        }
+      }
     } catch (error) {
-      this.lastWriteFailureAt = this.now();
-      this.lastWriteFailed = true;
+      this.state = previous;
       throw error;
-    } finally { this.pendingWrites--; }
+    }
   }
 
   health() {

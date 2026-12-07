@@ -7,6 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import pg from 'pg';
+import { WorldStore } from '../service/world-store.js';
+import { ArenaCumulativeStats } from '../service/arena-stats.js';
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error('DATABASE_URL is required; the Postgres persistence suite never falls back to JSON');
@@ -65,6 +67,41 @@ function durableView(snapshot) {
     retained_replays: snapshot.retained_replays,
   };
 }
+
+test('Postgres revision diagnostics and overlapping Arena reconciliation preserve newer state', { timeout: 120_000 }, async () => {
+  const database = await isolatedDatabase();
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'aae-arena-conflict-'));
+  const stores = [];
+  try {
+    const open = async () => {
+      const store = await new WorldStore({directory, databaseUrl: database.url, rowId: 'arena-stats', continueAfterWriteFailure: true}).open();
+      stores.push(store);
+      const stats = new ArenaCumulativeStats(store);
+      await stats.restore();
+      return stats;
+    };
+    const match = id => ({id, status: 'settled', players: ['agent-1', 'agent-2'], result: 'a', reveals: {}});
+    const run = matches => ({runId: 'overlap-run', game: 'rps', state: {matches, events: []}});
+    const a = await open(), b = await open();
+    const one = run([match('one')]), two = run([match('one'), match('two')]);
+    a.recordRooms([one]); await a.persist({reconcile: () => ({rooms: [one], survival: []})});
+    b.recordRooms([two]);
+    await assert.rejects(() => stores[1].save(b.snapshot()), error =>
+      error.code === 'STALE_WORLD_STATE' && error.rowId === 'arena-stats'
+      && error.expectedRevision === null && error.observedRevision === 0);
+    await b.persist({reconcile: () => ({rooms: [two], survival: []})});
+    const reader = await open();
+    assert.equal(reader.snapshot().games.rps.matches, 2);
+    assert.equal(reader.snapshot().agents['agent-1'].arena.matches, 2);
+    const three = run([match('one'), match('two'), match('three')]);
+    a.recordRooms([three]); await a.persist({reconcile: () => ({rooms: [three], survival: []})});
+    assert.equal((await stores[2].load()).games.rps.matches, 3);
+  } finally {
+    await Promise.all(stores.map(store => store.close()));
+    await database.close();
+    await rm(directory, {recursive: true, force: true});
+  }
+});
 
 test('real Postgres state survives independent process and scratch-directory recreation', { timeout: 120_000 }, async () => {
   const database = await isolatedDatabase();
