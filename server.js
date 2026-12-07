@@ -85,8 +85,9 @@ const arenaCumulativeStore=new WorldStore({directory:path.join(directory,'world'
 const arenaCumulative=new ArenaCumulativeStats(arenaCumulativeStore);
 const arenaRooms=new ArenaRoomPool(path.join(directory,'arena'),{onMatch:()=>recordArenaMatches(),collection:durableDatabase.collection('arena-rooms',{directory:path.join(directory,'arena'),maxRecords:4,maxBytes:32_000_000})});
 const arenaSurvival=new ArenaSurvivalService(core,path.join(directory,'arena'),{profiles:()=>arenaRooms.profiles(),onMatch:()=>recordSurvivalMatches(),checkpointTicks:30,collection:durableDatabase.collection('arena-survival',{directory:path.join(directory,'arena'),maxRecords:1,maxBytes:16_000_000})});
-function logArenaStatsError(event,error){console.error(JSON.stringify({event,errorType:error instanceof Error?error.name:'UnknownError'}));}
-function persistArenaCumulative(recorded){if(!recorded)return;void arenaCumulative.persist().catch(error=>logArenaStatsError('arena_cumulative_save_failed',error));}
+function logArenaStatsError(event,error){console.error(JSON.stringify({event,errorType:error instanceof Error?error.name:'UnknownError',code:typeof error?.code==='string'?error.code:'UNKNOWN',...(error?.code==='STALE_WORLD_STATE'?{rowId:error.rowId,expectedRevision:error.expectedRevision,observedRevision:error.observedRevision}:{}),...(error?.code==='ARENA_RECONCILIATION_GAP'?{game:error.game}:{} )}));}
+function arenaSources(){return {rooms:arenaRooms.runs(),survival:arenaSurvival.researchHistory()};}
+function persistArenaCumulative(recorded){if(!recorded)return;void arenaCumulative.persist({reconcile:arenaSources}).catch(error=>logArenaStatsError('arena_cumulative_save_failed',error));}
 function recordArenaMatches(){try{persistArenaCumulative(arenaCumulative.recordRooms(arenaRooms.runs()));}catch(error){logArenaStatsError('arena_cumulative_record_failed',error);}}
 function recordSurvivalMatches(){try{persistArenaCumulative(arenaCumulative.recordSurvival(arenaSurvival.researchHistory()));}catch(error){logArenaStatsError('arena_cumulative_survival_failed',error);}}
 function mergedArenaProfiles(){return arenaCumulative.applyProfiles(arenaSurvival.mergeProfiles(arenaRooms.profiles()));}
@@ -881,8 +882,8 @@ try{
   await arenaSurvival.restore();
   // Seed from retained checkpoints once, idempotently, so an existing deployment
   // does not lose its history when this feature ships.
-  if(arenaCumulative.recordRooms(arenaRooms.runs()))await arenaCumulative.persist();
-  if(arenaCumulative.recordSurvival(arenaSurvival.researchHistory()))await arenaCumulative.persist();
+  if(arenaCumulative.recordRooms(arenaRooms.runs()))await arenaCumulative.persist({reconcile:arenaSources});
+  if(arenaCumulative.recordSurvival(arenaSurvival.researchHistory()))await arenaCumulative.persist({reconcile:arenaSources});
   await worldTable.restore();
   await compoundGame.restore();
   await compoundGame.restoreHistory();

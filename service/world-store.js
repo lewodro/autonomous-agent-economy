@@ -97,11 +97,11 @@ export class WorldStore {
       if (this.mode === 'postgres') {
         if(this.revision===null){
           const inserted=await this.pool.query(`insert into ${TABLE}(id,state,updated_at,revision) values($1,$2::jsonb,now(),0) on conflict(id) do nothing returning revision`,[this.rowId,JSON.stringify(snapshot)]);
-          if(!inserted.rowCount)throw Object.assign(new Error('World state changed in another process; reload before writing'),{code:'STALE_WORLD_STATE'});
+          if(!inserted.rowCount)throw await this.staleRevisionError();
           this.revision=0;
         }else{
           const updated=await this.pool.query(`update ${TABLE} set state=$2::jsonb,updated_at=now(),revision=revision+1 where id=$1 and revision=$3 returning revision`,[this.rowId,JSON.stringify(snapshot),this.revision]);
-          if(!updated.rowCount)throw Object.assign(new Error('World state changed in another process; reload before writing'),{code:'STALE_WORLD_STATE'});
+          if(!updated.rowCount)throw await this.staleRevisionError();
           this.revision=Number(updated.rows[0].revision);
         }
         return;
@@ -111,6 +111,17 @@ export class WorldStore {
       await rename(temp, this.file);
     });
     return this.queue;
+  }
+
+  async staleRevisionError() {
+    const expectedRevision = this.revision;
+    // A diagnostic read only. Never advance the local revision here: callers
+    // must reload and reconcile before attempting another write.
+    const current = await this.pool.query(`select revision from ${TABLE} where id=$1`, [this.rowId]);
+    return Object.assign(new Error('World state changed in another process; reload before writing'), {
+      code: 'STALE_WORLD_STATE', rowId: this.rowId, expectedRevision,
+      observedRevision: current.rows[0] ? Number(current.rows[0].revision) : null,
+    });
   }
 
   /**
@@ -137,11 +148,13 @@ export class WorldStore {
         const state = selected.rows[0].state;
         const before = JSON.stringify(state);
         const result = await mutator(client, state);
+        let committedRevision = Number(selected.rows[0].revision);
         if(JSON.stringify(state)!==before){
           const updated=await client.query(`update ${TABLE} set state=$2::jsonb,updated_at=now(),revision=revision+1 where id=$1 returning revision`,[this.rowId,JSON.stringify(state)]);
-          this.revision=Number(updated.rows[0].revision);
-        }else this.revision=Number(selected.rows[0].revision);
+          committedRevision=Number(updated.rows[0].revision);
+        }
         await client.query('commit');
+        this.revision=committedRevision;
         return { state, result };
       } catch (error) {
         await client.query('rollback').catch(() => {});

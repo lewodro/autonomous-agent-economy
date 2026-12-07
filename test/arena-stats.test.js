@@ -313,6 +313,57 @@ test('cumulative health reports durable progress, reconciliation lag, and write 
   });
 });
 
+test('overlapping Arena writers reload the newer revision and reconcile without double-counting', async () => {
+  let row = null, revision = null;
+  const makeStore = () => {
+    let observed = null;
+    return {
+      load: async () => { observed = revision; return structuredClone(row); },
+      save: async state => {
+        if (observed !== revision) throw Object.assign(new Error('stale'), {code: 'STALE_WORLD_STATE'});
+        row = structuredClone(state); revision = revision === null ? 0 : revision + 1;
+        observed = revision;
+      },
+    };
+  };
+  const first = new ArenaCumulativeStats(makeStore());
+  const second = new ArenaCumulativeStats(makeStore());
+  await first.restore(); await second.restore();
+  const one = run({runId: 'shared-run', matches: [rpsMatch('one', 'a')]});
+  const two = run({runId: 'shared-run', matches: [rpsMatch('one', 'a'), rpsMatch('two', 'b')]});
+  first.recordRooms([one]); await first.persist({reconcile: () => ({rooms: [one], survival: []})});
+  second.recordRooms([two]); await second.persist({reconcile: () => ({rooms: [two], survival: []})});
+  assert.equal(row.games.rps.matches, 2);
+  assert.equal(row.agents['agent-1'].arena.matches, 2);
+  assert.equal(second.health().status, 'ok');
+  const three = run({runId: 'shared-run', matches: [...two.state.matches, rpsMatch('three', 'a')]});
+  first.recordRooms([three]); await first.persist({reconcile: () => ({rooms: [three], survival: []})});
+  assert.equal(row.games.rps.matches, 3, 'the older process must rebase on the newer row');
+  assert.equal(row.cursors.rooms['shared-run'], 'three');
+});
+
+test('a revision conflict with missing retained evidence never replaces the newer row', async () => {
+  let row = null, revision = 0;
+  const store = {
+    load: async () => { store.expected = revision; return structuredClone(row); },
+    save: async state => {
+      if (store.expected !== revision) throw Object.assign(new Error('stale'), {code: 'STALE_WORLD_STATE'});
+      row = structuredClone(state); revision++; store.expected = revision;
+    },
+    expected: null,
+  };
+  const stats = new ArenaCumulativeStats(store);
+  await stats.restore();
+  stats.recordRooms([run({runId: 'local-only', matches: [rpsMatch('local', 'a')]})]);
+  const newer = new ArenaCumulativeStats({load: async () => null, save: async () => {}});
+  newer.recordRooms([run({runId: 'remote-only', matches: [rpsMatch('remote', 'b')]})]);
+  row = newer.snapshot(); revision++;
+  const original = structuredClone(row);
+  await assert.rejects(() => stats.persist({reconcile: () => ({rooms: [], survival: []})}), {code: 'ARENA_RECONCILIATION_GAP'});
+  assert.deepEqual(row, original);
+  assert.equal(stats.health().status, 'degraded');
+});
+
 test('the Arena cumulative store can save again after a reported transient write failure', async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'arena-stats-write-recovery-'));
   const blockingTarget = path.join(directory, 'arena-stats.json');
