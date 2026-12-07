@@ -1,6 +1,6 @@
 import {
-  BLOCKCHAIN_EXHIBITS, BLOCKCHAIN_HOUSE, BLOCKCHAIN_HOUSE_BENCHES, BLOCKCHAIN_HOUSE_DOOR,
-  BLOCKCHAIN_HOUSE_GARDENS, BLOCKCHAIN_HOUSE_LAMPS, BLOCKCHAIN_INTERIOR,
+  BLOCKCHAIN_BRIEFING_SIGN, BLOCKCHAIN_EXHIBITS, BLOCKCHAIN_HOUSE, BLOCKCHAIN_HOUSE_BENCHES,
+  BLOCKCHAIN_HOUSE_DOOR, BLOCKCHAIN_HOUSE_GARDENS, BLOCKCHAIN_HOUSE_LAMPS, BLOCKCHAIN_INTERIOR,
   BLOCKCHAIN_INTERIOR_EXHIBITS, BLOCKCHAIN_INTERIOR_WALLS, BLOCKCHAIN_RESEARCH_DOOR,
 } from './blockchain-house.js';
 import type { Position } from './model.js';
@@ -404,6 +404,62 @@ function stationFor(wall: { x: number; y: number; width: number; height: number 
   return 'desk';
 }
 
+/**
+ * Small, quiet details that make the hall read as a working research
+ * institution: a briefing lectern, an A-frame for the annex, a noticeboard,
+ * a clock, desk clutter and a plant by the door.
+ */
+function paintInteriorDetails(c: CanvasRenderingContext2D): void {
+  // Briefing lectern, placed on open floor left of the observatory.
+  const { x: lx, y: ly } = BLOCKCHAIN_BRIEFING_SIGN;
+  rect(c, lx - 20, ly + 6, 40, 5, 'rgba(12,20,20,.3)');
+  rect(c, lx - 16, ly - 16, 32, 18, '#5a4a39');
+  rect(c, lx - 13, ly - 14, 26, 12, '#6f5b43');
+  rect(c, lx - 11, ly - 13, 22, 8, '#2b3a3d');
+  rect(c, lx - 9, ly - 11, 18, 4, '#8fc8dd');
+  rect(c, lx - 10, ly + 2, 4, 8, '#4a3d2f');
+  rect(c, lx + 6, ly + 2, 4, 8, '#4a3d2f');
+  c.fillStyle = '#d8f2fb'; c.font = 'bold 4px monospace'; c.textAlign = 'center';
+  c.fillText('BRIEFING', lx, ly + 20);
+
+  // A-frame sign pointing at the connected research wing.
+  rect(c, 738, 410, 32, 4, 'rgba(12,20,20,.3)');
+  rect(c, 742, 388, 24, 20, '#e8ddb8');
+  rect(c, 744, 390, 20, 16, '#f0e6c4');
+  rect(c, 742, 388, 24, 3, '#c9b184');
+  c.fillStyle = '#2b3a3d'; c.font = 'bold 4px monospace'; c.textAlign = 'center';
+  c.fillText('AGENT', 754, 397); c.fillText('MARKETS', 754, 403);
+
+  // Noticeboard and clock on the north wall.
+  rect(c, 232, 16, 84, 30, '#3b2f24');
+  rect(c, 236, 20, 76, 22, '#c9b184');
+  for (let paper = 0; paper < 5; paper++) {
+    const px = 240 + (paper % 3) * 24, py = 23 + Math.floor(paper / 3) * 9;
+    rect(c, px, py, 18, 7, paper % 2 ? '#f0e6c4' : '#e2d6b2');
+    rect(c, px + 2, py + 2, 12, 1, '#9b8a6d');
+  }
+  ellipse(c, 566, 30, 10, 10, '#2a373a');
+  ellipse(c, 566, 30, 7, 7, '#e8ddb8');
+  rect(c, 565, 24, 2, 6, '#2b3a3d');
+  rect(c, 566, 29, 5, 2, '#2b3a3d');
+
+  // Desk clutter on the research desk: a mug and a neat paper stack.
+  rect(c, 672, 120, 8, 8, '#8fc8dd');
+  rect(c, 680, 122, 3, 4, '#8fc8dd');
+  rect(c, 674, 120, 4, 1, '#d8f2fb');
+  rect(c, 618, 130, 22, 10, '#d8cfb4');
+  rect(c, 620, 132, 18, 1, '#9b8a6d');
+  rect(c, 620, 135, 14, 1, '#9b8a6d');
+
+  // A potted plant just inside the entrance.
+  rect(c, 462, 452, 14, 10, '#5a4a39');
+  rect(c, 464, 454, 10, 7, '#6f5b43');
+  rect(c, 466, 442, 6, 12, '#3f7358');
+  rect(c, 461, 446, 5, 8, '#4f8a63');
+  rect(c, 473, 444, 5, 10, '#4f8a63');
+  rect(c, 464, 440, 4, 6, '#5d9c70');
+}
+
 /** Static interior pass: floor, walls, stations and labels. */
 export function paintBlockchainInteriorBase(c: CanvasRenderingContext2D): void {
   const { width, height } = BLOCKCHAIN_INTERIOR;
@@ -430,6 +486,7 @@ export function paintBlockchainInteriorBase(c: CanvasRenderingContext2D): void {
   c.fillText('EXHIBITS · READ ONLY · NO TRANSACTIONS', 606, 452);
   c.fillStyle = '#c9b184';
   c.fillText('NETWORK · AGENTS · MARKETS · OBSERVATORY · TREASURY', 606, 460);
+  paintInteriorDetails(c);
 }
 
 /** Animated interior details: server lights, packets, sconces and screens. */

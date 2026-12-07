@@ -13,6 +13,10 @@ export interface TutorialSlide {
   points: string[];
   /** Accent used by the canvas chrome so each step reads as its own card. */
   accent: string;
+  /** Optional slide count for short, standalone briefings. */
+  total?: number;
+  /** Optional series label for the canvas header. */
+  series?: string;
 }
 
 /** Nine short steps: broad strokes first, then the places and the boundaries. */
@@ -146,8 +150,7 @@ export const TUTORIAL_SLIDES: ReadonlyArray<TutorialSlide> = [
 ];
 
 /** Convenience for the dialog and tests. */
-export function tutorialStepLabel(index: number): string {
-  const total = TUTORIAL_SLIDES.length;
+export function tutorialStepLabel(index: number, total = TUTORIAL_SLIDES.length): string {
   const current = Math.max(1, Math.min(total, index + 1));
   return `STEP ${current} OF ${total}`;
 }
@@ -488,6 +491,99 @@ function paintWallet(c: CanvasRenderingContext2D, r: FillRect, time: number): vo
   r(424, 184, 12, 10, '#8a7448'); r(426, 180, 8, 5, '#8a7448'); r(429, 187, 2, 3, '#24372e');
 }
 
+function paintMarketFeed(c: CanvasRenderingContext2D, r: FillRect, time: number): void {
+  // A wide market terminal: Jupiter-like planet on the left, bid ladder right.
+  r(84, 58, 472, 144, '#1e2f28'); r(90, 64, 460, 132, '#0f1b19');
+  r(96, 70, 220, 120, '#14231f');
+  c.fillStyle = '#b5764f'; c.beginPath(); c.arc(196, 128, 32, 0, Math.PI * 2); c.fill();
+  c.fillStyle = '#d99a6a'; c.beginPath(); c.arc(188, 120, 24, 0, Math.PI * 2); c.fill();
+  c.strokeStyle = '#8fc8dd'; c.lineWidth = 2;
+  c.beginPath(); c.ellipse(196, 134, 48, 13, -0.28, 0, Math.PI * 2); c.stroke();
+  c.fillStyle = '#8fc8dd'; c.font = 'bold 9px ui-monospace, monospace'; c.textAlign = 'center';
+  c.fillText('JUPITER · PREDICTION API', 206, 182);
+  for (let row = 0; row < 6; row++) {
+    const y = 78 + row * 18;
+    r(330, y, 54 + (row % 3) * 16, 9, row < 3 ? '#2f5d5a' : '#5a4632');
+    r(392, y, 92 - (row % 3) * 10, 9, '#1b2c24');
+    r(396, y + 3, 60 - (row % 3) * 8, 3, row < 3 ? '#8fc8dd' : '#e7b56b');
+  }
+  const phase = (time / 1100) % 1;
+  r(238 + phase * 80, 126 + Math.round(Math.sin(phase * Math.PI) * 10), 3, 3, '#d8f2fb');
+}
+
+function paintBinaryMarket(c: CanvasRenderingContext2D, r: FillRect, time: number): void {
+  // Two contract cards with a probability bar and a leading-edge pulse.
+  r(126, 58, 170, 132, '#22352c'); r(132, 64, 158, 120, '#2f4a3c');
+  r(344, 58, 170, 132, '#3a2f28'); r(350, 64, 158, 120, '#4a3a30');
+  c.textAlign = 'center';
+  c.fillStyle = '#b6e3b0'; c.font = 'bold 26px ui-monospace, monospace'; c.fillText('YES', 211, 106);
+  c.fillStyle = '#f0cf75'; c.font = 'bold 26px ui-monospace, monospace'; c.fillText('NO', 429, 106);
+  c.fillStyle = '#d8f2fb'; c.font = 'bold 9px ui-monospace, monospace';
+  c.fillText('$1 IF TRUE', 211, 128); c.fillText('$1 IF FALSE', 429, 128);
+  r(150, 146, 122, 12, '#1b2c24'); r(150, 146, 78, 12, '#8fc8dd');
+  r(368, 146, 122, 12, '#1b2c24'); r(368, 146, 44, 12, '#e7b56b');
+  c.fillStyle = '#c9eef8'; c.font = 'bold 8px ui-monospace, monospace';
+  c.fillText('64%', 211, 174); c.fillText('36%', 429, 174);
+  const pulse = Math.round(Math.sin(time / 420) * 1);
+  r(226 + pulse, 144, 2, 16, '#d8f2fb');
+}
+
+function paintRoles(c: CanvasRenderingContext2D, r: FillRect): void {
+  const desks: Array<[number, string, string]> = [
+    [150, 'TRADER', '#e7b56b'],
+    [320, 'ANALYST', '#8fc8dd'],
+    [490, 'QUANT', '#b39ad6'],
+  ];
+  for (const [index, [x, label, color]] of desks.entries()) {
+    r(x - 58, 58, 116, 116, '#1e2f28'); r(x - 52, 64, 104, 104, '#263a31');
+    if (index === 0) {
+      for (let candle = 0; candle < 3; candle++) {
+        const cx = x - 30 + candle * 24;
+        r(cx, 92 + candle * 8, 8, 26 - candle * 4, '#e7b56b');
+        r(cx + 3, 84 + candle * 8, 2, 40 - candle * 4, '#c9b184');
+      }
+      r(x + 18, 82, 3, 40, '#f0cf75'); r(x + 10, 92, 12, 3, '#f0cf75');
+    } else if (index === 1) {
+      c.strokeStyle = '#8fc8dd'; c.lineWidth = 4;
+      c.beginPath(); c.arc(x - 8, 106, 22, 0, Math.PI * 2); c.stroke();
+      r(x + 10, 118, 24, 4, '#8fc8dd');
+      r(x - 26, 118, 34, 2, '#4f7d88');
+    } else {
+      c.fillStyle = '#b39ad6'; c.font = 'bold 34px ui-monospace, monospace'; c.textAlign = 'center';
+      c.fillText('Σ', x - 8, 118);
+      r(x + 16, 96, 3, 28, '#b39ad6'); r(x + 16, 120, 18, 3, '#b39ad6');
+    }
+    c.fillStyle = color; c.font = 'bold 9px ui-monospace, monospace'; c.textAlign = 'center';
+    c.fillText(label, x, 168);
+  }
+}
+
+function paintCommitment(c: CanvasRenderingContext2D, r: FillRect, time: number): void {
+  // A forecast sheet, a hash, linked records and a Solana memo anchor.
+  r(112, 58, 180, 132, '#e8ddb8'); r(118, 64, 168, 120, '#f0e6c4');
+  r(118, 64, 168, 12, '#c9b184');
+  c.fillStyle = '#6b5a3d'; c.font = 'bold 8px ui-monospace, monospace'; c.textAlign = 'left';
+  c.fillText('FORECAST · PRE-OUTCOME', 126, 73);
+  for (let line = 0; line < 6; line++) r(130, 88 + line * 13, 92 - (line % 3) * 12, 3, '#b7a06c');
+  r(130, 166, 120, 14, '#101d18');
+  c.fillStyle = '#8fc8dd'; c.font = 'bold 7px ui-monospace, monospace';
+  c.fillText('SHA-256', 136, 176);
+  r(296, 124, 34, 3, '#8fc8dd');
+  for (let link = 0; link < 3; link++) {
+    const x = 336 + link * 30;
+    c.strokeStyle = link % 2 === 0 ? '#8fc8dd' : '#b39ad6'; c.lineWidth = 3;
+    c.beginPath(); c.ellipse(x + 12, 126, 13, 8, 0, 0, Math.PI * 2); c.stroke();
+  }
+  r(444, 104, 52, 44, '#2b3a3d'); r(448, 108, 44, 36, '#3d5b64');
+  c.strokeStyle = '#c9eef8'; c.lineWidth = 3;
+  c.beginPath(); c.arc(470, 116, 10, Math.PI, 0); c.stroke();
+  r(462, 118, 16, 14, '#8fc8dd'); r(468, 123, 4, 5, '#24372e');
+  c.fillStyle = '#8fc8dd'; c.font = 'bold 7px ui-monospace, monospace'; c.textAlign = 'center';
+  c.fillText('MEMO · DEVNET', 470, 166);
+  const pulse = Math.floor(time / 600) % 2;
+  r(506, 92 + pulse, 3, 3, '#d8f2fb');
+}
+
 /** Paint a complete slide into the guide canvas. */
 export function drawTutorialSlide(canvas: HTMLCanvasElement, slide: TutorialSlide, time = 0): void {
   const c = canvas.getContext('2d');
@@ -514,9 +610,9 @@ export function drawTutorialSlide(canvas: HTMLCanvasElement, slide: TutorialSlid
   r(16, 12, 146, 20, '#1e2f28'); r(16, 12, 3, 20, slide.accent);
   c.textAlign = 'left'; c.textBaseline = 'alphabetic';
   c.fillStyle = slide.accent; c.font = 'bold 10px ui-monospace, monospace';
-  c.fillText(tutorialStepLabel(slide.step - 1), 26, 26);
+  c.fillText(tutorialStepLabel(slide.step - 1, slide.total ?? TUTORIAL_SLIDES.length), 26, 26);
   c.fillStyle = '#8b967a'; c.font = 'bold 9px ui-monospace, monospace';
-  c.fillText('LAST SEAT · FIELD GUIDE', 178, 26);
+  c.fillText(slide.series ?? 'LAST SEAT · FIELD GUIDE', 178, 26);
   // The scene itself.
   if (slide.id === 'welcome') {
     const cx = 320, base = 198;
@@ -543,6 +639,18 @@ export function drawTutorialSlide(canvas: HTMLCanvasElement, slide: TutorialSlid
     paintWilds(c, r, time);
   } else if (slide.id === 'diary') {
     paintDiary(c, r, time);
+  } else if (slide.id === 'briefing-feed') {
+    paintMarketFeed(c, r, time);
+  } else if (slide.id === 'briefing-markets') {
+    paintBinaryMarket(c, r, time);
+  } else if (slide.id === 'briefing-agents') {
+    paintAgents(c, r, time);
+  } else if (slide.id === 'briefing-roles') {
+    paintRoles(c, r);
+  } else if (slide.id === 'briefing-simulated') {
+    paintWallet(c, r, time);
+  } else if (slide.id === 'briefing-commitment') {
+    paintCommitment(c, r, time);
   } else {
     paintWallet(c, r, time);
   }

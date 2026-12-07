@@ -1,8 +1,11 @@
 import {
+  BLOCKCHAIN_BRIEFING_INTERACTION, BLOCKCHAIN_BRIEFING_RADIUS,
   BLOCKCHAIN_EXHIBITS, BLOCKCHAIN_INTERIOR, BLOCKCHAIN_INTERIOR_EXHIBITS,
   BLOCKCHAIN_INTERIOR_WALLS, BLOCKCHAIN_RESEARCH_INTERACTION, blockchainExhibitById, nearInteriorPoint,
 } from './blockchain-house.js';
+import { BLOCKCHAIN_BRIEFING_SLIDES } from './blockchain-briefing.js';
 import { paintBlockchainInteriorAmbient, paintBlockchainInteriorBase } from './blockchain-house-art.js';
+import { drawTutorialSlide, tutorialStepLabel } from './tutorial.js';
 import type { Position } from './model.js';
 
 const canvas = document.getElementById('blockchain-canvas') as HTMLCanvasElement;
@@ -13,6 +16,16 @@ const summary = document.getElementById('exhibit-summary') as HTMLParagraphEleme
 const body = document.getElementById('exhibit-body') as HTMLDivElement;
 const actions = document.getElementById('exhibit-actions') as HTMLDivElement;
 const hint = document.getElementById('blockchain-hint') as HTMLParagraphElement;
+
+const briefingDialog = document.getElementById('briefing-dialog') as HTMLDialogElement;
+const briefingCanvas = document.getElementById('briefing-canvas') as HTMLCanvasElement;
+const briefingStage = document.getElementById('briefing-stage') as HTMLDivElement;
+const briefingCounter = document.getElementById('briefing-counter') as HTMLSpanElement;
+const briefingDots = document.getElementById('briefing-dots') as HTMLDivElement;
+const briefingCaption = document.getElementById('briefing-caption') as HTMLDivElement;
+const briefingPrev = document.getElementById('briefing-prev') as HTMLButtonElement;
+const briefingNext = document.getElementById('briefing-next') as HTMLButtonElement;
+const briefingClose = document.getElementById('briefing-close') as HTMLButtonElement;
 
 const { width: WIDTH, height: HEIGHT, spawn, exit, exitRadius, interactionRadius } = BLOCKCHAIN_INTERIOR;
 const PLAYER_RADIUS = 10;
@@ -33,6 +46,8 @@ let walkPhase = 0;
 let moving = false;
 let activeExhibit: string | null = null;
 let clickTarget: Position | null = null;
+let briefingIndex = 0;
+let briefingFrame = 0;
 const held = new Set<string>();
 
 function blocked(x: number, y: number): boolean {
@@ -78,6 +93,69 @@ function paragraph(text: string): HTMLParagraphElement {
   const node = document.createElement('p');
   node.textContent = text;
   return node;
+}
+
+function nearBriefing(): boolean {
+  return nearInteriorPoint(player, BLOCKCHAIN_BRIEFING_INTERACTION, BLOCKCHAIN_BRIEFING_RADIUS);
+}
+
+/** Reuses the plaza tutorial canvas, dots and caption for the house briefing. */
+function renderBriefing(): void {
+  const slide = BLOCKCHAIN_BRIEFING_SLIDES[briefingIndex]!;
+  const total = BLOCKCHAIN_BRIEFING_SLIDES.length;
+  drawTutorialSlide(briefingCanvas, slide, reducedQuery.matches ? 0 : performance.now());
+  briefingCaption.replaceChildren();
+  const eyebrow = paragraph(`${tutorialStepLabel(briefingIndex, total)} · ${slide.eyebrow}`);
+  eyebrow.className = 'eyebrow';
+  const heading = document.createElement('h3');
+  heading.textContent = slide.title;
+  const summary = paragraph(slide.summary);
+  summary.className = 'tutorial-summary';
+  const points = document.createElement('ul');
+  points.className = 'tutorial-points';
+  for (const point of slide.points) {
+    const item = document.createElement('li');
+    item.textContent = point;
+    points.append(item);
+  }
+  briefingCaption.append(eyebrow, heading, summary, paragraph(slide.body), points);
+  briefingCounter.textContent = `${briefingIndex + 1} / ${total}`;
+  briefingPrev.disabled = briefingIndex === 0;
+  briefingNext.setAttribute('aria-label', briefingIndex === total - 1 ? 'Close briefing' : 'Next step');
+  briefingStage.dataset.step = String(briefingIndex + 1);
+  briefingCanvas.setAttribute('aria-label', `Illustrated ${tutorialStepLabel(briefingIndex, total).toLowerCase()}: ${slide.title}`);
+  briefingDots.replaceChildren();
+  for (let index = 0; index < total; index++) {
+    const dot = document.createElement('i');
+    if (index === briefingIndex) dot.className = 'is-current';
+    else if (index < briefingIndex) dot.className = 'is-past';
+    briefingDots.append(dot);
+  }
+}
+
+function briefingLoop(): void {
+  if (!briefingDialog.open) { briefingFrame = 0; return; }
+  drawTutorialSlide(briefingCanvas, BLOCKCHAIN_BRIEFING_SLIDES[briefingIndex]!, reducedQuery.matches ? 0 : performance.now());
+  briefingFrame = requestAnimationFrame(briefingLoop);
+}
+
+function openBriefing(): void {
+  briefingIndex = 0;
+  renderBriefing();
+  if (!briefingDialog.open) briefingDialog.showModal();
+  if (!briefingFrame) briefingFrame = requestAnimationFrame(briefingLoop);
+  requestAnimationFrame(() => { if (briefingDialog.open) briefingCanvas.focus({ preventScroll: true }); });
+}
+
+function goBriefing(delta: number): void {
+  const total = BLOCKCHAIN_BRIEFING_SLIDES.length;
+  const destination = Math.max(0, Math.min(total - 1, briefingIndex + delta));
+  if (destination === briefingIndex) {
+    if (delta > 0) briefingDialog.close();
+    return;
+  }
+  briefingIndex = destination;
+  renderBriefing();
 }
 
 interface LiveSnapshot {
@@ -259,7 +337,15 @@ function showExhibit(id: string): void {
     link.textContent = exhibit.link.label;
     actions.append(link);
   }
-  if (id === 'agent-markets') void renderAgentMarkets(body, token);
+  if (id === 'agent-markets') {
+    void renderAgentMarkets(body, token);
+    const briefing = document.createElement('button');
+    briefing.type = 'button';
+    briefing.className = 'button';
+    briefing.textContent = 'OPEN HOUSE BRIEFING →';
+    briefing.addEventListener('click', openBriefing);
+    actions.append(briefing);
+  }
   const note = paragraph('Read-only exhibit. No wallet connection or transaction signature request is made.');
   note.className = 'blockchain-disclaimer';
   body.append(note);
@@ -285,12 +371,22 @@ function showDirectory(): void {
   wing.href = '/blockchain-house/research';
   wing.textContent = 'ENTER RESEARCH WING →';
   actions.append(wing);
+  const briefing = document.createElement('button');
+  briefing.type = 'button';
+  briefing.className = 'button';
+  briefing.textContent = 'OPEN RESEARCH BRIEFING →';
+  briefing.addEventListener('click', openBriefing);
+  actions.append(briefing);
 }
 
 function interact(): void {
   const exhibit = nearestExhibit();
   if (exhibit) {
     showExhibit(exhibit.id);
+    return;
+  }
+  if (nearBriefing()) {
+    openBriefing();
     return;
   }
   if (nearResearchDoor()) {
@@ -309,6 +405,9 @@ function updatePrompt(): void {
   if (exhibit) {
     prompt.hidden = false;
     prompt.textContent = `E · ${exhibit.label}`;
+  } else if (nearBriefing()) {
+    prompt.hidden = false;
+    prompt.textContent = 'E · OPEN RESEARCH BRIEFING';
   } else if (nearResearchDoor()) {
     prompt.hidden = false;
     prompt.textContent = 'E · ENTER AGENT MARKETS RESEARCH WING';
@@ -360,6 +459,15 @@ function draw(): void {
     context.lineWidth = 2;
     context.beginPath();
     context.ellipse(exhibit.position.x, exhibit.position.y + 4, 20 + pulse, 8 + pulse, 0, 0, Math.PI * 2);
+    context.stroke();
+  }
+  // The briefing lectern gets the same quiet reach ring as a station.
+  if (nearBriefing()) {
+    const pulse = reduced ? 0 : Math.round(Math.sin(time / 300) * 2);
+    context.strokeStyle = '#e7b56b';
+    context.lineWidth = 2;
+    context.beginPath();
+    context.ellipse(BLOCKCHAIN_BRIEFING_INTERACTION.x, BLOCKCHAIN_BRIEFING_INTERACTION.y + 4, 18 + pulse, 7 + pulse, 0, 0, Math.PI * 2);
     context.stroke();
   }
   // The exit breathes gently so the way out is always legible.
@@ -415,6 +523,7 @@ function frame(now: number): void {
 
 window.addEventListener('keydown', event => {
   if (['INPUT', 'TEXTAREA'].includes((event.target as HTMLElement).tagName)) return;
+  if (briefingDialog.open) return;
   const key = event.key.toLowerCase();
   if (key === 'e' || key === 'enter' || key === ' ') {
     event.preventDefault();
@@ -450,10 +559,22 @@ document.querySelector<HTMLButtonElement>('[data-interact]')?.addEventListener('
   interact();
 });
 
+briefingPrev.addEventListener('click', () => goBriefing(-1));
+briefingNext.addEventListener('click', () => goBriefing(1));
+briefingClose.addEventListener('click', () => briefingDialog.close());
+briefingDialog.addEventListener('close', () => {
+  if (briefingFrame) { cancelAnimationFrame(briefingFrame); briefingFrame = 0; }
+  canvas.focus({ preventScroll: true });
+});
+briefingDialog.addEventListener('keydown', event => {
+  if (event.key === 'ArrowLeft') { event.preventDefault(); goBriefing(-1); }
+  else if (event.key === 'ArrowRight') { event.preventDefault(); goBriefing(1); }
+});
+
 // Keep the read-only promise visible even if someone lands here directly.
 hint.textContent = reducedQuery.matches
-  ? 'WASD / arrows move · E read or enter the research wing · motion reduced'
-  : 'WASD / arrows move · E read or enter the research wing · or tap the floor to walk';
+  ? 'WASD / arrows move · E read, open the briefing or enter the research wing · motion reduced'
+  : 'WASD / arrows move · E read, open the briefing or enter the research wing · or tap the floor to walk';
 
 showDirectory();
 draw();

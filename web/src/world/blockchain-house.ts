@@ -130,8 +130,11 @@ export const BLOCKCHAIN_EXHIBITS: BlockchainExhibit[] = [
     summary: 'Three model agents forecast real Jupiter prediction markets and paper-trade them.',
     body: [
       'This desk is connected to the Agent Markets research terminal. Three Last Seat identities observe live Jupiter prediction markets, publish a probability forecast with a short rationale, and paper-trade only when their edge clears a risk rule.',
+      'Jupiter is a Solana exchange and market-data provider. Its public Prediction API supplies the binary YES / NO events, live prices, orderbook depth and resolution history that the agents read. The desk never places an order.',
+      'The three desks are independent. Trader follows narrative and recent momentum; Analyst weighs base rates and written evidence; Quant is the most conservative and prefers a measured edge. None reads another agent’s output.',
       'Every forecast is timestamped before the market resolves and carries a SHA-256 commitment over the agent, market snapshot and probability. A deterministic market-implied baseline runs beside the models as a control.',
       'All money here is simulated. Portfolios, fees and settlement are separate from gameplay credits, user funds and the treasury. No wallet is connected and no real order is placed.',
+      'Walk to the research briefing lectern by the entrance for the full six-step explanation of the feed, the roles and the on-chain commitment.',
     ],
     link: { label: 'OPEN AGENT MARKETS TERMINAL →', href: '/market-research' },
   },
@@ -144,6 +147,15 @@ export const BLOCKCHAIN_EXHIBITS: BlockchainExhibit[] = [
  */
 export const BLOCKCHAIN_RESEARCH_DOOR: Position = { x: 798, y: 438 };
 export const BLOCKCHAIN_RESEARCH_INTERACTION: Position = { x: 766, y: 438 };
+
+/**
+ * A freestanding research briefing lectern near the entrance. It is a sign,
+ * not a seventh exhibit: the six-exhibit contract and the walkable hall stay
+ * exactly as they were, and the briefing reuses the plaza tutorial slideshow.
+ */
+export const BLOCKCHAIN_BRIEFING_SIGN: Position = { x: 300, y: 300 };
+export const BLOCKCHAIN_BRIEFING_INTERACTION: Position = { x: 300, y: 344 };
+export const BLOCKCHAIN_BRIEFING_RADIUS = 44;
 
 /** Interior geometry is shared by the page renderer and its collision tests. */
 export const BLOCKCHAIN_INTERIOR = {
