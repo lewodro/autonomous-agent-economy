@@ -4,6 +4,7 @@ import {
   BUILDINGS, LANDMARKS, MAP, PATHS, WALLS, collides, isNaturalGround,
 } from '../web/dist/world/map.js';
 import {
+  BLOCKCHAIN_BRIEFING_INTERACTION, BLOCKCHAIN_BRIEFING_RADIUS, BLOCKCHAIN_BRIEFING_SIGN,
   BLOCKCHAIN_EXHIBITS, BLOCKCHAIN_HOUSE, BLOCKCHAIN_HOUSE_DOOR, BLOCKCHAIN_HOUSE_GARDENS,
   BLOCKCHAIN_HOUSE_INTERACTION, BLOCKCHAIN_HOUSE_RADIUS, BLOCKCHAIN_HOUSE_ROADS,
   BLOCKCHAIN_INTERIOR, BLOCKCHAIN_INTERIOR_EXHIBITS, BLOCKCHAIN_INTERIOR_WALLS,
@@ -177,6 +178,24 @@ test('the main hall has a reachable research-wing door that is not an exhibit', 
   // Five original exhibits plus the merged Agent Markets desk; the research
   // wing is a separate connected room, not a seventh exhibit.
   assert.equal(BLOCKCHAIN_EXHIBITS.length, 6, 'six exhibits; the research wing is a separate connected room');
+});
+
+test('the research briefing lectern is reachable and is not a seventh exhibit', () => {
+  assert.equal(interiorBlocked(BLOCKCHAIN_BRIEFING_SIGN.x, BLOCKCHAIN_BRIEFING_SIGN.y), false,
+    'the lectern stands on open floor');
+  assert.equal(interiorBlocked(BLOCKCHAIN_BRIEFING_INTERACTION.x, BLOCKCHAIN_BRIEFING_INTERACTION.y), false,
+    'the briefing interaction point stands on the hall floor');
+  assert.ok(BLOCKCHAIN_BRIEFING_RADIUS > 20 && BLOCKCHAIN_BRIEFING_RADIUS < BLOCKCHAIN_INTERIOR.interactionRadius + 20,
+    'the briefing uses a small, local reach radius');
+  assert.equal(nearInteriorPoint(BLOCKCHAIN_BRIEFING_INTERACTION, BLOCKCHAIN_BRIEFING_SIGN, 60), true,
+    'the lectern and its interaction point are the same station');
+  const cells = interiorReachable();
+  assert.equal(reachableNear(cells, BLOCKCHAIN_BRIEFING_INTERACTION, BLOCKCHAIN_BRIEFING_RADIUS), true,
+    'the briefing lectern is reachable from the hall spawn');
+  assert.equal(BLOCKCHAIN_INTERIOR_EXHIBITS.some(exhibit => exhibit.id === 'briefing'), false,
+    'the briefing is a sign, not an exhibit');
+  assert.equal(BLOCKCHAIN_EXHIBITS.some(exhibit => exhibit.id === 'briefing'), false,
+    'the six-exhibit contract is unchanged');
 });
 
 test('the research wing has six distinct, reachable workstations and three agents', () => {

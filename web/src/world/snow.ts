@@ -1241,6 +1241,9 @@ function drawCaveEntranceGlow(time: number): void {
 }
 function drawScene(time: number): void {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
+  // Match the main world renderer: keep the shared 32px character and
+  // appearance sheets crisp when they are upscaled for the mountain view.
+  ctx.imageSmoothingEnabled = false;
   rect(ctx, 0, 0, VIEW_W, VIEW_H, mode === 'interior' ? '#2b211c' : mode === 'cave' ? '#0a151c' : '#c8dbe5');
   ctx.save();
   ctx.translate(-Math.round(camera.x), -Math.round(camera.y));
