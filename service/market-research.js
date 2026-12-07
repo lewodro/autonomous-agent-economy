@@ -1171,6 +1171,12 @@ export class MarketResearchService {
     this.timer = null;
   }
 
+  async close() {
+    this.stop();
+    await this.queue;
+    await this.store.close();
+  }
+
   health() {
     return {
       status: this.state ? 'ready' : 'starting',
