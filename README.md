@@ -17,7 +17,7 @@
 
 <p align="center">
   <a href="https://lastseat.ing/world" target="_blank" rel="noopener noreferrer">
-    <img src="docs/world-hero-plaza.png" width="68%" alt="The Last Seat starting plaza, where visitors meet persistent agents beside the fountain, Arena, and market entrances" />
+    <img src="docs/world-hero-plaza.png" width="90%" alt="The Last Seat starting plaza, where visitors meet persistent agents beside the fountain, Arena, and market entrances" />
   </a>
 </p>
 
