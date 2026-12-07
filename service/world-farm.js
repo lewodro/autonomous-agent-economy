@@ -102,6 +102,9 @@ function defaultAccount(identity, now) {
     wallet_status: 'unlinked',
     wallet_links: [],
     credits: 0,
+    payout_eligible_credits: 0,
+    payout_reserved_credits: 0,
+    payout_eligible_inventory: { wheat: 0, carrot: 0, pumpkin: 0 },
     xp: 0,
     seconds_played: 0,
     time_credits: 0,
@@ -141,11 +144,13 @@ export class WorldFarm {
     maxTiles = FARM_SCARCITY.maxTiles,
     maxPlotsPerPlayer = 3,
     minWithdrawalCredits = 40,
+    maxWithdrawalCredits = 1_000_000,
     spawnIntervalMs = FARM_SCARCITY.spawnIntervalMs,
     wildTtlMs = FARM_SCARCITY.wildTtlMs,
     timeScale = 1,
     allowTimeScale = true,
     payoutsEnabled = false,
+    payoutService = null,
   } = {}) {
     if (!Number.isInteger(creditsPerMinute) || creditsPerMinute < 0 || creditsPerMinute > 60) throw new Error('Invalid creditsPerMinute');
     if (!Number.isSafeInteger(lamportsPerCredit) || lamportsPerCredit < 0) throw new Error('Invalid lamportsPerCredit');
@@ -159,10 +164,12 @@ export class WorldFarm {
     this.maxTiles = clamp(maxTiles, 1, 24);
     this.maxPlotsPerPlayer = clamp(maxPlotsPerPlayer, 1, 12);
     this.minWithdrawalCredits = clamp(minWithdrawalCredits, 1, 1_000_000);
+    this.maxWithdrawalCredits = clamp(maxWithdrawalCredits, this.minWithdrawalCredits, 1_000_000);
     this.spawnIntervalMs = Math.max(10_000, Number(spawnIntervalMs) || FARM_SCARCITY.spawnIntervalMs);
     this.wildTtlMs = Math.max(this.spawnIntervalMs, Number(wildTtlMs) || FARM_SCARCITY.wildTtlMs);
     this.timeScale = timeScale;
     this.payoutsEnabled = payoutsEnabled === true;
+    this.payoutService = payoutService;
     this.state = { version: VERSION, accounts: {}, tiles: {}, payouts: [], ledger: [], idempotency: [], merge_receipts: [], wallet_challenges: [], migrated_at: null, next_spawn_at: null };
     this.inflightCommands = new Map();
     this.timer = null;
@@ -170,18 +177,21 @@ export class WorldFarm {
 
   async restore() {
     const saved = await this.store.load();
+    let repair = !saved;
     if (saved) {
       if (![1, 2, VERSION].includes(saved.version) || typeof saved.accounts !== 'object' || typeof saved.tiles !== 'object' || !Array.isArray(saved.payouts)) {
         throw new Error('Invalid world farm checkpoint');
       }
       this.state = saved;
       if (saved.version < VERSION) {
+        repair = true;
         this.state.version = VERSION;
         this.state.ledger ||= [];
         this.state.idempotency ||= [];
         this.state.migrated_at = new Date(this.now()).toISOString();
       }
     }
+    if(!Array.isArray(this.state.ledger)||!Array.isArray(this.state.idempotency)||!Array.isArray(this.state.merge_receipts)||!Array.isArray(this.state.wallet_challenges))repair=true;
     this.state.ledger ||= [];
     this.state.idempotency ||= [];
     this.state.merge_receipts ||= [];
@@ -189,6 +199,7 @@ export class WorldFarm {
     if (!Array.isArray(this.state.ledger) || !Array.isArray(this.state.idempotency)) throw new Error('Invalid world farm ledger');
     for (const key of Object.keys(this.state.accounts)) {
       const account = this.state.accounts[key];
+      if(!account.inventory||!account.stats||account.seconds_played===undefined||account.time_credits===undefined||account.xp===undefined||account.credits===undefined||account.payout_eligible_credits===undefined||account.payout_reserved_credits===undefined||!account.payout_eligible_inventory||!account.profile||!account.user_id||!account.wallet_links||!account.updated_at)repair=true;
       account.inventory ||= { wheat: 0, carrot: 0, pumpkin: 0 };
       for (const id of EQUIPMENT_IDS) {
         account.inventory[id] = Math.max(0, Math.floor(Number(account.inventory[id]) || 0));
@@ -210,6 +221,10 @@ export class WorldFarm {
       account.time_credits ||= 0;
       account.xp ||= 0;
       account.credits ||= 0;
+      account.payout_eligible_credits ||= 0;
+      account.payout_reserved_credits ||= 0;
+      account.payout_eligible_inventory ||= { wheat: 0, carrot: 0, pumpkin: 0 };
+      for (const kind of CROP_KINDS) account.payout_eligible_inventory[kind] ||= 0;
       account.profile ||= { avatar: null, appearance: null, position: null, saved_at: null };
       account.user_id ||= internalUserId();
       account.clerk_user_id ??= account.provider === 'clerk' ? account.subject || key.slice(6) : null;
@@ -218,8 +233,8 @@ export class WorldFarm {
       account.updated_at ||= account.last_seen || account.created_at || new Date(this.now()).toISOString();
     }
     this.state.next_spawn_at ??= null;
-    this.tick();
-    await this.persist();
+    if(this.tick())repair=true;
+    if(repair)await this.persist();
     return this.snapshot(null);
   }
 
@@ -317,6 +332,17 @@ export class WorldFarm {
     return account;
   }
 
+  hasVerifiedWallet(account) {
+    return account.wallet_status === 'verified' && account.wallet_links?.some(link => link.primary && link.chain === 'solana' && link.address === account.wallet_address && link.verified_at) === true;
+  }
+
+  /** Spend legacy/non-redeemable credits first; eligible credits remain a subset of the available balance. */
+  debitCredits(account, amount) {
+    const nonEligible = Math.max(0, account.credits - account.payout_eligible_credits);
+    account.credits -= amount;
+    account.payout_eligible_credits = Math.max(0, account.payout_eligible_credits - Math.max(0, amount - nonEligible));
+  }
+
   view(identity) {
     const account = this.account(identity);
     const { level, progress, next } = levelFor(account.xp);
@@ -331,6 +357,8 @@ export class WorldFarm {
       provider: account.provider,
       display_name: account.display_name,
       credits: account.credits,
+      payout_eligible_credits: account.payout_eligible_credits,
+      payout_reserved_credits: account.payout_reserved_credits,
       xp: account.xp,
       level,
       level_progress: Number(progress.toFixed(3)),
@@ -409,7 +437,7 @@ export class WorldFarm {
         grow_ms: [this.growthDuration(kind), this.growthDuration(kind)],
         production_grow_ms: CROPS[kind].growMs,
       }])),
-      rates: { credits_per_minute: this.creditsPerMinute, lamports_per_credit: this.lamportsPerCredit, min_withdrawal_credits: this.minWithdrawalCredits },
+      rates: { credits_per_minute: this.creditsPerMinute, lamports_per_credit: this.lamportsPerCredit, min_withdrawal_credits: this.minWithdrawalCredits, max_withdrawal_credits: this.maxWithdrawalCredits },
       server_time: new Date(this.now()).toISOString(),
       ...(changed ? { changed: true } : {}),
     };
@@ -471,7 +499,7 @@ export class WorldFarm {
       if (account.credits < CROPS[crop].seedCost) throw fail('NOT_ENOUGH_CREDITS', `${CROPS[crop].label} seed costs ${CROPS[crop].seedCost} credits`, 409);
       const growMs = this.growthDuration(crop);
       const now = this.now();
-      account.credits -= CROPS[crop].seedCost;
+      this.debitCredits(account, CROPS[crop].seedCost);
       Object.assign(tile, { stage: 'growing', crop, owner: account.key, planted_at: now, ready_at: now + growMs, spawned_at: now });
       account.stats.planted += 1;
       account.xp += CROPS[crop].plantXp;
@@ -496,6 +524,9 @@ export class WorldFarm {
       const now = this.now();
       const harvestedAt = { ...tile.position };
       account.inventory[crop] = (account.inventory[crop] || 0) + 1;
+      if (account.provider !== 'guest' && this.hasVerifiedWallet(account)) {
+        account.payout_eligible_inventory[crop] = (account.payout_eligible_inventory[crop] || 0) + 1;
+      }
       account.stats.harvested += 1;
       account.xp += CROPS[crop].xp;
       Object.assign(tile, { stage: 'wild', crop: null, owner: null, planted_at: null, ready_at: null, spawned_at: now });
@@ -521,11 +552,16 @@ export class WorldFarm {
       const creditsBefore = account.credits;
       account.inventory[crop] = held - amount;
       account.credits += total;
+      const payoutEligibleUnits = Math.min(amount, account.payout_eligible_inventory[crop] || 0);
+      const payoutEligibleCredits = payoutEligibleUnits * CROPS[crop].sell;
+      account.payout_eligible_inventory[crop] -= payoutEligibleUnits;
+      account.payout_eligible_credits += payoutEligibleCredits;
       account.stats.sold += amount;
       account.stats.credits_from_sales += total;
       account.xp += 15 * amount;
       const event_id = this.event(account, 'market_sale', {
         crop, quantity: amount, unit_price: CROPS[crop].sell, credits: total,
+        payout_eligible_credits: payoutEligibleCredits,
         credits_before: creditsBefore, credits_after: account.credits,
       });
       return { account: this.view(identity), sold: amount, crop, credits: total, event_id };
@@ -614,11 +650,13 @@ export class WorldFarm {
       const account = this.account(identity);
       if (account.credits < item.price) throw fail('INSUFFICIENT_CREDITS', `${item.name} costs ${item.price} credits`, 409);
       const creditsBefore = account.credits;
-      account.credits -= item.price;
+      const eligibleBefore=account.payout_eligible_credits;
+      this.debitCredits(account,item.price);
       account.inventory[item.id] = (account.inventory[item.id] || 0) + 1;
       account.updated_at = new Date(this.now()).toISOString();
       this.event(account, 'equipment_purchase', {
         item_id: item.id, price: item.price, credits_before: creditsBefore, credits_after: account.credits,
+        payout_eligible_credits_spent:eligibleBefore-account.payout_eligible_credits,
       });
       return { account: this.view(identity), item: { ...item }, owned: account.inventory[item.id], credits_spent: item.price };
     });
@@ -753,6 +791,8 @@ export class WorldFarm {
       const lost = account.credits;
       if (lost > 0) {
         account.credits = 0;
+        account.payout_eligible_credits = 0;
+        account.payout_eligible_inventory = { wheat: 0, carrot: 0, pumpkin: 0 };
         account.updated_at = new Date(this.now()).toISOString();
         this.event(account, 'cave_defeat', { run_id: input.request_id, credits_lost: lost });
       }
@@ -861,32 +901,10 @@ export class WorldFarm {
     return { account: this.view(identity), saved: { ...profile, position: profile.position ? { ...profile.position } : null } };
   }
 
-  async requestPayout(identity, { amount_credits } = {}) {
-    const account = this.account(identity);
-    if (account.provider === 'guest') throw fail('SIGN_IN_REQUIRED', 'Sign in before requesting a payout', 403);
-    if (!this.payoutsEnabled) throw fail('PAYOUTS_DISABLED', 'Real payouts are disabled', 503);
-    const wallet = account.wallet_links.find(link => link.primary && link.verified_at);
-    if (!wallet) throw fail('VERIFIED_WALLET_REQUIRED', 'Verify a Solana wallet before requesting a payout', 409);
-    const amount = Math.floor(Number(amount_credits || account.credits));
-    if (!Number.isInteger(amount) || amount < this.minWithdrawalCredits) throw fail('PAYOUT_TOO_SMALL', `Withdraw at least ${this.minWithdrawalCredits} credits`, 409);
-    if (amount > account.credits) throw fail('INSUFFICIENT_CREDITS', 'You do not have that many credits', 409);
-    account.credits -= amount;
-    const payout = {
-      id: `payout_${randomUUID().slice(0, 8)}`,
-      key: account.key,
-      user_id: publicId(account.key),
-      wallet_address: wallet.address,
-      amount_credits: amount,
-      amount_lamports: amount * this.lamportsPerCredit,
-      status: 'queued',
-      requested_at: new Date(this.now()).toISOString(),
-      note: this.lamportsPerCredit > 0 ? 'Queued for the treasury signer' : 'Ledger only: no SOL rate configured',
-    };
-    this.state.payouts.push(payout);
-    this.state.payouts = this.state.payouts.slice(-5_000);
-    await this.persist();
-    const { key, ...publicPayout } = payout;
-    return { account: this.view(identity), payout: publicPayout };
+  async requestPayout(identity, input = {}) {
+    if (!identity || identity.provider === 'guest') throw fail('SIGN_IN_REQUIRED', 'Sign in before requesting a payout', 403);
+    if (!this.payoutService) throw fail('PAYOUTS_DISABLED', 'The payout service is not configured', 503);
+    return this.payoutService.request(identity, input);
   }
 
   /** A guest's progress follows them into the account they just signed into. */
@@ -919,6 +937,12 @@ export class WorldFarm {
     // never claim the same completion a second time.
     for (const id of guest.discovery?.sites || []) if (!target.discovery.sites.includes(id)) target.discovery.sites.push(id);
     for (const id of guest.discovery?.rewarded_groups || []) if (!target.discovery.rewarded_groups.includes(id)) target.discovery.rewarded_groups.push(id);
+    // Quest completion is an account-level reward receipt. Carry it with guest
+    // credits so signing in cannot claim the same quest a second time.
+    target.quests ||= {};
+    for (const [id, completion] of Object.entries(guest.quests || {})) {
+      if (!target.quests[id]) target.quests[id] = structuredClone(completion);
+    }
     for (const tile of Object.values(this.state.tiles)) if (tile.owner === visitorKey) tile.owner = identity.key;
     this.state.merge_receipts.push({ key: receiptKey, guest_key: visitorKey, account_key: identity.key, user_id: target.user_id, merged_at: new Date(this.now()).toISOString() });
     this.state.merge_receipts = this.state.merge_receipts.slice(-5_000);

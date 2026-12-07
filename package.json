@@ -6,7 +6,10 @@
   "scripts": {
     "start": "node server.js",
     "test": "node --test && node scripts/test-mcp-bridge.js",
-    "test:postgres": "node --test scripts/postgres-persistence-ci.js",
+    "test:postgres": "node --test scripts/postgres-persistence-ci.js scripts/postgres-payout-ci.js scripts/postgres-operator-preflight-ci.js",
+    "test:devnet:payout-manual": "node scripts/devnet-manual-payout-smoke.js",
+    "test:devnet:payout-spl": "node scripts/devnet-spl-payout-smoke.js",
+    "test:devnet:spl-fixture": "node scripts/devnet-spl-test-fixture.js",
     "check": "node scripts/check.js",
     "simulate": "node scripts/simulate.js",
     "verify": "node scripts/verify-audit.js",
@@ -29,6 +32,7 @@
     "match": "node scripts/table-run.js",
     "prematch": "npm run build",
     "demo:payments": "node scripts/payment-demo.js",
+    "demo:market-research": "node scripts/market-research-demo.js",
     "balance": "cargo run --manifest-path rust/Cargo.toml --bin balance-report --",
     "lint": "npm run check && npm run typecheck && cargo fmt --manifest-path rust/Cargo.toml --check",
     "demo:economy": "cargo run --manifest-path rust/Cargo.toml --locked --bin economy-demo --",
@@ -62,6 +66,9 @@
   },
   "dependencies": {
     "@modelcontextprotocol/server": "^2.3.1",
+    "@solana-program/token": "0.18.0",
+    "@solana/signers": "8.6.0",
+    "@solana/web3.js": "3.2.1",
     "pg": "^8.23.1",
     "zod": "^4.6.7"
   }

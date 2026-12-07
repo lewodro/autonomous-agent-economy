@@ -1,7 +1,7 @@
 import {
   BLOCKCHAIN_EXHIBITS, BLOCKCHAIN_HOUSE, BLOCKCHAIN_HOUSE_BENCHES, BLOCKCHAIN_HOUSE_DOOR,
   BLOCKCHAIN_HOUSE_GARDENS, BLOCKCHAIN_HOUSE_LAMPS, BLOCKCHAIN_INTERIOR,
-  BLOCKCHAIN_INTERIOR_EXHIBITS, BLOCKCHAIN_INTERIOR_WALLS,
+  BLOCKCHAIN_INTERIOR_EXHIBITS, BLOCKCHAIN_INTERIOR_WALLS, BLOCKCHAIN_RESEARCH_DOOR,
 } from './blockchain-house.js';
 import type { Position } from './model.js';
 
@@ -282,6 +282,16 @@ function paintInteriorWalls(c: CanvasRenderingContext2D): void {
   rect(c, 392, 466, 48, 14, '#3d5b64');
   rect(c, 400, 470, 32, 10, '#8fc8dd');
   rect(c, 406, 472, 20, 6, '#d8f2fb');
+  // The connected research-wing door on the east wall. This is an interior
+  // door, not a sixth exhibit, so the five-exhibit contract is unchanged.
+  const doorY = BLOCKCHAIN_RESEARCH_DOOR.y;
+  rect(c, 788, doorY - 26, 12, 52, '#2a373a');
+  rect(c, 791, doorY - 22, 8, 44, '#3d5b64');
+  rect(c, 794, doorY - 18, 4, 36, CYAN);
+  rect(c, 795, doorY - 12, 2, 12, '#d8f2fb');
+  rect(c, 776, doorY - 34, 24, 7, '#1c282b');
+  c.font = 'bold 4px monospace'; c.fillStyle = CYAN; c.textAlign = 'center';
+  c.fillText('RESEARCH', 788, doorY - 29);
 }
 
 function paintStation(
@@ -413,13 +423,13 @@ export function paintBlockchainInteriorBase(c: CanvasRenderingContext2D): void {
     rect(c, exhibit.position.x - 10, exhibit.position.y + 2, 20, 2, '#2b3a3d');
     rect(c, exhibit.position.x - 8, exhibit.position.y + 4, 16, 1, exhibit.accent === 'cyan' ? CYAN : exhibit.accent === 'violet' ? VIOLET : AMBER);
   }
-  // A low directory board near the entrance repeats the five exhibits.
+  // A low directory board near the entrance repeats the exhibit hall.
   rect(c, 520, 438, 172, 30, '#2b373a');
   rect(c, 524, 442, 164, 22, '#3d4d50');
   c.fillStyle = CYAN; c.font = 'bold 6px monospace';
   c.fillText('EXHIBITS · READ ONLY · NO TRANSACTIONS', 606, 452);
   c.fillStyle = '#c9b184';
-  c.fillText('NETWORK · AGENTS · PRIVACY · OBSERVATORY · TREASURY', 606, 460);
+  c.fillText('NETWORK · AGENTS · MARKETS · OBSERVATORY · TREASURY', 606, 460);
 }
 
 /** Animated interior details: server lights, packets, sconces and screens. */
@@ -468,6 +478,9 @@ export function paintBlockchainInteriorAmbient(c: CanvasRenderingContext2D, time
   c.fillStyle = threshold; c.fillRect(368, 426, 96, 86);
   // Vault dial catches the light once in a while.
   if (!reduced && Math.floor(time / 1200) % 3 === 0) rect(c, 740, 300, 4, 4, '#d8f2fb');
+  // The research-wing door breathes cyan so visitors notice the annex is real.
+  rect(c, 794, BLOCKCHAIN_RESEARCH_DOOR.y - 16, 4, 32,
+    `rgba(143,200,221,${0.3 + pulse(820) * 0.3})`);
 }
 
 /** Exported for the interior page's legend, which stays read-only. */

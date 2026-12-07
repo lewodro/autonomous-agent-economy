@@ -1,0 +1,55 @@
+{
+  "id": "dec-mxbmkew7-8361e9ca",
+  "agentId": "agent-13",
+  "agentName": "Quant",
+  "marketId": "POLY-7599011-0",
+  "createdAt": "2026-12-06T09:13:27.231Z",
+  "question": "Up",
+  "baseline": false,
+  "assessment": {
+    "action": "buy_yes",
+    "edge": 0.32,
+    "reason": "executed"
+  },
+  "execution": {
+    "status": "filled",
+    "side": "yes",
+    "positionId": "pos-1-mxbmkexg",
+    "contracts": 190.3786,
+    "entryPrice": 0.2364,
+    "referencePrice": 0.23,
+    "slippageBps": 277,
+    "feeUsd": 2.42,
+    "costUsd": 47.42
+  },
+  "outcome": null,
+  "commitment": {
+    "status": "offchain",
+    "algorithm": "sha256",
+    "preOutcome": true,
+    "hash": "fafd53055c9d5fe51ed9a39990cb62b6d2b330f1728834b4dcc65de37416e9ac",
+    "signature": null,
+    "cluster": "devnet",
+    "explorerUrl": null,
+    "committedAt": null,
+    "confirmedAt": null,
+    "signer": null,
+    "note": "On-chain commitments are disabled. Set MARKET_COMMITMENTS_ENABLED=1 and provide MARKET_COMMITMENT_KEYFILE.",
+    "errorCode": null,
+    "payload": {
+      "v": 1,
+      "forecastId": "dec-mxbmkew7-8361e9ca",
+      "agentId": "agent-13",
+      "modelId": "local-openai-compatible/qwen2.5:3b",
+      "marketId": "POLY-7599011-0",
+      "marketSnapshotId": "494965d46082a45968d260e4d908d4262ef8820c66968bb3d7e33a1e6821c484",
+      "probabilityYes": 0.55,
+      "confidence": 0.55,
+      "createdAt": "2026-12-06T09:13:27.231Z",
+      "rationaleSha256": "b8d7657c50d49e313c5758c90df862c76ca9a4dbe2804736cde967bf0c77cae2"
+    },
+    "canonical": "{\"agentId\":\"agent-13\",\"confidence\":0.55,\"createdAt\":\"2026-12-06T09:13:27.231Z\",\"forecastId\":\"dec-mxbmkew7-8361e9ca\",\"marketId\":\"POLY-7599011-0\",\"marketSnapshotId\":\"494965d46082a45968d260e4d908d4262ef8820c66968bb3d7e33a1e6821c484\",\"modelId\":\"local-openai-compatible/qwen2.5:3b\",\"probabilityYes\":0.55,\"rationaleSha256\":\"b8d7657c50d49e313c5758c90df862c76ca9a4dbe2804736cde967bf0c77cae2\",\"v\":1}",
+    "onChain": null,
+    "verifies": true
+  }
+}

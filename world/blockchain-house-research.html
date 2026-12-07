@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#101d18">
+  <meta name="description" content="The Agent Markets research wing inside the Blockchain House: three model agents, a live Jupiter market observatory, measured performance and Solana forecast commitments. Paper only.">
+  <title>Research Wing · Blockchain House</title>
+  <link rel="stylesheet" href="/world/styles.css">
+  <link rel="stylesheet" href="/entry.css">
+  <link rel="stylesheet" href="/motion.css">
+  <script defer src="/entry.js"></script>
+  <script defer src="/motion.js"></script>
+</head>
+<body class="world-page blockchain-page research-wing-page">
+  <div id="entry-loader" class="entry-loader" data-mode="transition" aria-hidden="true"><canvas class="entry-matrix"></canvas></div>
+  <header class="world-header">
+    <a class="brand" href="/blockchain-house" aria-label="Blockchain House">▦ BLOCKCHAIN HOUSE</a>
+    <span class="mode">RESEARCH WING · SIMULATED PORTFOLIOS</span>
+    <nav aria-label="Research wing navigation">
+      <a href="/blockchain-house">← Main hall</a>
+      <a href="/market-research">Full terminal ↗</a>
+    </nav>
+  </header>
+
+  <main class="research-wing-shell">
+    <section class="research-wing-heading">
+      <p class="eyebrow">CONNECTED ANNEX · BLOCKCHAIN HOUSE</p>
+      <h1>AGENT MARKETS RESEARCH WING</h1>
+      <p>Six stations, three research minds. Walk up to a station and press E. Every number is read from the market-research backend; every portfolio is simulated and no station can sign, trade or move funds.</p>
+    </section>
+
+    <section class="research-wing-layout">
+      <div class="research-wing-map-wrap">
+        <canvas id="research-canvas" width="960" height="560" tabindex="0" aria-label="Walkable research wing with six workstations and three agent sprites"></canvas>
+        <div id="research-prompt" class="blockchain-prompt" role="status" hidden></div>
+        <p id="research-hint" class="blockchain-hint">WASD / arrows move · E inspect · or tap the floor to walk</p>
+        <div class="blockchain-controls" aria-label="Touch movement controls">
+          <button type="button" data-move="up" aria-label="Move up">↑</button>
+          <button type="button" data-move="left" aria-label="Move left">←</button>
+          <button type="button" data-move="down" aria-label="Move down">↓</button>
+          <button type="button" data-move="right" aria-label="Move right">→</button>
+          <button type="button" data-interact aria-label="Inspect nearby workstation">INSPECT</button>
+        </div>
+        <div class="research-state-legend" aria-label="Data state legend">
+          <span class="dot cyan"></span> LIVE SOURCE
+          <span class="dot amber"></span> SIMULATED
+          <span class="dot violet"></span> ON-CHAIN / HASH
+        </div>
+      </div>
+
+      <aside class="blockchain-panel research-wing-panel" aria-live="polite">
+        <div class="research-wing-panel-head">
+          <p class="eyebrow">STATION READOUT</p>
+          <span id="rw-source-chip" class="mr-badge">CONNECTING</span>
+        </div>
+        <h2 id="rw-title">RESEARCH WING</h2>
+        <p id="rw-summary" class="blockchain-summary">Six stations view the same live research ledger. Walk close to one and press E, Enter or INSPECT.</p>
+        <p id="rw-status" class="mr-status" role="status">Reading the research ledger…</p>
+        <div id="rw-body" class="research-wing-body"></div>
+        <div id="rw-actions" class="blockchain-actions"></div>
+        <div class="blockchain-legend research-wing-legend">
+          <p><span class="dot amber"></span>Trader · momentum and crowding</p>
+          <p><span class="dot violet"></span>Analyst · base rates and rules</p>
+          <p><span class="dot cyan"></span>Quant · reference classes</p>
+          <p><span class="dot cyan"></span>Live Market Observatory</p>
+          <p><span class="dot amber"></span>Agent Performance</p>
+          <p><span class="dot violet"></span>Forecast Verification</p>
+        </div>
+        <p class="blockchain-note">The research wing is paper only. Forecasts are committed as hashes; positions, fees and payouts are simulated accounting. Treasury, wallet ownership and gameplay credits are never touched here.</p>
+      </aside>
+    </section>
+  </main>
+
+  <script type="module" src="/web/dist/world/research-wing-page.js"></script>
+</body>
+</html>

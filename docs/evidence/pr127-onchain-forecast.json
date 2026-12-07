@@ -1,0 +1,107 @@
+{
+  "id": "dec-mx9x2pim-668a3ef7",
+  "agentId": "agent-13",
+  "agentName": "Quant",
+  "baseline": false,
+  "marketId": "POLY-7581272",
+  "question": "↓ 40,000",
+  "createdAt": "2026-12-05T04:32:53.189Z",
+  "market": {
+    "impliedYes": 0.312,
+    "closeTime": 1796619600,
+    "expiry": "2026-12-07T05:00:00.000Z",
+    "source": {
+      "kind": "live",
+      "fetchedAt": "2026-12-05T04:32:28.073Z"
+    }
+  },
+  "forecast": {
+    "probabilityYes": 0.312,
+    "confidence": 0.85,
+    "action": "buy_yes",
+    "rationale": "The market price is slightly above the impliedYes, indicating a slight increase in the crowd's confidence in the YES outcome. The trend shows a slight increase over the past 24 hours, suggesting a potential continuation of the bullish trend. The recent history of the market also indicates a slight increase in the probability of YES, further supporting this trend.",
+    "evidence": [
+      "market price is slightly above impliedYes",
+      "trend shows slight increase over the past 24 hours"
+    ]
+  },
+  "model": {
+    "provider": "local-openai-compatible",
+    "model": "qwen2.5:1.5b",
+    "latencyMs": 3305,
+    "attempts": 1
+  },
+  "assessment": {
+    "action": "abstain",
+    "edge": 0,
+    "reason": "forecast_does_not_support_yes"
+  },
+  "execution": {
+    "status": "abstained",
+    "reason": "forecast_does_not_support_yes",
+    "side": null,
+    "positionId": null
+  },
+  "commitment": {
+    "algorithm": "sha256",
+    "hash": "aa0e9a3f986645f08e341ef3b3e003936428bc541472444096562ec48b1e6d0d",
+    "payload": {
+      "version": 1,
+      "agentId": "agent-13",
+      "marketId": "POLY-7581272",
+      "createdAt": "2026-12-05T04:32:53.189Z",
+      "probabilityYes": 0.312,
+      "confidence": 0.85,
+      "action": "buy_yes",
+      "marketImpliedYes": 0.312,
+      "marketCloseTime": 1796619600,
+      "model": "qwen2.5:1.5b"
+    },
+    "preOutcome": true,
+    "onChain": {
+      "network": "devnet",
+      "cluster": "devnet",
+      "signature": "5bUDttoCK2pGL6uqiExJBBFpeQqjZHXHfPftRm6YkoR13C7Wy7Bd7Q6gdvd16A1BmU9emNE1UJ63czfGPKNv8iFH",
+      "slot": 530057944,
+      "confirmationStatus": "finalized",
+      "finalizedAt": "2026-12-06T09:27:49.245Z",
+      "committedAt": "2026-12-06T09:27:49.251Z",
+      "blockhash": "GFG8SRQDmyreS3HaEzYCQVwrz226U6mqbDr9G9evCifg",
+      "lastValidBlockHeight": 517110972,
+      "memo": "LASTSEAT:aa0e9a3f986645f08e341ef3b3e003936428bc541472444096562ec48b1e6d0d",
+      "hash": "aa0e9a3f986645f08e341ef3b3e003936428bc541472444096562ec48b1e6d0d",
+      "decisionId": "dec-mx9x2pim-668a3ef7",
+      "feePayer": "BhAYXich4daBCDcEPmg1BpjYnLvsybiDKcRaFMrxGKJX",
+      "explorerUrl": "https://solscan.io/tx/5bUDttoCK2pGL6uqiExJBBFpeQqjZHXHfPftRm6YkoR13C7Wy7Bd7Q6gdvd16A1BmU9emNE1UJ63czfGPKNv8iFH?cluster=devnet",
+      "solscanUrl": "https://solscan.io/tx/5bUDttoCK2pGL6uqiExJBBFpeQqjZHXHfPftRm6YkoR13C7Wy7Bd7Q6gdvd16A1BmU9emNE1UJ63czfGPKNv8iFH?cluster=devnet",
+      "program": "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr",
+      "instructions": [
+        "memo"
+      ],
+      "noTransfer": true
+    }
+  },
+  "outcome": null,
+  "pullRequest": {
+    "number": 127,
+    "title": "feat(markets): Agent Markets prediction research terminal",
+    "url": "https://github.com/lewodro/autonomous-agent-economy/pull/127",
+    "branch": "feat/agent-prediction-markets"
+  },
+  "recordedEvidence": "docs/evidence/market-research-evidence.json",
+  "verification": {
+    "ok": true,
+    "storedHash": "aa0e9a3f986645f08e341ef3b3e003936428bc541472444096562ec48b1e6d0d",
+    "recomputedHash": "aa0e9a3f986645f08e341ef3b3e003936428bc541472444096562ec48b1e6d0d",
+    "hashMatches": true,
+    "memoMatches": true,
+    "signature": "5bUDttoCK2pGL6uqiExJBBFpeQqjZHXHfPftRm6YkoR13C7Wy7Bd7Q6gdvd16A1BmU9emNE1UJ63czfGPKNv8iFH",
+    "cluster": "devnet",
+    "finalized": true,
+    "reason": null,
+    "independentlyRecomputedHash": "aa0e9a3f986645f08e341ef3b3e003936428bc541472444096562ec48b1e6d0d",
+    "tamperedHash": "7de52e142e232bf8d3ed041af9bddbe67551cc5243791d60613d1ca6cdb824cc",
+    "tamperInvalidatesCommitment": true,
+    "transactionSuccess": true
+  }
+}
