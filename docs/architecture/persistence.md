@@ -13,7 +13,7 @@ authoritative production source and a clean Render filesystem is not a reset.
 | Verified wallet links and challenges | durable | `world_state/main` | `world/world-farm.json` |
 | Farm level, plots and crop timestamps | durable | `world_state/main` | `world/world-farm.json` |
 | Inventory, internal credits and market ledger | durable | `world_state/main` | `world/world-farm.json` |
-| Resource receipts and world economy state | durable | `world_state/world-economy` | `world-economy/world-economy.json` |
+| Resource receipts and world economy state | durable | `world_state/world-economy` | `world/world-economy.json` |
 | Arena cumulative statistics | durable | `world_state/arena-stats` | `world/arena-stats.json` |
 | RPS and Tic-Tac-Toe verified checkpoints | durable | `durable_state/arena-rooms` | `arena/*.json` |
 | Survival results, research and evidence | durable | `durable_state/arena-survival` | `arena/survival.json` |

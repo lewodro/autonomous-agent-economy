@@ -29,7 +29,7 @@
       <div class="blockchain-map-wrap">
         <canvas id="blockchain-canvas" width="832" height="512" tabindex="0" aria-label="Walkable Blockchain House interior with five read-only exhibits"></canvas>
         <div id="blockchain-prompt" class="blockchain-prompt" role="status" hidden></div>
-        <p id="blockchain-hint" class="blockchain-hint">WASD / arrows move · E read · or tap the floor to walk</p>
+        <p id="blockchain-hint" class="blockchain-hint">WASD / arrows move · E read or enter the research wing · or tap the floor to walk</p>
         <div class="blockchain-controls" aria-label="Touch movement controls">
           <button type="button" data-move="up" aria-label="Move up">↑</button>
           <button type="button" data-move="left" aria-label="Move left">←</button>
@@ -41,7 +41,7 @@
       <aside class="blockchain-panel" aria-live="polite">
         <p class="eyebrow">EXHIBIT DIRECTORY</p>
         <h2 id="exhibit-title">READ-ONLY EXHIBITS</h2>
-        <p id="exhibit-summary" class="blockchain-summary">Five stations line the hall. Walk close to one and press E, Enter or READ.</p>
+        <p id="exhibit-summary" class="blockchain-summary">Six stations line the hall. Walk close to one and press E, Enter or READ.</p>
         <div id="exhibit-body" class="blockchain-body"></div>
         <div id="exhibit-actions" class="blockchain-actions"></div>
         <div class="blockchain-legend">
@@ -50,8 +50,10 @@
           <p><span class="dot amber"></span>Privacy Research</p>
           <p><span class="dot cyan"></span>Transaction Observatory</p>
           <p><span class="dot amber"></span>Treasury Directory</p>
+          <p><span class="dot violet"></span>Agent Markets</p>
         </div>
-        <p class="blockchain-note">This building holds no second ledger. The Treasury Directory links to the existing public page for recorded accounting and the public Solana address.</p>
+        <p class="blockchain-note">This building holds no second ledger. The Treasury Directory links to the existing public page for recorded accounting and the public Solana address. The Agent Markets desk reads the public research API.</p>
+        <p class="blockchain-note blockchain-annex">Connected research wing: walk to the cyan door on the east wall and press E, or <a href="/blockchain-house/research">enter the Agent Markets research wing</a>. Six stations show live Jupiter markets, model forecasts, measured performance and Solana forecast commitments. Paper only; no wallet or transaction path. The <a href="/market-research">full terminal</a> is also available.</p>
       </aside>
     </section>
   </main>

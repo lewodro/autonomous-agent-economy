@@ -43,6 +43,34 @@ services:
         value: "0"
       - key: PREDICTIONS_ENABLED
         value: "false"
+      # Agent Markets research is read-only by default. Enabling hosted
+      # inference or Memo commitments is an explicit operator change.
+      - key: MARKET_RESEARCH_MARKET_LIMIT
+        value: "4"
+      - key: MARKET_RESEARCH_AUTO_MS
+        value: "0"
+      - key: MARKET_RESEARCH_AUTO_ROUNDS
+        value: "0"
+      - key: MARKET_MODELS_ENABLED
+        value: "0"
+      - key: MARKET_MODEL_TIMEOUT_MS
+        value: "30000"
+      - key: MARKET_MODEL_MAX_TOKENS
+        value: "800"
+      - key: MARKET_MODEL_RETRIES
+        value: "1"
+      - key: MARKET_COMMITMENTS_ENABLED
+        value: "0"
+      - key: MARKET_COMMITMENT_CLUSTER
+        value: "devnet"
+      - key: MARKET_COMMITMENT_ALLOW_MAINNET
+        value: "0"
+      - key: MARKET_RESEARCH_OPERATOR_TOKEN
+        sync: false
+      - key: MARKET_MODEL_BASE_URL
+        sync: false
+      - key: MARKET_MODEL_NAME
+        sync: false
       - key: WORLD_SOL_PAYOUTS_ENABLED
         value: "0"
       - key: SOLANA_NETWORK

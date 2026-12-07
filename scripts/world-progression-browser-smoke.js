@@ -244,7 +244,7 @@ try {
     const state = await positions();
     // Stop before the fighters cross so the challenger is still facing the
     // opponent; a later tick can otherwise swap their left/right order.
-    if (state.a.x < state.b.x && Math.hypot(state.a.x - state.b.x, state.a.y - state.b.y) <= 100) break;
+    if (state.a.x < state.b.x && Math.hypot(state.a.x - state.b.x, state.a.y - state.b.y) <= 70) break;
     await Promise.all([hold(first, 'ArrowRight', 260), hold(second, 'ArrowLeft', 260)]);
   }
   let inRange = await positions();

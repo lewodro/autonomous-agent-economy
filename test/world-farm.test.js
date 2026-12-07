@@ -203,6 +203,25 @@ test('plant and harvest request IDs replay without duplicating crop value', asyn
   } finally { await close(); }
 });
 
+test('redeemable credits require crops harvested after signed-in wallet verification', async()=>{
+  const {farm,advance,close}=await setup();
+  const member={key:'clerk:eligible_farm',provider:'clerk',subject:'eligible_farm'};
+  try{
+    const account=farm.account(member);account.credits=20;account.inventory.wheat=1;
+    const tile=farm.snapshot(member).tiles[0];
+    await farm.plant(member,{tile_id:tile.id,crop:'wheat',request_id:'eligible-plant-01'},tile.position);advance(CROPS.wheat.growMs+1);
+    await farm.harvest(member,{tile_id:tile.id,request_id:'eligible-harvest-old'},tile.position);
+    assert.equal(account.payout_eligible_inventory.wheat,0,'unverified harvest inventory stays ineligible');
+    const pair=generateKeyPairSync('ed25519');const publicKey=pair.publicKey.export({format:'der',type:'spki'}).subarray(-32);const address=base58(publicKey);
+    account.wallet_address=address;account.wallet_status='verified';account.wallet_links=[{id:'wallet-test',user_id:account.user_id,chain:'solana',address,verified_at:new Date().toISOString(),created_at:new Date().toISOString(),primary:true}];
+    const next=farm.snapshot(member).tiles[0];await farm.plant(member,{tile_id:next.id,crop:'wheat',request_id:'eligible-plant-02'},next.position);advance(CROPS.wheat.growMs+1);
+    await farm.harvest(member,{tile_id:next.id,request_id:'eligible-harvest-new'},next.position);
+    await farm.sell(member,{crop:'wheat',quantity:3,request_id:'eligible-sale'},BAZAAR.position);
+    assert.equal(account.inventory.wheat,0);assert.equal(account.credits,23);assert.equal(account.payout_eligible_credits,CROPS.wheat.sell);
+    assert.equal(account.payout_eligible_inventory.wheat,0);
+  }finally{await close();}
+});
+
 test('only the owner can harvest a growing plot', async () => {
   const { farm, advance, close } = await setup();
   try {
@@ -257,7 +276,7 @@ test('market sale is atomic, idempotent and records one internal-credit ledger e
     assert.equal(account.credits, CROPS.wheat.sell * 2);
     const sales = farm.state.ledger.filter(event => event.type === 'market_sale');
     assert.equal(sales.length, 1);
-    assert.deepEqual(sales[0].details, { crop: 'wheat', quantity: 2, unit_price: CROPS.wheat.sell, credits: CROPS.wheat.sell * 2, credits_before: 0, credits_after: CROPS.wheat.sell * 2 });
+    assert.deepEqual(sales[0].details, { crop: 'wheat', quantity: 2, unit_price: CROPS.wheat.sell, credits: CROPS.wheat.sell * 2, payout_eligible_credits: 0, credits_before: 0, credits_after: CROPS.wheat.sell * 2 });
     await assert.rejects(() => farm.sell(guest, { crop: 'wheat', quantity: 1, request_id: 'sale-new-000001' }, BAZAAR.position), { code: 'INVENTORY_TOO_LOW' });
   } finally { await close(); }
 });
@@ -369,7 +388,27 @@ test('manual wallet links persist by Clerk account, allow unverified duplicates,
 
 test('guest adoption is idempotent and preserves one stable internal user', async()=>{
   const {farm,close}=await setup();const member={key:'clerk:user_merge',provider:'clerk',subject:'user_merge',name:'Miro'};
-  try{farm.account(guest).credits=7;const first=await farm.adopt(guest.key,member);const userId=first.account.user_id;const retry=await farm.adopt(guest.key,member);assert.equal(retry.already_merged,true);assert.equal(retry.account.credits,7);assert.equal(retry.account.user_id,userId);assert.equal(farm.state.merge_receipts.length,1);}finally{await close();}
+  try{const visitor=farm.account(guest);visitor.credits=7;visitor.payout_eligible_credits=7;visitor.payout_eligible_inventory.wheat=1;const first=await farm.adopt(guest.key,member);const userId=first.account.user_id;const retry=await farm.adopt(guest.key,member);assert.equal(retry.already_merged,true);assert.equal(retry.account.credits,7);assert.equal(retry.account.payout_eligible_credits,0,'guest credits never become redeemable through account adoption');assert.equal(retry.account.user_id,userId);assert.equal(farm.state.merge_receipts.length,1);}finally{await close();}
+});
+
+test('guest quest completion follows sign-in and cannot award credits twice after restart', async () => {
+  const { farm, store, directory } = await setup();
+  const member = { key: 'clerk:quest_owner', provider: 'clerk', subject: 'quest_owner', name: 'Quest owner' };
+  try {
+    await farm.awardQuest(guest, { quest_id: 'plaza-faces', request_id: 'guest-quest-0001' });
+    const guestCredits = farm.view(guest).credits;
+    const merged = await farm.adopt(guest.key, member);
+    assert.equal(merged.account.credits, guestCredits);
+    assert.equal(merged.account.payout_eligible_credits, 0);
+    assert.equal(merged.account.quests['plaza-faces'].status, 'complete');
+    await assert.rejects(() => farm.awardQuest(member, { quest_id: 'plaza-faces', request_id: 'signed-quest-0001' }), { code: 'QUEST_ALREADY_COMPLETED' });
+    await farm.close();
+    const restored = new WorldFarm(store);
+    await restored.restore();
+    assert.equal(restored.view(member).quests['plaza-faces'].status, 'complete');
+    await assert.rejects(() => restored.awardQuest(member, { quest_id: 'plaza-faces', request_id: 'signed-quest-0002' }), { code: 'QUEST_ALREADY_COMPLETED' });
+    await restored.close();
+  } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
 test('signing in merges guest progress, plots and inventory', async () => {

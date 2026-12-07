@@ -1,9 +1,10 @@
+import { buildReturnLocation, loadReturnLocation, safeReturnPosition, saveReturnLocation, RETURN_REGION, RETURN_RETRIGGER_SUPPRESS_MS } from './return-location.js';
 import { KeyboardInput, TouchJoystickInput } from './input.js';
 import { CanvasWorldRenderer } from './renderer.js';
 import { moveActor, moveToward, followCamera } from './movement.js';
 import { EXPLORATION_PROBES, EXPLORATION_SITES, MAP, LANDMARKS, PLAZA_TOUR, QUEST_GIVER, WALLS, WORLD_BOUNDS, safePosition, CAMP_SITES } from './map.js';
 import { COLOSSEUM, insideColosseum } from './colosseum.js';
-import { nearestInteraction, normalizeInput, type WorldActor, type WorldEvent, type Interactable, type WorldSpeech, type WorldParticle, type WorldResource } from './model.js';
+import { nearestInteraction, normalizeInput, type WorldActor, type WorldEvent, type Interactable, type WorldSpeech, type WorldParticle, type WorldResource, type Facing, type Position } from './model.js';
 import { DISCOVERY_SITES, REGIONS, discoveryGroups, loadDiscoveries, minimapMarkers, nearbyHumans, regionAt, saveDiscoveries } from './explore.js';
 import { CAVE_CREATURES, loadBestiary } from './bestiary.js';
 import { QUESTS, questById, questEvidence, questProgress, type QuestDefinition } from './quests.js';
@@ -43,11 +44,22 @@ const settings=loadSettings(),gateway=new HttpArenaGateway();
 const navigation=performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming|undefined;
 let referrerPath='';
 try{referrerPath=document.referrer?new URL(document.referrer,location.href).pathname:'';}catch{}
+let suppressEntranceUntil=0;let justReturnedEntry:string|null=null;
 const returnTarget=new URLSearchParams(location.search).get('return');
-const venueReturns=new Set(['arena','treasury','compound','duel','cave','snow','blockchain-house']);
-const returningFromVenue=venueReturns.has(returnTarget??'')||['/arena','/treasury','/compound','/duel','/cave','/snow','/blockchain-house'].some(path=>referrerPath===path||referrerPath.startsWith(path+'/'));
+const savedReturn=loadReturnLocation(RETURN_REGION);
+const venueReturns=new Set(['arena','treasury','compound','market-research','duel','cave','snow','blockchain-house','frostgate-pass','treasury-house','blockchain-house','compound-entrance','arena-door',savedReturn?.entranceId??''].filter(Boolean));
+const returningFromVenue=venueReturns.has(returnTarget??'')||['/arena','/treasury','/compound','/market-research','/duel','/cave','/snow','/blockchain-house'].some(path=>referrerPath===path||referrerPath.startsWith(path+'/'));
 if(!returningFromVenue&&navigation?.type!=='reload'&&!['/world','/labs/world'].includes(referrerPath)){settings.position={...MAP.spawn};saveSettings(settings);}
-const player:WorldActor={id:'visitor',type:'human',name:'You',position:settings.position,facing:'down',movementState:'idle',spriteId:settings.avatar,appearance:settings.appearance,activity:'Exploring',recentWinner:false};
+let initialFacing:Facing='down';
+const savedReturnParam=savedReturn?new URLSearchParams(new URL(savedReturn.returnUrl,location.href).search).get('return'):null;
+const savedReturnMatches=Boolean(savedReturn)&&(savedReturnParam===(returnTarget??'')||savedReturn!.entranceId===(returnTarget??'')||!returnTarget);
+if(returningFromVenue&&savedReturn&&savedReturnMatches){
+  // Restore the safe spot just outside the same entrance, not plaza/arbitrary.
+  settings.position=safeReturnPosition({preferred:savedReturn.position,fallback:savedReturn.position});
+  saveSettings(settings);initialFacing=savedReturn.facing;
+  suppressEntranceUntil=performance.now()+RETURN_RETRIGGER_SUPPRESS_MS;justReturnedEntry=savedReturn.entranceId;
+}
+const player:WorldActor={id:'visitor',type:'human',name:'You',position:settings.position,facing:initialFacing,movementState:'idle',spriteId:settings.avatar,appearance:settings.appearance,activity:'Exploring',recentWinner:false};
 const renderer=new CanvasWorldRenderer(canvas),keyboard=new KeyboardInput(canvas,{holdDelayMs:QUICK_CHAT_HOLD_MS,onHold:openQuickChat,onHoldEnd:closeQuickChatFromHold}),touch=new TouchJoystickInput($('joystick'),$('joystick-knob'),$<HTMLButtonElement>('interact'));
 const minimap=new WorldMinimap($<HTMLCanvasElement>('minimap-canvas'),$<HTMLButtonElement>('minimap-toggle'),$('minimap-body'),$('minimap-region'),$<HTMLButtonElement>('minimap-journal'));
 const discoveries=new Set(loadDiscoveries());
@@ -121,6 +133,12 @@ async function signInAbove(source:HTMLDialogElement):Promise<boolean>{
 }
 function emit(event:WorldEvent):void {events.push(event);if(events.length>20)events.shift();}
 function persist():void {saveSettings({...settings,avatar:player.spriteId,appearance:player.appearance??null,position:player.position});savedProfileDirty=true;scheduleSavedProfile();}
+function persistAt(position:Position):void {saveSettings({...settings,avatar:player.spriteId,appearance:player.appearance??null,position});savedProfileDirty=true;scheduleSavedProfile();}
+/** Enter a venue: remember a safe spot just outside `entrance` and persist it. */
+function enterVenue(entranceId:string,entrance:Position,returnUrl:string,opts?:{avoidRadius?:number;entranceFacing?:Facing;outward?:Facing}):void {
+  const location=buildReturnLocation({entranceId,entrance,originRegion:currentRegion,originPosition:{...player.position},avoidRadius:opts?.avoidRadius,entranceFacing:opts?.entranceFacing,outward:opts?.outward,returnUrl});
+  saveReturnLocation(location);persistAt(location.position);
+}
 function updateDiscoverySummary():void {minimap.setSummary(`DIARY ${discoveries.size}/${DISCOVERY_SITES.length}`);}
 function showDiscoveryToast(label:string):void {
   const title=discoveryToast.querySelector('strong');
@@ -1514,13 +1532,31 @@ function walletSection(payoutsEnabled:boolean|null,network:string,refresh:()=>Pr
     farmHud.notice('Wallet ownership verified','good');
   }).catch(error=>{status.textContent=error instanceof Error?error.message:'Wallet verification failed';}).finally(()=>connect.disabled=false);};
   if(walletAddress&&verified&&payoutsEnabled){
-    const min=farmSnapshot?.rates.min_withdrawal_credits||40;
-    const button=document.createElement('button');button.type='button';button.textContent=`Request payout · ${account.credits} CR`;button.disabled=account.credits<min;
-    button.onclick=()=>{button.disabled=true;void farmClient.post('payout',{amount_credits:account.credits}).then(result=>{mergeFarmAccount(result.account as FarmAccount|undefined);farmHud.notice('Payout queued for the treasury','good');void showBazaar();}).catch(error=>{button.disabled=false;farmHud.notice(error instanceof Error?error.message:'Payout request failed','warn');});};
+    if(farmSnapshot?.payout_mode==='manual')text('p','Initial payouts are reviewed manually. Allow time for review and final confirmation.');
+    const min=farmSnapshot?.rates.min_withdrawal_credits||50;
+    const eligible=account.payout_eligible_credits||0;
+    const amount=Math.min(eligible,farmSnapshot?.rates.max_withdrawal_credits||eligible);
+    text('p',`Redeemable: ${eligible} credits · Reserved: ${account.payout_reserved_credits||0} credits`);
+    const asset=farmSnapshot?.payout_asset;
+    const rate=asset?.base_units_per_credit||farmSnapshot?.rates.lamports_per_credit||0;
+    const decimals=asset?.decimals??9;
+    const expectedUnits=BigInt(amount)*BigInt(rate);
+    const scale=10n**BigInt(decimals);
+    const expectedAmount=`${expectedUnits/scale}.${(expectedUnits%scale).toString().padStart(decimals,'0')}`;
+    text('p',rate?`Configured rate: ${rate} base units per credit · Expected payout: ${expectedAmount} ${asset?.symbol||'SOL'}`:'Payout conversion is not configured.');
+    const button=document.createElement('button');button.type='button';button.textContent=`Request payout · ${amount} eligible CR`;button.disabled=amount<min;
+    const requestStorageKey=`lastseat.payout-request.${account.id}.${amount}`;
+    button.onclick=()=>{button.disabled=true;const requestId=sessionStorage.getItem(requestStorageKey)||crypto.randomUUID();sessionStorage.setItem(requestStorageKey,requestId);void farmClient.post('payout',{amount_credits:amount,request_id:requestId}).then(result=>{sessionStorage.removeItem(requestStorageKey);mergeFarmAccount(result.account as FarmAccount|undefined);farmHud.notice('Withdrawal reserved and queued','good');void showBazaar();}).catch(error=>{if(error&&typeof error==='object'&&'status'in error&&(error as {status:number}).status<500)sessionStorage.removeItem(requestStorageKey);button.disabled=false;farmHud.notice(error instanceof Error?error.message:'Payout request failed','warn');});};
     content.append(button);
-    if(account.credits<min)text('p',`Withdrawals open at ${min} credits.`);
+    if(eligible<min)text('p',`Withdrawals open at ${min} redeemable credits.`);
   }else if(walletAddress&&payoutsEnabled!==null){
     text('p',payoutsEnabled?'This wallet is unverified. A signed challenge is required before payout requests.':'Real payouts are disabled. Linking an address does not convert credits into SOL or create a payable balance.');
+  }
+  for(const withdrawal of farmSnapshot?.withdrawals||[]){
+    const labels:Record<string,string>={REQUESTED:'Pending review',RESERVED:'Credits reserved',REQUIRES_REVIEW:'Pending review',APPROVED:'Approved · awaiting signing',AWAITING_SIGNATURE:'Awaiting treasury signature',SUBMITTED:'Confirming on Solana',CONFIRMED:'Paid',REJECTED:'Rejected · credits released',REFUNDED:'Failed · credits returned',FAILED:'Failed'};
+    const label=labels[withdrawal.status]||withdrawal.status;
+    text('p',`${withdrawal.credits} eligible credits · ${withdrawal.asset_amount||((withdrawal.lamports/1_000_000_000).toFixed(6))} ${withdrawal.asset_symbol||'SOL'} · ${label} · ${new Date(withdrawal.created_at).toLocaleDateString()}`);
+    if(withdrawal.explorer_url){const link=document.createElement('a');link.href=withdrawal.explorer_url;link.target='_blank';link.rel='noopener noreferrer';link.textContent='VIEW TRANSACTION';content.append(link);}
   }
   for(const payout of account.payouts)text('p',`${payout.amount_credits} CR · ${payout.status} · ${new Date(payout.requested_at).toLocaleDateString()}`);
 }
@@ -1532,7 +1568,7 @@ async function showBazaar():Promise<void>{
     if(!dialog.open||version!==interactionVersion)return;
     content.replaceChildren();
     text('p','Bring produce here from the farm plots. Produce sells for internal world credits; credits are not SOL or wallet funds.');
-    farmSection();equipmentSection();accountSection();walletSection(Boolean(economy?.treasury.payouts_enabled),network,showBazaar);
+    farmSection();equipmentSection();accountSection();walletSection(farmSnapshot?.payouts_enabled===true,network,showBazaar);
     if(economy?.treasury.public_address){text('h3','PUBLIC TREASURY CONFIGURATION');text('p',economy.treasury.public_address);text('p',economy.treasury.payouts_enabled?'A separately configured real-payout program is enabled.':'Real payouts are disabled; internal credits remain in-game only.');}
     text('h3','GATHERING RECEIPTS');
     if(!economy?.receipts.length)text('p','No ore or herb gathering receipts yet.');
@@ -1610,17 +1646,18 @@ async function showResearch():Promise<void> {
     }
   }catch{if(dialog.open&&version===interactionVersion){content.replaceChildren();text('p','Arena statistics are temporarily unavailable. Close this panel and try again.');}}
 }
-function portal():void {
-  persist();resetInput();void leavePresence();emit({type:'world:entered-arena',actorId:player.id});document.body.classList.add('leaving');
+function portal(target?:Interactable):void {
+  const id=target?.id??'arena-door',pos=target?.position??{x:928,y:674};
+  enterVenue(id,pos,'/world?return=arena',{avoidRadius:0});resetInput();void leavePresence();emit({type:'world:entered-arena',actorId:player.id});document.body.classList.add('leaving');
   setTimeout(()=>location.assign('/arena'),matchMedia('(prefers-reduced-motion: reduce)').matches?0:220);
 }
-async function enterCave(siteId:string):Promise<void>{
+async function enterCave(siteId:string,entrance:Position={...player.position}):Promise<void>{
   try{
     const response=await fetch('/api/world/cave/start',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({exterior:{...player.position}}),credentials:'same-origin',signal:AbortSignal.timeout(6000)});
     const result=await response.json().catch(()=>({})) as {run?:{run_id?:string};error?:string};
     if(!response.ok||!result.run?.run_id)throw new Error(result.error||'Cave is unavailable');
-    persist();resetInput();void leavePresence();document.body.classList.add('leaving');
+    enterVenue(siteId,entrance,'/world?return=cave',{});resetInput();void leavePresence();document.body.classList.add('leaving');
     setTimeout(()=>location.assign(`/cave?site=${encodeURIComponent(siteId)}`),reducedMotion?0:220);
   }catch(error){farmHud.notice(error instanceof Error?error.message.toUpperCase():'CAVE UNAVAILABLE','warn');}
 }
@@ -1659,8 +1696,9 @@ function showColosseum():void {
 }
 async function interact(target:Interactable|undefined=nearby):Promise<void> {
   if(!target||dialog.open||character.open||quickChatOpen)return;
+  if(target.id===justReturnedEntry&&performance.now()<suppressEntranceUntil)return;
   emit({type:'world:actor-interacted',actorId:player.id,targetId:target.id});
-  if(target.type==='arena')portal();else if(target.type==='agent'){
+  if(target.type==='arena')portal(target);else if(target.type==='agent'){
     const actor=npcs.find(npc=>npc.agentId===target.id);
     if(actor?.speech&&actor.speech.expiresAt>performance.now()){
       const thought=actor.speech;
@@ -1668,9 +1706,22 @@ async function interact(target:Interactable|undefined=nearby):Promise<void> {
       showProfile(target.id,thought);
     }else showProfile(target.id);
   }else if(target.type==='quest')showQuestGiver();else if(target.type==='research')await showResearch();else if(target.type==='zone'){
-    if(target.id==='blockchain-house'){persist();resetInput();void leavePresence();document.body.classList.add('leaving');setTimeout(()=>location.assign('/blockchain-house'),reducedMotion?0:220);return;}
-    if(target.id==='compound-entrance'){persist();resetInput();void leavePresence();document.body.classList.add('leaving');setTimeout(()=>location.assign('/compound'),220);return;}
-    if(target.id==='treasury-house'){persist();resetInput();void leavePresence();document.body.classList.add('leaving');setTimeout(()=>location.assign('/treasury'),220);return;}
+    if(target.id==='blockchain-house'){enterVenue('blockchain-house',target.position,'/world?return=blockchain-house',{avoidRadius:0});resetInput();void leavePresence();document.body.classList.add('leaving');setTimeout(()=>location.assign('/blockchain-house'),reducedMotion?0:220);return;}
+    if(target.id==='compound-entrance'){enterVenue('compound-entrance',target.position,'/world?return=compound',{avoidRadius:target.radius});resetInput();void leavePresence();document.body.classList.add('leaving');setTimeout(()=>location.assign('/compound'),220);return;}
+    if(target.id==='treasury-house'){enterVenue('treasury-house',target.position,'/world?return=treasury',{avoidRadius:target.radius});resetInput();void leavePresence();document.body.classList.add('leaving');setTimeout(()=>location.assign('/treasury'),220);return;}
+    if(target.id==='agent-agency'){
+      const version=show('AGENT MARKETS');
+      text('p','A quiet research floor hums behind the agency door. Three resident minds watch live Jupiter prediction markets, publish probability forecasts and run strictly simulated portfolios.');
+      text('p','Every price is real market data. Every position is paper. No wallet, gameplay credit, user fund or treasury asset is touched, and no real-money trade can be placed from here.');
+      text('p','Inside you can inspect markets, read the agents’ rationales, follow resolutions, compare strategies and leave non-financial feedback.');
+      const actions=document.createElement('div');actions.className='cave-entry-actions';content.append(actions);
+      const enter=document.createElement('button');enter.type='button';enter.className='primary';enter.textContent='ENTER RESEARCH TERMINAL';
+      enter.onclick=()=>{enterVenue('agent-agency',target.position,'/world?return=market-research',{avoidRadius:target.radius});resetInput();void leavePresence();document.body.classList.add('leaving');setTimeout(()=>location.assign('/market-research'),reducedMotion?0:220);};
+      const cancel=document.createElement('button');cancel.type='button';cancel.textContent='NOT YET';
+      cancel.onclick=()=>{if(dialog.open&&version===interactionVersion)dialog.close();};
+      actions.append(enter,cancel);
+      return;
+    }
     if(target.id==='south-market'){await showBazaar();return;}
     if(target.id==='tutorial-sign'){showTutorialSign();return;}
     if(target.id==='plaza-fountain'){
@@ -1697,7 +1748,7 @@ async function interact(target:Interactable|undefined=nearby):Promise<void> {
         text('p',site.discovery);
         const actions=document.createElement('div');actions.className='cave-entry-actions';content.append(actions);
         const enter=document.createElement('button');enter.type='button';enter.className='primary';enter.textContent='ENTER';
-        enter.onclick=()=>{void enterCave(site.id);};
+        enter.onclick=()=>{void enterCave(site.id,site.position);};
         const cancel=document.createElement('button');cancel.type='button';cancel.textContent='CANCEL';
         cancel.onclick=()=>{if(dialog.open&&version===interactionVersion)dialog.close();};
         actions.append(enter,cancel);
@@ -1729,7 +1780,7 @@ async function interact(target:Interactable|undefined=nearby):Promise<void> {
         text('p','The trail beyond the arch leaves the overworld and opens onto the northern snowfield. Your world position is saved before you cross.');
         const actions=document.createElement('div');actions.className='cave-entry-actions';content.append(actions);
         const enter=document.createElement('button');enter.type='button';enter.className='primary';enter.textContent='CROSS THE PASS';
-        enter.onclick=()=>{persist();resetInput();void leavePresence();document.body.classList.add('leaving');setTimeout(()=>location.assign('/snow'),reducedMotion?0:220);};
+        enter.onclick=()=>{enterVenue(site.id,site.position,`/world?return=${site.id}`,{avoidRadius:0});resetInput();void leavePresence();document.body.classList.add('leaving');setTimeout(()=>location.assign('/snow'),reducedMotion?0:220);};
         const cancel=document.createElement('button');cancel.type='button';cancel.textContent='NOT YET';
         cancel.onclick=()=>{if(dialog.open&&version===interactionVersion)dialog.close();};
         actions.append(enter,cancel);

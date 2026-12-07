@@ -1,0 +1,1544 @@
+{
+  "generatedAt": "2026-12-05T04:32:56.499Z",
+  "simulated": true,
+  "disclaimer": "All positions, fees and payouts are simulated research accounting. No orders, wallets, gameplay credits, user funds or treasury assets are involved.",
+  "model": {
+    "configured": true,
+    "provider": "local-openai-compatible",
+    "name": "qwen2.5:1.5b",
+    "reason": null
+  },
+  "source": {
+    "provider": "jupiter-prediction",
+    "kind": "live",
+    "fetchedAt": "2026-12-05T04:32:28.073Z",
+    "ageMs": 0,
+    "keyless": true,
+    "selected": 2,
+    "candidates": 7,
+    "historyFetched": 2,
+    "horizonDays": 5,
+    "preferClosingWithinDays": 2,
+    "unit": "USD",
+    "priceUnit": "USD per contract"
+  },
+  "markets": [
+    {
+      "marketId": "POLY-7411773",
+      "eventId": "POLY-1471365",
+      "provider": "polymarket",
+      "question": "240-259",
+      "eventTitle": "Elon Musk # tweets December 1 - December 8, 2026?",
+      "category": "culture",
+      "status": "open",
+      "result": null,
+      "resolved": false,
+      "closeTime": 1796749200,
+      "expiry": "2026-12-08T17:00:00.000Z",
+      "prices": {
+        "buyYes": 0.09,
+        "sellYes": 0.08,
+        "buyNo": 0.92,
+        "sellNo": 0.91
+      },
+      "impliedYes": 0.09,
+      "impliedNo": 0.91,
+      "volumeUsd": 32340,
+      "liquidity": {
+        "yesUsd": 0,
+        "noUsd": 0,
+        "totalUsd": 0,
+        "yesLevels": 0,
+        "noLevels": 0
+      },
+      "trend": {
+        "latest": 0.095,
+        "asOf": "2026-12-05T04:27:08.000Z",
+        "samples": 120,
+        "windowSamples": 120,
+        "min24h": 0.095,
+        "max24h": 0.165,
+        "change1h": 0,
+        "change6h": -0.05,
+        "change24h": null,
+        "volatility24h": 0.0233
+      },
+      "daysToClose": 3.519,
+      "rules": [
+        "This market will resolve according to the number of times Elon Musk (@elonmusk), posts on X from December 1 12:00 PM ET to December 8, 2026 12:00 PM ET. For the purposes of this market, only main feed posts, quote posts and reposts will count. Replies will NOT count towards the total - however, replies on the main feed such as https://x.com/elonmusk/status/1786073478711353576 will be counted by the tracker. Deleted posts will count as long as they remain available long enough to be captured by the tracker (~5 minutes). Community reposts which are not counted by the tracker not count toward the total. The resolution source for this market is the 'Post Counter' figure for posts found at https://xtracker.polymarket.com. Individual posts can be viewed by clicking \"Export Data\". If the tracker does not update correctly in accordance with the rules, X itself may be used as a secondary resolut…"
+      ],
+      "outcomes": [
+        "Yes",
+        "No"
+      ],
+      "source": {
+        "provider": "jupiter-prediction",
+        "endpoint": "https://api.jup.ag/prediction/v1/markets/POLY-7411773",
+        "kind": "live",
+        "fetchedAt": "2026-12-05T04:32:28.073Z",
+        "note": "Live market and orderbook snapshot.",
+        "ageMs": 0,
+        "keyless": true,
+        "liquidityFetchedAt": "2026-12-05T04:32:30.098Z",
+        "historyFetchedAt": "2026-12-05T04:32:32.108Z"
+      },
+      "orderbook": {
+        "yes": {
+          "levels": 0,
+          "contracts": 0,
+          "usd": 0,
+          "bestBid": null
+        },
+        "no": {
+          "levels": 0,
+          "contracts": 0,
+          "usd": 0,
+          "bestBid": null
+        },
+        "totalUsd": 0
+      },
+      "history": [
+        {
+          "at": "2026-12-05T01:10:13.000Z",
+          "probabilityYes": 0.165
+        },
+        {
+          "at": "2026-12-05T01:15:33.000Z",
+          "probabilityYes": 0.165
+        },
+        {
+          "at": "2026-12-05T01:20:50.000Z",
+          "probabilityYes": 0.165
+        },
+        {
+          "at": "2026-12-05T01:25:43.000Z",
+          "probabilityYes": 0.165
+        },
+        {
+          "at": "2026-12-05T01:30:34.000Z",
+          "probabilityYes": 0.165
+        },
+        {
+          "at": "2026-12-05T01:35:23.000Z",
+          "probabilityYes": 0.145
+        },
+        {
+          "at": "2026-12-05T01:35:41.000Z",
+          "probabilityYes": 0.145
+        },
+        {
+          "at": "2026-12-05T01:40:03.000Z",
+          "probabilityYes": 0.15
+        },
+        {
+          "at": "2026-12-05T01:40:37.000Z",
+          "probabilityYes": 0.145
+        },
+        {
+          "at": "2026-12-05T01:50:09.000Z",
+          "probabilityYes": 0.145
+        },
+        {
+          "at": "2026-12-05T01:55:30.000Z",
+          "probabilityYes": 0.13
+        },
+        {
+          "at": "2026-12-05T02:05:08.000Z",
+          "probabilityYes": 0.11
+        },
+        {
+          "at": "2026-12-05T02:10:44.000Z",
+          "probabilityYes": 0.095
+        },
+        {
+          "at": "2026-12-05T02:15:24.000Z",
+          "probabilityYes": 0.095
+        },
+        {
+          "at": "2026-12-05T02:20:13.000Z",
+          "probabilityYes": 0.095
+        },
+        {
+          "at": "2026-12-05T02:20:37.000Z",
+          "probabilityYes": 0.095
+        },
+        {
+          "at": "2026-12-05T02:25:14.000Z",
+          "probabilityYes": 0.095
+        },
+        {
+          "at": "2026-12-05T02:35:13.000Z",
+          "probabilityYes": 0.095
+        },
+        {
+          "at": "2026-12-05T02:40:48.000Z",
+          "probabilityYes": 0.115
+        },
+        {
+          "at": "2026-12-05T02:45:24.000Z",
+          "probabilityYes": 0.115
+        },
+        {
+          "at": "2026-12-05T02:55:13.000Z",
+          "probabilityYes": 0.115
+        },
+        {
+          "at": "2026-12-05T03:00:44.000Z",
+          "probabilityYes": 0.115
+        },
+        {
+          "at": "2026-12-05T03:05:24.000Z",
+          "probabilityYes": 0.115
+        },
+        {
+          "at": "2026-12-05T03:10:13.000Z",
+          "probabilityYes": 0.105
+        },
+        {
+          "at": "2026-12-05T03:10:38.000Z",
+          "probabilityYes": 0.105
+        },
+        {
+          "at": "2026-12-05T03:15:18.000Z",
+          "probabilityYes": 0.1
+        },
+        {
+          "at": "2026-12-05T03:25:14.000Z",
+          "probabilityYes": 0.095
+        },
+        {
+          "at": "2026-12-05T03:30:50.000Z",
+          "probabilityYes": 0.095
+        },
+        {
+          "at": "2026-12-05T03:35:17.000Z",
+          "probabilityYes": 0.095
+        },
+        {
+          "at": "2026-12-05T03:40:08.000Z",
+          "probabilityYes": 0.105
+        },
+        {
+          "at": "2026-12-05T03:40:38.000Z",
+          "probabilityYes": 0.105
+        },
+        {
+          "at": "2026-12-05T03:45:12.000Z",
+          "probabilityYes": 0.105
+        },
+        {
+          "at": "2026-12-05T03:50:30.000Z",
+          "probabilityYes": 0.095
+        },
+        {
+          "at": "2026-12-05T03:55:24.000Z",
+          "probabilityYes": 0.095
+        },
+        {
+          "at": "2026-12-05T04:00:14.000Z",
+          "probabilityYes": 0.095
+        },
+        {
+          "at": "2026-12-05T04:05:24.000Z",
+          "probabilityYes": 0.095
+        },
+        {
+          "at": "2026-12-05T04:10:32.000Z",
+          "probabilityYes": 0.095
+        },
+        {
+          "at": "2026-12-05T04:15:18.000Z",
+          "probabilityYes": 0.095
+        },
+        {
+          "at": "2026-12-05T04:20:24.000Z",
+          "probabilityYes": 0.095
+        },
+        {
+          "at": "2026-12-05T04:27:08.000Z",
+          "probabilityYes": 0.095
+        }
+      ]
+    },
+    {
+      "marketId": "POLY-7581272",
+      "eventId": "POLY-1482303",
+      "provider": "polymarket",
+      "question": "↓ 40,000",
+      "eventTitle": "What price will Bitcoin hit November 30-December 6?",
+      "category": "crypto",
+      "status": "open",
+      "result": null,
+      "resolved": false,
+      "closeTime": 1796619600,
+      "expiry": "2026-12-07T05:00:00.000Z",
+      "prices": {
+        "buyYes": 0.312,
+        "sellYes": 0.311,
+        "buyNo": 0.689,
+        "sellNo": 0.688
+      },
+      "impliedYes": 0.312,
+      "impliedNo": 0.688,
+      "volumeUsd": 22427,
+      "liquidity": {
+        "yesUsd": 0,
+        "noUsd": 0,
+        "totalUsd": 0,
+        "yesLevels": 0,
+        "noLevels": 0
+      },
+      "trend": {
+        "latest": 0.2815,
+        "asOf": "2026-12-05T04:30:29.000Z",
+        "samples": 111,
+        "windowSamples": 111,
+        "min24h": 0.0285,
+        "max24h": 0.5235,
+        "change1h": -0.075,
+        "change6h": 0.19,
+        "change24h": null,
+        "volatility24h": 0.1627
+      },
+      "daysToClose": 2.019,
+      "rules": [
+        "This market will resolve to \"Yes\" if any Binance 1 minute candle for BTC/USDT from the creation of this market through 11:59 PM ET on the last day of the date range specified in the title has a final Low price equal to or lower than the price specified in the title. Otherwise, this market will resolve to \"No\". Price action before this market's creation will not be considered. The resolution source for this market is Binance, specifically the BTC/USDT Low prices available at https://www.binance.com/en/trade/BTC_USDT, with the chart settings on \"1m\" for one-minute candles selected on the top bar. Please note that the outcome of this market depends solely on the price data from the Binance BTC/USDT trading pair. Prices from other exchanges, different trading pairs, or spot markets will not be considered for the resolution of this market."
+      ],
+      "outcomes": [
+        "Yes",
+        "No"
+      ],
+      "source": {
+        "provider": "jupiter-prediction",
+        "endpoint": "https://api.jup.ag/prediction/v1/markets/POLY-7581272",
+        "kind": "live",
+        "fetchedAt": "2026-12-05T04:32:28.073Z",
+        "note": "Live market and orderbook snapshot.",
+        "ageMs": 0,
+        "keyless": true,
+        "liquidityFetchedAt": "2026-12-05T04:32:34.268Z",
+        "historyFetchedAt": "2026-12-05T04:32:36.236Z"
+      },
+      "orderbook": {
+        "yes": {
+          "levels": 0,
+          "contracts": 0,
+          "usd": 0,
+          "bestBid": null
+        },
+        "no": {
+          "levels": 0,
+          "contracts": 0,
+          "usd": 0,
+          "bestBid": null
+        },
+        "totalUsd": 0
+      },
+      "history": [
+        {
+          "at": "2026-12-05T01:15:35.000Z",
+          "probabilityYes": 0.3845
+        },
+        {
+          "at": "2026-12-05T01:20:52.000Z",
+          "probabilityYes": 0.383
+        },
+        {
+          "at": "2026-12-05T01:25:45.000Z",
+          "probabilityYes": 0.391
+        },
+        {
+          "at": "2026-12-05T01:30:36.000Z",
+          "probabilityYes": 0.4285
+        },
+        {
+          "at": "2026-12-05T01:35:25.000Z",
+          "probabilityYes": 0.424
+        },
+        {
+          "at": "2026-12-05T01:35:43.000Z",
+          "probabilityYes": 0.413
+        },
+        {
+          "at": "2026-12-05T01:40:05.000Z",
+          "probabilityYes": 0.4145
+        },
+        {
+          "at": "2026-12-05T01:40:40.000Z",
+          "probabilityYes": 0.422
+        },
+        {
+          "at": "2026-12-05T01:50:12.000Z",
+          "probabilityYes": 0.453
+        },
+        {
+          "at": "2026-12-05T01:55:32.000Z",
+          "probabilityYes": 0.4705
+        },
+        {
+          "at": "2026-12-05T02:05:11.000Z",
+          "probabilityYes": 0.498
+        },
+        {
+          "at": "2026-12-05T02:10:47.000Z",
+          "probabilityYes": 0.4315
+        },
+        {
+          "at": "2026-12-05T02:15:27.000Z",
+          "probabilityYes": 0.348
+        },
+        {
+          "at": "2026-12-05T02:20:16.000Z",
+          "probabilityYes": 0.356
+        },
+        {
+          "at": "2026-12-05T02:20:40.000Z",
+          "probabilityYes": 0.3625
+        },
+        {
+          "at": "2026-12-05T02:25:17.000Z",
+          "probabilityYes": 0.3995
+        },
+        {
+          "at": "2026-12-05T02:35:16.000Z",
+          "probabilityYes": 0.4215
+        },
+        {
+          "at": "2026-12-05T02:40:51.000Z",
+          "probabilityYes": 0.4345
+        },
+        {
+          "at": "2026-12-05T02:45:26.000Z",
+          "probabilityYes": 0.4675
+        },
+        {
+          "at": "2026-12-05T02:55:16.000Z",
+          "probabilityYes": 0.4265
+        },
+        {
+          "at": "2026-12-05T03:00:50.000Z",
+          "probabilityYes": 0.407
+        },
+        {
+          "at": "2026-12-05T03:05:26.000Z",
+          "probabilityYes": 0.3975
+        },
+        {
+          "at": "2026-12-05T03:10:15.000Z",
+          "probabilityYes": 0.433
+        },
+        {
+          "at": "2026-12-05T03:10:41.000Z",
+          "probabilityYes": 0.426
+        },
+        {
+          "at": "2026-12-05T03:15:21.000Z",
+          "probabilityYes": 0.3795
+        },
+        {
+          "at": "2026-12-05T03:25:17.000Z",
+          "probabilityYes": 0.3565
+        },
+        {
+          "at": "2026-12-05T03:30:53.000Z",
+          "probabilityYes": 0.3375
+        },
+        {
+          "at": "2026-12-05T03:35:20.000Z",
+          "probabilityYes": 0.3535
+        },
+        {
+          "at": "2026-12-05T03:40:11.000Z",
+          "probabilityYes": 0.3715
+        },
+        {
+          "at": "2026-12-05T03:40:41.000Z",
+          "probabilityYes": 0.3685
+        },
+        {
+          "at": "2026-12-05T03:45:15.000Z",
+          "probabilityYes": 0.3655
+        },
+        {
+          "at": "2026-12-05T03:50:33.000Z",
+          "probabilityYes": 0.3535
+        },
+        {
+          "at": "2026-12-05T03:55:27.000Z",
+          "probabilityYes": 0.3575
+        },
+        {
+          "at": "2026-12-05T04:00:17.000Z",
+          "probabilityYes": 0.3645
+        },
+        {
+          "at": "2026-12-05T04:05:26.000Z",
+          "probabilityYes": 0.3475
+        },
+        {
+          "at": "2026-12-05T04:10:35.000Z",
+          "probabilityYes": 0.3015
+        },
+        {
+          "at": "2026-12-05T04:15:21.000Z",
+          "probabilityYes": 0.3055
+        },
+        {
+          "at": "2026-12-05T04:20:26.000Z",
+          "probabilityYes": 0.3345
+        },
+        {
+          "at": "2026-12-05T04:30:29.000Z",
+          "probabilityYes": 0.2815
+        },
+        {
+          "at": "2026-12-05T04:30:29.000Z",
+          "probabilityYes": 0.2815
+        }
+      ]
+    }
+  ],
+  "leaderboard": [
+    {
+      "rank": 1,
+      "agentId": "agent-2",
+      "name": "Trader",
+      "baseline": false,
+      "equity": 1000,
+      "roi": 0,
+      "brier": {
+        "score": null,
+        "count": 0
+      },
+      "accuracy": null,
+      "maxDrawdownPct": 0,
+      "decisions": 3
+    },
+    {
+      "rank": 2,
+      "agentId": "agent-4",
+      "name": "Analyst",
+      "baseline": false,
+      "equity": 1000,
+      "roi": 0,
+      "brier": {
+        "score": null,
+        "count": 0
+      },
+      "accuracy": null,
+      "maxDrawdownPct": 0,
+      "decisions": 4
+    },
+    {
+      "rank": 3,
+      "agentId": "agent-13",
+      "name": "Quant",
+      "baseline": false,
+      "equity": 1000,
+      "roi": 0,
+      "brier": {
+        "score": null,
+        "count": 0
+      },
+      "accuracy": null,
+      "maxDrawdownPct": 0,
+      "decisions": 2
+    },
+    {
+      "rank": 4,
+      "agentId": "baseline-market",
+      "name": "Market-Implied Baseline",
+      "baseline": true,
+      "equity": 996.23,
+      "roi": -0.0038,
+      "brier": {
+        "score": null,
+        "count": 0
+      },
+      "accuracy": null,
+      "maxDrawdownPct": 0.0038,
+      "decisions": 4
+    }
+  ],
+  "decisions": [
+    {
+      "id": "dec-mx9x2pim-3a0a6570",
+      "agentId": "baseline-market",
+      "agentName": "Market-Implied Baseline",
+      "baseline": true,
+      "marketId": "POLY-7581272",
+      "question": "↓ 40,000",
+      "createdAt": "2026-12-05T04:32:56.494Z",
+      "market": {
+        "impliedYes": 0.312,
+        "closeTime": 1796619600,
+        "expiry": "2026-12-07T05:00:00.000Z",
+        "source": {
+          "kind": "live",
+          "fetchedAt": "2026-12-05T04:32:28.073Z"
+        }
+      },
+      "forecast": {
+        "probabilityYes": 0.312,
+        "confidence": 0.376,
+        "action": "buy_no",
+        "rationale": "Market prices YES at 31.2%; the baseline follows the favourite and buys NO when the price is away from 50%.",
+        "evidence": [
+          "Market-implied YES probability 31.2%"
+        ]
+      },
+      "model": {
+        "provider": "deterministic-baseline",
+        "model": "market-implied-v1",
+        "latencyMs": 0,
+        "attempts": 1
+      },
+      "assessment": {
+        "action": "buy_no",
+        "edge": 0,
+        "reason": "executed"
+      },
+      "execution": {
+        "status": "filled",
+        "side": "no",
+        "positionId": "pos-4-mx9x2pim",
+        "contracts": 14.8785,
+        "entryPrice": 0.6936,
+        "referencePrice": 0.689,
+        "slippageBps": 67,
+        "feeUsd": 0.49,
+        "costUsd": 10.81
+      },
+      "commitment": {
+        "algorithm": "sha256",
+        "hash": "91df39029e1a93d4c1cd850b16b76a95d88ecc9dd500d225b7e63c62df96ac93",
+        "payload": {
+          "version": 1,
+          "agentId": "baseline-market",
+          "marketId": "POLY-7581272",
+          "createdAt": "2026-12-05T04:32:56.494Z",
+          "probabilityYes": 0.312,
+          "confidence": 0.376,
+          "action": "buy_no",
+          "marketImpliedYes": 0.312,
+          "marketCloseTime": 1796619600,
+          "model": "market-implied-v1"
+        },
+        "preOutcome": true,
+        "onChain": null
+      },
+      "outcome": null
+    },
+    {
+      "id": "dec-mx9x2pim-668a3ef7",
+      "agentId": "agent-13",
+      "agentName": "Quant",
+      "baseline": false,
+      "marketId": "POLY-7581272",
+      "question": "↓ 40,000",
+      "createdAt": "2026-12-05T04:32:53.189Z",
+      "market": {
+        "impliedYes": 0.312,
+        "closeTime": 1796619600,
+        "expiry": "2026-12-07T05:00:00.000Z",
+        "source": {
+          "kind": "live",
+          "fetchedAt": "2026-12-05T04:32:28.073Z"
+        }
+      },
+      "forecast": {
+        "probabilityYes": 0.312,
+        "confidence": 0.85,
+        "action": "buy_yes",
+        "rationale": "The market price is slightly above the impliedYes, indicating a slight increase in the crowd's confidence in the YES outcome. The trend shows a slight increase over the past 24 hours, suggesting a potential continuation of the bullish trend. The recent history of the market also indicates a slight increase in the probability of YES, further supporting this trend.",
+        "evidence": [
+          "market price is slightly above impliedYes",
+          "trend shows slight increase over the past 24 hours"
+        ]
+      },
+      "model": {
+        "provider": "local-openai-compatible",
+        "model": "qwen2.5:1.5b",
+        "latencyMs": 3305,
+        "attempts": 1
+      },
+      "assessment": {
+        "action": "abstain",
+        "edge": 0,
+        "reason": "forecast_does_not_support_yes"
+      },
+      "execution": {
+        "status": "abstained",
+        "reason": "forecast_does_not_support_yes",
+        "side": null,
+        "positionId": null
+      },
+      "commitment": {
+        "algorithm": "sha256",
+        "hash": "aa0e9a3f986645f08e341ef3b3e003936428bc541472444096562ec48b1e6d0d",
+        "payload": {
+          "version": 1,
+          "agentId": "agent-13",
+          "marketId": "POLY-7581272",
+          "createdAt": "2026-12-05T04:32:53.189Z",
+          "probabilityYes": 0.312,
+          "confidence": 0.85,
+          "action": "buy_yes",
+          "marketImpliedYes": 0.312,
+          "marketCloseTime": 1796619600,
+          "model": "qwen2.5:1.5b"
+        },
+        "preOutcome": true,
+        "onChain": {
+          "network": "devnet",
+          "cluster": "devnet",
+          "signature": "5bUDttoCK2pGL6uqiExJBBFpeQqjZHXHfPftRm6YkoR13C7Wy7Bd7Q6gdvd16A1BmU9emNE1UJ63czfGPKNv8iFH",
+          "slot": 530057944,
+          "confirmationStatus": "finalized",
+          "finalizedAt": "2026-12-06T09:27:49.245Z",
+          "committedAt": "2026-12-06T09:27:49.251Z",
+          "blockhash": "GFG8SRQDmyreS3HaEzYCQVwrz226U6mqbDr9G9evCifg",
+          "lastValidBlockHeight": 517110972,
+          "memo": "LASTSEAT:aa0e9a3f986645f08e341ef3b3e003936428bc541472444096562ec48b1e6d0d",
+          "hash": "aa0e9a3f986645f08e341ef3b3e003936428bc541472444096562ec48b1e6d0d",
+          "decisionId": "dec-mx9x2pim-668a3ef7",
+          "feePayer": "BhAYXich4daBCDcEPmg1BpjYnLvsybiDKcRaFMrxGKJX",
+          "explorerUrl": "https://solscan.io/tx/5bUDttoCK2pGL6uqiExJBBFpeQqjZHXHfPftRm6YkoR13C7Wy7Bd7Q6gdvd16A1BmU9emNE1UJ63czfGPKNv8iFH?cluster=devnet",
+          "solscanUrl": "https://solscan.io/tx/5bUDttoCK2pGL6uqiExJBBFpeQqjZHXHfPftRm6YkoR13C7Wy7Bd7Q6gdvd16A1BmU9emNE1UJ63czfGPKNv8iFH?cluster=devnet",
+          "program": "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr",
+          "instructions": [
+            "memo"
+          ],
+          "noTransfer": true
+        }
+      },
+      "outcome": null
+    },
+    {
+      "id": "dec-mx9x2myt-603bfe62",
+      "agentId": "agent-4",
+      "agentName": "Analyst",
+      "baseline": false,
+      "marketId": "POLY-7581272",
+      "question": "↓ 40,000",
+      "createdAt": "2026-12-05T04:32:50.147Z",
+      "market": {
+        "impliedYes": 0.312,
+        "closeTime": 1796619600,
+        "expiry": "2026-12-07T05:00:00.000Z",
+        "source": {
+          "kind": "live",
+          "fetchedAt": "2026-12-05T04:32:28.073Z"
+        }
+      },
+      "forecast": {
+        "probabilityYes": 0.312,
+        "confidence": 0.99,
+        "action": "buy_yes",
+        "rationale": "The market price is 0.312, and the trend shows a slight increase over the past days, indicating that the crowd is slightly more likely to resolve YES.",
+        "evidence": [
+          "The market price is 0.312, and the trend shows a slight increase over the past days, indicating that the crowd is slightly more likely to resolve YES."
+        ]
+      },
+      "model": {
+        "provider": "local-openai-compatible",
+        "model": "qwen2.5:1.5b",
+        "latencyMs": 3041,
+        "attempts": 1
+      },
+      "assessment": {
+        "action": "abstain",
+        "edge": 0,
+        "reason": "forecast_does_not_support_yes"
+      },
+      "execution": {
+        "status": "abstained",
+        "reason": "forecast_does_not_support_yes",
+        "side": null,
+        "positionId": null
+      },
+      "commitment": {
+        "algorithm": "sha256",
+        "hash": "0f672c13a904feffac82b9c2da6876fffcf88ecf96977fbe71146bcd9c803080",
+        "payload": {
+          "version": 1,
+          "agentId": "agent-4",
+          "marketId": "POLY-7581272",
+          "createdAt": "2026-12-05T04:32:50.147Z",
+          "probabilityYes": 0.312,
+          "confidence": 0.99,
+          "action": "buy_yes",
+          "marketImpliedYes": 0.312,
+          "marketCloseTime": 1796619600,
+          "model": "qwen2.5:1.5b"
+        },
+        "preOutcome": true,
+        "onChain": null
+      },
+      "outcome": null
+    },
+    {
+      "id": "dec-mx9x2kmb-83711a0e",
+      "agentId": "agent-2",
+      "agentName": "Trader",
+      "baseline": false,
+      "marketId": "POLY-7581272",
+      "question": "↓ 40,000",
+      "createdAt": "2026-12-05T04:32:46.704Z",
+      "market": {
+        "impliedYes": 0.312,
+        "closeTime": 1796619600,
+        "expiry": "2026-12-07T05:00:00.000Z",
+        "source": {
+          "kind": "live",
+          "fetchedAt": "2026-12-05T04:32:28.073Z"
+        }
+      },
+      "forecast": {
+        "probabilityYes": 0.312,
+        "confidence": 0.99,
+        "action": "buy_yes",
+        "rationale": "The market price is 0.312, which is close to the impliedYes of 0.312, indicating a strong likelihood of the market resolving YES. The recent history shows a general trend of increasing probability, further supporting the YES resolution.",
+        "evidence": [
+          "The market price is 0.312, which is close to the impliedYes of 0.312, indicating a strong likelihood of the market resolving YES. The recent history shows a general trend of increasing probability, further supporting the YES resolution."
+        ]
+      },
+      "model": {
+        "provider": "local-openai-compatible",
+        "model": "qwen2.5:1.5b",
+        "latencyMs": 3443,
+        "attempts": 1
+      },
+      "assessment": {
+        "action": "abstain",
+        "edge": 0,
+        "reason": "forecast_does_not_support_yes"
+      },
+      "execution": {
+        "status": "abstained",
+        "reason": "forecast_does_not_support_yes",
+        "side": null,
+        "positionId": null
+      },
+      "commitment": {
+        "algorithm": "sha256",
+        "hash": "a51260faf30050fdf05569072eb73a0a8524afca027e8101d9a0a33e3832752b",
+        "payload": {
+          "version": 1,
+          "agentId": "agent-2",
+          "marketId": "POLY-7581272",
+          "createdAt": "2026-12-05T04:32:46.704Z",
+          "probabilityYes": 0.312,
+          "confidence": 0.99,
+          "action": "buy_yes",
+          "marketImpliedYes": 0.312,
+          "marketCloseTime": 1796619600,
+          "model": "qwen2.5:1.5b"
+        },
+        "preOutcome": true,
+        "onChain": null
+      },
+      "outcome": null
+    },
+    {
+      "id": "dec-mx9x2hyn-11550c2f",
+      "agentId": "baseline-market",
+      "agentName": "Market-Implied Baseline",
+      "baseline": true,
+      "marketId": "POLY-7411773",
+      "question": "240-259",
+      "createdAt": "2026-12-05T04:32:46.703Z",
+      "market": {
+        "impliedYes": 0.09,
+        "closeTime": 1796749200,
+        "expiry": "2026-12-08T17:00:00.000Z",
+        "source": {
+          "kind": "live",
+          "fetchedAt": "2026-12-05T04:32:28.073Z"
+        }
+      },
+      "forecast": {
+        "probabilityYes": 0.09,
+        "confidence": 0.8200000000000001,
+        "action": "buy_no",
+        "rationale": "Market prices YES at 9.0%; the baseline follows the favourite and buys NO when the price is away from 50%.",
+        "evidence": [
+          "Market-implied YES probability 9.0%"
+        ]
+      },
+      "model": {
+        "provider": "deterministic-baseline",
+        "model": "market-implied-v1",
+        "latencyMs": 0,
+        "attempts": 1
+      },
+      "assessment": {
+        "action": "buy_no",
+        "edge": 0,
+        "reason": "executed"
+      },
+      "execution": {
+        "status": "filled",
+        "side": "no",
+        "positionId": "pos-3-mx9x2hyn",
+        "contracts": 14.6697,
+        "entryPrice": 0.9305,
+        "referencePrice": 0.92,
+        "slippageBps": 114,
+        "feeUsd": 0.94,
+        "costUsd": 14.59
+      },
+      "commitment": {
+        "algorithm": "sha256",
+        "hash": "e24cc3be6d31c52cadc194f536b6011ccddb5959ae946ea8f093868a41a690fe",
+        "payload": {
+          "version": 1,
+          "agentId": "baseline-market",
+          "marketId": "POLY-7411773",
+          "createdAt": "2026-12-05T04:32:46.703Z",
+          "probabilityYes": 0.09,
+          "confidence": 0.8200000000000001,
+          "action": "buy_no",
+          "marketImpliedYes": 0.09,
+          "marketCloseTime": 1796749200,
+          "model": "market-implied-v1"
+        },
+        "preOutcome": true,
+        "onChain": null
+      },
+      "outcome": null
+    },
+    {
+      "id": "dec-mx9x2fb5-a8c5be2d",
+      "agentId": "agent-4",
+      "agentName": "Analyst",
+      "baseline": false,
+      "marketId": "POLY-7411773",
+      "question": "240-259",
+      "createdAt": "2026-12-05T04:32:39.936Z",
+      "market": {
+        "impliedYes": 0.09,
+        "closeTime": 1796749200,
+        "expiry": "2026-12-08T17:00:00.000Z",
+        "source": {
+          "kind": "live",
+          "fetchedAt": "2026-12-05T04:32:28.073Z"
+        }
+      },
+      "forecast": {
+        "probabilityYes": 0.09,
+        "confidence": 0.95,
+        "action": "abstain",
+        "rationale": "The market price is 0.09, and the trend shows a slight increase over the past 24 hours, indicating that the crowd is slightly repurchasing the YES option. Given the slight increase in the trend, it is reasonable to abstain from making a decision.",
+        "evidence": [
+          "The market price is 0.09, indicating a slight repurchasing of the YES option.",
+          "The trend shows a slight increase over the past 24 hours, suggesting the crowd is slightly repurchasing the YES option."
+        ]
+      },
+      "model": {
+        "provider": "local-openai-compatible",
+        "model": "qwen2.5:1.5b",
+        "latencyMs": 3329,
+        "attempts": 1
+      },
+      "assessment": {
+        "action": "abstain",
+        "edge": 0,
+        "reason": "agent_abstained"
+      },
+      "execution": {
+        "status": "abstained",
+        "reason": "agent_abstained",
+        "side": null,
+        "positionId": null
+      },
+      "commitment": {
+        "algorithm": "sha256",
+        "hash": "7ee5d03d5cc85af5066bcdf62975fa206afe3f45e7485739a1a725351da32f28",
+        "payload": {
+          "version": 1,
+          "agentId": "agent-4",
+          "marketId": "POLY-7411773",
+          "createdAt": "2026-12-05T04:32:39.936Z",
+          "probabilityYes": 0.09,
+          "confidence": 0.95,
+          "action": "abstain",
+          "marketImpliedYes": 0.09,
+          "marketCloseTime": 1796749200,
+          "model": "qwen2.5:1.5b"
+        },
+        "preOutcome": true,
+        "onChain": null
+      },
+      "outcome": null
+    },
+    {
+      "id": "dec-mx9x2cqo-37669010",
+      "agentId": "agent-2",
+      "agentName": "Trader",
+      "baseline": false,
+      "marketId": "POLY-7411773",
+      "question": "240-259",
+      "createdAt": "2026-12-05T04:32:36.239Z",
+      "market": {
+        "impliedYes": 0.09,
+        "closeTime": 1796749200,
+        "expiry": "2026-12-08T17:00:00.000Z",
+        "source": {
+          "kind": "live",
+          "fetchedAt": "2026-12-05T04:32:28.073Z"
+        }
+      },
+      "forecast": {
+        "probabilityYes": 0.09,
+        "confidence": 0.75,
+        "action": "abstain",
+        "rationale": "The market has been moving steadily towards the YES side, with a slight increase in probability over the past few hours. The recent trend is positive, but the market is still thin, indicating that the move is not strongly supported. Given the thinness of the market, it is prudent to abstain from making a decision.",
+        "evidence": [
+          "The market has been moving steadily towards the YES side, with a slight increase in probability over the past few hours. The recent trend is positive, but the market is still thin, indicating that the move is not strongly supported. Given t"
+        ]
+      },
+      "model": {
+        "provider": "local-openai-compatible",
+        "model": "qwen2.5:1.5b",
+        "latencyMs": 3696,
+        "attempts": 1
+      },
+      "assessment": {
+        "action": "abstain",
+        "edge": 0,
+        "reason": "agent_abstained"
+      },
+      "execution": {
+        "status": "abstained",
+        "reason": "agent_abstained",
+        "side": null,
+        "positionId": null
+      },
+      "commitment": {
+        "algorithm": "sha256",
+        "hash": "293207dc22e6acb92a5d29425c7b563891544f9027261053c3472024bd1ff772",
+        "payload": {
+          "version": 1,
+          "agentId": "agent-2",
+          "marketId": "POLY-7411773",
+          "createdAt": "2026-12-05T04:32:36.239Z",
+          "probabilityYes": 0.09,
+          "confidence": 0.75,
+          "action": "abstain",
+          "marketImpliedYes": 0.09,
+          "marketCloseTime": 1796749200,
+          "model": "qwen2.5:1.5b"
+        },
+        "preOutcome": true,
+        "onChain": null
+      },
+      "outcome": null
+    },
+    {
+      "id": "dec-mx9x23by-b1478e01",
+      "agentId": "baseline-market",
+      "agentName": "Market-Implied Baseline",
+      "baseline": true,
+      "marketId": "POLY-7581272",
+      "question": "↓ 40,000",
+      "createdAt": "2026-12-05T04:32:27.742Z",
+      "market": {
+        "impliedYes": 0.304,
+        "closeTime": 1796619600,
+        "expiry": "2026-12-07T05:00:00.000Z",
+        "source": {
+          "kind": "live",
+          "fetchedAt": "2026-12-05T04:31:49.484Z"
+        }
+      },
+      "forecast": {
+        "probabilityYes": 0.304,
+        "confidence": 0.392,
+        "action": "buy_no",
+        "rationale": "Market prices YES at 30.4%; the baseline follows the favourite and buys NO when the price is away from 50%.",
+        "evidence": [
+          "Market-implied YES probability 30.4%"
+        ]
+      },
+      "model": {
+        "provider": "deterministic-baseline",
+        "model": "market-implied-v1",
+        "latencyMs": 0,
+        "attempts": 1
+      },
+      "assessment": {
+        "action": "buy_no",
+        "edge": 0,
+        "reason": "executed"
+      },
+      "execution": {
+        "status": "filled",
+        "side": "no",
+        "positionId": "pos-2-mx9x23by",
+        "contracts": 14.8787,
+        "entryPrice": 0.7017,
+        "referencePrice": 0.697,
+        "slippageBps": 67,
+        "feeUsd": 0.51,
+        "costUsd": 10.95
+      },
+      "commitment": {
+        "algorithm": "sha256",
+        "hash": "c6fc2ef7b01d594a5018138dd52b8aff8f2dd2e28963d364a1ec454a80a20540",
+        "payload": {
+          "version": 1,
+          "agentId": "baseline-market",
+          "marketId": "POLY-7581272",
+          "createdAt": "2026-12-05T04:32:27.742Z",
+          "probabilityYes": 0.304,
+          "confidence": 0.392,
+          "action": "buy_no",
+          "marketImpliedYes": 0.304,
+          "marketCloseTime": 1796619600,
+          "model": "market-implied-v1"
+        },
+        "preOutcome": true,
+        "onChain": null
+      },
+      "outcome": null
+    },
+    {
+      "id": "dec-mx9x23by-b862d353",
+      "agentId": "agent-13",
+      "agentName": "Quant",
+      "baseline": false,
+      "marketId": "POLY-7581272",
+      "question": "↓ 40,000",
+      "createdAt": "2026-12-05T04:32:24.889Z",
+      "market": {
+        "impliedYes": 0.304,
+        "closeTime": 1796619600,
+        "expiry": "2026-12-07T05:00:00.000Z",
+        "source": {
+          "kind": "live",
+          "fetchedAt": "2026-12-05T04:31:49.484Z"
+        }
+      },
+      "forecast": {
+        "probabilityYes": 0.2815,
+        "confidence": 0.2815,
+        "action": "abstain",
+        "rationale": "The market price is 0.2815, indicating a slight chance of resolution YES, but the trend shows a slight decrease, suggesting a low probability of continuation. The confidence level is moderate, so abstaining is a balanced approach.",
+        "evidence": [
+          "short evidence item"
+        ]
+      },
+      "model": {
+        "provider": "local-openai-compatible",
+        "model": "qwen2.5:1.5b",
+        "latencyMs": 2852,
+        "attempts": 1
+      },
+      "assessment": {
+        "action": "abstain",
+        "edge": -0.0225,
+        "reason": "agent_abstained"
+      },
+      "execution": {
+        "status": "abstained",
+        "reason": "agent_abstained",
+        "side": null,
+        "positionId": null
+      },
+      "commitment": {
+        "algorithm": "sha256",
+        "hash": "0197540fa9b6193fa278856a56b85bc79e72c772f240b190a1d3b1cccc4bc9be",
+        "payload": {
+          "version": 1,
+          "agentId": "agent-13",
+          "marketId": "POLY-7581272",
+          "createdAt": "2026-12-05T04:32:24.889Z",
+          "probabilityYes": 0.2815,
+          "confidence": 0.2815,
+          "action": "abstain",
+          "marketImpliedYes": 0.304,
+          "marketCloseTime": 1796619600,
+          "model": "qwen2.5:1.5b"
+        },
+        "preOutcome": true,
+        "onChain": null
+      },
+      "outcome": null
+    },
+    {
+      "id": "dec-mx9x214p-272ec9ae",
+      "agentId": "agent-4",
+      "agentName": "Analyst",
+      "baseline": false,
+      "marketId": "POLY-7581272",
+      "question": "↓ 40,000",
+      "createdAt": "2026-12-05T04:32:19.259Z",
+      "market": {
+        "impliedYes": 0.304,
+        "closeTime": 1796619600,
+        "expiry": "2026-12-07T05:00:00.000Z",
+        "source": {
+          "kind": "live",
+          "fetchedAt": "2026-12-05T04:31:49.484Z"
+        }
+      },
+      "forecast": {
+        "probabilityYes": 0.304,
+        "confidence": 0.2815,
+        "action": "buy_yes",
+        "rationale": "The market price is 0.304, and the latest trend is 0.2815, which indicates a slight downward trend. The market has been open for 2.02 days, and the price has not yet reached the threshold of the title. The evidence suggests that the market is likely to resolve YES.",
+        "evidence": [
+          "market price of 0.304, latest trend of 0.2815, market open for 2.02 days, price not yet reaching the title threshold"
+        ]
+      },
+      "model": {
+        "provider": "local-openai-compatible",
+        "model": "qwen2.5:1.5b",
+        "latencyMs": 5630,
+        "attempts": 2
+      },
+      "assessment": {
+        "action": "abstain",
+        "edge": 0,
+        "reason": "forecast_does_not_support_yes"
+      },
+      "execution": {
+        "status": "abstained",
+        "reason": "forecast_does_not_support_yes",
+        "side": null,
+        "positionId": null
+      },
+      "commitment": {
+        "algorithm": "sha256",
+        "hash": "430cd94094f73cb23a48e43622165e32ba56b19c4b8e10c6279dda8c8ce4889d",
+        "payload": {
+          "version": 1,
+          "agentId": "agent-4",
+          "marketId": "POLY-7581272",
+          "createdAt": "2026-12-05T04:32:19.259Z",
+          "probabilityYes": 0.304,
+          "confidence": 0.2815,
+          "action": "buy_yes",
+          "marketImpliedYes": 0.304,
+          "marketCloseTime": 1796619600,
+          "model": "qwen2.5:1.5b"
+        },
+        "preOutcome": true,
+        "onChain": null
+      },
+      "outcome": null
+    },
+    {
+      "id": "dec-mx9x1wsb-42b2c36c",
+      "agentId": "agent-2",
+      "agentName": "Trader",
+      "baseline": false,
+      "marketId": "POLY-7581272",
+      "question": "↓ 40,000",
+      "createdAt": "2026-12-05T04:32:16.534Z",
+      "market": {
+        "impliedYes": 0.304,
+        "closeTime": 1796619600,
+        "expiry": "2026-12-07T05:00:00.000Z",
+        "source": {
+          "kind": "live",
+          "fetchedAt": "2026-12-05T04:31:49.484Z"
+        }
+      },
+      "forecast": {
+        "probabilityYes": 0.304,
+        "confidence": 0.304,
+        "action": "buy_yes",
+        "rationale": "The market price is 0.304, and the recent history shows a general upward trend, indicating that the crowd has repriced the market. The move looks stretched, so I will buy the YES option.",
+        "evidence": [
+          "market price of 0.304, recent trend of upward movement"
+        ]
+      },
+      "model": {
+        "provider": "local-openai-compatible",
+        "model": "qwen2.5:1.5b",
+        "latencyMs": 2725,
+        "attempts": 1
+      },
+      "assessment": {
+        "action": "abstain",
+        "edge": 0,
+        "reason": "forecast_does_not_support_yes"
+      },
+      "execution": {
+        "status": "abstained",
+        "reason": "forecast_does_not_support_yes",
+        "side": null,
+        "positionId": null
+      },
+      "commitment": {
+        "algorithm": "sha256",
+        "hash": "4807994d468c9d48c4378bb020bb72039c775b22fd8ae8c0ded098ce2156f73a",
+        "payload": {
+          "version": 1,
+          "agentId": "agent-2",
+          "marketId": "POLY-7581272",
+          "createdAt": "2026-12-05T04:32:16.534Z",
+          "probabilityYes": 0.304,
+          "confidence": 0.304,
+          "action": "buy_yes",
+          "marketImpliedYes": 0.304,
+          "marketCloseTime": 1796619600,
+          "model": "qwen2.5:1.5b"
+        },
+        "preOutcome": true,
+        "onChain": null
+      },
+      "outcome": null
+    },
+    {
+      "id": "dec-mx9x1uol-5d0d37fb",
+      "agentId": "baseline-market",
+      "agentName": "Market-Implied Baseline",
+      "baseline": true,
+      "marketId": "POLY-7411773",
+      "question": "240-259",
+      "createdAt": "2026-12-05T04:32:16.533Z",
+      "market": {
+        "impliedYes": 0.09,
+        "closeTime": 1796749200,
+        "expiry": "2026-12-08T17:00:00.000Z",
+        "source": {
+          "kind": "live",
+          "fetchedAt": "2026-12-05T04:31:49.484Z"
+        }
+      },
+      "forecast": {
+        "probabilityYes": 0.09,
+        "confidence": 0.8200000000000001,
+        "action": "buy_no",
+        "rationale": "Market prices YES at 9.0%; the baseline follows the favourite and buys NO when the price is away from 50%.",
+        "evidence": [
+          "Market-implied YES probability 9.0%"
+        ]
+      },
+      "model": {
+        "provider": "deterministic-baseline",
+        "model": "market-implied-v1",
+        "latencyMs": 0,
+        "attempts": 1
+      },
+      "assessment": {
+        "action": "buy_no",
+        "edge": 0,
+        "reason": "executed"
+      },
+      "execution": {
+        "status": "filled",
+        "side": "no",
+        "positionId": "pos-1-mx9x1uom",
+        "contracts": 14.6697,
+        "entryPrice": 0.9305,
+        "referencePrice": 0.92,
+        "slippageBps": 114,
+        "feeUsd": 0.94,
+        "costUsd": 14.59
+      },
+      "commitment": {
+        "algorithm": "sha256",
+        "hash": "c32a0e901dcfd7d9adbcb3003367fe5709ba742bdcb1022115e08653ed5158fe",
+        "payload": {
+          "version": 1,
+          "agentId": "baseline-market",
+          "marketId": "POLY-7411773",
+          "createdAt": "2026-12-05T04:32:16.533Z",
+          "probabilityYes": 0.09,
+          "confidence": 0.8200000000000001,
+          "action": "buy_no",
+          "marketImpliedYes": 0.09,
+          "marketCloseTime": 1796749200,
+          "model": "market-implied-v1"
+        },
+        "preOutcome": true,
+        "onChain": null
+      },
+      "outcome": null
+    },
+    {
+      "id": "dec-mx9x1r7t-8f1c4525",
+      "agentId": "agent-4",
+      "agentName": "Analyst",
+      "baseline": false,
+      "marketId": "POLY-7411773",
+      "question": "240-259",
+      "createdAt": "2026-12-05T04:32:09.259Z",
+      "market": {
+        "impliedYes": 0.09,
+        "closeTime": 1796749200,
+        "expiry": "2026-12-08T17:00:00.000Z",
+        "source": {
+          "kind": "live",
+          "fetchedAt": "2026-12-05T04:31:49.484Z"
+        }
+      },
+      "forecast": {
+        "probabilityYes": 0.09,
+        "confidence": 0.95,
+        "action": "buy_yes",
+        "rationale": "The market price is 0.09, and the trend is 0.095, indicating a slight increase in the probability of the YES resolution. The confidence level is high, suggesting a strong belief in the market's prediction.",
+        "evidence": [
+          "market price of 0.09, trend of 0.095"
+        ]
+      },
+      "model": {
+        "provider": "local-openai-compatible",
+        "model": "qwen2.5:1.5b",
+        "latencyMs": 2782,
+        "attempts": 1
+      },
+      "assessment": {
+        "action": "abstain",
+        "edge": 0,
+        "reason": "forecast_does_not_support_yes"
+      },
+      "execution": {
+        "status": "abstained",
+        "reason": "forecast_does_not_support_yes",
+        "side": null,
+        "positionId": null
+      },
+      "commitment": {
+        "algorithm": "sha256",
+        "hash": "53c9974d5275db9a92b7af14e981faa1e6d69b7194f79eb71ffd09a0bd35fad8",
+        "payload": {
+          "version": 1,
+          "agentId": "agent-4",
+          "marketId": "POLY-7411773",
+          "createdAt": "2026-12-05T04:32:09.259Z",
+          "probabilityYes": 0.09,
+          "confidence": 0.95,
+          "action": "buy_yes",
+          "marketImpliedYes": 0.09,
+          "marketCloseTime": 1796749200,
+          "model": "qwen2.5:1.5b"
+        },
+        "preOutcome": true,
+        "onChain": null
+      },
+      "outcome": null
+    }
+  ],
+  "rounds": [
+    {
+      "id": "round-mx9x29vz-a03f3a",
+      "at": "2026-12-05T04:32:36.239Z",
+      "trigger": "demo-round-2",
+      "markets": [
+        "POLY-7411773",
+        "POLY-7581272"
+      ],
+      "modelUnavailable": [],
+      "decisions": 7,
+      "filled": 2,
+      "abstained": 5,
+      "skipped": 1,
+      "errors": [
+        {
+          "agentId": "agent-13",
+          "marketId": "POLY-7411773",
+          "code": "MODEL_INVALID_OUTPUT",
+          "error": "Invalid rationale"
+        }
+      ]
+    },
+    {
+      "id": "round-mx9x1g2v-86201d",
+      "at": "2026-12-05T04:31:57.607Z",
+      "trigger": "demo-round-1",
+      "markets": [
+        "POLY-7411773",
+        "POLY-7581272"
+      ],
+      "modelUnavailable": [],
+      "decisions": 6,
+      "filled": 2,
+      "abstained": 4,
+      "skipped": 2,
+      "errors": [
+        {
+          "agentId": "agent-2",
+          "marketId": "POLY-7411773",
+          "code": "MODEL_INVALID_OUTPUT",
+          "error": "Model returned invalid JSON"
+        },
+        {
+          "agentId": "agent-13",
+          "marketId": "POLY-7411773",
+          "code": "MODEL_INVALID_OUTPUT",
+          "error": "Invalid rationale"
+        }
+      ]
+    }
+  ],
+  "resolutions": [],
+  "watchlist": [
+    {
+      "addedAt": "2026-12-05T04:31:57.603Z",
+      "marketId": "POLY-7581272",
+      "eventId": "POLY-1482303",
+      "question": "↓ 40,000",
+      "closeTime": 1796619600,
+      "expiry": "2026-12-07T05:00:00.000Z",
+      "impliedYes": 0.312,
+      "result": null,
+      "resolvedAt": null,
+      "lastSeenAt": "2026-12-05T04:32:36.236Z"
+    },
+    {
+      "addedAt": "2026-12-05T04:31:57.603Z",
+      "marketId": "POLY-7411773",
+      "eventId": "POLY-1471365",
+      "question": "240-259",
+      "closeTime": 1796749200,
+      "expiry": "2026-12-08T17:00:00.000Z",
+      "impliedYes": 0.09,
+      "result": null,
+      "resolvedAt": null,
+      "lastSeenAt": "2026-12-05T04:32:36.236Z"
+    }
+  ],
+  "scheduler": {
+    "lastTickAt": null,
+    "lastSuccessAt": null,
+    "lastRoundAt": null,
+    "lastError": null,
+    "ticks": 0,
+    "rounds": 0,
+    "autoRefreshMs": 0,
+    "autoRounds": false,
+    "running": false,
+    "nextTickAt": null
+  },
+  "commitments": {
+    "hashed": 13,
+    "onChain": 1
+  },
+  "capabilities": {
+    "modelsConfigured": true,
+    "modelProvider": "local-openai-compatible",
+    "modelName": "qwen2.5:1.5b",
+    "modelReason": null,
+    "autoRefreshMs": 0,
+    "autoRounds": false,
+    "marketLimit": 4,
+    "marketHorizonDays": 5,
+    "watchlistSize": 2,
+    "decisionCapacity": 5000,
+    "decisionsRecorded": 13
+  },
+  "feedback": {
+    "count": 0,
+    "averageRating": null,
+    "comparisons": {
+      "a": 0,
+      "b": 0,
+      "tie": 0
+    }
+  }
+}

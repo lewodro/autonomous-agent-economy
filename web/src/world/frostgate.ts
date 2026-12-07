@@ -209,6 +209,10 @@ export const SNOW_SHRUBS: ReadonlyArray<{ x: number; y: number }> = spread(260, 
 export const SNOW_ICE: ReadonlyArray<{ x: number; y: number; width: number; height: number }> = spread(140, 53).map(point => ({
   x: point.x, y: point.y, width: 34 + (point.x % 22), height: 10 + (point.y % 8),
 }));
+/** Small frozen ponds: scenic water, collision-free so paths stay readable. */
+export const SNOW_PONDS: ReadonlyArray<{ x: number; y: number; width: number; height: number }> = spread(18, 67).map(point => ({
+  x: point.x, y: point.y, width: 56 + (point.x % 26), height: 28 + (point.y % 14),
+}));
 
 export interface FrostgateBuilding {
   id: string; label: string; kind: 'house' | 'shop' | 'ruin';
