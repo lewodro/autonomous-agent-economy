@@ -445,6 +445,13 @@ function showDiary():void {
     const profile=profiles.find(value=>value.id===id);
     text('p',profile?`✓ ${profile.name} · ${profile.strategy}`:`✓ Agent ${id}`,agents).className='diary-entry is-found';
   }
+  const rivalryAgents=diary.agents.filter(id=>rivalryRecordFor(rivalryState,id).matches>0);
+  text('h3','RIVALRY RPS RECORDS',agents);
+  if(!rivalryAgents.length)text('p','Challenge any agent to begin a replayable match. Your personal rivalry history stays in this browser.',agents).className='diary-note';
+  for(const id of rivalryAgents){
+    const name=profiles.find(value=>value.id===id)?.name??id;const record=rivalryRecordFor(rivalryState,id);
+    const row=text('p',`${name} · ${record.matches} match${record.matches===1?'':'es'} · ${record.wins} wins · ${record.losses} losses · best streak ${record.bestStreak}`,agents);row.className='diary-entry is-found';
+  }
   content.append(agents);
   const creatures=document.createElement('section');creatures.className='diary-section';creatures.dataset.section='creatures';
   text('h3',`CREATURES · ${bestiaryKinds.size} / ${CAVE_CREATURES.length}`,creatures);
