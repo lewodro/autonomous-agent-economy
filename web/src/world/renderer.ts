@@ -954,9 +954,12 @@ export class CanvasWorldRenderer implements WorldRenderer {
     rect(-38,-66,76,14,'#727c72');rect(-36,-70,72,5,'#d7e6e2');rect(-20,-74,40,4,'#e8f4f1');
     rect(-32,-54,14,80,'#6b746b');rect(18,-54,14,80,'#6b746b');
     rect(-30,-52,4,74,'#7d877c');rect(20,-52,4,74,'#7d877c');
-    c.beginPath();c.moveTo(-18,26);c.lineTo(-18,-24);c.quadraticCurveTo(0,-54,18,-24);c.lineTo(18,26);c.closePath();
+    // The arch must follow the gate's world position. Raw path coordinates here
+    // used to paint at the canvas origin (world 0,0), which showed a stray dark
+    // arch in open grass and left the real Frostgate opening blank.
+    c.beginPath();c.moveTo(x-18,y+26);c.lineTo(x-18,y-24);c.quadraticCurveTo(x,y-54,x+18,y-24);c.lineTo(x+18,y+26);c.closePath();
     c.fillStyle='#0b1415';c.fill();
-    c.beginPath();c.moveTo(-14,26);c.lineTo(-14,-22);c.quadraticCurveTo(0,-48,14,-22);c.lineTo(14,26);c.closePath();
+    c.beginPath();c.moveTo(x-14,y+26);c.lineTo(x-14,y-22);c.quadraticCurveTo(x,y-48,x+14,y-22);c.lineTo(x+14,y+26);c.closePath();
     c.fillStyle='#050b0c';c.fill();
     // Rune-cut keystone and cold glints on the inner faces.
     rect(-8,-62,16,10,'#8f9a8e');rect(-4,-59,8,3,'#dff4ff');
