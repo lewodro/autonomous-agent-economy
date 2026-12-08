@@ -522,6 +522,15 @@
       "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/127",
       "detail": "## Separation\nModels see the question, rules, volume, liquidity, expiry and recent direction, but not the price or implied probability. They return only probability, confidence, rationale, evidence and uncertainties; the server risk policy owns direction, thresholds, sizing and abstention, so a forecast and its action cannot diverge.\n\n## Data and execution\nThe Jupiter Prediction API beta is labelled live, stale or unavailable, and trading is refused on stale, unavailable, expired, resolved or non-live data. Portfolios start at $1,000 per agent, including the market-implied control, with a $10 minimum, per-agent caps, a probability-aware fee, half-spread and depth slippage capped at 400 basis points, and ask-in and best-bid marking.\n\n## Boundary\nThe module is paper only: no wallet connection for trading, no real orders, no real money and no treasury or payout access. The research wing is reachable from Blockchain House, and the terminal remains an evaluation surface rather than a trading product.",
       "source": "2026-12-07-agent-markets-research-terminal.md"
+    },
+    {
+      "date": "2026-12-07",
+      "title": "Add controlled SOL withdrawal infrastructure",
+      "summary": "A Postgres-backed, idempotent SOL and SPL withdrawal queue persists signed transactions before broadcast, enforces budgets and limits, and keeps automatic mainnet payouts off.",
+      "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/21d5f66c3a465c8e194ede412622d14b8cadd8db",
+      "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/115",
+      "detail": "## Eligibility\nWithdrawals use existing signed Clerk identities and verified Solana wallet links. Only new authenticated, verified-wallet farming-sale credits are redeemable; historical, guest, time-play, cave, Arena, World Economy and experimental balances stay excluded.\n\n## Queue\nSigned transactions are persisted before broadcast, the same signed bytes are reused after an ambiguous RPC outcome, and finalized status is monitored so credits settle once. Manual treasury review and signing remain available, while automatic mode stays behind a distinct limited-balance operational wallet and remote signer.\n\n## Limits and tests\nConfigured lifetime budgets, daily limits, reserve floors, fee allowance, an emergency pause and an admin audit trail bound the path. Postgres restart, replay and import tests passed, along with six Postgres suites and Devnet SOL and SPL smoke commands. Mainnet was not touched and real payouts remain disabled.",
+      "source": "2026-12-07-controlled-sol-withdrawals.md"
     }
   ]
 }
