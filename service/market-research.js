@@ -726,7 +726,7 @@ export class MarketResearchService {
           const result = await this._runRoundUnsafe({marketIds, trigger, force, modelUnavailable: unavailable});
           return result;
         }
-        return this._runRoundUnsafe({marketIds, trigger, force, modelUnavailable: []});
+        return await this._runRoundUnsafe({marketIds, trigger, force, modelUnavailable: []});
       } finally {
         if (lease) await this.spend.releaseRound(lease).catch(error => this.logger?.warn?.(JSON.stringify({event: 'market_round_lease_release_failed', code: error.code || error.name})));
       }

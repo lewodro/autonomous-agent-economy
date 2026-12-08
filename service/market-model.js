@@ -283,6 +283,10 @@ export class MarketForecastAdapter {
       temperature: this.config.temperature,
       max_tokens: this.config.maxTokens,
       stream: false,
+      ...(this.config.provider === 'api.deepseek.com' ? {
+        thinking: {type: 'disabled'},
+        response_format: {type: 'json_object'},
+      } : {}),
     };
     const body = JSON.stringify(payload);
     const cost = Buffer.byteLength(body) + this.config.maxTokens;
