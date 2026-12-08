@@ -126,8 +126,13 @@ export const ZONES: Record<WorldZone, Rect> = {
  * collision, minimap projection and the original layout stay unchanged.
  */
 export const PLAZA_FLOOR: Rect = { x: 392, y: 300, width: 760, height: 560 };
-/** The fountain footprint is shared by collision, art, floor medallion and tests. */
-export const FOUNTAIN: Rect = { x: 574, y: 320, width: 112, height: 64 };
+/**
+ * The fountain footprint is shared by collision, art, floor medallion and tests.
+ * It sits at the centre of the open plaza square (west of the Arena building)
+ * so the medallion, water and tour all read as the heart of the plaza instead
+ * of hugging the north-west corner.
+ */
+export const FOUNTAIN: Rect = { x: 540, y: 548, width: 112, height: 64 };
 export type BuildingKind = 'major'|'house'|'stall';
 export interface Building extends Rect { name:string;color:string;roof?:string;accent?:string;kind?:BuildingKind;custom?:'blockchain-house' }
 export const BUILDINGS: Building[] = [
