@@ -793,19 +793,41 @@ export class CanvasWorldRenderer implements WorldRenderer {
    */
   private paintTutorialSign(c:CanvasRenderingContext2D,x:number,y:number):void {
     const rect=(dx:number,dy:number,w:number,h:number,color:string)=>{c.fillStyle=color;c.fillRect(x+dx,y+dy,w,h);};
-    c.fillStyle='#172a2555';c.beginPath();c.ellipse(x,y+17,27,7,0,0,Math.PI*2);c.fill();
-    rect(-14,12,28,5,'#6f6657');rect(-12,10,24,3,'#8a806d');rect(-9,14,18,2,'#4f483e');
-    rect(-3,-14,6,26,'#5b4938');rect(-2,-14,2,26,'#78604a');rect(-5,-8,10,2,'#4a3b2e');
-    rect(-31,-47,62,38,'#172a25');
-    rect(-29,-45,58,34,'#9a8050');rect(-27,-43,54,30,'#b89a5a');
-    rect(-26,-42,26,28,'#e8ddb8');rect(0,-42,26,28,'#f0e6c4');rect(-1,-42,3,28,'#b7a06c');
-    rect(-24,-38,18,2,'#b7a06c');rect(-24,-33,14,1,'#c8b383');rect(-24,-28,20,1,'#c8b383');rect(-24,-23,12,1,'#c8b383');
-    rect(4,-38,18,2,'#b7a06c');rect(4,-33,20,1,'#c8b383');rect(4,-28,14,1,'#c8b383');rect(4,-23,19,1,'#c8b383');
-    rect(18,-43,4,11,'#d98d6c');rect(19,-32,2,4,'#b76a4f');
-    rect(-29,-45,3,3,'#d7c48c');rect(26,-45,3,3,'#d7c48c');rect(-29,-16,3,3,'#d7c48c');rect(26,-16,3,3,'#d7c48c');
-    rect(22,-40,12,2,'#3a403d');rect(31,-39,2,6,'#59635c');
-    rect(27,-34,10,11,'#3a403d');rect(29,-32,6,7,'#f0c36f');rect(30,-31,4,5,'#fff0b8');
-    rect(-13,10,4,2,'#4c6548');rect(9,11,3,2,'#55704b');
+    // Ground shadow and a broad stone footing so the larger sign feels planted.
+    c.fillStyle='#172a2555';c.beginPath();c.ellipse(x,y+20,50,11,0,0,Math.PI*2);c.fill();
+    rect(-27,13,54,9,'#6f6657');rect(-27,13,54,2,'#8a806d');rect(-27,21,54,1,'#4f483e');
+    // Two posts bridge the board and the footing.
+    rect(-22,-10,7,25,'#5b4938');rect(-21,-10,3,25,'#78604a');
+    rect(15,-10,7,25,'#5b4938');rect(16,-10,3,25,'#78604a');
+    // Dark outer frame, gold band and inner shadow keep the board readable.
+    rect(-56,-76,112,72,'#14231f');
+    rect(-54,-74,108,68,'#b89a5a');rect(-54,-74,108,3,'#d7b675');
+    rect(-51,-71,102,62,'#8a6f36');
+    rect(-48,-68,96,56,'#f0e6c4');
+    // Header band, gold rule, title and subtitle baked into the static map.
+    rect(-48,-68,96,13,'#6f5a3a');rect(-48,-55,96,2,'#c9a45c');
+    c.textAlign='center';
+    c.font='bold 11px monospace';c.fillStyle='#f4e6bb';c.fillText('FIELD GUIDE',x,y-58);
+    c.font='bold 6px monospace';c.fillStyle='#d8c79d';c.fillText('LAST SEAT · READ ME FIRST',x,y-46);
+    // Open book with grey ink and a terracotta ribbon bookmark.
+    rect(-34,-40,32,22,'#d9cba2');rect(2,-40,32,22,'#e3d6b0');
+    rect(-34,-40,32,2,'#f6efd6');rect(2,-40,32,2,'#f6efd6');
+    rect(-2,-42,4,26,'#b7a06c');rect(-1,-42,2,26,'#cbb98a');
+    for(let line=0;line<4;line++){rect(-30,-35+line*5,22,1,'#b7a06c');rect(8,-35+line*5,22,1,'#b7a06c');}
+    rect(-3,-42,6,25,'#b76a4f');rect(-2,-42,4,23,'#d98d6c');rect(-2,-17,4,6,'#b76a4f');
+    // Three gold stars and four corner studs finish the notice board.
+    for(let star=0;star<3;star++){const sx=-16+star*16;rect(sx,-16,2,4,'#d7b675');rect(sx-3,-14,8,2,'#e5c979');}
+    rect(-53,-73,4,4,'#f4e6bb');rect(49,-73,4,4,'#f4e6bb');rect(-53,-12,4,4,'#f4e6bb');rect(49,-12,4,4,'#f4e6bb');
+    // A hanging reading lantern on the frame's right edge.
+    rect(56,-44,2,50,'#3a403d');rect(54,-48,6,4,'#4a514b');
+    rect(51,-64,12,16,'#3a403d');rect(53,-62,8,12,'#f0c36f');rect(54,-61,6,10,'#f6d99a');rect(54,-58,4,4,'#fff0b8');
+    rect(52,-66,10,3,'#59635c');rect(56,-68,2,2,'#857a66');
+    // Two small pennants make the guide read as a landmark from a distance.
+    c.fillStyle='#b76a4f';c.beginPath();c.moveTo(x-54,y-76);c.lineTo(x-54,y-88);c.lineTo(x-42,y-82);c.closePath();c.fill();
+    c.fillStyle='#5f6d9a';c.beginPath();c.moveTo(x+54,y-76);c.lineTo(x+54,y-88);c.lineTo(x+42,y-82);c.closePath();c.fill();
+    rect(-55,-90,2,14,'#5b4938');rect(53,-90,2,14,'#5b4938');
+    // Moss at the base keeps the sign in the same weathered plaza language.
+    rect(-24,20,5,2,'#4c6548');rect(19,21,4,2,'#55704b');
   }
   /** Three small sparrows on the plaza stone. Purely decorative. */
   private paintPlazaBirds(c:CanvasRenderingContext2D,time:number,reduced:boolean):void {
