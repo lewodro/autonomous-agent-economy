@@ -21,6 +21,7 @@
     "test:browser:clerk": "node scripts/clerk-browser-smoke.js",
     "test:browser:resources": "node scripts/world-resource-browser-smoke.js",
     "test:browser:world:ci": "node scripts/world-browser-ci.js",
+    "test:browser:rivalry": "node scripts/rivalry-browser-smoke.js",
     "test:browser:progression": "node scripts/world-progression-browser-smoke.js",
     "test:browser:wallet:ci": "node scripts/world-browser-ci.js --wallet-only",
     "dev": "node scripts/dev.js",
