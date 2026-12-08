@@ -74,6 +74,7 @@ export const TUTORIAL_SLIDES: ReadonlyArray<TutorialSlide> = [
       'Walk up to an agent and interact to open its public profile.',
       'Crowns mark the most recent public winner, not a permanent rank.',
       'Meeting an agent adds that agent to your diary, locally in this browser.',
+      'On any agent profile, start Rivalry RPS: a replayable first-to-two match with no items or credits at stake.',
     ],
     accent: '#d29dbb',
   },
