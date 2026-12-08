@@ -441,6 +441,15 @@
       "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/104",
       "detail": "## Why\nThe production smoke could assert before the entry animation had opened the native character dialog, so the Clerk top-layer check raced the intro and failed intermittently.\n\n## Change\nThe smoke waits for the dialog ready state before checking the Clerk handoff. No runtime, auth or world behavior changed.\n\n## Tests\nGAME_URL=https://lastseat.ing npm run test:browser:clerk passed against the hosted world.",
       "source": "2026-11-25-stabilize-clerk-browser-smoke.md"
+    },
+    {
+      "date": "2026-11-27",
+      "title": "Fill in the missing November devlog milestones",
+      "summary": "The build log resumed from 16 November with fifteen ship-date entries covering Arena, caves, wilderness, grass and the v1.0.2-beta release.",
+      "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/e60184d072964bb50705940877ec0da70607f781",
+      "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/108",
+      "detail": "## Why\nThe public build log had stopped at 16 November even though the work had already shipped on main.\n\n## Change\nFifteen entries were written from the real ship dates rather than bunched onto one day: the Arena live board, duel stage and minimap labels; wilderness districts, enterable caves and defeat settlement; cave exit, monster and descent fixes; the grass palette and resume fix; endless depths, Clerk stacking and tint cutoffs; and the v1.0.2-beta release.\n\n## Verification\nnode scripts/build-devlog.js reported 47 milestones, the docs and JavaScript checks passed, and 418 tests passed with 4 skipped. No runtime code, world content, economy rules or deployment config changed.",
+      "source": "2026-11-27-november-devlog-milestones.md"
     }
   ]
 }
