@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { LANDMARKS, MARKET_PROPS, PLAZA_BIRDS, PLAZA_FLOOR, PLAZA_PETALS, collides } from '../web/dist/world/map.js';
+import { FOUNTAIN, LANDMARKS, MARKET_PROPS, PLAZA_BIRDS, PLAZA_FLOOR, PLAZA_PETALS, PLAZA_TROPHIES, collides } from '../web/dist/world/map.js';
 import { TUTORIAL_CANVAS, TUTORIAL_SLIDES, TUTORIAL_TRANSITION_MS, tutorialStepLabel } from '../web/dist/world/tutorial.js';
 
 const onPlaza = ({ x, y }) =>
@@ -46,4 +46,19 @@ test('plaza polish never leaves the stone or blocks a route', () => {
   const sign = MARKET_PROPS.find(prop => prop.kind === 'sign');
   assert.ok(sign, 'the tutorial sign is still a market prop');
   assert.ok(LANDMARKS.some(landmark => landmark.id === 'tutorial-sign' && landmark.type === 'zone'));
+  // Trophy plinths are pure recognition decor: they frame the arrival corridor
+  // and fountain, only their small stone base collides, and they are not an
+  // interactable or claim surface.
+  assert.ok(PLAZA_TROPHIES.length >= 4, 'the entry corridor has trophy decor');
+  const kinds = new Set(PLAZA_TROPHIES.map(trophy => trophy.kind));
+  assert.ok(kinds.has('cup') && kinds.has('medal'), 'cups and medals line the corridor');
+  const fountainCenter = { x: FOUNTAIN.x + FOUNTAIN.width / 2, y: FOUNTAIN.y + FOUNTAIN.height / 2 };
+  for (const trophy of PLAZA_TROPHIES) {
+    assert.ok(onPlaza(trophy), `trophy at ${trophy.x},${trophy.y} stays on the plaza`);
+    assert.ok(trophy.facing === 'left' || trophy.facing === 'right');
+    assert.equal(collides({ x: trophy.x, y: trophy.y + 6 }), true, 'only the trophy base blocks movement');
+    assert.equal(collides({ x: trophy.x, y: trophy.y - 20 }), false, 'the trophy crown never blocks movement');
+    assert.ok(LANDMARKS.every(landmark => Math.hypot(landmark.position.x - trophy.x, landmark.position.y - trophy.y) > 0), 'trophies add no landmark prompt');
+    assert.ok(Math.hypot(trophy.x - fountainCenter.x, trophy.y - fountainCenter.y) < 280, 'trophies frame the fountain area');
+  }
 });
