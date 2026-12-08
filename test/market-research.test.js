@@ -43,6 +43,38 @@ const AGENT = {
   maxExposureUsd: 220,
 };
 
+test('production round holds its durable lease until asynchronous research finishes', async () => {
+  const service = new MarketResearchService({store: new MemoryStore(), marketData: {}, production: true,
+    modelConfig: {configured: true, model: 'test', inputCostPerMTok: 0.3, outputCostPerMTok: 1.2}});
+  const events = [];
+  let finish;
+  service.spend = {acquireRound: async () => {events.push('acquire'); return 'lease';},
+    releaseRound: async () => {events.push('release');}};
+  service._runRoundUnsafe = async () => {events.push('start'); await new Promise(resolve => {finish = resolve;}); events.push('finish'); return {round: {id: 'test'}};};
+  const pending = service.runRound();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(events, ['acquire', 'start']);
+  finish();
+  await pending;
+  assert.deepEqual(events, ['acquire', 'start', 'finish', 'release']);
+});
+
+test('DeepSeek Flash requests compact JSON without default thinking tokens', async () => {
+  let sent;
+  const adapter = new MarketForecastAdapter({config: {configured: true, provider: 'api.deepseek.com',
+    model: 'deepseek-flash', endpoint: 'https://api.deepseek.com/chat/completions', apiKey: 'test',
+    maxTokens: 800, retries: 0, temperature: 0.2, timeoutMs: 30_000},
+  fetchImpl: async (_url, options) => {sent = JSON.parse(options.body); return jsonResponse({
+    choices: [{message: {content: JSON.stringify({probability_yes: 0.5, confidence: 0.2,
+      rationale: 'Insufficient specific evidence to depart from a neutral base rate.', evidence: [], key_uncertainties: []})}}],
+    usage: {prompt_tokens: 100, completion_tokens: 60},
+  });}});
+  const result = await adapter.forecast(AGENT, {market: {question: 'Test event?'}});
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.deepEqual(sent.thinking, {type: 'disabled'});
+  assert.deepEqual(sent.response_format, {type: 'json_object'});
+});
+
 function liveMarket(overrides = {}) {
   return {
     marketId: 'MKT-1',
