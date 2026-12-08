@@ -1,4 +1,4 @@
-import { CAMP_SITES, CORE_BOUNDS, EXPLORATION_SITES, MAP, OUTER_LOOP } from './map.js';
+import { CAMP_SITES, CORE_BOUNDS, EXPLORATION_SITES, MAP, MARKET_PROPS, OUTER_LOOP } from './map.js';
 import { inDuskfallVerge } from './duskfall.js';
 import { FROSTGATE_LANDMARKS } from './frostgate.js';
 import { COLOSSEUM } from './colosseum.js';
@@ -138,6 +138,9 @@ export const CITY_MAP_MARKERS: ReadonlyArray<MapMarker> = [
   { id: 'arena-door', label: 'ARENA', kind: 'city', position: { x: 928, y: 674 }, labelOffset: [9, -2] },
   { id: 'compound-entrance', label: 'CMPD', kind: 'city', position: { x: -220, y: 994 }, labelOffset: [-10, 1] },
   { id: 'south-market', label: 'MKT', kind: 'city', position: { x: 681, y: 1292 }, labelOffset: [7, 3] },
+  // The FIELD GUIDE sign is public knowledge: label it so new visitors can see
+  // that the tutorial lives on the gold sign south of the plaza.
+  { id: 'tutorial-sign', label: 'GUIDE', kind: 'city', position: { ...MARKET_PROPS.find(prop => prop.kind === 'sign')! }, labelOffset: [9, -2] },
   { id: 'archive', label: 'LAB', kind: 'city', position: { x: 560, y: 790 }, labelOffset: [-8, -1] },
   { id: 'agent-agency', label: 'AGY', kind: 'city', position: { x: 1568, y: 318 }, labelOffset: [1, -5] },
   { id: 'treasury-house', label: 'VLT', kind: 'city', position: { x: 1105, y: 1292 }, labelOffset: [8, 3] },
