@@ -544,8 +544,11 @@ export class CanvasWorldRenderer implements WorldRenderer {
     }
     // A gently worn walking line drifts from the fountain towards the Arena
     // door. It is lighter stone, not a new path: collision stays identical.
+    // The end point follows the real door so moving the fountain deeper into
+    // the plaza does not send the worn line off toward the Bazaar.
+    const wearFromX=mcx+52,wearFromY=mcy+40,wearToX=928,wearToY=674;
     for(let step=0;step<16;step++){
-      const t=step/15,wx=Math.round(mcx+60+t*214),wy=Math.round(mcy+60+t*238);
+      const t=step/15,wx=Math.round(wearFromX+(wearToX-wearFromX)*t),wy=Math.round(wearFromY+(wearToY-wearFromY)*t);
       c.fillStyle=step%2===0?'#7b7160':'#746a5b';
       c.fillRect(wx-7,wy,14,9);
       c.fillStyle='#8a806d';c.fillRect(wx-6,wy,12,1);
