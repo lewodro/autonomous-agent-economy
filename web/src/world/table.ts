@@ -10,7 +10,7 @@ export function mountTable(parent:HTMLElement,isActive:()=>boolean,pollIntervalM
   const status=document.createElement('p'),actions=document.createElement('div'),board=document.createElement('div'),error=document.createElement('p');
   const explanation=document.createElement('p');explanation.textContent='One shared free table. Wait for another visitor, or practice against the existing Founder policy. World avatars are local; only seating and board moves are shared.';
   board.id='table-board';board.setAttribute('aria-label','Free Tic-Tac-Toe board');error.setAttribute('role','alert');error.className='error-text';parent.append(explanation,status,actions,board,error);
-  const button=(label:string,action:string,data:Record<string,unknown>={})=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.disabled=busy;b.onclick=()=>void act(action,data);actions.append(b);};
+  const button=(label:string,action:string,data:Record<string,unknown>={})=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.disabled=busy;b.dataset.action=action;b.onclick=()=>void act(action,data);actions.append(b);};
   function render():void {
     if(!state||!isActive())return;actions.replaceChildren();board.replaceChildren();
     if(state.status==='empty'){
