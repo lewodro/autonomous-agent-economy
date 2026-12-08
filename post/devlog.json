@@ -423,6 +423,150 @@
       "pr": null,
       "detail": "## Release\nThe `beta` tag is a new release line, separate from the earlier `alpha` and `pre-release` tags. Last Seat is now on v1.0.2-beta.\n\n## Deployment\nThe canonical origin is lastseat.ing, served from the committed deployment configuration with Cloudflare DNS. Google sign-in runs through Clerk against the production Google Cloud OAuth client, and guest play remains available.\n\n## What is playable\nThe shared world, Arena Survival, RPS, Tic-Tac-Toe, Compound, farming, mining, market selling and the discovery journal are all live. Internal credits stay inside policy-controlled budgets; payouts and mainnet funding remain disabled.\n\n## Verification\nNode and Rust tests, browser journeys, TypeScript, check, CodeQL and the Node 22 / 24 / 26 builds run on main. Current main reports 418 passing tests and 4 skipped.",
       "source": "2026-11-24-production-beta-release.md"
+    },
+    {
+      "date": "2026-11-25",
+      "title": "Expand Frostgate into a climbable snow region",
+      "summary": "Frostgate grew from a small snow room into a 3600x20000 second region with five elevation bands, a seven-roof village, five interiors and seven discoveries.",
+      "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/6a72cbc05336ce2c37dbd79e8855c5d0641052ae",
+      "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/106",
+      "detail": "## World\nThe snow region expanded from 1920x3200 to 3600x20000 and is drawn through a 12-surface LRU cache of 600x1000 canvases instead of one oversized surface, keeping mobile Safari within bounds.\n\n## Height\nFive named elevation bands are separated by 28 ridges, with alternating west and east ramps, switchbacks, stairs and an ice bridge. The authored trail is about 82k world pixels, roughly a nine-minute climb at the standard walk speed, and discovery detours bring a full playthrough to about ten minutes.\n\n## Village and discoveries\nA compact village of seven roofs adds five enterable interiors: a hearth hall, cottage, lantern house, winter-supply shop and watch cabin, with lamplight and exact doorway returns. Seven Frostgate landmarks join the existing discovery journal and stay off the main-world minimap.\n\n## Tests\nTypeScript, the static check, 429 Node tests with 425 passing and 4 skipped, and the desktop and mobile browser CI journey all passed. No economy, combat, auth or main-world terrain rules changed.",
+      "source": "2026-11-25-frostgate-mountain-expansion.md"
+    },
+    {
+      "date": "2026-11-25",
+      "title": "Stabilize the production Clerk browser smoke",
+      "summary": "The Clerk sign-in browser smoke now waits for the entry animation to open the native character dialog before asserting the top-layer handoff.",
+      "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/23da62bd714101313dfed6fdb1d6cd9c48b6e424",
+      "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/104",
+      "detail": "## Why\nThe production smoke could assert before the entry animation had opened the native character dialog, so the Clerk top-layer check raced the intro and failed intermittently.\n\n## Change\nThe smoke waits for the dialog ready state before checking the Clerk handoff. No runtime, auth or world behavior changed.\n\n## Tests\nGAME_URL=https://lastseat.ing npm run test:browser:clerk passed against the hosted world.",
+      "source": "2026-11-25-stabilize-clerk-browser-smoke.md"
+    },
+    {
+      "date": "2026-11-27",
+      "title": "Fill in the missing November devlog milestones",
+      "summary": "The build log resumed from 16 November with fifteen ship-date entries covering Arena, caves, wilderness, grass and the v1.0.2-beta release.",
+      "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/e60184d072964bb50705940877ec0da70607f781",
+      "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/108",
+      "detail": "## Why\nThe public build log had stopped at 16 November even though the work had already shipped on main.\n\n## Change\nFifteen entries were written from the real ship dates rather than bunched onto one day: the Arena live board, duel stage and minimap labels; wilderness districts, enterable caves and defeat settlement; cave exit, monster and descent fixes; the grass palette and resume fix; endless depths, Clerk stacking and tint cutoffs; and the v1.0.2-beta release.\n\n## Verification\nnode scripts/build-devlog.js reported 47 milestones, the docs and JavaScript checks passed, and 418 tests passed with 4 skipped. No runtime code, world content, economy rules or deployment config changed.",
+      "source": "2026-11-27-november-devlog-milestones.md"
+    },
+    {
+      "date": "2026-11-28",
+      "title": "Show treasury and wallet links on Solscan",
+      "summary": "The Treasury page and account dialog now show validated Solscan links and full-address copy, while manually claimed addresses stay unverified until a signed challenge proves ownership.",
+      "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/d686e37b7b4eeb23662c505f30b71cc68141fc5a",
+      "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/107",
+      "detail": "## Treasury\nThe public Treasury page shows a shortened linked address with full-address copy and a Solscan account link, using the configured Solana network for the explorer URL.\n\n## Account claims\nA Clerk-backed account can store a manually supplied public address as unverified. Only a successful signed challenge promotes it to verified. Duplicate unverified claims are allowed so an address cannot be reserved by typing it, while active signature-verified wallets stay unique.\n\n## Boundary\nTreasury and personal wallet surfaces remain separate, and real payouts stay disabled. Tests cover wallet persistence, logout and login projection, account isolation and ignored browser-supplied account ids.",
+      "source": "2026-11-28-solscan-treasury-wallet-links.md"
+    },
+    {
+      "date": "2026-11-30",
+      "title": "Handcraft the Duskfall verge and keep its gate barred",
+      "summary": "The southern Duskfall approach became a composed pixel-art region with six authored locations and a layered basalt gate, while the level-12 threshold stays sealed.",
+      "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/576fb2960aee251e85a56f070fea2fd154f1273b",
+      "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/111",
+      "detail": "## Art\nSix authored locations guide the approach: lantern rest, mirror pool, old watch, forgotten garden, sunken oath and the warden road. Original canvas sprites add three regional tree silhouettes, violet flowers, mushrooms, ferns, reeds, logs, stone ruins, a bridge, lanterns and abandoned camp objects.\n\n## Gate\nThe gate was rebuilt as layered basalt masonry with pillars, iron bars, moss, inset runes, amber lamps and a shadowed threshold. Its lore ties it to the old watchtower, and enclosure walls close the approach.\n\n## Movement\nPond water, trunks, ruins, gate and enclosure use the shared collision map. The central path, all six viewpoints and the gate interaction remain reachable through keyboard, click and mobile movement. The threshold stays barred, with no darklands unlock route and no payout change.",
+      "source": "2026-11-30-duskfall-verge-and-gate.md"
+    },
+    {
+      "date": "2026-11-30",
+      "title": "Turn exploration into rewards, equipment and a real Sword Duel",
+      "summary": "Discovery groups now pay one-time credits, the Bazaar sells server-authoritative equipment, and equipped gear changes cave combat and a new authoritative Sword Duel.",
+      "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/a82f5e81477e5082a184b58bd3e547d2ba76b541",
+      "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/110",
+      "detail": "## Discovery rewards\nTwo server-owned landmark groups of five and six entries pay 5 internal credits each, 10 in total, through the existing idempotent farm command and ledger. Refreshes, duplicate requests, reconnects and guest-to-account migration cannot re-claim them, and the journal shows progress, a claimed state and a credit toast.\n\n## Marketplace equipment\nA centrally priced catalog adds the Wooden Sword, Iron Sword, Steel Sword, Frostblade, Light Armor and Health Potion with original pixel icons. Buy, equip, unequip and potion use are atomic, server-authoritative and idempotent; insufficient credits are rejected and one player cannot change another player's inventory.\n\n## Combat\nThe cave route builds a bounded loadout from the account. Weapon damage and reach, armor mitigation and potion healing change real cave outcomes, and the new Sword Duel resolves through the existing authoritative challenge path. Ownership, credits and inventory stay server-owned, and no second currency or wallet path was added.",
+      "source": "2026-11-30-exploration-rewards-and-sword-duel.md"
+    },
+    {
+      "date": "2026-11-30",
+      "title": "Sit rocks and forest scenery in believable places",
+      "summary": "Rock placement now shares tree and rock geometry with the renderer and collision masks, removing 44 canopy overlaps and 19 trunk intrusions while adding forest-floor scenery.",
+      "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/48befae38de31bd8c53c581679def4e505f30aa5",
+      "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/109",
+      "detail": "## Root cause\ncanPlaceRock() only checked natural ground and the exploration-site radius. It ignored trees, bushes, farm and resource sites, camps, NPC routes, market props and other rocks, and the outer-ring generator seeded rocks near the same cluster centers as trees.\n\n## Placement\nTree trunk, dense canopy and rock footprint geometry is exported from map.ts and reused by placement, rendering and collision, so the rules cannot drift. Rocks and smaller scenery are screened against paths, buildings, landmarks, farm and resource nodes, camps, market props, the NPC polyline, exploration sites, trunks, crowns, bushes and other rocks. Outer-ring rocks now sit outside each grove.\n\n## Result\nThe baseline had 44 rocks under canopies and 19 inside trunks across 41 trees. The change leaves zero of each while keeping 163 rocks, 118 of them naturally near a tree, and the grass palette and terrain tint are untouched.",
+      "source": "2026-11-30-world-decoration-placement.md"
+    },
+    {
+      "date": "2026-12-01",
+      "title": "Rebuild the plaza and teach visitors the field guide",
+      "summary": "The central plaza gained a three-tier fountain, designed flagstones and authored props, plus a nine-step market field guide, Marlow's one-time quests and a visitor diary and bestiary.",
+      "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/d9c7ccbf9bf213934ed420944ace7c6ce899aa24",
+      "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/112",
+      "detail": "## Plaza\nThe prototype fountain became an original three-tier pixel-art centerpiece with an octagonal basin, falling water, ripples, moss, inlay and shadows. Designed flagstones, cobble transitions, a raised curb and authored lampposts, benches, garlands, urns, planters and sparrows preserve the existing layout and stay clear of NPC routes, spawns and click-to-move probes.\n\n## Field guide and quests\nThe market sign now opens an illustrated nine-step field guide with canvas slides, animated transitions, arrows, keyboard and swipe paging and a reduced-motion mode. Marlow adds server-authoritative one-time quests, and a visitor-local diary and bestiary record places, agents, creatures and quest progress.\n\n## Economy and tests\nLow-yield farming and a 40-credit payout floor are documented in the economy audit. Movement, quest, diary, farm and world tests were updated with the change.",
+      "source": "2026-12-01-plaza-revamp-and-field-guide.md"
+    },
+    {
+      "date": "2026-12-03",
+      "title": "Open Blockchain House and the scenic roads",
+      "summary": "A hand-painted Blockchain House with a walkable five-exhibit interior joined eight scenic destinations, a concealed glade and a hidden companion, with exact exterior return positions.",
+      "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/8717aef1d859ada6600626412e00a47949467c37",
+      "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/124",
+      "detail": "## Blockchain House\nA stone institution north of the east road adds ashlar walls, a stepped slate roof, engineering wings, cyan glazing, banners, a forecourt mosaic, planted beds, benches and warm lamps. Its door opens a separate walkable interior with reception, an engineering workstation, animated server racks, a network observatory, research desks, a vault and machinery.\n\n## Exhibits\nFive read-only exhibits cover the network terminal, agent infrastructure, privacy research, the transaction observatory and the treasury directory. Only the directory links out, to the existing public Treasury page.\n\n## Roads and scope\nEight public scenic destinations plus one concealed glade add trails, regional palettes and reusable pixel assets. The south threshold returns to the world and restores the exact exterior position saved before entry. No second ledger, wallet connection, signature, transaction, withdrawal, credit or marketplace pricing was added.",
+      "source": "2026-12-03-blockchain-house-and-scenic-roads.md"
+    },
+    {
+      "date": "2026-12-04",
+      "title": "Add the trophy case and first-visit region reveals",
+      "summary": "The Discovery Journal now holds thirteen trophies with hidden silhouettes and server-anchored region unlocks, alongside full-screen first-visit reveals for Frostgate and the Duskfall verge.",
+      "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/5979e8aff37dd60e181c8ce18485e87271ed4eed",
+      "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/125",
+      "detail": "## Trophies\nThirteen trophies span regions, outer-map exploration groups, Frostgate relics and qualifying Sword Duels. Undiscovered entries show dark silhouettes, ??? names and UNKNOWN rarity; discovered entries reveal original 12x12 pixel art, a description, rarity and evidence source.\n\n## Authority\nRegion and outer-map trophies derive from discovery ids recorded by the world account. Frostgate relics, ice-cave caches, cave visits and Sword Duel wins are validated in browser storage and are never claim-eligible. The only claim provider reports that claims are not enabled: no minting, signing keys, financial rewards or Solana and treasury changes.\n\n## Reveals\nFull-screen first-visit overlays for Frostgate and the Duskfall verge are built on demand with regional copy and palettes. Trophies grant no items, credits, stats or competitive advantage.",
+      "source": "2026-12-04-trophy-case-and-region-reveals.md"
+    },
+    {
+      "date": "2026-12-07",
+      "title": "Ship the Agent Markets prediction research terminal",
+      "summary": "Agent Markets turns live Jupiter prediction markets into blind probability forecasts from three Last Seat agents, executed only as simulated paper positions against a market-implied control.",
+      "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/acbcbf1e9becfd73cb41a92369c035eebb8a8575",
+      "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/127",
+      "detail": "## Separation\nModels see the question, rules, volume, liquidity, expiry and recent direction, but not the price or implied probability. They return only probability, confidence, rationale, evidence and uncertainties; the server risk policy owns direction, thresholds, sizing and abstention, so a forecast and its action cannot diverge.\n\n## Data and execution\nThe Jupiter Prediction API beta is labelled live, stale or unavailable, and trading is refused on stale, unavailable, expired, resolved or non-live data. Portfolios start at $1,000 per agent, including the market-implied control, with a $10 minimum, per-agent caps, a probability-aware fee, half-spread and depth slippage capped at 400 basis points, and ask-in and best-bid marking.\n\n## Boundary\nThe module is paper only: no wallet connection for trading, no real orders, no real money and no treasury or payout access. The research wing is reachable from Blockchain House, and the terminal remains an evaluation surface rather than a trading product.",
+      "source": "2026-12-07-agent-markets-research-terminal.md"
+    },
+    {
+      "date": "2026-12-07",
+      "title": "Add controlled SOL withdrawal infrastructure",
+      "summary": "A Postgres-backed, idempotent SOL and SPL withdrawal queue persists signed transactions before broadcast, enforces budgets and limits, and keeps automatic mainnet payouts off.",
+      "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/21d5f66c3a465c8e194ede412622d14b8cadd8db",
+      "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/115",
+      "detail": "## Eligibility\nWithdrawals use existing signed Clerk identities and verified Solana wallet links. Only new authenticated, verified-wallet farming-sale credits are redeemable; historical, guest, time-play, cave, Arena, World Economy and experimental balances stay excluded.\n\n## Queue\nSigned transactions are persisted before broadcast, the same signed bytes are reused after an ambiguous RPC outcome, and finalized status is monitored so credits settle once. Manual treasury review and signing remain available, while automatic mode stays behind a distinct limited-balance operational wallet and remote signer.\n\n## Limits and tests\nConfigured lifetime budgets, daily limits, reserve floors, fee allowance, an emergency pause and an admin audit trail bound the path. Postgres restart, replay and import tests passed, along with six Postgres suites and Devnet SOL and SPL smoke commands. Mainnet was not touched and real payouts remain disabled.",
+      "source": "2026-12-07-controlled-sol-withdrawals.md"
+    },
+    {
+      "date": "2026-12-07",
+      "title": "Sharpen Frostgate art and brief Blockchain House visitors",
+      "summary": "Frostgate disables canvas smoothing so characters and equipment stay crisp, and Blockchain House gains a six-step research briefing lectern that explains blind agents and the paper-only boundary.",
+      "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/0ed99169d84db2489888e114f9fd4995d39285e8",
+      "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/135",
+      "detail": "## Frostgate\nThe Frostgate renderer disables canvas image smoothing so the shared 32px characters, walk frames and equipment stay crisp when upscaled. Geometry, collision, progression and return-location behaviour are unchanged.\n\n## Blockchain House\nA six-step research briefing lectern reuses the plaza slideshow, dots, arrows and caption styling. It explains the Jupiter feed, binary prediction markets, blind autonomous agents, the independent Trader, Analyst and Quant desks, simulated portfolios and Solana forecast commitments, and keeps the paper-only boundary explicit. The briefing is a sign, not a seventh exhibit, so the six-exhibit contract is unchanged.\n\n## Tests\nTypeScript, the targeted briefing and Blockchain House tests, 593 Node tests with 4 skipped, the static and docs checks, and the world browser journey all passed. No deployment, Render, PostgreSQL, inference credential or payout change was made.",
+      "source": "2026-12-07-frostgate-polish-and-blockchain-briefing.md"
+    },
+    {
+      "date": "2026-12-07",
+      "title": "Consolidate the release candidate",
+      "summary": "The release candidate merged payout, persistence, Survival, Frostgate and Agent Markets work in dependency order, resolving route, return-location and shutdown conflicts without enabling payouts or deployment.",
+      "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/baddbba2b478ccabb4a14f6355b8181ad6bde7e7",
+      "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/134",
+      "detail": "## Integrated work\nFive branches landed in dependency order: SOL and SPL payout infrastructure (#115), PostgreSQL persistence and operator preflight (#128), Survival agent intelligence (#131), Frostgate and world navigation (#133), and Agent Markets with Devnet forecast verification (#127). The latest README and world-hero refresh from main was included.\n\n## Conflicts resolved\nThe server import and static-page allowlists now carry both the payout and Agent Markets routes. The world app keeps the venue entry and return behavior alongside the Blockchain House entry. The Agent Markets PostgreSQL pool closes during shutdown so the combined restart rehearsal exits promptly, and the two-browser Sword Duel gate matches its real range assertion.\n\n## Boundary\nThe release candidate was for review only. It did not enable payouts or public inference-credit redemption, deploy, or perform the live PostgreSQL cutover. Draft and experimental branches #126 and #114 were excluded.",
+      "source": "2026-12-07-release-candidate-consolidation.md"
+    },
+    {
+      "date": "2026-12-07",
+      "title": "Give Survival agents sight, memory and steering",
+      "summary": "Survival agents now see only what is nearby, remember recent contact and choose bounded utility goals, replacing omniscient per-tick targeting with staggered decisions and cached steering.",
+      "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/067d4fd6b158ca091f94f13e6ac69f639c6f1080",
+      "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/131",
+      "detail": "## Intelligence\nLimited sight, bounded memory, a utility policy and cached steering goals replace per-tick omniscient target selection and grid movement. Decisions are staggered, agents wake for encounters, damage, lost sight and arrival, movement initiative rotates, and seeded spawn shuffling removes fixed identity-to-slot placement.\n\n## Authority and observability\nRust keeps authoritative melee damage, cooldowns, elimination, research and historical checkpoints. The Survival inspector exposes actual decision state, reason, threat assessment and recent events, and a repeatable three-seed audit records the behavior.\n\n## Results\nThree full browser matches finished by elimination at rounds 319, 266 and 204. Three fixed 20-agent seeds finished at 186, 185 and 425 rounds, before the 1,800-round cap. Mean core tick duration was 520, 546 and 466 microseconds, and total user CPU for the three runs was 0.37 seconds versus 0.53 on the prior main. These are local debug measurements, not a concurrent load test.",
+      "source": "2026-12-07-survival-agent-intelligence.md"
+    },
+    {
+      "date": "2026-12-07",
+      "title": "Fix world returns and refine Frostgate navigation",
+      "summary": "Venue and region returns now restore a collision-checked safe position and facing instead of the entrance trigger, with Frostgate reloads preserving local state and navigation.",
+      "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/1e394a88fb98b24ecf96ccbc154d7938028695c3",
+      "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/133",
+      "detail": "## Root cause\nEntering an interior or separate region saved the player's current position inside the entrance trigger and returned with only a query flag. That flag merely suppressed the spawn reset, never restored a precise collision-checked spot or facing, and offered no re-entry protection. The server also returned a hardcoded return position, and separate pages exposed unrestricted return shortcuts.\n\n## Return location\nA new return-location module records region, origin region, entrance id, return URL, position, facing, timestamp and origin position. Safe return tries the exact origin, an outward nudge from the entrance, a spiral search and a collision-checked fallback, always re-checking collision before the player is placed.\n\n## Frostgate\nFrostgate reloads now preserve local state instead of resetting health and rebuilding mobs, and its page navigation no longer teleports visitors out. The world return-location tests and presence tests were updated with the change.",
+      "source": "2026-12-07-world-navigation-and-frostgate-returns.md"
     }
   ]
 }
