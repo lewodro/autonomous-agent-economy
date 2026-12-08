@@ -468,6 +468,15 @@
       "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/111",
       "detail": "## Art\nSix authored locations guide the approach: lantern rest, mirror pool, old watch, forgotten garden, sunken oath and the warden road. Original canvas sprites add three regional tree silhouettes, violet flowers, mushrooms, ferns, reeds, logs, stone ruins, a bridge, lanterns and abandoned camp objects.\n\n## Gate\nThe gate was rebuilt as layered basalt masonry with pillars, iron bars, moss, inset runes, amber lamps and a shadowed threshold. Its lore ties it to the old watchtower, and enclosure walls close the approach.\n\n## Movement\nPond water, trunks, ruins, gate and enclosure use the shared collision map. The central path, all six viewpoints and the gate interaction remain reachable through keyboard, click and mobile movement. The threshold stays barred, with no darklands unlock route and no payout change.",
       "source": "2026-11-30-duskfall-verge-and-gate.md"
+    },
+    {
+      "date": "2026-11-30",
+      "title": "Turn exploration into rewards, equipment and a real Sword Duel",
+      "summary": "Discovery groups now pay one-time credits, the Bazaar sells server-authoritative equipment, and equipped gear changes cave combat and a new authoritative Sword Duel.",
+      "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/a82f5e81477e5082a184b58bd3e547d2ba76b541",
+      "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/110",
+      "detail": "## Discovery rewards\nTwo server-owned landmark groups of five and six entries pay 5 internal credits each, 10 in total, through the existing idempotent farm command and ledger. Refreshes, duplicate requests, reconnects and guest-to-account migration cannot re-claim them, and the journal shows progress, a claimed state and a credit toast.\n\n## Marketplace equipment\nA centrally priced catalog adds the Wooden Sword, Iron Sword, Steel Sword, Frostblade, Light Armor and Health Potion with original pixel icons. Buy, equip, unequip and potion use are atomic, server-authoritative and idempotent; insufficient credits are rejected and one player cannot change another player's inventory.\n\n## Combat\nThe cave route builds a bounded loadout from the account. Weapon damage and reach, armor mitigation and potion healing change real cave outcomes, and the new Sword Duel resolves through the existing authoritative challenge path. Ownership, credits and inventory stay server-owned, and no second currency or wallet path was added.",
+      "source": "2026-11-30-exploration-rewards-and-sword-duel.md"
     }
   ]
 }
