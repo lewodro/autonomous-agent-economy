@@ -10,7 +10,7 @@ export function mountTable(parent:HTMLElement,isActive:()=>boolean,pollIntervalM
   const status=document.createElement('p'),actions=document.createElement('div'),board=document.createElement('div'),error=document.createElement('p');
   const explanation=document.createElement('p');explanation.textContent='One shared free table. Wait for another visitor, or practice against the existing Founder policy. World avatars are local; only seating and board moves are shared.';
   board.id='table-board';board.setAttribute('aria-label','Free Tic-Tac-Toe board');error.setAttribute('role','alert');error.className='error-text';parent.append(explanation,status,actions,board,error);
-  const button=(label:string,action:string,data:Record<string,unknown>={})=>{const b=document.createElement('button');b.textContent=label;b.disabled=busy;b.onclick=()=>void act(action,data);actions.append(b);};
+  const button=(label:string,action:string,data:Record<string,unknown>={})=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.disabled=busy;b.onclick=()=>void act(action,data);actions.append(b);};
   function render():void {
     if(!state||!isActive())return;actions.replaceChildren();board.replaceChildren();
     if(state.status==='empty'){
@@ -27,7 +27,7 @@ export function mountTable(parent:HTMLElement,isActive:()=>boolean,pollIntervalM
     if(state.status==='finished'){
       status.textContent=state.match.result==='draw'?'Draw · board verified.':`${state.players[state.match.result==='a'?0:1]!.name} wins · board verified.`;
       if(state.yourSeat)button('Rematch','rematch');
-      const download=document.createElement('button');download.textContent='Download move record';download.onclick=()=>{
+      const download=document.createElement('button');download.type='button';download.textContent='Download move record';download.onclick=()=>{
         const url=URL.createObjectURL(new Blob([JSON.stringify({version:1,mode:'free',match:state!.match},null,2)],{type:'application/json'}));
         const a=document.createElement('a');a.href=url;a.download='free-table-'+state!.match!.id+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
       };actions.append(download);
@@ -53,5 +53,5 @@ export function mountTable(parent:HTMLElement,isActive:()=>boolean,pollIntervalM
     }catch{error.textContent='Connection interrupted. Reconnecting to the table…';}
     if(isActive())timer=setTimeout(poll,pollIntervalMs);
   }
-  status.textContent='Opening the table…';void poll();
+  status.setAttribute('aria-live','polite');status.textContent='Opening the table…';void poll();
 }
