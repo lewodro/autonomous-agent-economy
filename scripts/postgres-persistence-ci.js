@@ -69,12 +69,12 @@ function durableView(snapshot) {
 }
 
 test('Postgres revision diagnostics and overlapping Arena reconciliation preserve newer state', { timeout: 120_000 }, async () => {
-  const database = await isolatedDatabase();
+  const rowId = `arena-stats-test-${randomUUID()}`;
   const directory = await mkdtemp(path.join(os.tmpdir(), 'aae-arena-conflict-'));
   const stores = [];
   try {
     const open = async () => {
-      const store = await new WorldStore({directory, databaseUrl: database.url, rowId: 'arena-stats', continueAfterWriteFailure: true}).open();
+      const store = await new WorldStore({directory, databaseUrl, rowId, continueAfterWriteFailure: true}).open();
       stores.push(store);
       const stats = new ArenaCumulativeStats(store);
       await stats.restore();
@@ -87,7 +87,7 @@ test('Postgres revision diagnostics and overlapping Arena reconciliation preserv
     a.recordRooms([one]); await a.persist({reconcile: () => ({rooms: [one], survival: []})});
     b.recordRooms([two]);
     await assert.rejects(() => stores[1].save(b.snapshot()), error =>
-      error.code === 'STALE_WORLD_STATE' && error.rowId === 'arena-stats'
+      error.code === 'STALE_WORLD_STATE' && error.rowId === rowId
       && error.expectedRevision === null && error.observedRevision === 0);
     await b.persist({reconcile: () => ({rooms: [two], survival: []})});
     const reader = await open();
@@ -98,7 +98,9 @@ test('Postgres revision diagnostics and overlapping Arena reconciliation preserv
     assert.equal((await stores[2].load()).games.rps.matches, 3);
   } finally {
     await Promise.all(stores.map(store => store.close()));
-    await database.close();
+    const cleanup = new Pool({connectionString: databaseUrl, max: 1});
+    try { await cleanup.query('delete from world_state where id=$1', [rowId]); }
+    finally { await cleanup.end(); }
     await rm(directory, {recursive: true, force: true});
   }
 });
