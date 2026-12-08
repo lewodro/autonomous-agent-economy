@@ -40,6 +40,27 @@ const clampInt = (value, min, max, fallback) => {
   return Number.isSafeInteger(number) ? Math.min(max, Math.max(min, number)) : fallback;
 };
 
+/** A process-local rate guard. The PostgreSQL spend ledger remains authoritative. */
+export class DailyMarketInferenceBudget extends InferenceBudget {
+  constructor({requests, tokens, clock = () => Date.now()}) {
+    super({requests, tokens});
+    this.clock = clock;
+    this.day = null;
+  }
+
+  rotate() {
+    const day = new Date(this.clock()).toISOString().slice(0, 10);
+    if (day === this.day) return;
+    this.day = day;
+    this.requests = 0;
+    this.tokens = 0;
+    this.agents.clear();
+  }
+
+  reserve(id, settings, cost) { this.rotate(); return super.reserve(id, settings, cost); }
+  view() { this.rotate(); return {...super.view(), day: this.day}; }
+}
+
 function nowIso(clock) { return new Date(clock()).toISOString(); }
 
 /** Deterministic JSON so a forecast hash can be recomputed by a third party. */
@@ -217,9 +238,10 @@ export class MarketResearchService {
     this.autoRounds = Boolean(autoRounds);
     this.production = Boolean(production);
     this.modelConfig = modelConfig || marketModelConfig(process.env, {production});
-    this.budget = new InferenceBudget({
-      requests: clampInt(process.env.MARKET_INFERENCE_MAX_REQUESTS, 1, 100_000, 200),
-      tokens: clampInt(process.env.MARKET_INFERENCE_MAX_TOKENS, 1_000, 100_000_000, 128_000),
+    this.budget = new DailyMarketInferenceBudget({
+      requests: clampInt(process.env.MARKET_INFERENCE_MAX_REQUESTS, 1, 100_000, 300),
+      tokens: clampInt(process.env.MARKET_INFERENCE_MAX_TOKENS, 1_000, 100_000_000, 2_000_000),
+      clock,
     });
     this.spend = production ? new MarketSpendLedger({store: spendStore,
       dailyUsd: process.env.MARKET_INFERENCE_DAILY_USD,
@@ -237,6 +259,7 @@ export class MarketResearchService {
     this.state = null;
     this.queue = Promise.resolve();
     this.timer = null;
+    this.tickRunning = false;
   }
 
   async open() {
@@ -1167,30 +1190,41 @@ export class MarketResearchService {
 
   start() {
     if (!this.autoMs || this.timer) return;
-    const tick = async () => {
-      this.state.scheduler.lastTickAt = nowIso(this.clock);
-      this.state.scheduler.ticks += 1;
-      try {
-        await this.refresh({force: true});
-        if (this.autoRounds) {
-          await this.runRound({trigger: 'scheduled'});
-          this.state.scheduler.lastRoundAt = nowIso(this.clock);
-          this.state.scheduler.rounds += 1;
-        }
-        this.state.scheduler.lastSuccessAt = nowIso(this.clock);
-        this.state.scheduler.lastError = null;
-      } catch (error) {
-        this.state.scheduler.lastError = {code: error.code || error.name || 'AUTO_TICK_FAILED', message: error.message, at: nowIso(this.clock)};
-        this.logger?.warn?.(JSON.stringify({event: 'market_research_auto_failed', code: error.code || error.name}));
-      }
-      await this.save().catch(() => {});
-    };
-    this.timer = setInterval(tick, this.autoMs);
+    this.timer = setInterval(() => { void this.schedulerTick(); }, this.autoMs);
     if (typeof this.timer.unref === 'function') this.timer.unref();
     // Persist the schedule so a restarted process can report when it last ran.
     this.state.scheduler.startedAt = nowIso(this.clock);
     this.state.scheduler.autoRefreshMs = this.autoMs;
     this.save().catch(() => {});
+  }
+
+  async schedulerTick() {
+    if (this.tickRunning) {
+      this.logger?.warn?.(JSON.stringify({event: 'market_research_auto_overlap_skipped'}));
+      return;
+    }
+    this.tickRunning = true;
+    this.state.scheduler.lastTickAt = nowIso(this.clock);
+    this.state.scheduler.ticks += 1;
+    try {
+      await this.refresh({force: true});
+      if (this.autoRounds) {
+        const result = await this.runRound({trigger: 'scheduled'});
+        if (this.model.available && !result.round.modelDecisions) {
+          throw Object.assign(new Error('Scheduled round produced no hosted model decisions'), {code: 'MARKET_MODEL_ROUND_EMPTY'});
+        }
+        this.state.scheduler.lastRoundAt = nowIso(this.clock);
+        this.state.scheduler.rounds += 1;
+      }
+      this.state.scheduler.lastSuccessAt = nowIso(this.clock);
+      this.state.scheduler.lastError = null;
+    } catch (error) {
+      this.state.scheduler.lastError = {code: error.code || error.name || 'AUTO_TICK_FAILED', message: error.message, at: nowIso(this.clock)};
+      this.logger?.warn?.(JSON.stringify({event: 'market_research_auto_failed', code: error.code || error.name}));
+    }
+    try { await this.save(); }
+    catch (error) { this.logger?.warn?.(JSON.stringify({event: 'market_research_scheduler_save_failed', code: error.code || error.name})); }
+    finally { this.tickRunning = false; }
   }
 
   stop() {
