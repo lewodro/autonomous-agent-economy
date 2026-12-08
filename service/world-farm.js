@@ -151,6 +151,7 @@ export class WorldFarm {
     allowTimeScale = true,
     payoutsEnabled = false,
     payoutService = null,
+    onPersistenceFailure = null,
   } = {}) {
     if (!Number.isInteger(creditsPerMinute) || creditsPerMinute < 0 || creditsPerMinute > 60) throw new Error('Invalid creditsPerMinute');
     if (!Number.isSafeInteger(lamportsPerCredit) || lamportsPerCredit < 0) throw new Error('Invalid lamportsPerCredit');
@@ -170,9 +171,12 @@ export class WorldFarm {
     this.timeScale = timeScale;
     this.payoutsEnabled = payoutsEnabled === true;
     this.payoutService = payoutService;
+    this.onPersistenceFailure = onPersistenceFailure;
     this.state = { version: VERSION, accounts: {}, tiles: {}, payouts: [], ledger: [], idempotency: [], merge_receipts: [], wallet_challenges: [], migrated_at: null, next_spawn_at: null };
     this.inflightCommands = new Map();
     this.timer = null;
+    this.tickInProgress = false;
+    this.tickPersistenceFailed = false;
   }
 
   async restore() {
@@ -240,8 +244,23 @@ export class WorldFarm {
 
   start() {
     if (this.timer) return;
-    this.timer = setInterval(() => { try { if (this.tick()) void this.persist(); } catch (error) { console.error(`World farm tick failed: ${error.message}`); } }, 5_000);
+    this.timer = setInterval(() => { void this.tickAndPersist(); }, 5_000);
     this.timer.unref?.();
+  }
+
+  async tickAndPersist() {
+    if (this.tickPersistenceFailed || this.tickInProgress) return;
+    this.tickInProgress = true;
+    try {
+      if (this.tick()) await this.persist();
+    } catch (error) {
+      this.tickPersistenceFailed = true;
+      if (this.timer) clearInterval(this.timer);
+      this.timer = null;
+      console.error(JSON.stringify({event: 'world_farm_tick_persist_failed', code: error?.code || error?.name || 'UNKNOWN', rowId: error?.rowId || null}));
+      try { await this.onPersistenceFailure?.(error); }
+      catch (callbackError) { console.error(JSON.stringify({event: 'world_farm_failure_handler_failed', code: callbackError?.code || callbackError?.name || 'UNKNOWN'})); }
+    } finally { this.tickInProgress = false; }
   }
 
   async close() { if (this.timer) clearInterval(this.timer); this.timer = null; await this.store.close(); }
