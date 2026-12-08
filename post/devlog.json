@@ -486,6 +486,15 @@
       "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/109",
       "detail": "## Root cause\ncanPlaceRock() only checked natural ground and the exploration-site radius. It ignored trees, bushes, farm and resource sites, camps, NPC routes, market props and other rocks, and the outer-ring generator seeded rocks near the same cluster centers as trees.\n\n## Placement\nTree trunk, dense canopy and rock footprint geometry is exported from map.ts and reused by placement, rendering and collision, so the rules cannot drift. Rocks and smaller scenery are screened against paths, buildings, landmarks, farm and resource nodes, camps, market props, the NPC polyline, exploration sites, trunks, crowns, bushes and other rocks. Outer-ring rocks now sit outside each grove.\n\n## Result\nThe baseline had 44 rocks under canopies and 19 inside trunks across 41 trees. The change leaves zero of each while keeping 163 rocks, 118 of them naturally near a tree, and the grass palette and terrain tint are untouched.",
       "source": "2026-11-30-world-decoration-placement.md"
+    },
+    {
+      "date": "2026-12-01",
+      "title": "Rebuild the plaza and teach visitors the field guide",
+      "summary": "The central plaza gained a three-tier fountain, designed flagstones and authored props, plus a nine-step market field guide, Marlow's one-time quests and a visitor diary and bestiary.",
+      "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/d9c7ccbf9bf213934ed420944ace7c6ce899aa24",
+      "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/112",
+      "detail": "## Plaza\nThe prototype fountain became an original three-tier pixel-art centerpiece with an octagonal basin, falling water, ripples, moss, inlay and shadows. Designed flagstones, cobble transitions, a raised curb and authored lampposts, benches, garlands, urns, planters and sparrows preserve the existing layout and stay clear of NPC routes, spawns and click-to-move probes.\n\n## Field guide and quests\nThe market sign now opens an illustrated nine-step field guide with canvas slides, animated transitions, arrows, keyboard and swipe paging and a reduced-motion mode. Marlow adds server-authoritative one-time quests, and a visitor-local diary and bestiary record places, agents, creatures and quest progress.\n\n## Economy and tests\nLow-yield farming and a 40-credit payout floor are documented in the economy audit. Movement, quest, diary, farm and world tests were updated with the change.",
+      "source": "2026-12-01-plaza-revamp-and-field-guide.md"
     }
   ]
 }
