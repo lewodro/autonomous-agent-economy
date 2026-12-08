@@ -4,6 +4,7 @@
  * Pure game rules first; persistence and rendering stay at the edges. Nothing
  * here touches credits, inventory, equipment, trophies or economic state.
  */
+import { speechStyle, type SpeechStyle } from './speech.js';
 export const RPS_MOVES = ['rock', 'paper', 'scissors'] as const;
 export type RpsMove = typeof RPS_MOVES[number];
 export type RivalryRoundOutcome = 'win' | 'loss' | 'draw';
@@ -29,6 +30,46 @@ export interface RivalryMatchState {
   roundDraws: number;
   done: boolean;
   outcome: RivalryMatchOutcome | null;
+}
+
+export type RivalryStyle = SpeechStyle;
+export function rivalryStyle(strategy = ''): RivalryStyle { return speechStyle(strategy); }
+
+export const RIVALRY_STYLE_COPY: Readonly<Record<RivalryStyle, { label: string; hint: string }>> = Object.freeze({
+  founder: { label: 'Builder', hint: 'Builds around paper and the way the conversation is shaping up.' },
+  trader: { label: 'Trader', hint: 'Takes advantage quickly; scissors are the preferred opening.' },
+  gambler: { label: 'Gambler', hint: 'Keeps you honest with unpredictable picks.' },
+  analyst: { label: 'Analyst', hint: 'Studies your last move and answers it.' },
+  defender: { label: 'Defender', hint: 'Holds rock and makes you work for an opening.' },
+  strategist: { label: 'Strategist', hint: 'Rotates choices and looks for patterns.' },
+  wildcard: { label: 'Wildcard', hint: 'Changes pace instead of settling into a habit.' },
+});
+
+function randomMove(random: () => number): RpsMove {
+  const roll = Math.floor(random() * RPS_MOVES.length);
+  return RPS_MOVES[Math.max(0, Math.min(RPS_MOVES.length - 1, roll))] ?? 'rock';
+}
+
+function winningMoveAgainst(target: RpsMove): RpsMove {
+  return RPS_MOVES.find(move => RPS_MOVE_META[move].beats === target) ?? 'rock';
+}
+
+/** Strategy-flavored NPC choice. `random` is injectable for deterministic tests. */
+export function chooseRivalryMove(
+  style: RivalryStyle,
+  playerHistory: readonly RpsMove[] = [],
+  round = 0,
+  random: () => number = Math.random,
+): RpsMove {
+  if (style === 'defender') return 'rock';
+  if (style === 'founder') return 'paper';
+  if (style === 'trader') return 'scissors';
+  if (style === 'strategist') return RPS_MOVES[Math.abs(Math.trunc(round)) % RPS_MOVES.length] ?? 'rock';
+  if (style === 'analyst') {
+    const last = playerHistory.at(-1);
+    return last ? winningMoveAgainst(last) : randomMove(random);
+  }
+  return randomMove(random);
 }
 
 export function emptyRivalryMatch(): RivalryMatchState {
