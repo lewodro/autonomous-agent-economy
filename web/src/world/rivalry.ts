@@ -76,6 +76,93 @@ export function emptyRivalryMatch(): RivalryMatchState {
   return { rounds: [], playerWins: 0, npcWins: 0, roundDraws: 0, done: false, outcome: null };
 }
 
+/* ------------------------------------------------------- persistent rivalries */
+export const RIVALRY_STORAGE_KEY = 'last-seat-npc-rivalry-v1';
+const MAX_RIVALRIES = 100;
+const SAFE_AGENT = /^[A-Za-z0-9][A-Za-z0-9:_-]{0,63}$/;
+
+export interface NpcRivalryRecord {
+  matches: number;
+  wins: number;
+  losses: number;
+  currentStreak: number;
+  bestStreak: number;
+  lastPlayedAt: number | null;
+}
+export interface RivalryState { version: 1; agents: Record<string, NpcRivalryRecord> }
+export type RivalryStorage = Pick<Storage, 'getItem' | 'setItem'>;
+
+function emptyRivalryRecord(): NpcRivalryRecord {
+  return { matches: 0, wins: 0, losses: 0, currentStreak: 0, bestStreak: 0, lastPlayedAt: null };
+}
+function count(value: unknown): number { return Number.isSafeInteger(value) && (value as number) >= 0 ? value as number : 0; }
+function parseRecord(value: unknown): NpcRivalryRecord {
+  if (!value || typeof value !== 'object') return emptyRivalryRecord();
+  const source = value as Partial<NpcRivalryRecord>;
+  const wins = count(source.wins);
+  const losses = count(source.losses);
+  const currentStreak = Math.min(wins, count(source.currentStreak));
+  const bestStreak = Math.max(currentStreak, Math.min(wins, count(source.bestStreak)));
+  const lastPlayedAt = typeof source.lastPlayedAt === 'number' && Number.isFinite(source.lastPlayedAt) && source.lastPlayedAt > 0
+    ? Math.floor(source.lastPlayedAt)
+    : null;
+  return { matches: wins + losses, wins, losses, currentStreak, bestStreak, lastPlayedAt };
+}
+export function emptyRivalryState(): RivalryState { return { version: 1, agents: Object.create(null) as Record<string, NpcRivalryRecord> }; }
+export function parseRivalryState(value: unknown): RivalryState {
+  const result = emptyRivalryState();
+  if (!value || typeof value !== 'object') return result;
+  const input = value as Partial<RivalryState>;
+  if (input.version !== 1) return result;
+  if (!input.agents || typeof input.agents !== 'object' || Array.isArray(input.agents)) return result;
+  for (const [id, source] of Object.entries(input.agents)) {
+    if (!SAFE_AGENT.test(id) || Object.prototype.hasOwnProperty.call(result.agents, id)) continue;
+    result.agents[id] = parseRecord(source);
+    if (Object.keys(result.agents).length >= MAX_RIVALRIES) break;
+  }
+  return result;
+}
+function browserStorage(): RivalryStorage | null {
+  try { return typeof localStorage === 'undefined' ? null : localStorage; } catch { return null; }
+}
+export function loadRivalryState(storage: RivalryStorage | null = browserStorage()): RivalryState {
+  if (!storage) return emptyRivalryState();
+  try {
+    const raw = storage.getItem(RIVALRY_STORAGE_KEY);
+    return raw ? parseRivalryState(JSON.parse(raw)) : emptyRivalryState();
+  } catch { return emptyRivalryState(); }
+}
+export function saveRivalryState(state: RivalryState, storage: RivalryStorage | null = browserStorage()): RivalryState {
+  const value = parseRivalryState(state);
+  try { storage?.setItem(RIVALRY_STORAGE_KEY, JSON.stringify(value)); } catch { /* private browsing keeps in-memory state */ }
+  return value;
+}
+export function rivalryRecordFor(state: RivalryState, npcId: string): NpcRivalryRecord {
+  return { ...(Object.prototype.hasOwnProperty.call(state.agents, npcId) ? state.agents[npcId]! : emptyRivalryRecord()) };
+}
+export function recordRivalryMatch(
+  state: RivalryState,
+  npcId: string,
+  outcome: RivalryMatchOutcome,
+  now = Date.now(),
+): RivalryState {
+  if (!SAFE_AGENT.test(npcId)) return state;
+  const previous = rivalryRecordFor(state, npcId);
+  const won = outcome === 'win';
+  const currentStreak = won ? previous.currentStreak + 1 : 0;
+  const next: NpcRivalryRecord = {
+    matches: previous.matches + 1,
+    wins: previous.wins + (won ? 1 : 0),
+    losses: previous.losses + (won ? 0 : 1),
+    currentStreak,
+    bestStreak: Math.max(previous.bestStreak, currentStreak),
+    lastPlayedAt: Number.isFinite(now) ? Math.floor(now) : previous.lastPlayedAt,
+  };
+  const agents = { ...state.agents, [npcId]: next };
+  if (!Object.prototype.hasOwnProperty.call(state.agents, npcId) && Object.keys(agents).length > MAX_RIVALRIES) return state;
+  return { version: 1, agents };
+}
+
 /** Play one round. First to two round wins takes the match; draws are recorded. */
 export function advanceRivalryMatch(
   state: RivalryMatchState,
