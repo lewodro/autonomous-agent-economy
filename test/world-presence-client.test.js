@@ -46,6 +46,60 @@ test('reconnect joins at the latest walked position instead of the stale session
   assert.equal(requests.at(-1).body.direction,'right');
   await client.leave();
 });
+test('restoring a saved profile re-anchors the actor instead of a rejected walk',async()=>{
+  let now=1_000,actor=null;const calls=[];
+  const fetcher=async(url,init)=>{
+    const body=JSON.parse(init.body);calls.push({url,body});
+    if(url.endsWith('/join')){
+      actor=actor?{...actor,avatar:body.avatar,appearance:body.appearance??null}:{...player('visitor_stable',body.position.x),position:{...body.position},avatar:body.avatar,appearance:body.appearance??null};
+      return{ok:true,status:201,json:async()=>({world_id:'main',players:[actor],agents:[],player:actor,presence_id:'visitor_stable'})};
+    }
+    if(url.endsWith('/move')){
+      if(Math.hypot(body.position.x-actor.position.x,body.position.y-actor.position.y)>150)return{ok:false,status:400,json:async()=>({code:'INVALID_POSITION',error:'Movement exceeded the world speed limit'})};
+      actor.position={...body.position};return{ok:true,status:200,json:async()=>({player:actor})};
+    }
+    if(url.endsWith('/leave')){actor=null;return{ok:true,status:200,json:async()=>({left:true})};}
+    if(url.endsWith('/appearance')){actor.appearance=body.appearance;return{ok:true,status:200,json:async()=>({player:actor})};}
+    return{ok:true,status:200,json:async()=>({ok:true})};
+  };
+  const{client}=setup({fetcher,now:()=>now});await client.connect();
+  const saved={x:1_500,y:1_200};now+=100;
+  await assert.rejects(()=>client.move(saved,'down','idle'),{code:'INVALID_POSITION'});
+  const restored=await client.restore(saved,'visitor_atlas',null,'right');
+  assert.deepEqual(restored.players[0].position,saved);
+  assert.equal(restored.players[0].avatar,'visitor_atlas');
+  assert.deepEqual(calls.map(value=>value.url.split('/').at(-1)),['join','move','leave','join']);
+  assert.deepEqual(calls.at(-1).body.position,saved);
+  await client.leave();
+});
+test('a failed re-anchor leave does not falsely report the saved position to other players',async()=>{
+  const calls=[];
+  const fetcher=async(url,init)=>{
+    calls.push(url.split('/').at(-1));
+    if(url.endsWith('/leave'))return{ok:false,status:503,json:async()=>({code:'STORAGE_UNAVAILABLE',error:'Leave failed'})};
+    const body=JSON.parse(init.body);
+    const actor={...player('visitor_stable',100),position:{x:100,y:100},avatar:body.avatar};
+    return{ok:true,status:201,json:async()=>({world_id:'main',players:[actor],agents:[],player:actor,presence_id:'visitor_stable'})};
+  };
+  const{client}=setup({fetcher});await client.connect();
+  await assert.rejects(()=>client.restore({x:1500,y:1200},'visitor_atlas',null),{code:'STORAGE_UNAVAILABLE'});
+  assert.deepEqual(calls,['join','leave']);
+  assert.equal(client.snapshot().players[0].position.x,100);
+});
+test('an expired presence actor can rejoin at its saved position',async()=>{
+  const calls=[];
+  const fetcher=async(url,init)=>{
+    calls.push(url.split('/').at(-1));
+    if(url.endsWith('/leave'))return{ok:false,status:404,json:async()=>({code:'PLAYER_NOT_FOUND',error:'expired'})};
+    const body=JSON.parse(init.body);
+    const actor={...player('visitor_stable',body.position.x),position:body.position};
+    return{ok:true,status:201,json:async()=>({world_id:'main',players:[actor],agents:[],player:actor,presence_id:'visitor_stable'})};
+  };
+  const{client}=setup({fetcher});await client.connect();
+  const restored=await client.restore({x:1500,y:1200},'visitor_atlas',null);
+  assert.deepEqual(restored.players[0].position,{x:1500,y:1200});
+  assert.deepEqual(calls,['join','leave','join']);
+});
 test('resync bypasses the move throttle for a range-check retry',async()=>{
   let now=1_000;const{client,requests}=setup({now:()=>now});await client.connect();now+=100;
   assert.equal(await client.move({x:110,y:100},'right','walk'),true);
