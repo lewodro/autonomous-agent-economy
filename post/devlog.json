@@ -432,6 +432,15 @@
       "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/106",
       "detail": "## World\nThe snow region expanded from 1920x3200 to 3600x20000 and is drawn through a 12-surface LRU cache of 600x1000 canvases instead of one oversized surface, keeping mobile Safari within bounds.\n\n## Height\nFive named elevation bands are separated by 28 ridges, with alternating west and east ramps, switchbacks, stairs and an ice bridge. The authored trail is about 82k world pixels, roughly a nine-minute climb at the standard walk speed, and discovery detours bring a full playthrough to about ten minutes.\n\n## Village and discoveries\nA compact village of seven roofs adds five enterable interiors: a hearth hall, cottage, lantern house, winter-supply shop and watch cabin, with lamplight and exact doorway returns. Seven Frostgate landmarks join the existing discovery journal and stay off the main-world minimap.\n\n## Tests\nTypeScript, the static check, 429 Node tests with 425 passing and 4 skipped, and the desktop and mobile browser CI journey all passed. No economy, combat, auth or main-world terrain rules changed.",
       "source": "2026-11-25-frostgate-mountain-expansion.md"
+    },
+    {
+      "date": "2026-11-25",
+      "title": "Stabilize the production Clerk browser smoke",
+      "summary": "The Clerk sign-in browser smoke now waits for the entry animation to open the native character dialog before asserting the top-layer handoff.",
+      "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/23da62bd714101313dfed6fdb1d6cd9c48b6e424",
+      "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/104",
+      "detail": "## Why\nThe production smoke could assert before the entry animation had opened the native character dialog, so the Clerk top-layer check raced the intro and failed intermittently.\n\n## Change\nThe smoke waits for the dialog ready state before checking the Clerk handoff. No runtime, auth or world behavior changed.\n\n## Tests\nGAME_URL=https://lastseat.ing npm run test:browser:clerk passed against the hosted world.",
+      "source": "2026-11-25-stabilize-clerk-browser-smoke.md"
     }
   ]
 }
