@@ -459,6 +459,15 @@
       "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/107",
       "detail": "## Treasury\nThe public Treasury page shows a shortened linked address with full-address copy and a Solscan account link, using the configured Solana network for the explorer URL.\n\n## Account claims\nA Clerk-backed account can store a manually supplied public address as unverified. Only a successful signed challenge promotes it to verified. Duplicate unverified claims are allowed so an address cannot be reserved by typing it, while active signature-verified wallets stay unique.\n\n## Boundary\nTreasury and personal wallet surfaces remain separate, and real payouts stay disabled. Tests cover wallet persistence, logout and login projection, account isolation and ignored browser-supplied account ids.",
       "source": "2026-11-28-solscan-treasury-wallet-links.md"
+    },
+    {
+      "date": "2026-11-30",
+      "title": "Handcraft the Duskfall verge and keep its gate barred",
+      "summary": "The southern Duskfall approach became a composed pixel-art region with six authored locations and a layered basalt gate, while the level-12 threshold stays sealed.",
+      "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/576fb2960aee251e85a56f070fea2fd154f1273b",
+      "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/111",
+      "detail": "## Art\nSix authored locations guide the approach: lantern rest, mirror pool, old watch, forgotten garden, sunken oath and the warden road. Original canvas sprites add three regional tree silhouettes, violet flowers, mushrooms, ferns, reeds, logs, stone ruins, a bridge, lanterns and abandoned camp objects.\n\n## Gate\nThe gate was rebuilt as layered basalt masonry with pillars, iron bars, moss, inset runes, amber lamps and a shadowed threshold. Its lore ties it to the old watchtower, and enclosure walls close the approach.\n\n## Movement\nPond water, trunks, ruins, gate and enclosure use the shared collision map. The central path, all six viewpoints and the gate interaction remain reachable through keyboard, click and mobile movement. The threshold stays barred, with no darklands unlock route and no payout change.",
+      "source": "2026-11-30-duskfall-verge-and-gate.md"
     }
   ]
 }
