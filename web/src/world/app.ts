@@ -481,7 +481,7 @@ function showTutorialSign():void{
   const dots=document.createElement('div');dots.className='tutorial-dots';dots.setAttribute('aria-hidden','true');stage.append(dots);
   content.append(stage);
   const caption=document.createElement('div');caption.className='tutorial-caption';caption.setAttribute('aria-live','polite');content.append(caption);
-  text('p','The market sign explains the game. Marlow by the fountain only hands out quests.').className='world-discovery-note';
+  text('p','You are reading the gold FIELD GUIDE sign on the south road out of the plaza. This is the full tutorial; Marlow by the fountain only hands out quests.').className='world-discovery-note';
   const renderCaption=():void=>{
     const slide=TUTORIAL_SLIDES[index]!;
     caption.replaceChildren();
