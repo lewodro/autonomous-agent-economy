@@ -1280,8 +1280,13 @@ function applySavedProfile(snapshot:FarmSnapshot):void{
   saveSettings({...settings,avatar:player.spriteId,appearance:player.appearance??null,position:player.position});
   const client=presenceClient;
   if(client){
-    const update=appearanceChanged?client.updateAppearance(player.appearance??null).then(()=>avatarChanged?client.updateAvatar(player.spriteId):undefined):avatarChanged?client.updateAvatar(player.spriteId):Promise.resolve();
-    void update.then(()=>{if(presenceClient===client&&positionChanged)return client.move(player.position,player.facing,'idle');}).catch(()=>presenceError(client));
+    // A saved profile restore is a server-authorised teleport. The presence
+    // walk-speed guard would reject it, and a rejoin keeps the old actor
+    // position, so re-anchor the presence session instead of sending a move.
+    const update=positionChanged
+      ?client.restore(player.position,player.spriteId,player.appearance??null,player.facing).then(()=>undefined)
+      :appearanceChanged?client.updateAppearance(player.appearance??null).then(()=>avatarChanged?client.updateAvatar(player.spriteId):undefined):avatarChanged?client.updateAvatar(player.spriteId):Promise.resolve();
+    void update.catch(()=>presenceError(client));
   }
   if(appearanceChanged){updateCharacterControls();drawCharacterPreview();}
   farmHud.notice('Restored your saved world instance','good');

@@ -77,6 +77,18 @@ export class WorldPresenceClient {
     if(this.connecting)await this.connecting.catch(()=>undefined);
     return this.connect();
   }
+  /**
+   * Re-anchors the actor at a server-restored saved position. The server keeps
+   * the authoritative position when a live actor rejoins, and the walk-speed
+   * guard rejects a jump there, so a restored profile must leave first.
+   */
+  async restore(position:PresencePosition,avatar:string,appearance:Appearance|null,direction:PresencePlayer['direction']='down'):Promise<PresenceSnapshot>{
+    this.options.position={...position};this.options.avatar=avatar;this.options.appearance=appearance;this.options.direction=direction;
+    if(this.connecting)await this.connecting.catch(()=>undefined);
+    try{if(!this.closed&&this.playerId)await this.leave();}catch{/* an expired actor still needs a fresh join */}
+    this.closed=false;
+    return this.connect();
+  }
   /** Appearance changes do not reconnect the presence stream or move the actor. */
   async updateAppearance(appearance:Appearance|null):Promise<PresenceSnapshot>{
     this.options.appearance=appearance;
