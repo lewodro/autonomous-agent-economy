@@ -126,8 +126,13 @@ export const ZONES: Record<WorldZone, Rect> = {
  * collision, minimap projection and the original layout stay unchanged.
  */
 export const PLAZA_FLOOR: Rect = { x: 392, y: 300, width: 760, height: 560 };
-/** The fountain footprint is shared by collision, art, floor medallion and tests. */
-export const FOUNTAIN: Rect = { x: 574, y: 320, width: 112, height: 64 };
+/**
+ * The fountain footprint is shared by collision, art, floor medallion and tests.
+ * It sits at the centre of the open plaza square (west of the Arena building)
+ * so the medallion, water and tour all read as the heart of the plaza instead
+ * of hugging the north-west corner.
+ */
+export const FOUNTAIN: Rect = { x: 540, y: 548, width: 112, height: 64 };
 export type BuildingKind = 'major'|'house'|'stall';
 export interface Building extends Rect { name:string;color:string;roof?:string;accent?:string;kind?:BuildingKind;custom?:'blockchain-house' }
 export const BUILDINGS: Building[] = [
@@ -358,6 +363,18 @@ export const PLAZA_PLANTERS: PlazaPlanter[] = [
 /** Most terracotta pots now live beside shops, keeping the first square open. */
 export const PLAZA_URNS: Position[] = [
   {x:398,y:388},{x:550,y:1310},{x:1230,y:1400},{x:1370,y:1508},
+];
+export interface PlazaTrophy extends Position { kind:'cup'|'laurel'|'star'|'medal'; facing:'left'|'right' }
+/**
+ * Authored trophy plinths frame the northern arrival corridor and the fountain.
+ * They are pure recognition decor, echoing the Discovery Journal trophy case:
+ * no claim surface, no reward and no collision beyond the small stone base.
+ */
+export const PLAZA_TROPHIES: PlazaTrophy[] = [
+  {x:496,y:360,kind:'cup',facing:'right'},
+  {x:700,y:360,kind:'cup',facing:'left'},
+  {x:456,y:560,kind:'laurel',facing:'right'},
+  {x:748,y:560,kind:'medal',facing:'left'},
 ];
 export interface PlazaBunting { from:Position; to:Position; tone:0|1|2 }
 export const PLAZA_BUNTING: PlazaBunting[] = [
@@ -920,6 +937,7 @@ export const WALLS: Rect[] = [...BUILDINGS,
   ...PLAZA_BENCHES.map(({x,y,facing})=>({x:x-(facing==='down'?11:14),y:y-4,width:facing==='down'?22:28,height:12})),
   ...PLAZA_PLANTERS.map(({x,y,width,height})=>({x:x+2,y:y+6,width:width-4,height:height-6})),
   ...PLAZA_URNS.map(({x,y})=>({x:x-8,y:y+1,width:16,height:7})),
+  ...PLAZA_TROPHIES.map(({x,y})=>({x:x-11,y:y+2,width:22,height:8})),
   ...TREE_TRUNKS,
   ...BUSHES.filter(bush=>bush.solid).map(({x,y,size})=>({x:x-size/2,y:y-size/3,width:size,height:size/2})),
   ...ROCKS.map(({x,y})=>({x:x-12,y:y-8,width:24,height:16})),
