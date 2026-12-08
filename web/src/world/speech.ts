@@ -68,6 +68,26 @@ const SITUATION_THOUGHTS:Partial<Record<WorldActivityState,readonly string[]>>={
   studying:['I want to review the last run.','A quiet spot helps me think.','I should keep the useful part and drop the noise.','I will compare notes later.'],
   walk_to_poi:['I am following the next sign.','This path should lead somewhere useful.','Maybe I will stop at the next corner.','I like finding a different route.'],
 };
+const RIVALRY_SPEECH:Record<SpeechStyle,{win:string;loss:string;streak:string}>={
+  founder:{win:'I remember your past victory. The next rematch needs a better build.',loss:'I remember my past win. Same table, another chance.',streak:'You are on a {n}-match winning streak. I need a better foundation.'},
+  trader:{win:'My ledger remembers your past victory. Care to rebalance?',loss:'My ledger remembers my past win. The odds can change.',streak:'You are on a {n}-match winning streak. I am adjusting the terms.'},
+  gambler:{win:'You got lucky last time. I want another roll.',loss:'I remember my past win. Let us see if luck repeats.',streak:'A {n}-match winning streak for you. Probability is waking up.'},
+  analyst:{win:'I remember your past victory. One data point is not a conclusion.',loss:'I remember my past win. Sample size can grow.',streak:'Your {n}-match winning streak is measurable. Can you sustain it?'},
+  defender:{win:'I remember your past victory. I still hold my ground.',loss:'I remember my past win. Try breaking my defense.',streak:'You are on a {n}-match winning streak. I need a better wall.'},
+  strategist:{win:'I remember your past victory and have revised my opening.',loss:'I remember my past win and have revised yours.',streak:'Your {n}-match winning streak calls for a different plan.'},
+  wildcard:{win:'You have won before. Same board, new chaos.',loss:'I remember my past win. Same board, new chaos.',streak:'A {n}-match winning streak for you. I prefer surprises.'},
+};
+/** Deterministic per-agent match acknowledgement; no inference or invented records. */
+export function rivalrySpeech(profile:ThoughtProfile,rivalry:RivalrySpeechContext,seed=0):{text:string;synthetic:boolean}|undefined {
+  if(!rivalry.matches||rivalry.matches<1)return undefined;
+  const style=speechStyle(profile.strategy);const lines=RIVALRY_SPEECH[style];const choice=Math.abs(Math.trunc(seed))||0;
+  if(rivalry.currentStreak>=2)return {text:lines.streak.replace('{n}',String(rivalry.currentStreak)),synthetic:true};
+  let kind:'win'|'loss'|null=null;
+  if(rivalry.wins>0&&rivalry.losses>0)kind=choice%2?'win':'loss';
+  else if(rivalry.wins>0)kind='win';
+  else if(rivalry.losses>0)kind='loss';
+  return kind?{text:lines[kind],synthetic:true}:undefined;
+}
 const GREETINGS=[
   'Welcome, {visitor}!','Hey, {visitor}. How is your day going?',
   'Good to see you, {visitor}. How do you like our world?',
@@ -83,7 +103,8 @@ export function thoughtSeed(agentId:string,opportunity:number,minute:number):num
   return (hash+opportunity*5+minute*13)>>>0;
 }
 type ThoughtProfile=Pick<AgentProfile,'name'|'strategy'> & Partial<Pick<AgentProfile,'id'|'arenaStatus'|'memory'>>;
-export interface ThoughtContext {visitorName?:string;publicHistory?:readonly MatchRecord[]}
+export interface ThoughtContext {visitorName?:string;publicHistory?:readonly MatchRecord[];rivalry?:RivalrySpeechContext}
+export interface RivalrySpeechContext {matches:number;wins:number;losses:number;currentStreak:number;bestStreak:number}
 function safeVisitorName(name:string|undefined):string {return /^Watcher [1-9]\d{0,4}$/.test(name||'')?name!:'human';}
 /** Consecutive results are checked against recent public records, never cumulative wins. */
 export function recentPublicWins(history:readonly MatchRecord[],agentId:string):number {
