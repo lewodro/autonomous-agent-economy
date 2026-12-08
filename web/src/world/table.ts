@@ -26,6 +26,7 @@ export function mountTable(parent:HTMLElement,isActive:()=>boolean,pollIntervalM
     }
     if(state.status==='finished'){
       status.textContent=state.match.result==='draw'?'Draw · board verified.':`${state.players[state.match.result==='a'?0:1]!.name} wins · board verified.`;
+      if(state.yourSeat)button('Rematch','rematch');
       const download=document.createElement('button');download.textContent='Download move record';download.onclick=()=>{
         const url=URL.createObjectURL(new Blob([JSON.stringify({version:1,mode:'free',match:state!.match},null,2)],{type:'application/json'}));
         const a=document.createElement('a');a.href=url;a.download='free-table-'+state!.match!.id+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
