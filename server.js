@@ -46,6 +46,7 @@ import { SolanaRpc } from './service/solana-rpc.js';
 import { SolanaPayoutService } from './service/solana-payout-service.js';
 import { JupiterMarketDataClient } from './service/market-data.js';
 import { MarketResearchService } from './service/market-research.js';
+import { fetchJupiterPerpReferencePrices, openPaperPerp, evaluatePaperPerp, PERP_PAPER_LIMITS } from './service/perp-paper.js';
 import { verifyForecastProof, DevnetRpc } from './service/forecast-commitment.js';
 import { WORLD_QUESTS, questById, verifyQuestEvidence } from './service/world-quests.js';
 import { isPayoutAdmin, mayExecutePayout } from './service/payout-admin-auth.js';
@@ -110,9 +111,11 @@ const treasury=new TreasuryLedger(treasuryStore,{
   payoutsEnabled:process.env.WORLD_SOL_PAYOUTS_ENABLED==='1',
 });
 const marketResearchStore=new WorldStore({directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'market-research',fileName:'market-research.json'});
+const marketSpendStore=new WorldStore({directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'market-inference-spend',fileName:'market-inference-spend.json'});
 const marketDataClient=new JupiterMarketDataClient({apiKey:process.env.JUPITER_PREDICTION_API_KEY||''});
 const marketResearch=new MarketResearchService({
   store:marketResearchStore,
+  spendStore:marketSpendStore,
   feedbackCollection:durableDatabase.collection('market-feedback',{directory:path.join(directory,'market-feedback'),maxRecords:5000,maxBytes:16_384}),
   marketData:marketDataClient,
   production,
@@ -573,6 +576,25 @@ const server = http.createServer(async (req, res) => {
       if(sub==='resolutions')return json(res,200,{...base,resolutions:snapshot.resolutions||[]});
       if(sub==='watchlist')return json(res,200,{...base,watchlist:snapshot.watchlist||[]});
       return json(res,404,{error:'Unknown Agent Markets endpoint',code:'NOT_FOUND'});
+    }
+    // Jupiter / Solana perpetuals — separate PAPER perpetuals layer, never binary
+    // prediction-market positions. Real Jupiter reference pricing + provenance;
+    // simulated long/short fills only; no order, no funding, no real-money.
+    if(route==='/api/market-research/perps'){
+      if(req.method!=='GET')return json(res,405,{error:'Perpetuals research reads are read-only'});
+      const paperBase={kind:'perpetual-paper',realMoney:false,predictionMarketsSeparate:true,paperOnly:true,venue:'jupiter-perps',product:'Jupiter/Solana perpetuals',paperLimits:PERP_PAPER_LIMITS};
+      let reference;
+      try{reference=await fetchJupiterPerpReferencePrices();}
+      catch(error){return json(res,200,{...paperBase,status:'unavailable',message:`Jupiter price data unavailable: ${error.message||'error'}`,markets:[],paperPreviews:[]});}
+      const paperPreviews=[];
+      for(const market of reference.markets){
+        if(!market.referencePriceUsd)continue;
+        try{
+          const opened=openPaperPerp({symbol:market.symbol,side:'long',marginUsd:100,leverage:2,referencePriceUsd:market.referencePriceUsd,id:`preview-${market.symbol}`,at:reference.fetchedAt});
+          paperPreviews.push({...opened,mark:evaluatePaperPerp(opened,market.referencePriceUsd),note:'Simulated paper fill and mark-to-market at current Jupiter reference; no order was sent and no profit is claimed.'});
+        }catch{/* skip markets without a usable real price */}
+      }
+      return json(res,200,{...paperBase,status:reference.kind,source:{provider:reference.provider,fetchedAt:reference.fetchedAt},claims:reference.claims,markets:reference.markets,paperPreviews});
     }
     if(route==='/api/market-research/snapshot'||route==='/api/market-research/health'){      if(req.method!=='GET')return json(res,405,{error:'Market research reads are read-only'});
       if(route.endsWith('/health'))return json(res,200,marketResearch.health());
