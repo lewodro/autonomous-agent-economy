@@ -129,6 +129,7 @@ export function publicSpeech(profile:ThoughtProfile,activity:WorldActivityState,
   const choice=Math.abs(Math.trunc(seed))||0;
   const situation=profile.arenaStatus==='finished'?SITUATION_THOUGHTS.exit_arena:SITUATION_THOUGHTS[activity];
   const category=choice%7;
+  if(choice%3===0&&context.rivalry){const rivalry=rivalrySpeech(profile,context.rivalry,choice);if(rivalry)return rivalry;}
   if(category===0)return {text:GREETINGS[Math.floor(choice/7)%GREETINGS.length]!.replace('{visitor}',safeVisitorName(context.visitorName)),synthetic:true};
   if(category===1){const lesson=publicLesson(profile);if(lesson)return {text:lesson,synthetic:false};}
   if(category===2&&profile.id&&recentPublicWins(context.publicHistory||[],profile.id)>=2)

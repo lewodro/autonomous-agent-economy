@@ -2229,7 +2229,8 @@ function frame(time:number):void {
     const activeThoughts=npcs.filter(npc=>npc.speech&&npc.speech.expiresAt>time).length;
     if(closeNpc&&closeProfile&&!closeNpc.speech&&activeThoughts<3&&speechLimiter.allow(closeNpc.id,Date.now())){
       const count=(thoughtCounts.get(closeNpc.id)||0)+1;thoughtCounts.set(closeNpc.id,count);
-      const speech=publicSpeech(closeProfile,closeNpc.activityState||'wander',thoughtSeed(closeNpc.id,count,Math.floor(Date.now()/60_000)),{visitorName,publicHistory});
+      const rivalry=closeNpc.agentId?rivalryRecordFor(rivalryState,closeNpc.agentId):undefined;
+      const speech=publicSpeech(closeProfile,closeNpc.activityState||'wander',thoughtSeed(closeNpc.id,count,Math.floor(Date.now()/60_000)),{visitorName,publicHistory,rivalry});
       closeNpc.speech={text:speech.text,expiresAt:time+24000,synthetic:speech.synthetic};
     }
     // Visitor-scoped refreshes wait for the presence join to own the visitor

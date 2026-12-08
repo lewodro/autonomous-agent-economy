@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { publicSpeech, recentPublicWins, speechStyle, SpeechLimiter, THOUGHTS, thoughtSeed } from '../web/dist/world/speech.js';
+import { publicSpeech, rivalrySpeech, recentPublicWins, speechStyle, SpeechLimiter, THOUGHTS, thoughtSeed } from '../web/dist/world/speech.js';
 import { liveMatchMessages } from '../web/dist/world/live-statistics.js';
 
 test('every personality has twelve distinct fictional thoughts',()=>{
@@ -53,3 +53,25 @@ test('live Statistics messages come only from current public room and Survival s
   assert.deepEqual(liveMatchMessages(rooms.map(room=>({...room,status:'waiting'})),{...survival,status:'finished'}),[]);
 });
 test('speech limiter bounds one agent and global notifications',()=>{const limiter=new SpeechLimiter(1000,2);assert.equal(limiter.allow('a',1000),true);assert.equal(limiter.allow('a',1500),false);assert.equal(limiter.allow('b',1500),true);assert.equal(limiter.allow('c',1500),false);assert.equal(limiter.allow('a',62000),true);});
+
+test('Rivalry speech acknowledges past wins, past losses and current winning streaks without inventing records', () => {
+  const profile={name:'Analyst',strategy:'Analyst',id:'founder'};
+  assert.equal(rivalrySpeech(profile,{matches:0,wins:0,losses:0,currentStreak:0,bestStreak:0}),undefined);
+  assert.match(rivalrySpeech(profile,{matches:1,wins:1,losses:0,currentStreak:1,bestStreak:1},0).text,/past victory/);
+  assert.match(rivalrySpeech(profile,{matches:1,wins:0,losses:1,currentStreak:0,bestStreak:0},0).text,/past win/);
+  const both=rivalrySpeech(profile,{matches:4,wins:2,losses:2,currentStreak:0,bestStreak:1},1).text;assert.match(both,/victory|win/);assert.ok(both.length>0);
+  assert.match(rivalrySpeech(profile,{matches:3,wins:3,losses:0,currentStreak:3,bestStreak:3},0).text,/3-match winning streak/);
+  assert.doesNotMatch(rivalrySpeech(profile,{matches:1,wins:1,losses:0,currentStreak:1,bestStreak:1},0).text,/3-match/);
+});
+
+test('Rivalry speech has recognizable deterministic phrasing for each existing personality', () => {
+  const rivalry={matches:2,wins:1,losses:1,currentStreak:0,bestStreak:1};
+  const lines=['founder builder','trader market','gambler random','analyst research','defend guard','strategic planner','autonomous curious'].map((strategy,index)=>rivalrySpeech({name:'NPC',strategy},rivalry,index).text);
+  assert.equal(new Set(lines).size,7);for(const line of lines)assert.ok(!line.includes('{n}'));
+});
+
+test('publicSpeech routes match history through existing thoughts when available', () => {
+  const profile={name:'Analyst',strategy:'Analyst',id:'founder'};
+  const without=publicSpeech(profile,'wander',3);const withRivalry=publicSpeech(profile,'wander',3,{rivalry:{matches:1,wins:1,losses:0,currentStreak:1,bestStreak:1}});
+  assert.notDeepEqual(withRivalry,without);assert.match(withRivalry.text,/victory/);
+});
