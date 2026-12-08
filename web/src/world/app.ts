@@ -1621,7 +1621,7 @@ function showRivalry(id: string): void {
   const style=rivalryStyle(profile.strategy);
   let match=emptyRivalryMatch();
   let matchRecorded=false;
-  const paint=():void=>{
+  const paint=(focusMove?:string):void=>{
     if(!dialog.open||version!==interactionVersion)return;
     content.replaceChildren();
     const intro=text('p',`${RIVALRY_STYLE_COPY[style].label} · ${RIVALRY_STYLE_COPY[style].hint}`);intro.className='rivalry-personality';
@@ -1643,9 +1643,9 @@ function showRivalry(id: string): void {
       const result=text('section',match.outcome==='win'?`YOU BEAT ${profile.name.toUpperCase()}!`:`${profile.name.toUpperCase()} WINS THIS TIME.`);result.className='rivalry-result';result.dataset.outcome=match.outcome??'';content.append(result);
       const actions=text('div','');actions.className='rivalry-actions profile-actions';
       const rematch=document.createElement('button');rematch.type='button';rematch.className='primary rivalry-rematch';rematch.textContent='REMATCH';
-      rematch.onclick=()=>{match=emptyRivalryMatch();matchRecorded=false;paint();};actions.append(rematch);
+      rematch.onclick=()=>{match=emptyRivalryMatch();matchRecorded=false;paint('rock');};actions.append(rematch);
       const back=document.createElement('button');back.type='button';back.className='rivalry-back';back.textContent='BACK TO PROFILE';back.onclick=()=>showProfile(id);actions.append(back);content.append(actions);
-      return;
+      rematch.focus();return;
     }
     const moves=text('div','');moves.className='rivalry-moves';
     for(const move of RPS_MOVES){
@@ -1659,11 +1659,12 @@ function showRivalry(id: string): void {
         if(match.done&&!matchRecorded){
           matchRecorded=true;rivalryState=saveRivalryState(recordRivalryMatch(rivalryState,id,match.outcome??'loss'));
         }
-        paint();
+        paint(move);
       };
       moves.append(button);
     }
     content.append(moves);
+    if(focusMove){const preserved=moves.querySelector<HTMLButtonElement>(`.rivalry-move[data-move="${focusMove}"]`);(preserved??moves.querySelector<HTMLButtonElement>('.rivalry-move'))?.focus();}
   };
   paint();
 }
