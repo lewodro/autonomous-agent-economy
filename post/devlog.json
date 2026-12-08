@@ -540,6 +540,15 @@
       "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/135",
       "detail": "## Frostgate\nThe Frostgate renderer disables canvas image smoothing so the shared 32px characters, walk frames and equipment stay crisp when upscaled. Geometry, collision, progression and return-location behaviour are unchanged.\n\n## Blockchain House\nA six-step research briefing lectern reuses the plaza slideshow, dots, arrows and caption styling. It explains the Jupiter feed, binary prediction markets, blind autonomous agents, the independent Trader, Analyst and Quant desks, simulated portfolios and Solana forecast commitments, and keeps the paper-only boundary explicit. The briefing is a sign, not a seventh exhibit, so the six-exhibit contract is unchanged.\n\n## Tests\nTypeScript, the targeted briefing and Blockchain House tests, 593 Node tests with 4 skipped, the static and docs checks, and the world browser journey all passed. No deployment, Render, PostgreSQL, inference credential or payout change was made.",
       "source": "2026-12-07-frostgate-polish-and-blockchain-briefing.md"
+    },
+    {
+      "date": "2026-12-07",
+      "title": "Consolidate the release candidate",
+      "summary": "The release candidate merged payout, persistence, Survival, Frostgate and Agent Markets work in dependency order, resolving route, return-location and shutdown conflicts without enabling payouts or deployment.",
+      "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/baddbba2b478ccabb4a14f6355b8181ad6bde7e7",
+      "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/134",
+      "detail": "## Integrated work\nFive branches landed in dependency order: SOL and SPL payout infrastructure (#115), PostgreSQL persistence and operator preflight (#128), Survival agent intelligence (#131), Frostgate and world navigation (#133), and Agent Markets with Devnet forecast verification (#127). The latest README and world-hero refresh from main was included.\n\n## Conflicts resolved\nThe server import and static-page allowlists now carry both the payout and Agent Markets routes. The world app keeps the venue entry and return behavior alongside the Blockchain House entry. The Agent Markets PostgreSQL pool closes during shutdown so the combined restart rehearsal exits promptly, and the two-browser Sword Duel gate matches its real range assertion.\n\n## Boundary\nThe release candidate was for review only. It did not enable payouts or public inference-credit redemption, deploy, or perform the live PostgreSQL cutover. Draft and experimental branches #126 and #114 were excluded.",
+      "source": "2026-12-07-release-candidate-consolidation.md"
     }
   ]
 }
