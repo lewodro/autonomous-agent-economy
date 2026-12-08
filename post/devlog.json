@@ -495,6 +495,15 @@
       "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/112",
       "detail": "## Plaza\nThe prototype fountain became an original three-tier pixel-art centerpiece with an octagonal basin, falling water, ripples, moss, inlay and shadows. Designed flagstones, cobble transitions, a raised curb and authored lampposts, benches, garlands, urns, planters and sparrows preserve the existing layout and stay clear of NPC routes, spawns and click-to-move probes.\n\n## Field guide and quests\nThe market sign now opens an illustrated nine-step field guide with canvas slides, animated transitions, arrows, keyboard and swipe paging and a reduced-motion mode. Marlow adds server-authoritative one-time quests, and a visitor-local diary and bestiary record places, agents, creatures and quest progress.\n\n## Economy and tests\nLow-yield farming and a 40-credit payout floor are documented in the economy audit. Movement, quest, diary, farm and world tests were updated with the change.",
       "source": "2026-12-01-plaza-revamp-and-field-guide.md"
+    },
+    {
+      "date": "2026-12-03",
+      "title": "Open Blockchain House and the scenic roads",
+      "summary": "A hand-painted Blockchain House with a walkable five-exhibit interior joined eight scenic destinations, a concealed glade and a hidden companion, with exact exterior return positions.",
+      "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/8717aef1d859ada6600626412e00a47949467c37",
+      "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/124",
+      "detail": "## Blockchain House\nA stone institution north of the east road adds ashlar walls, a stepped slate roof, engineering wings, cyan glazing, banners, a forecourt mosaic, planted beds, benches and warm lamps. Its door opens a separate walkable interior with reception, an engineering workstation, animated server racks, a network observatory, research desks, a vault and machinery.\n\n## Exhibits\nFive read-only exhibits cover the network terminal, agent infrastructure, privacy research, the transaction observatory and the treasury directory. Only the directory links out, to the existing public Treasury page.\n\n## Roads and scope\nEight public scenic destinations plus one concealed glade add trails, regional palettes and reusable pixel assets. The south threshold returns to the world and restores the exact exterior position saved before entry. No second ledger, wallet connection, signature, transaction, withdrawal, credit or marketplace pricing was added.",
+      "source": "2026-12-03-blockchain-house-and-scenic-roads.md"
     }
   ]
 }
