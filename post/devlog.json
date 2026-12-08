@@ -504,6 +504,15 @@
       "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/124",
       "detail": "## Blockchain House\nA stone institution north of the east road adds ashlar walls, a stepped slate roof, engineering wings, cyan glazing, banners, a forecourt mosaic, planted beds, benches and warm lamps. Its door opens a separate walkable interior with reception, an engineering workstation, animated server racks, a network observatory, research desks, a vault and machinery.\n\n## Exhibits\nFive read-only exhibits cover the network terminal, agent infrastructure, privacy research, the transaction observatory and the treasury directory. Only the directory links out, to the existing public Treasury page.\n\n## Roads and scope\nEight public scenic destinations plus one concealed glade add trails, regional palettes and reusable pixel assets. The south threshold returns to the world and restores the exact exterior position saved before entry. No second ledger, wallet connection, signature, transaction, withdrawal, credit or marketplace pricing was added.",
       "source": "2026-12-03-blockchain-house-and-scenic-roads.md"
+    },
+    {
+      "date": "2026-12-04",
+      "title": "Add the trophy case and first-visit region reveals",
+      "summary": "The Discovery Journal now holds thirteen trophies with hidden silhouettes and server-anchored region unlocks, alongside full-screen first-visit reveals for Frostgate and the Duskfall verge.",
+      "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/5979e8aff37dd60e181c8ce18485e87271ed4eed",
+      "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/125",
+      "detail": "## Trophies\nThirteen trophies span regions, outer-map exploration groups, Frostgate relics and qualifying Sword Duels. Undiscovered entries show dark silhouettes, ??? names and UNKNOWN rarity; discovered entries reveal original 12x12 pixel art, a description, rarity and evidence source.\n\n## Authority\nRegion and outer-map trophies derive from discovery ids recorded by the world account. Frostgate relics, ice-cave caches, cave visits and Sword Duel wins are validated in browser storage and are never claim-eligible. The only claim provider reports that claims are not enabled: no minting, signing keys, financial rewards or Solana and treasury changes.\n\n## Reveals\nFull-screen first-visit overlays for Frostgate and the Duskfall verge are built on demand with regional copy and palettes. Trophies grant no items, credits, stats or competitive advantage.",
+      "source": "2026-12-04-trophy-case-and-region-reveals.md"
     }
   ]
 }
