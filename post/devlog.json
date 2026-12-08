@@ -558,6 +558,15 @@
       "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/131",
       "detail": "## Intelligence\nLimited sight, bounded memory, a utility policy and cached steering goals replace per-tick omniscient target selection and grid movement. Decisions are staggered, agents wake for encounters, damage, lost sight and arrival, movement initiative rotates, and seeded spawn shuffling removes fixed identity-to-slot placement.\n\n## Authority and observability\nRust keeps authoritative melee damage, cooldowns, elimination, research and historical checkpoints. The Survival inspector exposes actual decision state, reason, threat assessment and recent events, and a repeatable three-seed audit records the behavior.\n\n## Results\nThree full browser matches finished by elimination at rounds 319, 266 and 204. Three fixed 20-agent seeds finished at 186, 185 and 425 rounds, before the 1,800-round cap. Mean core tick duration was 520, 546 and 466 microseconds, and total user CPU for the three runs was 0.37 seconds versus 0.53 on the prior main. These are local debug measurements, not a concurrent load test.",
       "source": "2026-12-07-survival-agent-intelligence.md"
+    },
+    {
+      "date": "2026-12-07",
+      "title": "Fix world returns and refine Frostgate navigation",
+      "summary": "Venue and region returns now restore a collision-checked safe position and facing instead of the entrance trigger, with Frostgate reloads preserving local state and navigation.",
+      "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/1e394a88fb98b24ecf96ccbc154d7938028695c3",
+      "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/133",
+      "detail": "## Root cause\nEntering an interior or separate region saved the player's current position inside the entrance trigger and returned with only a query flag. That flag merely suppressed the spawn reset, never restored a precise collision-checked spot or facing, and offered no re-entry protection. The server also returned a hardcoded return position, and separate pages exposed unrestricted return shortcuts.\n\n## Return location\nA new return-location module records region, origin region, entrance id, return URL, position, facing, timestamp and origin position. Safe return tries the exact origin, an outward nudge from the entrance, a spiral search and a collision-checked fallback, always re-checking collision before the player is placed.\n\n## Frostgate\nFrostgate reloads now preserve local state instead of resetting health and rebuilding mobs, and its page navigation no longer teleports visitors out. The world return-location tests and presence tests were updated with the change.",
+      "source": "2026-12-07-world-navigation-and-frostgate-returns.md"
     }
   ]
 }
