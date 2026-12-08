@@ -1088,6 +1088,16 @@ export class CanvasWorldRenderer implements WorldRenderer {
       }
       c.globalAlpha=1;
       this.paintPlazaBirds(c,frame.time,reduced);
+      // Gold catches the light on each trophy plinth, so the arrival corridor
+      // reads as a display without becoming a glowing reward surface.
+      for(const [index,trophy] of PLAZA_TROPHIES.entries()){
+        const glint=reduced?0:Math.floor((frame.time+index*700)/900)%4;
+        if(glint===0)c.fillStyle='#f4e6bb';
+        else if(glint===1)c.fillStyle='#e5c979';
+        else continue;
+        if(glint===0)c.fillRect(trophy.x-2,trophy.y-27,2,2);
+        else c.fillRect(trophy.x+3,trophy.y-23,2,1);
+      }
     }
     // Scenic ambience (water rings, petals, butterflies, fireflies and lantern
     // glow) and the hidden companion are all viewport-culled and freeze under
