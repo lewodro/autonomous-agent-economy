@@ -1144,15 +1144,24 @@ export class CanvasWorldRenderer implements WorldRenderer {
       c.globalAlpha=0.07;c.fillRect(x-11-shimmer,y+5,22,5);
       c.globalAlpha=1;
     }
-    // The tutorial sign carries its own reading lamp so a new visitor can spot
-    // the explanation without hunting for it.
+    // The tutorial sign is the FIELD GUIDE, so it gets a landmark beacon: a
+    // warm column of light, a broad glow and a slow gold waypoint diamond.
     for(const {x,y,kind} of MARKET_PROPS){
       if(kind!=='sign')continue;
-      if(x<frame.camera.x-70||x>frame.camera.x+width+70||y<frame.camera.y-70||y>frame.camera.y+height+70)continue;
+      if(x<frame.camera.x-120||x>frame.camera.x+width+120||y<frame.camera.y-240||y>frame.camera.y+height+70)continue;
       const flicker=reduced?0:Math.round(Math.sin((frame.time+x*5)/430)*2);
-      const glow=c.createRadialGradient(x+32,y-28,1,x+32,y-28,22+flicker);
-      glow.addColorStop(0,'#f6d99a3a');glow.addColorStop(0.6,'#f0c36f16');glow.addColorStop(1,'#f0c36f00');
-      c.fillStyle=glow;c.fillRect(x+8,y-52,48,48);
+      const beam=c.createLinearGradient(0,y-230,0,y-30);
+      beam.addColorStop(0,'#f6d99a00');beam.addColorStop(0.55,'#f0c36f10');beam.addColorStop(1,'#f6d99a2e');
+      c.fillStyle=beam;c.fillRect(x-16,y-230,32,200);
+      const glow=c.createRadialGradient(x,y-34,2,x,y-34,64+flicker);
+      glow.addColorStop(0,'#fff0b84d');glow.addColorStop(0.45,'#f6d99a2e');glow.addColorStop(1,'#f0c36f00');
+      c.fillStyle=glow;c.fillRect(x-70,y-104,140,140);
+      const bob=reduced?0:Math.round(Math.sin(frame.time/520)*4);
+      const my=y-112+bob;
+      c.fillStyle='#4a3a1f';c.beginPath();c.moveTo(x,my-12);c.lineTo(x+10,my);c.lineTo(x,my+12);c.lineTo(x-10,my);c.closePath();c.fill();
+      c.fillStyle='#f0c36f';c.beginPath();c.moveTo(x,my-9);c.lineTo(x+7,my);c.lineTo(x,my+9);c.lineTo(x-7,my);c.closePath();c.fill();
+      c.fillStyle='#fff0b8';c.fillRect(x-2,my-3,4,6);
+      c.fillStyle='#d7b675';c.fillRect(x-6,y-96+bob,12,3);c.fillRect(x-4,y-92+bob,8,3);c.fillRect(x-2,y-88+bob,4,3);
     }
     if(!reduced)for(const site of EXPLORATION_SITES){
       if(site.kind!=='cave')continue;
