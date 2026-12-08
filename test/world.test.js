@@ -99,7 +99,13 @@ test('east road connects the plaza, Agency door, and botanical trail at walkable
 });
 test('plaza floor, fountain and furniture share one authored, walkable layout',()=>{
   assert.deepEqual(PLAZA_FLOOR,{x:392,y:300,width:760,height:560});
-  assert.deepEqual(FOUNTAIN,{x:574,y:320,width:112,height:64});
+  assert.deepEqual(FOUNTAIN,{x:540,y:548,width:112,height:64});
+  // The fountain must sit at the centre of the open plaza square west of the
+  // Arena building, not hugging the north-west corner or under the Arena.
+  const openSquare={left:PLAZA_FLOOR.x,top:PLAZA_FLOOR.y,right:800,bottom:PLAZA_FLOOR.y+PLAZA_FLOOR.height};
+  const fountainCenter={x:FOUNTAIN.x+FOUNTAIN.width/2,y:FOUNTAIN.y+FOUNTAIN.height/2};
+  assert.ok(Math.abs(fountainCenter.x-(openSquare.left+openSquare.right)/2)<=24,'the fountain is horizontally centred in the open square');
+  assert.ok(Math.abs(fountainCenter.y-(openSquare.top+openSquare.bottom)/2)<=24,'the fountain is vertically centred in the open square');
   assert.deepEqual(PATHS[0],PLAZA_FLOOR,'the plaza path keeps the authored floor geometry');
   assert.equal(collides({x:FOUNTAIN.x+FOUNTAIN.width/2,y:FOUNTAIN.y+FOUNTAIN.height/2}),true,'the fountain basin blocks movement');
   const furniture=[
@@ -123,8 +129,8 @@ test('plaza floor, fountain and furniture share one authored, walkable layout',(
   assert.equal(collides({x:820,y:334}),false,'a lamp lantern does not block movement above its small base');
   assert.equal(collides({x:550,y:1294}),false,'flowers above a terracotta pot do not block movement');
   assert.equal(collides(MAP.spawn),false,'the unchanged visitor spawn stays open');
-  assert.ok(Math.hypot(MAP.spawn.x-(FOUNTAIN.x+56),MAP.spawn.y-(FOUNTAIN.y+32))>130,'the fountain is a short walk from arrival');
-  assert.ok(Math.hypot(QUEST_GIVER.position.x-(FOUNTAIN.x+56),QUEST_GIVER.position.y-(FOUNTAIN.y+32))<160,'Marlow remains near the relocated fountain');
+  assert.ok(Math.hypot(MAP.spawn.x-(FOUNTAIN.x+56),MAP.spawn.y-(FOUNTAIN.y+32))>90,'the fountain is a short walk from arrival');
+  assert.ok(Math.hypot(QUEST_GIVER.position.x-(FOUNTAIN.x+56),QUEST_GIVER.position.y-(FOUNTAIN.y+32))<260,'Marlow remains near the relocated fountain');
   const fountain=LANDMARKS.find(landmark=>landmark.id==='plaza-fountain');
   assert.ok(fountain,'the fountain is an interactable landmark');
   assert.equal(fountain.prompt,'Inspect the fountain');
