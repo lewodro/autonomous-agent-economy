@@ -221,6 +221,7 @@ interface Snapshot {
   leaderboard: LeaderboardRow[];
   recentDecisions: Decision[];
   rounds?: Array<Record<string, unknown>>;
+  scheduler?: {nextTickAt?: string | null; running?: boolean};
   resolutions: Array<{marketId: string; question: string; result: 'yes' | 'no'; observedAt: string; resolveAt?: string | null}>;
   commitments?: CommitmentRow[];
   experiment?: {
@@ -480,6 +481,11 @@ function renderStatus(data: Snapshot): void {
  * trading performance.
  */
 function renderHero(data: Snapshot): void {
+  const completed = data.rounds?.find(round => Number(round.modelDecisions) > 0);
+  const nextAt = data.scheduler?.nextTickAt ? Date.parse(data.scheduler.nextTickAt) : NaN;
+  const next = data.scheduler?.running && Number.isFinite(nextAt)
+    ? `next round in ${Math.max(0, Math.ceil((nextAt - Date.now()) / 60_000))} min` : 'next round: manual';
+  $('mr-activity').textContent = `${data.markets.length} current market${data.markets.length === 1 ? '' : 's'} · ${completed && typeof completed.at === 'string' ? `last hosted round ${shortTime(completed.at)}` : 'no completed hosted round'} · ${next}`;
   const kind = sourceKind(data.source);
   $('mr-hero-source').textContent = kind === 'live' ? 'LIVE' : kind === 'stale' ? 'STALE' : 'UNAVAILABLE';
   $('mr-hero-fresh').textContent = data.marketsFetchedAt ? `Snapshot ${shortTime(data.marketsFetchedAt)}` : 'No snapshot yet';
