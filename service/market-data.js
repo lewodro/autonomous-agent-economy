@@ -82,6 +82,8 @@ export function orderbookDepth(levels) {
 
 function normalizeDepth(orderbook) {
   if (!orderbook || typeof orderbook !== 'object') return null;
+  if (orderbook.yes && !Array.isArray(orderbook.yes) && orderbook.no && !Array.isArray(orderbook.no)
+      && Number.isFinite(orderbook.totalUsd)) return orderbook;
   // ``*_dollars`` ladders are already USD; the compact ladders are cents.
   const yesDollars = Array.isArray(orderbook.yes_dollars) && orderbook.yes_dollars.length ? orderbook.yes_dollars : null;
   const noDollars = Array.isArray(orderbook.no_dollars) && orderbook.no_dollars.length ? orderbook.no_dollars : null;
@@ -133,7 +135,8 @@ export function normalizeJupiterMarket(market, event = null, {fetchedAt = Date.n
     marketId: market.marketId,
     eventId: market.eventId || event?.eventId || null,
     provider: typeof market.provider === 'string' ? market.provider : 'polymarket',
-    question: text(market.title || event?.metadata?.title || market.marketId, 240),
+    question: text(market.title && event?.metadata?.title && market.title.length < 35
+      ? `${event.metadata.title} — ${market.title}` : market.title || event?.metadata?.title || market.marketId, 240),
     eventTitle: text(event?.metadata?.title || '', 240),
     category: text(event?.category || '', 40),
     status,
@@ -247,7 +250,7 @@ export class JupiterMarketDataClient {
     now = () => Date.now(),
     cacheTtlMs = 15_000,
     staleTtlMs = 10 * 60_000,
-    minRequestIntervalMs = 2_100,
+    minRequestIntervalMs = apiKey ? 1_100 : 2_100,
     timeoutMs = 12_000,
     logger = console,
   } = {}) {
@@ -405,9 +408,19 @@ export class JupiterMarketDataClient {
     maxPerEvent = 1,
     maxDaysToClose = 5,
     preferClosingWithinDays = 2,
+    financialFocus = false,
   } = {}) {
     const pageEnd = Math.max(8, Math.min(50, limit * 8));
-    const listing = await this.listEvents({filter, category, start: 0, end: pageEnd, includeMarkets: true});
+    let listing;
+    if (financialFocus && !category) {
+      const results = [];
+      for (const selectedCategory of ['crypto', 'finance', 'tech', 'economics']) {
+        try { const result = await this.listEvents({filter, category: selectedCategory, start: 0, end: 25, includeMarkets: true}); if (result.source.kind === 'live') results.push(result); }
+        catch (error) { this.logger?.warn?.(JSON.stringify({event: 'market_category_unavailable', category: selectedCategory, code: error.code || error.name})); }
+      }
+      if (!results.length) throw new MarketDataError('Financial market categories are unavailable');
+      listing = {events: [...new Map(results.flatMap(result => result.events).map(event => [event.eventId, event])).values()], source: results[0].source};
+    } else listing = await this.listEvents({filter, category, start: 0, end: pageEnd, includeMarkets: true});
     const nowMs = this.now();
     const nowSeconds = Math.floor(nowMs / 1000);
     const horizonDays = Number.isFinite(maxDaysToClose) && maxDaysToClose > 0 ? maxDaysToClose : null;
@@ -418,7 +431,7 @@ export class JupiterMarketDataClient {
       for (const market of event.markets) {
         if (!market || market.status !== 'open' || market.result) continue;
         const close = seconds(market.closeTime);
-        if (!close || close <= nowSeconds) continue;
+        if (!close || close <= nowSeconds + (financialFocus ? 15 * 60 : 0)) continue;
         const daysToClose = (close - nowSeconds) / 86_400;
         if (horizonDays && daysToClose > horizonDays) continue;
         const buyYes = probability(market.pricing?.buyYesPriceUsd);
@@ -435,14 +448,19 @@ export class JupiterMarketDataClient {
         // volume still matters: a dead market resolving tonight is poor evidence.
         const urgency = 1 + 2 * (1 - Math.min(daysToClose / (horizonDays || nearbyDays), 1));
         const near = daysToClose <= nearbyDays ? 1 : 0;
-        candidates.push({market, event, implied, volume, daysToClose, score: volume * urgency, near});
+        const subject = `${event.metadata?.title || ''} ${market.title || ''} ${(Array.isArray(event.tags) ? event.tags : []).join(' ')}`.toLowerCase();
+        const relevance = financialFocus
+          ? /\b(bitcoin|btc|ethereum|eth|solana|sol|hyperliquid|nvidia|nvda)\b/i.test(subject) ? 3
+            : /\b(apple|aapl|microsoft|msft|google|alphabet|googl|amazon|amzn|tesla|tsla|fed|inflation|rates|earnings)\b/i.test(subject) ? 2 : 1
+          : 0;
+        candidates.push({market, event, implied, volume, daysToClose, relevance, score: volume * urgency, near});
       }
     }
     const perEvent = new Map();
-    const ranked = candidates.sort((a, b) => (b.near - a.near) || (b.score - a.score));
+    const ranked = candidates.sort((a, b) => (b.relevance - a.relevance) || (b.near - a.near) || (b.score - a.score));
     const selected = [];
     for (const candidate of ranked) {
-      if (selected.length >= limit) break;
+      if (selected.length >= (financialFocus ? Math.max(6, limit * 3) : limit)) break;
       const eventKey = candidate.event?.eventId || candidate.market.eventId || candidate.market.marketId;
       const count = perEvent.get(eventKey) || 0;
       if (count >= maxPerEvent) continue;
@@ -467,7 +485,7 @@ export class JupiterMarketDataClient {
       let history = [];
       let trend = null;
       let historySource = null;
-      if (includeHistory) {
+      if (includeHistory && !financialFocus) {
         try {
           const result = await this.getForecast(candidate.market.marketId);
           history = result.history || [];
@@ -480,7 +498,7 @@ export class JupiterMarketDataClient {
         }
       }
       const normalized = normalizeJupiterMarket(candidate.market, candidate.event, {
-        fetchedAt: nowMs,
+        fetchedAt: Date.parse(listing.source?.fetchedAt) || nowMs,
         orderbook,
         sourceNote: orderbook ? 'Live market and orderbook snapshot.' : 'Live market snapshot; orderbook unavailable.',
       });
@@ -494,6 +512,25 @@ export class JupiterMarketDataClient {
         ...(historySource ? {historyFetchedAt: historySource.fetchedAt} : {}),
       };
       markets.push(normalized);
+    }
+    if (financialFocus) {
+      markets.sort((a, b) => {
+        const depthA = a.liquidity?.totalUsd || 0, depthB = b.liquidity?.totalUsd || 0;
+        const relevanceA = selected.find(item => item.market.marketId === a.marketId)?.relevance || 0;
+        const relevanceB = selected.find(item => item.market.marketId === b.marketId)?.relevance || 0;
+        return (Number(depthB > 0) - Number(depthA > 0)) || (relevanceB - relevanceA)
+          || (depthB - depthA) || (b.volumeUsd - a.volumeUsd);
+      });
+      markets.length = Math.min(markets.length, limit);
+      if (includeHistory) for (const market of markets) {
+        try {
+          const result = await this.getForecast(market.marketId);
+          market.history = (result.history || []).slice(-40);
+          market.trend = result.trend;
+          market.source.historyFetchedAt = result.source?.fetchedAt;
+          historyFetched++;
+        } catch (error) {this.logger?.warn?.(JSON.stringify({event: 'market_history_unavailable', marketId: market.marketId, code: error.code || error.name}));}
+      }
     }
     return {
       markets,

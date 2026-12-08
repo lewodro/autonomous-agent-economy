@@ -154,33 +154,19 @@ export function baselineForecast(market) {
 
 export function forecastSystemPrompt(profile) {
   return [
-    `You are ${profile.name}, the ${profile.strategy} research agent in Last Seat's paper-trading prediction-market lab.`,
-    profile.temperament,
+    `You are ${profile.name}, a ${profile.strategy} in a paper-only prediction-market lab.`,
     profile.focus || '',
-    'You observe a real prediction market. Estimate the probability that the market resolves YES.',
-    'This is a blind forecast: the current market price is deliberately withheld from this prompt so that you cannot anchor on it. The server will compare your independent estimate with the market afterwards.',
-    'Work in this order: (1) state the reference-class base rate for this kind of event, (2) identify the specific facts in the supplied rules that move it, (3) decide how much those facts justify updating, (4) state the uncertainty. Use only the supplied observation. Do not invent news, sources, statistics or an outcome.',
-    'If the market is long-dated, thinly traded, or the resolution rule is ambiguous, say so and keep confidence low. A low-confidence forecast is valuable; a confident guess is not.',
-    'Use this confidence rubric so the number is comparable across agents: 0.05–0.20 almost no usable information; 0.20–0.35 weak or indirect evidence; 0.35–0.55 a clear reference class with one or two concrete facts; 0.55–0.75 strong, specific evidence; 0.75–1.00 near-certainty. Do not default to a middle number when the rubric points lower or higher.',
-    'It is valid to conclude that the evidence is insufficient. The execution policy, not you, decides whether a trade is allowed.',
-    'This is research only: you cannot place real orders, move funds or receive payouts.',
-    'Return one JSON object and nothing else, with this exact shape:',
-    '{"probability_yes":0.00,"confidence":0.00,"rationale":"two or three concise sentences explaining the base rate and the update","evidence":["short supplied fact that moved the estimate"],"key_uncertainties":["short unresolved question"]}',
-    'probability_yes must be between 0.01 and 0.99. confidence must be between 0 and 1 and should reflect how much the supplied evidence supports the estimate, not how strongly you want to trade.',
+    'Make a blind forecast of YES probability. The current market price is deliberately withheld. The server decides whether to paper-trade or abstain.',
+    'Use only the supplied timestamped rules and market history. State a reference class, what evidence changes it, and uncertainty. Do not invent news, financial facts, sources or the outcome.',
+    'If evidence is weak, long-dated or ambiguous, use low confidence. Abstention is valid.',
+    'Return only JSON: {"probability_yes":0.5,"confidence":0.2,"rationale":"at least 20 characters","evidence":["supplied fact"],"key_uncertainties":["unknown"]}. Probability is 0.01–0.99; confidence is 0–1.',
   ].filter(Boolean).join(' ');
 }
 
 export function forecastUserPrompt(profile, observation) {
   return JSON.stringify({
-    agent: {id: profile.id, name: profile.name, strategy: profile.strategy, focus: profile.focus},
     task: 'Produce an independent YES probability and calibrated confidence. Do not choose a trade direction; the deterministic risk policy does that.',
     observation,
-    constraints: {
-      evidence: 'Use only observation fields; do not add outside facts or claim knowledge of the result.',
-      price: 'The current market-implied probability is intentionally not supplied. Do not try to guess it from the volume or liquidity fields.',
-      confidence: 'Use low confidence when the evidence is thin, the market is long-dated, or the rule is ambiguous.',
-      resolution: 'The market result is unknown at decision time. Never assume the outcome.',
-    },
   });
 }
 
@@ -273,11 +259,13 @@ async function boundedJson(response, limit = 64 * 1024) {
  * shares a single InferenceBudget reservation.
  */
 export class MarketForecastAdapter {
-  constructor({config, fetchImpl = globalThis.fetch, budget = null, now = () => Date.now(), logger = console} = {}) {
+  constructor({config, fetchImpl = globalThis.fetch, budget = null, spendLedger = null, requireSpend = false, now = () => Date.now(), logger = console} = {}) {
     if (!config || typeof config !== 'object') throw new Error('MarketForecastAdapter requires config');
     this.config = config;
     this.fetchImpl = fetchImpl;
     this.budget = budget;
+    this.spendLedger = spendLedger;
+    this.requireSpend = requireSpend;
     this.now = now;
     this.logger = logger;
   }
@@ -300,9 +288,15 @@ export class MarketForecastAdapter {
     const cost = Buffer.byteLength(body) + this.config.maxTokens;
     const settings = {max_requests: profile.maxRequests || 24};
     const started = this.now();
-    for (let attempt = 0; attempt <= this.config.retries; attempt++) {
+    const maxRetries = this.requireSpend ? 0 : this.config.retries;
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      let reservation = null, settled = false;
       try {
         if (this.budget) this.budget.reserve(profile.id, settings, cost);
+        if (this.requireSpend && !this.spendLedger?.ready) {
+          throw Object.assign(new Error('Durable market spending limit is unavailable'), {code: 'MARKET_SPEND_UNAVAILABLE'});
+        }
+        if (this.spendLedger?.ready) reservation = await this.spendLedger.reserve({promptBytes: Buffer.byteLength(body), maxOutputTokens: this.config.maxTokens, model: this.config.model});
         const response = await this.fetchImpl(this.config.endpoint, {
           method: 'POST',
           redirect: 'error',
@@ -314,6 +308,8 @@ export class MarketForecastAdapter {
           signal: AbortSignal.timeout(this.config.timeoutMs),
         });
         const data = await boundedJson(response);
+        const settledUsage = reservation ? await this.spendLedger.settle(reservation.id, data?.usage) : null;
+        settled = Boolean(settledUsage);
         const content = data?.choices?.[0]?.message?.content;
         const parsed = parseModelJson(content);
         const forecast = validateForecast(parsed);
@@ -326,20 +322,21 @@ export class MarketForecastAdapter {
             model: this.config.model,
             latencyMs: this.now() - started,
             usage,
-            costUsd: usageCostUsd(this.config, data?.usage),
+            costUsd: settledUsage?.costUsd ?? usageCostUsd(this.config, data?.usage),
             finishReason: data?.choices?.[0]?.finish_reason ?? null,
             attempts: attempt + 1,
           },
         };
       } catch (error) {
+        if (reservation && !settled) await this.spendLedger.chargeUnknown(reservation.id).catch(() => {});
         if (error?.message === 'Inference budget exhausted') {
           return {ok: false, code: 'MODEL_BUDGET_EXHAUSTED', error: 'Inference budget exhausted', meta: {provider: this.config.provider, model: this.config.model, latencyMs: this.now() - started}};
         }
         const retryable = error.retryable || error.name === 'TimeoutError' || error.name === 'TypeError' || error.name === 'SyntaxError';
-        if (attempt >= this.config.retries || !retryable) {
+        if (attempt >= maxRetries || !retryable) {
           return {
             ok: false,
-            code: error.name === 'SyntaxError' || /JSON|Invalid|Model returned/.test(error.message) ? 'MODEL_INVALID_OUTPUT' : 'MODEL_REQUEST_FAILED',
+            code: error.code || (error.name === 'SyntaxError' || /JSON|Invalid|Model returned/.test(error.message) ? 'MODEL_INVALID_OUTPUT' : 'MODEL_REQUEST_FAILED'),
             error: error.message,
             meta: {provider: this.config.provider, model: this.config.model, latencyMs: this.now() - started, attempts: attempt + 1},
           };

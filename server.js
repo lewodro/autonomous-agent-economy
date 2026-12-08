@@ -109,9 +109,11 @@ const treasury=new TreasuryLedger(treasuryStore,{
   payoutsEnabled:process.env.WORLD_SOL_PAYOUTS_ENABLED==='1',
 });
 const marketResearchStore=new WorldStore({directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'market-research',fileName:'market-research.json'});
+const marketSpendStore=new WorldStore({directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'market-inference-spend',fileName:'market-inference-spend.json'});
 const marketDataClient=new JupiterMarketDataClient({apiKey:process.env.JUPITER_PREDICTION_API_KEY||''});
 const marketResearch=new MarketResearchService({
   store:marketResearchStore,
+  spendStore:marketSpendStore,
   feedbackCollection:durableDatabase.collection('market-feedback',{directory:path.join(directory,'market-feedback'),maxRecords:5000,maxBytes:16_384}),
   marketData:marketDataClient,
   production,

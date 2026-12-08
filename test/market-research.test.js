@@ -711,10 +711,47 @@ test('discovery prefers a near-term liquid market and attaches a recorded trend'
   const result = await client.discoverMarkets({ limit: 1 });
   assert.equal(result.markets.length, 1);
   assert.equal(result.markets[0].marketId, 'NEAR-1', 'near-term market outranks a far-dated higher-volume market');
+  assert.equal(result.markets[0].liquidity.totalUsd, 99, 'the discovered market preserves real orderbook depth');
   assert.equal(result.markets[0].trend.latest, 0.6);
   assert.equal(result.markets[0].trend.change1h, 0.05);
   assert.equal(result.markets[0].daysToClose > 0, true);
   assert.equal(result.source.historyFetched, 1);
+});
+
+test('financial discovery chooses live liquid named markets and avoids imminent expiry', async () => {
+  const now = Date.UTC(2026, 11, 8, 12, 0, 0);
+  const closes = minutes => Math.floor((now + minutes * 60_000) / 1000);
+  const event = (id, category, title, marketId, closeTime) => ({
+    eventId: id, category, metadata: {title}, markets: [jupiterMarket({marketId, title: 'Yes', closeTime,
+      pricing: {buyYesPriceUsd: 500_000, buyNoPriceUsd: 500_000, volume: 20_000}})],
+  });
+  const calls = [];
+  const client = new JupiterMarketDataClient({now: () => now, minRequestIntervalMs: 0, fetchImpl: async url => {
+    const path = new URL(String(url));
+    calls.push(path.pathname);
+    if (path.pathname.endsWith('/events')) {
+      const category = path.searchParams.get('category');
+      const events = category === 'crypto' ? [
+        event('btc-soon', 'crypto', 'Bitcoin in five minutes?', 'BTC-SOON', closes(5)),
+        event('btc', 'crypto', 'Bitcoin over threshold?', 'BTC-LIVE', closes(24 * 60)),
+      ] : category === 'tech' ? [event('nvda', 'tech', 'NVIDIA earnings?', 'NVDA-LIVE', closes(48 * 60))]
+        : [event('other', category, 'Other event?', `OTHER-${category}`, closes(48 * 60))];
+      return jsonResponse({data: events, pagination: null});
+    }
+    if (path.pathname.includes('/orderbook/')) {
+      return jsonResponse(path.pathname.endsWith('BTC-LIVE')
+        ? {yes_dollars: [[0.6, 100]], no_dollars: [[0.4, 100]]}
+        : {yes_dollars: [], no_dollars: []});
+    }
+    if (path.pathname.endsWith('/forecast')) return jsonResponse({forecast_history: []});
+    throw new Error(`unexpected ${path.pathname}`);
+  }});
+  const result = await client.discoverMarkets({limit: 2, financialFocus: true});
+  assert.equal(result.markets[0].marketId, 'BTC-LIVE');
+  assert.equal(result.markets[0].liquidity.totalUsd, 100);
+  assert.equal(result.markets.some(market => market.marketId === 'BTC-SOON'), false);
+  assert.equal(result.markets.length, 2);
+  assert.equal(calls.filter(path => path.endsWith('/forecast')).length, 2, 'history is fetched only for final selections');
 });
 
 test('the resolution watchlist scores a market after it rotates out of discovery', async () => {

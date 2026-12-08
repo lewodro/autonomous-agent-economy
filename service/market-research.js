@@ -24,6 +24,7 @@ import {
   verifyCommitmentPayload,
 } from './forecast-commitment.js';
 import { InferenceBudget } from './model-adapter.js';
+import { MarketSpendLedger } from './market-spend.js';
 
 const ALL_PROFILES = [...MARKET_AGENT_PROFILES, BASELINE_PROFILE];
 const STATE_VERSION = 1;
@@ -189,6 +190,7 @@ function hydrateState(saved, {startingCash, clock}) {
 export class MarketResearchService {
   constructor({
     store,
+    spendStore = null,
     feedbackCollection = null,
     marketData,
     modelConfig = null,
@@ -219,7 +221,13 @@ export class MarketResearchService {
       requests: clampInt(process.env.MARKET_INFERENCE_MAX_REQUESTS, 1, 100_000, 200),
       tokens: clampInt(process.env.MARKET_INFERENCE_MAX_TOKENS, 1_000, 100_000_000, 128_000),
     });
-    this.model = new MarketForecastAdapter({config: this.modelConfig, budget: this.budget, fetchImpl, now: clock, logger});
+    this.spend = production ? new MarketSpendLedger({store: spendStore,
+      dailyUsd: process.env.MARKET_INFERENCE_DAILY_USD,
+      totalUsd: process.env.MARKET_INFERENCE_TOTAL_USD,
+      inputCostPerMTok: this.modelConfig.inputCostPerMTok,
+      outputCostPerMTok: this.modelConfig.outputCostPerMTok,
+      clock}) : null;
+    this.model = new MarketForecastAdapter({config: this.modelConfig, budget: this.budget, spendLedger: this.spend, requireSpend: production, fetchImpl, now: clock, logger});
     this.commitments = commitmentService || new ForecastCommitmentService({
       config: commitmentConfig(process.env, {production}),
       fetchImpl,
@@ -233,6 +241,7 @@ export class MarketResearchService {
 
   async open() {
     await this.store.open();
+    await this.spend?.open();
     const saved = await this.store.load();
     this.state = hydrateState(saved, {startingCash: this.startingCash, clock: this.clock});
     this._markets = new Map(this.state.markets.map(market => [market.marketId, market]));
@@ -290,9 +299,11 @@ export class MarketResearchService {
         includeHistory: true,
         filter: process.env.MARKET_RESEARCH_FILTER || 'trending',
         category: process.env.MARKET_RESEARCH_CATEGORY || null,
-        maxDaysToClose: Number(process.env.MARKET_RESEARCH_MAX_DAYS || 5),
+        maxDaysToClose: Number(process.env.MARKET_RESEARCH_MAX_DAYS || (this.production ? 30 : 5)),
         preferClosingWithinDays: Number(process.env.MARKET_RESEARCH_NEAR_DAYS || 2),
+        financialFocus: this.production,
       });
+      if (result.source?.kind !== 'live') throw Object.assign(new Error('Jupiter did not return a live market snapshot'), {code: 'MARKET_DATA_UNAVAILABLE'});
       this.state.markets = result.markets;
       this.state.marketSource = {...result.source, kind: 'live'};
       this.state.marketsFetchedAt = result.fetchedAt || nowIso(this.clock);
@@ -509,6 +520,10 @@ export class MarketResearchService {
         recentMarketDirection: recentMove === null ? 'unknown' : recentMove > 0.01 ? 'up' : recentMove < -0.01 ? 'down' : 'flat',
         historyPoints: history.length,
         source: {kind: market.source?.kind, fetchedAt: market.source?.fetchedAt},
+        researchSources: [
+          {kind: 'Jupiter market and rules', endpoint: market.source?.endpoint, fetchedAt: market.source?.fetchedAt},
+          ...(market.historySource?.fetchedAt ? [{kind: 'Jupiter forecast history', fetchedAt: market.historySource.fetchedAt}] : []),
+        ],
       },
       portfolio: {
         equity: portfolioEquity(agent.portfolio, this._markets),
@@ -699,16 +714,22 @@ export class MarketResearchService {
 
   async runRound({marketIds = null, trigger = 'manual', force = false} = {}) {
     return this._serialize(async () => {
-      if (!this.model.available) {
-        const unavailable = ['agent-2', 'agent-4', 'agent-13'].map(id => ({
-          agentId: id,
-          error: this.modelConfig.reason || 'Market model inference is not configured',
-        }));
-        // The deterministic baseline is still an honest, fully labeled control.
-        const result = await this._runRoundUnsafe({marketIds, trigger, force, modelUnavailable: unavailable});
-        return result;
+      let lease = null;
+      if (this.production && this.model.available) lease = await this.spend.acquireRound();
+      try {
+        if (!this.model.available) {
+          const unavailable = ['agent-2', 'agent-4', 'agent-13'].map(id => ({
+            agentId: id,
+            error: this.modelConfig.reason || 'Market model inference is not configured',
+          }));
+          // The deterministic baseline is still an honest, fully labeled control.
+          const result = await this._runRoundUnsafe({marketIds, trigger, force, modelUnavailable: unavailable});
+          return result;
+        }
+        return this._runRoundUnsafe({marketIds, trigger, force, modelUnavailable: []});
+      } finally {
+        if (lease) await this.spend.releaseRound(lease).catch(error => this.logger?.warn?.(JSON.stringify({event: 'market_round_lease_release_failed', code: error.code || error.name})));
       }
-      return this._runRoundUnsafe({marketIds, trigger, force, modelUnavailable: []});
     });
   }
 
@@ -747,6 +768,9 @@ export class MarketResearchService {
     if (!selected.length) {
       throw Object.assign(new Error('No open prediction markets are available from Jupiter'), {code: 'NO_OPEN_MARKETS', status: 503});
     }
+    if (this.production && this.model.available && selected.length * MARKET_AGENT_PROFILES.length > 6) {
+      throw Object.assign(new Error('A research round is limited to six hosted model calls'), {code: 'MARKET_ROUND_CALL_LIMIT', status: 409});
+    }
     await this._attachHistoryUnsafe(selected);
     const round = {
       id: `round-${this.clock().toString(36)}-${randomUUID().slice(0, 6)}`,
@@ -755,6 +779,7 @@ export class MarketResearchService {
       markets: selected.map(market => market.marketId),
       modelUnavailable,
       decisions: 0,
+      modelDecisions: 0,
       filled: 0,
       abstained: 0,
       skipped: 0,
@@ -770,6 +795,7 @@ export class MarketResearchService {
             continue;
           }
           round.decisions += 1;
+          if (!agent.profile.baseline) round.modelDecisions += 1;
           if (result.decision.execution.status === 'filled') round.filled += 1;
           else round.abstained += 1;
         } catch (error) {
@@ -1026,8 +1052,8 @@ export class MarketResearchService {
         autoRefreshMs: this.autoMs,
         autoRounds: this.autoRounds,
         running: Boolean(this.timer),
-        nextTickAt: this.timer && this.state.scheduler?.lastTickAt
-          ? new Date(Date.parse(this.state.scheduler.lastTickAt) + this.autoMs).toISOString()
+        nextTickAt: this.timer && (this.state.scheduler?.lastTickAt || this.state.scheduler?.startedAt)
+          ? new Date(Date.parse(this.state.scheduler.lastTickAt || this.state.scheduler.startedAt) + this.autoMs).toISOString()
           : null,
       },
       rounds: this.state.rounds.slice(0, 10),
@@ -1044,12 +1070,13 @@ export class MarketResearchService {
         autoRefreshMs: this.autoMs,
         autoRounds: this.autoRounds,
         marketLimit: this.marketLimit,
-        marketHorizonDays: Number(process.env.MARKET_RESEARCH_MAX_DAYS || 5),
+        marketHorizonDays: Number(process.env.MARKET_RESEARCH_MAX_DAYS || (this.production ? 30 : 5)),
         watchlistSize: this.state.watchlist?.length || 0,
         decisionCapacity: MAX_DECISIONS,
         decisionsRecorded: this.state.decisions.length,
         commitments: this.commitments.health(),
         inferenceBudget: this.budget.view(),
+        inferenceSpend: this.spend?.view() || null,
       },
     };
   }
@@ -1175,6 +1202,7 @@ export class MarketResearchService {
     this.stop();
     await this.queue;
     await this.store.close();
+    await this.spend?.close();
   }
 
   health() {
