@@ -19,6 +19,8 @@ The match’s round log and scoreboard are visible during play. Keyboard focus i
 
 Results are saved in this browser under `last-seat-npc-rivalry-v1`, keyed by agent id. They survive rematches and reloads. **No match result can create or transfer credits, items, equipment, trophies, discoveries, progression rewards or any other economic advantage.** Nothing is required to win in the main world; Rivalry RPS is an optional persistent way to revisit agents you have met.
 
+When an NPC has match history, deterministic existing dialogue can refer to your past victories, past defeats and current winning streaks in that agent’s own style. No paid inference or invented match facts are used.
+
 ## Browser regression
 
 After `tsc -p web/tsconfig.json`, run:
