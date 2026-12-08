@@ -91,6 +91,7 @@ export class WorldPresenceClient {
       catch(error){if((error as {code?:string}).code!=='PLAYER_NOT_FOUND')throw error;}
       this.close();this.playerId='';
     }
+    this.closed=false;
     return this.connect();
   }
   /** Appearance changes do not reconnect the presence stream or move the actor. */

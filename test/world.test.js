@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { normalizeInput, nearestInteraction } from '../web/dist/world/model.js';
 import { moveActor, moveToward, followCamera, presenceObstacles } from '../web/dist/world/movement.js';
 import { MAP, WORLD_BOUNDS, BUILDINGS, BUSHES, CAMPFIRES, CORE_BOUNDS, DUSKFALL_REQUIRED_LEVEL, EXPLORATION_PROBES, EXPLORATION_SITES, FLOWER_BEDS, FOUNTAIN, GROUND_DETAILS, GROUND_PROPS, MARKET_PROPS, NPC_WAYPOINTS, OUTER_LOOP, OUTER_VEGETATION, PATHS, PLAZA_BENCHES, PLAZA_BUNTING, PLAZA_COMPASS, PLAZA_FLOOR, PLAZA_LAMPS, PLAZA_PLANTERS, PLAZA_TOUR, PLAZA_URNS, QUEST_GIVER, ROCKS, TERRAIN_AREAS, VEGETATION_GROUPS, WORLD_SITE_CLEARANCE, WORLD_SITES, canPlaceBush, canPlaceFlower, canPlaceRock, canPlaceTree, isNaturalGround, safePosition, collides, LANDMARKS, TREES, ZONES } from '../web/dist/world/map.js';
@@ -97,7 +99,13 @@ test('east road connects the plaza, Agency door, and botanical trail at walkable
 });
 test('plaza floor, fountain and furniture share one authored, walkable layout',()=>{
   assert.deepEqual(PLAZA_FLOOR,{x:392,y:300,width:760,height:560});
-  assert.deepEqual(FOUNTAIN,{x:574,y:320,width:112,height:64});
+  assert.deepEqual(FOUNTAIN,{x:540,y:548,width:112,height:64});
+  // The fountain must sit at the centre of the open plaza square west of the
+  // Arena building, not hugging the north-west corner or under the Arena.
+  const openSquare={left:PLAZA_FLOOR.x,top:PLAZA_FLOOR.y,right:800,bottom:PLAZA_FLOOR.y+PLAZA_FLOOR.height};
+  const fountainCenter={x:FOUNTAIN.x+FOUNTAIN.width/2,y:FOUNTAIN.y+FOUNTAIN.height/2};
+  assert.ok(Math.abs(fountainCenter.x-(openSquare.left+openSquare.right)/2)<=24,'the fountain is horizontally centred in the open square');
+  assert.ok(Math.abs(fountainCenter.y-(openSquare.top+openSquare.bottom)/2)<=24,'the fountain is vertically centred in the open square');
   assert.deepEqual(PATHS[0],PLAZA_FLOOR,'the plaza path keeps the authored floor geometry');
   assert.equal(collides({x:FOUNTAIN.x+FOUNTAIN.width/2,y:FOUNTAIN.y+FOUNTAIN.height/2}),true,'the fountain basin blocks movement');
   const furniture=[
@@ -121,12 +129,26 @@ test('plaza floor, fountain and furniture share one authored, walkable layout',(
   assert.equal(collides({x:820,y:334}),false,'a lamp lantern does not block movement above its small base');
   assert.equal(collides({x:550,y:1294}),false,'flowers above a terracotta pot do not block movement');
   assert.equal(collides(MAP.spawn),false,'the unchanged visitor spawn stays open');
-  assert.ok(Math.hypot(MAP.spawn.x-(FOUNTAIN.x+56),MAP.spawn.y-(FOUNTAIN.y+32))>130,'the fountain is a short walk from arrival');
-  assert.ok(Math.hypot(QUEST_GIVER.position.x-(FOUNTAIN.x+56),QUEST_GIVER.position.y-(FOUNTAIN.y+32))<160,'Marlow remains near the relocated fountain');
+  assert.ok(Math.hypot(MAP.spawn.x-(FOUNTAIN.x+56),MAP.spawn.y-(FOUNTAIN.y+32))>90,'the fountain is a short walk from arrival');
+  assert.ok(Math.hypot(QUEST_GIVER.position.x-(FOUNTAIN.x+56),QUEST_GIVER.position.y-(FOUNTAIN.y+32))<260,'Marlow remains near the relocated fountain');
   const fountain=LANDMARKS.find(landmark=>landmark.id==='plaza-fountain');
   assert.ok(fountain,'the fountain is an interactable landmark');
   assert.equal(fountain.prompt,'Inspect the fountain');
   assert.ok(Math.hypot(fountain.position.x-(FOUNTAIN.x+FOUNTAIN.width/2),fountain.position.y-(FOUNTAIN.y+FOUNTAIN.height/2))<80,'the prompt sits beside the fountain');
+});
+test('the pass gate arch is painted at its world site, never at the canvas origin',()=>{
+  // Regression: the dark arch fills once used raw path coordinates, so a stray
+  // black arch appeared in open grass at world (0,0) and Frostgate Pass lost
+  // its own opening. The arch path must be translated by the site position.
+  const root = fileURLToPath(new URL('../', import.meta.url));
+  const renderer = readFileSync(root + 'web/dist/world/renderer.js', 'utf8');
+  assert.ok(renderer.includes('moveTo(x - 18, y + 26)'), 'the outer arch starts at the site offset');
+  assert.ok(renderer.includes('quadraticCurveTo(x, y - 54, x + 18, y - 24)'), 'the outer arch crown follows the site');
+  assert.ok(renderer.includes('moveTo(x - 14, y + 26)'), 'the inner arch starts at the site offset');
+  assert.ok(!renderer.includes('moveTo(-18, 26)'), 'no arch segment is left anchored to the canvas origin');
+  for(const site of EXPLORATION_SITES.filter(site=>site.kind==='pass'&&!site.requiredLevel)){
+    assert.ok(Number.isFinite(site.position.x)&&Number.isFinite(site.position.y),`${site.id} has a real world position`);
+  }
 });
 test('plaza garlands and the inlaid compass stay on the authored floor',()=>{
   assert.deepEqual([...new Set(PLAZA_BUNTING.map(line=>line.tone))].sort(),[0,1,2]);
