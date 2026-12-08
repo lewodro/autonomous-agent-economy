@@ -1457,3 +1457,35 @@
 .mr-recorded-detail .mr-detail-head{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}
 @media(max-width:1000px){.mr-demo-steps{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:520px){.mr-demo-steps{grid-template-columns:1fr}.mr-mode-switch button{flex:1}}
+
+/* Replayable per-agent Rivalry RPS */
+.rivalry-personality{margin:8px 0;color:var(--muted);font-size:12px;line-height:1.5}
+.rivalry-discover{margin:8px 0 0;padding:8px 12px;border-left:3px solid var(--gold);background:#263a31;color:#e6d8b3;font-size:11px;line-height:1.5}
+.rivalry-challenge{min-height:42px}
+.rivalry-record{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px;margin:12px 0;padding:10px;border:1px solid #64725b;background:#24372e}
+.rivalry-record>div{min-width:0;text-align:center;padding:5px 3px;border-right:1px solid #3e5146}
+.rivalry-record>div:last-of-type{border-right:0}
+.rivalry-record strong{display:block;color:var(--gold);font-size:20px;line-height:1.2}
+.rivalry-record span{display:block;color:var(--muted);font-size:9px;line-height:1.3;margin-top:3px}
+.rivalry-record p{grid-column:1/-1;margin:4px 0 0;color:var(--muted);font-size:10px;text-align:center;line-height:1.45}
+.rivalry-score{margin:12px 0 8px;padding:9px 12px;border:2px solid #64725b;text-align:center;font-weight:bold;letter-spacing:1px;color:#f0dfbb;font-size:12px}
+.rivalry-rounds{margin:8px 0 12px;padding:4px 10px;border:1px solid #3e5146;max-height:180px;overflow-y:auto;background:#1d2e27}
+.rivalry-rounds>p{margin:8px 0;color:var(--muted);font-size:11px;line-height:1.4}
+.rivalry-round{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;justify-content:space-between}
+.rivalry-round>span:first-child{color:var(--gold);font-size:9px;letter-spacing:1px}
+.rivalry-round>span:nth-child(2){flex:1;min-width:130px;color:var(--muted)}
+.rivalry-round strong{font-size:10px;letter-spacing:.5px}
+.rivalry-round--win strong{color:#9bcf8f}.rivalry-round--loss strong{color:#f1a99a}.rivalry-round--draw strong{color:#d8c99b}
+.rivalry-moves{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0}
+.rivalry-moves button{min-height:72px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;padding:8px;font-weight:bold;text-align:center;touch-action:manipulation}
+.rivalry-moves button:hover{border-color:var(--gold);background:#4b5943}
+.rivalry-move__icon{font-size:27px;line-height:1}
+.rivalry-result{margin:12px 0;padding:12px;border:2px solid var(--gold);background:#303b2c;color:#f0dfbb;text-align:center;font-weight:bold;letter-spacing:1px;font-size:13px}
+.rivalry-result[data-outcome="loss"]{border-color:#b68a7d;color:#f1c3b5}.rivalry-result[data-outcome="win"]{border-color:#8fb279;color:#c6e4b6}
+.rivalry-actions{margin-top:4px}.rivalry-actions button{min-height:42px;touch-action:manipulation}
+@media(max-width:680px){
+ .rivalry-record{grid-template-columns:repeat(3,minmax(0,1fr))}.rivalry-record>div{border-right:0;padding:5px}
+ .rivalry-moves{gap:6px}.rivalry-moves button{min-height:64px;padding:7px 4px;font-size:11px}.rivalry-move__icon{font-size:24px}
+ .rivalry-round{align-items:flex-start}.rivalry-round>span:nth-child(2){min-width:100%;order:3;margin-top:3px}.rivalry-round strong{order:2}
+ .rivalry-actions button{flex:1;min-height:44px}.profile-actions .rivalry-challenge{min-height:44px}
+}
