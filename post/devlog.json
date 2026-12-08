@@ -423,6 +423,15 @@
       "pr": null,
       "detail": "## Release\nThe `beta` tag is a new release line, separate from the earlier `alpha` and `pre-release` tags. Last Seat is now on v1.0.2-beta.\n\n## Deployment\nThe canonical origin is lastseat.ing, served from the committed deployment configuration with Cloudflare DNS. Google sign-in runs through Clerk against the production Google Cloud OAuth client, and guest play remains available.\n\n## What is playable\nThe shared world, Arena Survival, RPS, Tic-Tac-Toe, Compound, farming, mining, market selling and the discovery journal are all live. Internal credits stay inside policy-controlled budgets; payouts and mainnet funding remain disabled.\n\n## Verification\nNode and Rust tests, browser journeys, TypeScript, check, CodeQL and the Node 22 / 24 / 26 builds run on main. Current main reports 418 passing tests and 4 skipped.",
       "source": "2026-11-24-production-beta-release.md"
+    },
+    {
+      "date": "2026-11-25",
+      "title": "Expand Frostgate into a climbable snow region",
+      "summary": "Frostgate grew from a small snow room into a 3600x20000 second region with five elevation bands, a seven-roof village, five interiors and seven discoveries.",
+      "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/6a72cbc05336ce2c37dbd79e8855c5d0641052ae",
+      "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/106",
+      "detail": "## World\nThe snow region expanded from 1920x3200 to 3600x20000 and is drawn through a 12-surface LRU cache of 600x1000 canvases instead of one oversized surface, keeping mobile Safari within bounds.\n\n## Height\nFive named elevation bands are separated by 28 ridges, with alternating west and east ramps, switchbacks, stairs and an ice bridge. The authored trail is about 82k world pixels, roughly a nine-minute climb at the standard walk speed, and discovery detours bring a full playthrough to about ten minutes.\n\n## Village and discoveries\nA compact village of seven roofs adds five enterable interiors: a hearth hall, cottage, lantern house, winter-supply shop and watch cabin, with lamplight and exact doorway returns. Seven Frostgate landmarks join the existing discovery journal and stay off the main-world minimap.\n\n## Tests\nTypeScript, the static check, 429 Node tests with 425 passing and 4 skipped, and the desktop and mobile browser CI journey all passed. No economy, combat, auth or main-world terrain rules changed.",
+      "source": "2026-11-25-frostgate-mountain-expansion.md"
     }
   ]
 }
