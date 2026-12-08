@@ -1,4 +1,4 @@
-import { MAP, BUILDINGS, BUSHES, CAMPFIRES, COLOSSEUM_WALLS, EXPLORATION_SITES, FLOWER_BEDS, FOUNTAIN, GROUND_DETAILS, GROUND_PROPS, MARKET_PROPS, OUTER_LOOP, PATHS, PLAZA_BENCHES, PLAZA_BIRDS, PLAZA_BUNTING, PLAZA_COMPASS, PLAZA_FLOOR, PLAZA_LAMPS, PLAZA_PETALS, PLAZA_PLANTERS, PLAZA_URNS, ROCKS, TERRAIN_AREAS, TREES } from './map.js';
+import { MAP, BUILDINGS, BUSHES, CAMPFIRES, COLOSSEUM_WALLS, EXPLORATION_SITES, FLOWER_BEDS, FOUNTAIN, GROUND_DETAILS, GROUND_PROPS, MARKET_PROPS, OUTER_LOOP, PATHS, PLAZA_BENCHES, PLAZA_BIRDS, PLAZA_BUNTING, PLAZA_COMPASS, PLAZA_FLOOR, PLAZA_LAMPS, PLAZA_PETALS, PLAZA_PLANTERS, PLAZA_TROPHIES, PLAZA_URNS, ROCKS, TERRAIN_AREAS, TREES } from './map.js';
 import { COLOSSEUM } from './colosseum.js';
 import { paintDuskfallEnclosure, paintDuskfallGate, paintDuskfallGround, paintDuskfallLights, paintDuskfallRoad, paintDuskfallScenes } from './duskfall-art.js';
 import { paintBlockchainHouse, paintBlockchainHouseAmbient } from './blockchain-house-art.js';
@@ -324,6 +324,7 @@ export class CanvasWorldRenderer implements WorldRenderer {
     for(const bench of PLAZA_BENCHES)this.paintPlazaBench(c,bench.x,bench.y,bench.facing);
     for(const planter of PLAZA_PLANTERS)this.paintPlanter(c,planter);
     for(const urn of PLAZA_URNS)this.paintPlazaUrn(c,urn.x,urn.y);
+    for(const trophy of PLAZA_TROPHIES)this.paintPlazaTrophy(c,trophy);
     this.paintPlazaCompass(c,PLAZA_COMPASS.x,PLAZA_COMPASS.y);
     this.paintBunting(c);
     rect(184,530,80,48,'#916d4e');rect(192,538,64,32,'#b29261');
@@ -544,8 +545,11 @@ export class CanvasWorldRenderer implements WorldRenderer {
     }
     // A gently worn walking line drifts from the fountain towards the Arena
     // door. It is lighter stone, not a new path: collision stays identical.
+    // The end point follows the real door so moving the fountain deeper into
+    // the plaza does not send the worn line off toward the Bazaar.
+    const wearFromX=mcx+52,wearFromY=mcy+40,wearToX=928,wearToY=674;
     for(let step=0;step<16;step++){
-      const t=step/15,wx=Math.round(mcx+60+t*214),wy=Math.round(mcy+60+t*238);
+      const t=step/15,wx=Math.round(wearFromX+(wearToX-wearFromX)*t),wy=Math.round(wearFromY+(wearToY-wearFromY)*t);
       c.fillStyle=step%2===0?'#7b7160':'#746a5b';
       c.fillRect(wx-7,wy,14,9);
       c.fillStyle='#8a806d';c.fillRect(wx-6,wy,12,1);
@@ -736,24 +740,94 @@ export class CanvasWorldRenderer implements WorldRenderer {
     rect(-3,-16,2,2,'#f2c982');rect(2,-19,2,2,'#d29dbb');rect(-6,-21,2,2,'#dce4a0');
   }
   /**
-   * The tutorial sign reads as an open field guide rather than a market notice:
-   * two cream pages on a gold frame, a bookmark and a small reading lantern.
+   * Gold trophy on a small stone plinth. These line the northern arrival
+   * corridor and echo the Discovery Journal trophy case, but they are pure
+   * recognition decor: no claim, no reward and only the stone base collides.
+   */
+  private paintPlazaTrophy(c:CanvasRenderingContext2D,trophy:{x:number;y:number;kind:'cup'|'laurel'|'star'|'medal';facing:'left'|'right'}):void {
+    const {x,y,kind,facing}=trophy;
+    const rect=(dx:number,dy:number,w:number,h:number,color:string)=>{c.fillStyle=color;c.fillRect(x+dx,y+dy,w,h);};
+    const dir=facing==='left'?-1:1;
+    // Ground shadow and a stepped stone plinth.
+    c.fillStyle='#172a2555';c.beginPath();c.ellipse(x,y+7,14,4.5,0,0,Math.PI*2);c.fill();
+    rect(-12,2,24,7,'#5f574a');rect(-12,2,24,2,'#857a66');rect(-9,0,18,3,'#9a907b');
+    rect(-7,-4,14,4,'#6f6657');rect(-7,-4,14,1,'#8a806d');
+    // Engraved dedication plate.
+    rect(-8,3,16,3,'#3f3a33');rect(-6,4,12,1,'#b89a5a');
+    // Short stand under the emblem.
+    rect(-2,-9,4,5,'#8a6f36');rect(-3,-10,6,1,'#d7b675');
+    if(kind==='cup'){
+      rect(-7,-24,14,3,'#d7b675');rect(-7,-24,14,1,'#f4e6bb');
+      rect(-5,-21,10,8,'#b89a5a');rect(-4,-20,8,5,'#e5c979');rect(-2,-15,4,3,'#8a6f36');
+      rect(-8,-22,3,7,'#c9a45c');rect(5,-22,3,7,'#c9a45c');rect(-8,-16,3,2,'#8a6f36');rect(5,-16,3,2,'#8a6f36');
+      rect(-1,-28,2,4,'#f4e6bb');rect(-3,-30,6,2,'#e5c979');
+    }else if(kind==='laurel'){
+      rect(-9,-14,18,3,'#8a6f36');
+      for(let leaf=0;leaf<5;leaf++){
+        const lx=-8+leaf*4,lift=leaf===2?3:leaf%2;
+        rect(lx,-16-lift,3,2,'#7f9f6a');rect(lx+1,-18-lift,2,2,'#a7c489');
+      }
+      rect(-2,-22,4,8,'#d7b675');rect(-1,-24,2,3,'#f4e6bb');
+      rect(-4,-13,8,2,'#5f7d4e');
+    }else if(kind==='star'){
+      rect(-1,-27,2,14,'#e5c979');rect(-7,-19,14,2,'#e5c979');
+      rect(-4,-23,8,3,'#f4e6bb');rect(-3,-14,2,2,'#f4e6bb');rect(1,-14,2,2,'#f4e6bb');
+      rect(-1,-12,2,3,'#8a6f36');
+    }else{
+      // Medal: a two-tone ribbon and a round gold disc.
+      rect(-4,-24,3,7,'#8f3f4d');rect(1,-24,3,7,'#5f6d9a');
+      c.fillStyle='#d7b675';c.beginPath();c.arc(x,y-13,6,0,Math.PI*2);c.fill();
+      c.fillStyle='#f4e6bb';c.beginPath();c.arc(x,y-13,4,0,Math.PI*2);c.fill();
+      c.fillStyle='#8a6f36';c.beginPath();c.arc(x,y-13,2,0,Math.PI*2);c.fill();
+    }
+    // A small ribbon knot leans toward the corridor so each plinth reads front-on.
+    rect(dir*9-1,-18,2,6,'#c9a45c');rect(dir*8-1,-19,4,2,'#e5c979');
+    // Moss at the foot keeps the plinth in the same weathered plaza language.
+    rect(-11,7,3,2,'#4c6548');rect(8,6,2,2,'#55704b');
+  }
+  /**
+   * The tutorial sign is the plaza's FIELD GUIDE, not a market notice: a wide
+   * gold-framed notice board with a header, an open book, a ribbon bookmark and
+   * a hanging reading lantern. It is deliberately larger than the other props
+   * so a new visitor can spot the explanation from the south road.
    */
   private paintTutorialSign(c:CanvasRenderingContext2D,x:number,y:number):void {
     const rect=(dx:number,dy:number,w:number,h:number,color:string)=>{c.fillStyle=color;c.fillRect(x+dx,y+dy,w,h);};
-    c.fillStyle='#172a2555';c.beginPath();c.ellipse(x,y+17,27,7,0,0,Math.PI*2);c.fill();
-    rect(-14,12,28,5,'#6f6657');rect(-12,10,24,3,'#8a806d');rect(-9,14,18,2,'#4f483e');
-    rect(-3,-14,6,26,'#5b4938');rect(-2,-14,2,26,'#78604a');rect(-5,-8,10,2,'#4a3b2e');
-    rect(-31,-47,62,38,'#172a25');
-    rect(-29,-45,58,34,'#9a8050');rect(-27,-43,54,30,'#b89a5a');
-    rect(-26,-42,26,28,'#e8ddb8');rect(0,-42,26,28,'#f0e6c4');rect(-1,-42,3,28,'#b7a06c');
-    rect(-24,-38,18,2,'#b7a06c');rect(-24,-33,14,1,'#c8b383');rect(-24,-28,20,1,'#c8b383');rect(-24,-23,12,1,'#c8b383');
-    rect(4,-38,18,2,'#b7a06c');rect(4,-33,20,1,'#c8b383');rect(4,-28,14,1,'#c8b383');rect(4,-23,19,1,'#c8b383');
-    rect(18,-43,4,11,'#d98d6c');rect(19,-32,2,4,'#b76a4f');
-    rect(-29,-45,3,3,'#d7c48c');rect(26,-45,3,3,'#d7c48c');rect(-29,-16,3,3,'#d7c48c');rect(26,-16,3,3,'#d7c48c');
-    rect(22,-40,12,2,'#3a403d');rect(31,-39,2,6,'#59635c');
-    rect(27,-34,10,11,'#3a403d');rect(29,-32,6,7,'#f0c36f');rect(30,-31,4,5,'#fff0b8');
-    rect(-13,10,4,2,'#4c6548');rect(9,11,3,2,'#55704b');
+    // Ground shadow and a broad stone footing so the larger sign feels planted.
+    c.fillStyle='#172a2555';c.beginPath();c.ellipse(x,y+20,50,11,0,0,Math.PI*2);c.fill();
+    rect(-27,13,54,9,'#6f6657');rect(-27,13,54,2,'#8a806d');rect(-27,21,54,1,'#4f483e');
+    // Two posts bridge the board and the footing.
+    rect(-22,-10,7,25,'#5b4938');rect(-21,-10,3,25,'#78604a');
+    rect(15,-10,7,25,'#5b4938');rect(16,-10,3,25,'#78604a');
+    // Dark outer frame, gold band and inner shadow keep the board readable.
+    rect(-56,-76,112,72,'#14231f');
+    rect(-54,-74,108,68,'#b89a5a');rect(-54,-74,108,3,'#d7b675');
+    rect(-51,-71,102,62,'#8a6f36');
+    rect(-48,-68,96,56,'#f0e6c4');
+    // Header band, gold rule, title and subtitle baked into the static map.
+    rect(-48,-68,96,13,'#6f5a3a');rect(-48,-55,96,2,'#c9a45c');
+    c.textAlign='center';
+    c.font='bold 11px monospace';c.fillStyle='#f4e6bb';c.fillText('FIELD GUIDE',x,y-58);
+    c.font='bold 6px monospace';c.fillStyle='#d8c79d';c.fillText('LAST SEAT · READ ME FIRST',x,y-46);
+    // Open book with grey ink and a terracotta ribbon bookmark.
+    rect(-34,-40,32,22,'#d9cba2');rect(2,-40,32,22,'#e3d6b0');
+    rect(-34,-40,32,2,'#f6efd6');rect(2,-40,32,2,'#f6efd6');
+    rect(-2,-42,4,26,'#b7a06c');rect(-1,-42,2,26,'#cbb98a');
+    for(let line=0;line<4;line++){rect(-30,-35+line*5,22,1,'#b7a06c');rect(8,-35+line*5,22,1,'#b7a06c');}
+    rect(-3,-42,6,25,'#b76a4f');rect(-2,-42,4,23,'#d98d6c');rect(-2,-17,4,6,'#b76a4f');
+    // Three gold stars and four corner studs finish the notice board.
+    for(let star=0;star<3;star++){const sx=-16+star*16;rect(sx,-16,2,4,'#d7b675');rect(sx-3,-14,8,2,'#e5c979');}
+    rect(-53,-73,4,4,'#f4e6bb');rect(49,-73,4,4,'#f4e6bb');rect(-53,-12,4,4,'#f4e6bb');rect(49,-12,4,4,'#f4e6bb');
+    // A hanging reading lantern on the frame's right edge.
+    rect(56,-44,2,50,'#3a403d');rect(54,-48,6,4,'#4a514b');
+    rect(51,-64,12,16,'#3a403d');rect(53,-62,8,12,'#f0c36f');rect(54,-61,6,10,'#f6d99a');rect(54,-58,4,4,'#fff0b8');
+    rect(52,-66,10,3,'#59635c');rect(56,-68,2,2,'#857a66');
+    // Two small pennants make the guide read as a landmark from a distance.
+    c.fillStyle='#b76a4f';c.beginPath();c.moveTo(x-54,y-76);c.lineTo(x-54,y-88);c.lineTo(x-42,y-82);c.closePath();c.fill();
+    c.fillStyle='#5f6d9a';c.beginPath();c.moveTo(x+54,y-76);c.lineTo(x+54,y-88);c.lineTo(x+42,y-82);c.closePath();c.fill();
+    rect(-55,-90,2,14,'#5b4938');rect(53,-90,2,14,'#5b4938');
+    // Moss at the base keeps the sign in the same weathered plaza language.
+    rect(-24,20,5,2,'#4c6548');rect(19,21,4,2,'#55704b');
   }
   /** Three small sparrows on the plaza stone. Purely decorative. */
   private paintPlazaBirds(c:CanvasRenderingContext2D,time:number,reduced:boolean):void {
@@ -954,9 +1028,12 @@ export class CanvasWorldRenderer implements WorldRenderer {
     rect(-38,-66,76,14,'#727c72');rect(-36,-70,72,5,'#d7e6e2');rect(-20,-74,40,4,'#e8f4f1');
     rect(-32,-54,14,80,'#6b746b');rect(18,-54,14,80,'#6b746b');
     rect(-30,-52,4,74,'#7d877c');rect(20,-52,4,74,'#7d877c');
-    c.beginPath();c.moveTo(-18,26);c.lineTo(-18,-24);c.quadraticCurveTo(0,-54,18,-24);c.lineTo(18,26);c.closePath();
+    // The arch must follow the gate's world position. Raw path coordinates here
+    // used to paint at the canvas origin (world 0,0), which showed a stray dark
+    // arch in open grass and left the real Frostgate opening blank.
+    c.beginPath();c.moveTo(x-18,y+26);c.lineTo(x-18,y-24);c.quadraticCurveTo(x,y-54,x+18,y-24);c.lineTo(x+18,y+26);c.closePath();
     c.fillStyle='#0b1415';c.fill();
-    c.beginPath();c.moveTo(-14,26);c.lineTo(-14,-22);c.quadraticCurveTo(0,-48,14,-22);c.lineTo(14,26);c.closePath();
+    c.beginPath();c.moveTo(x-14,y+26);c.lineTo(x-14,y-22);c.quadraticCurveTo(x,y-48,x+14,y-22);c.lineTo(x+14,y+26);c.closePath();
     c.fillStyle='#050b0c';c.fill();
     // Rune-cut keystone and cold glints on the inner faces.
     rect(-8,-62,16,10,'#8f9a8e');rect(-4,-59,8,3,'#dff4ff');
@@ -1033,6 +1110,16 @@ export class CanvasWorldRenderer implements WorldRenderer {
       }
       c.globalAlpha=1;
       this.paintPlazaBirds(c,frame.time,reduced);
+      // Gold catches the light on each trophy plinth, so the arrival corridor
+      // reads as a display without becoming a glowing reward surface.
+      for(const [index,trophy] of PLAZA_TROPHIES.entries()){
+        const glint=reduced?0:Math.floor((frame.time+index*700)/900)%4;
+        if(glint===0)c.fillStyle='#f4e6bb';
+        else if(glint===1)c.fillStyle='#e5c979';
+        else continue;
+        if(glint===0)c.fillRect(trophy.x-2,trophy.y-27,2,2);
+        else c.fillRect(trophy.x+3,trophy.y-23,2,1);
+      }
     }
     // Scenic ambience (water rings, petals, butterflies, fireflies and lantern
     // glow) and the hidden companion are all viewport-culled and freeze under
@@ -1057,15 +1144,24 @@ export class CanvasWorldRenderer implements WorldRenderer {
       c.globalAlpha=0.07;c.fillRect(x-11-shimmer,y+5,22,5);
       c.globalAlpha=1;
     }
-    // The tutorial sign carries its own reading lamp so a new visitor can spot
-    // the explanation without hunting for it.
+    // The tutorial sign is the FIELD GUIDE, so it gets a landmark beacon: a
+    // warm column of light, a broad glow and a slow gold waypoint diamond.
     for(const {x,y,kind} of MARKET_PROPS){
       if(kind!=='sign')continue;
-      if(x<frame.camera.x-70||x>frame.camera.x+width+70||y<frame.camera.y-70||y>frame.camera.y+height+70)continue;
+      if(x<frame.camera.x-120||x>frame.camera.x+width+120||y<frame.camera.y-240||y>frame.camera.y+height+70)continue;
       const flicker=reduced?0:Math.round(Math.sin((frame.time+x*5)/430)*2);
-      const glow=c.createRadialGradient(x+32,y-28,1,x+32,y-28,22+flicker);
-      glow.addColorStop(0,'#f6d99a3a');glow.addColorStop(0.6,'#f0c36f16');glow.addColorStop(1,'#f0c36f00');
-      c.fillStyle=glow;c.fillRect(x+8,y-52,48,48);
+      const beam=c.createLinearGradient(0,y-230,0,y-30);
+      beam.addColorStop(0,'#f6d99a00');beam.addColorStop(0.55,'#f0c36f10');beam.addColorStop(1,'#f6d99a2e');
+      c.fillStyle=beam;c.fillRect(x-16,y-230,32,200);
+      const glow=c.createRadialGradient(x,y-34,2,x,y-34,64+flicker);
+      glow.addColorStop(0,'#fff0b84d');glow.addColorStop(0.45,'#f6d99a2e');glow.addColorStop(1,'#f0c36f00');
+      c.fillStyle=glow;c.fillRect(x-70,y-104,140,140);
+      const bob=reduced?0:Math.round(Math.sin(frame.time/520)*4);
+      const my=y-112+bob;
+      c.fillStyle='#4a3a1f';c.beginPath();c.moveTo(x,my-12);c.lineTo(x+10,my);c.lineTo(x,my+12);c.lineTo(x-10,my);c.closePath();c.fill();
+      c.fillStyle='#f0c36f';c.beginPath();c.moveTo(x,my-9);c.lineTo(x+7,my);c.lineTo(x,my+9);c.lineTo(x-7,my);c.closePath();c.fill();
+      c.fillStyle='#fff0b8';c.fillRect(x-2,my-3,4,6);
+      c.fillStyle='#d7b675';c.fillRect(x-6,y-96+bob,12,3);c.fillRect(x-4,y-92+bob,8,3);c.fillRect(x-2,y-88+bob,4,3);
     }
     if(!reduced)for(const site of EXPLORATION_SITES){
       if(site.kind!=='cave')continue;
