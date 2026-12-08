@@ -85,7 +85,12 @@ export class WorldPresenceClient {
   async restore(position:PresencePosition,avatar:string,appearance:Appearance|null,direction:PresencePlayer['direction']='down'):Promise<PresenceSnapshot>{
     this.options.position={...position};this.options.avatar=avatar;this.options.appearance=appearance;this.options.direction=direction;
     if(this.connecting)await this.connecting.catch(()=>undefined);
-    try{if(!this.closed&&this.playerId)await this.leave();}catch{/* an expired actor still needs a fresh join */}
+    if(this.moveTask)await this.moveTask.catch(()=>undefined);
+    if(!this.closed&&this.playerId){
+      try{await this.request(`/api/worlds/${encodeURIComponent(this.worldId)}/presence/leave`,{});}
+      catch(error){if((error as {code?:string}).code!=='PLAYER_NOT_FOUND')throw error;}
+      this.close();this.playerId='';
+    }
     this.closed=false;
     return this.connect();
   }
