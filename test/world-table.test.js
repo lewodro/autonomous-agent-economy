@@ -86,3 +86,12 @@ test('NPC practice can rematch repeatedly with the same recognizable opponent',a
  await t.act(x,'rematch');await playPractice();assert.equal(t.snapshot(x).match.players[1],'npc-founder');
  await t.act(x,'rematch');assert.equal(t.snapshot(x).status,'playing');
 });
+
+test('rematch rejects unseated callers, unfinished matches, empty tables and invalid lifecycle calls',async()=>{
+ const t=new TableSession(await mkdtemp(path.join(os.tmpdir(),'world-rematch-reject-')));await t.restore();
+ await assert.rejects(()=>t.act(x,'rematch'),/Sit at the table|No finished/); // unseated on empty table
+ await t.act(x,'join',{mode:'human'});await t.act(o,'join',{mode:'human'});
+ await assert.rejects(()=>t.act(x,'rematch'),/No finished/); // ready, not finished
+ await t.act(x,'start');await assert.rejects(()=>t.act(x,'rematch'),/No finished/); // playing
+ await assert.rejects(()=>t.act(stranger,'rematch'),/Sit at the table/); // unseated spectator
+});
