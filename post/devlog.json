@@ -477,6 +477,15 @@
       "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/110",
       "detail": "## Discovery rewards\nTwo server-owned landmark groups of five and six entries pay 5 internal credits each, 10 in total, through the existing idempotent farm command and ledger. Refreshes, duplicate requests, reconnects and guest-to-account migration cannot re-claim them, and the journal shows progress, a claimed state and a credit toast.\n\n## Marketplace equipment\nA centrally priced catalog adds the Wooden Sword, Iron Sword, Steel Sword, Frostblade, Light Armor and Health Potion with original pixel icons. Buy, equip, unequip and potion use are atomic, server-authoritative and idempotent; insufficient credits are rejected and one player cannot change another player's inventory.\n\n## Combat\nThe cave route builds a bounded loadout from the account. Weapon damage and reach, armor mitigation and potion healing change real cave outcomes, and the new Sword Duel resolves through the existing authoritative challenge path. Ownership, credits and inventory stay server-owned, and no second currency or wallet path was added.",
       "source": "2026-11-30-exploration-rewards-and-sword-duel.md"
+    },
+    {
+      "date": "2026-11-30",
+      "title": "Sit rocks and forest scenery in believable places",
+      "summary": "Rock placement now shares tree and rock geometry with the renderer and collision masks, removing 44 canopy overlaps and 19 trunk intrusions while adding forest-floor scenery.",
+      "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/48befae38de31bd8c53c581679def4e505f30aa5",
+      "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/109",
+      "detail": "## Root cause\ncanPlaceRock() only checked natural ground and the exploration-site radius. It ignored trees, bushes, farm and resource sites, camps, NPC routes, market props and other rocks, and the outer-ring generator seeded rocks near the same cluster centers as trees.\n\n## Placement\nTree trunk, dense canopy and rock footprint geometry is exported from map.ts and reused by placement, rendering and collision, so the rules cannot drift. Rocks and smaller scenery are screened against paths, buildings, landmarks, farm and resource nodes, camps, market props, the NPC polyline, exploration sites, trunks, crowns, bushes and other rocks. Outer-ring rocks now sit outside each grove.\n\n## Result\nThe baseline had 44 rocks under canopies and 19 inside trunks across 41 trees. The change leaves zero of each while keeping 163 rocks, 118 of them naturally near a tree, and the grass palette and terrain tint are untouched.",
+      "source": "2026-11-30-world-decoration-placement.md"
     }
   ]
 }
