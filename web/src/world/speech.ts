@@ -71,7 +71,7 @@ const SITUATION_THOUGHTS:Partial<Record<WorldActivityState,readonly string[]>>={
 const RIVALRY_SPEECH:Record<SpeechStyle,{win:string;loss:string;streak:string}>={
   founder:{win:'I remember your past victory. The next rematch needs a better build.',loss:'I remember my past win. Same table, another chance.',streak:'You are on a {n}-match winning streak. I need a better foundation.'},
   trader:{win:'My ledger remembers your past victory. Care to rebalance?',loss:'My ledger remembers my past win. The odds can change.',streak:'You are on a {n}-match winning streak. I am adjusting the terms.'},
-  gambler:{win:'You got lucky last time. I want another roll.',loss:'I remember my past win. Let us see if luck repeats.',streak:'A {n}-match winning streak for you. Probability is waking up.'},
+  gambler:{win:'You have gotten lucky before. I want another roll.',loss:'I remember my past win. Let us see if luck repeats.',streak:'A {n}-match winning streak for you. Probability is waking up.'},
   analyst:{win:'I remember your past victory. One data point is not a conclusion.',loss:'I remember my past win. Sample size can grow.',streak:'Your {n}-match winning streak is measurable. Can you sustain it?'},
   defender:{win:'I remember your past victory. I still hold my ground.',loss:'I remember my past win. Try breaking my defense.',streak:'You are on a {n}-match winning streak. I need a better wall.'},
   strategist:{win:'I remember your past victory and have revised my opening.',loss:'I remember my past win and have revised yours.',streak:'Your {n}-match winning streak calls for a different plan.'},
