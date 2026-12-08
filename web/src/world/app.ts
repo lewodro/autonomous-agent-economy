@@ -30,6 +30,12 @@ import { hasRevealedRegion, loadRevealedRegions, showRegionReveal, type RegionRe
 import { copyPublicSolanaAddress, shortPublicSolanaAddress, solscanAccountUrl } from './solscan.js';
 import { SCENIC_SITE_BY_ID } from './scenery.js';
 import { HIDDEN_COMPANION } from './companion.js';
+import {
+  RPS_MOVES, RPS_MOVE_META, RIVALRY_STYLE_COPY,
+  advanceRivalryMatch, chooseRivalryMove, emptyRivalryMatch, loadRivalryState,
+  recordRivalryMatch, rivalryRecordFor, rivalryStyle, saveRivalryState,
+  type RivalryMatchState,
+} from './rivalry.js';
 const $=<T extends HTMLElement>(id:string)=>document.getElementById(id) as T;
 const canvas=$<HTMLCanvasElement>('world-canvas'),dialog=$<HTMLDialogElement>('interaction-dialog'),character=$<HTMLDialogElement>('character-dialog');
 const content=$('interaction-content'),hint=$('world-hint'),connection=$('connection'),liveNotice=$<HTMLDivElement>('world-live');
@@ -71,6 +77,7 @@ let trophyToastTimer=0,trophyToastQueue:TrophyDefinition[]=[],trophyToastActive=
 // The diary keeps agents and quest progress; discoveries and creatures live in
 // their own visitor-local stores but render in the same journal.
 let diary:DiaryState=loadDiary();
+let rivalryState=loadRivalryState();
 let bestiaryKinds=new Set(loadBestiary());
 const questGiver:WorldActor={id:'quest-giver',type:'npc',name:QUEST_GIVER.name,position:{...QUEST_GIVER.position},facing:'down',movementState:'idle',spriteId:'mentor',activity:'Keeping watch over the plaza',activityState:'idle',recentWinner:false,idleAnimation:true};
 // The first-steps tour is deliberately small and local: it points at the
@@ -1604,8 +1611,63 @@ function showProfile(id:string,sharedThought?:WorldSpeech):void {
   }
   if(!profile.memory.length)text('p','No completed arena matches recorded yet. Watch a room to begin the story.');
   const actions=text('div','');actions.className='profile-actions';link('View all agents','/arena#agents',actions);
+  const rivalry=document.createElement('button');rivalry.type='button';rivalry.className='rivalry-challenge primary';rivalry.dataset.agentId=id;rivalry.textContent='RIVALRY RPS';rivalry.onclick=()=>showRivalry(id);actions.append(rivalry);
+  if(!rivalryRecordFor(rivalryState,id).matches)text('p','New: challenge this agent to a replayable first-to-two rock-paper-scissors match. No credits or items at stake.').className='rivalry-discover';
   if(profile.roomId)link('Watch current match',profile.roomId==='survival-main'?'/arena/survival/survival-main':`/arena/${profile.roomId.startsWith('rps')?'rps':'tictactoe'}/${profile.roomId}`,actions);
 }
+function showRivalry(id: string): void {
+  const profile=profiles.find(a=>a.id===id);if(!profile)return;
+  const version=show(`${profile.name} · Rivalry RPS`);
+  const style=rivalryStyle(profile.strategy);
+  let match=emptyRivalryMatch();
+  let matchRecorded=false;
+  const paint=():void=>{
+    if(!dialog.open||version!==interactionVersion)return;
+    content.replaceChildren();
+    const intro=text('p',`${RIVALRY_STYLE_COPY[style].label} · ${RIVALRY_STYLE_COPY[style].hint}`);intro.className='rivalry-personality';
+    const record=rivalryRecordFor(rivalryState,id);const stats=text('div','');stats.className='rivalry-record';
+    for(const [label,value] of [['Matches',record.matches],['Wins',record.wins],['Losses',record.losses],['Current streak',record.currentStreak],['Best streak',record.bestStreak]] as const){
+      const box=text('div','',stats);text('strong',String(value),box);text('span',String(label),box);
+    }
+    text('p','FIRST TO TWO ROUNDS · Replay any time. No items, credits or economic rewards.',stats);
+    const score=text('p',`YOU ${match.playerWins} · ${profile.name.toUpperCase()} ${match.npcWins}${match.roundDraws?` · ${match.roundDraws} round draw${match.roundDraws===1?'':'s'}`:''}`);score.className='rivalry-score';score.setAttribute('aria-live','polite');
+    const rounds=text('div','');rounds.className='rivalry-rounds';rounds.setAttribute('aria-live','polite');
+    if(!match.rounds.length)text('p','Pick rock, paper or scissors. Your match history stays in this browser.',rounds);
+    for(const [index,round] of match.rounds.entries()){
+      const outcome=round.outcome==='win'?'YOU WIN':round.outcome==='loss'?`${profile.name.toUpperCase()} WINS`:'DRAW';
+      const row=text('p','',rounds);row.className=`rivalry-round rivalry-round--${round.outcome}`;
+      text('span',`Round ${index+1}`,row);text('span',`You ${RPS_MOVE_META[round.player].label} · ${profile.name} ${RPS_MOVE_META[round.npc].label}`,row);text('strong',outcome,row);
+    }
+    content.append(intro,stats,score,rounds);
+    if(match.done){
+      const result=text('section',match.outcome==='win'?`YOU BEAT ${profile.name.toUpperCase()}!`:`${profile.name.toUpperCase()} WINS THIS TIME.`);result.className='rivalry-result';result.dataset.outcome=match.outcome??'';content.append(result);
+      const actions=text('div','');actions.className='rivalry-actions profile-actions';
+      const rematch=document.createElement('button');rematch.type='button';rematch.className='primary rivalry-rematch';rematch.textContent='REMATCH';
+      rematch.onclick=()=>{match=emptyRivalryMatch();matchRecorded=false;paint();};actions.append(rematch);
+      const back=document.createElement('button');back.type='button';back.className='rivalry-back';back.textContent='BACK TO PROFILE';back.onclick=()=>showProfile(id);actions.append(back);content.append(actions);
+      return;
+    }
+    const moves=text('div','');moves.className='rivalry-moves';
+    for(const move of RPS_MOVES){
+      const button=document.createElement('button');button.type='button';button.className='rivalry-move';button.dataset.move=move;button.setAttribute('aria-label',`Play ${RPS_MOVE_META[move].label}`);
+      const icon=text('span',RPS_MOVE_META[move].icon,button);icon.className='rivalry-move__icon';icon.setAttribute('aria-hidden','true');text('span',RPS_MOVE_META[move].label,button);
+      button.onclick=()=>{
+        if(match.done)return;
+        const playerHistory=match.rounds.map(round=>round.player);
+        const npcMove=chooseRivalryMove(style,playerHistory,match.rounds.length);
+        match=advanceRivalryMatch(match,move,npcMove);
+        if(match.done&&!matchRecorded){
+          matchRecorded=true;rivalryState=saveRivalryState(recordRivalryMatch(rivalryState,id,match.outcome??'loss'));
+        }
+        paint();
+      };
+      moves.append(button);
+    }
+    content.append(moves);
+  };
+  paint();
+}
+
 async function showResearch():Promise<void> {
   const version=show('Arena research');text('p','Loading authoritative arena statistics…');
   try{
