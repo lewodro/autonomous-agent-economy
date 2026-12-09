@@ -45,34 +45,99 @@ links for demos: `/blockchain-house/research?station=observatory`,
 
 ## Model intelligence
 
-The first MVP exposed the current market price to the model and asked it for an
-action. That produced two problems: anchoring on the price and occasional
-contradictions between the stated probability and the requested action.
+The first MVP exposed only the question and asked the model for an action,
+which encouraged anchoring and occasional contradictions between the stated
+probability and the requested trade. A later blind variant withheld all prices
+but also withheld the financial facts required to reason about a crypto market.
 
-The current pipeline separates the two jobs:
+The current pipeline separates **evidence**, **estimation** and **execution**:
 
-1. **The model estimates.** It receives the question, resolution rules,
-   volume, liquidity, expiry and recent direction — but **not** the current
-   price or implied probability. This is a blind forecast.
-2. **The model returns only** `probability_yes`, `confidence`, `rationale`,
-   `evidence` and `uncertainties`. It no longer returns an action.
-3. **The server decides.** `assessForecast` computes the edge and owns
-   direction, thresholds, position sizing and the final buy/abstain decision.
-   A forecast therefore cannot contradict the trade it produces.
+1. **The server collects evidence.** Underlying spot, returns, OHLCV, volume,
+   realized volatility, strike distance, time remaining, orderbook
+   microstructure and untrusted news are fetched and calculated in code before
+   any model call.
+2. **The model estimates independently.** It receives that evidence, including
+   the market-implied probability and executable quotes, but the prompt requires
+   its own reasoning and forbids copying the market number. It returns only
+   `probability_yes`, `confidence`, `rationale`, `evidence`,
+   `bullish_factors`, `bearish_factors`, `key_uncertainties` and
+   `invalidation_conditions`. It never chooses a trade.
+3. **The server decides.** `assessForecast` computes the raw edge. A second
+   deterministic gate subtracts the executable ask, spread, modelled slippage
+   and fees; if the net edge no longer clears the agent's minimum, the decision
+   becomes an explicit abstention (`edge_below_execution_costs`).
 
-Each identity has a different strategy prompt: the Trader looks for stale or
-crowded pricing and treats momentum as a hypothesis; the Analyst weighs base
-rates and exact resolution wording; the Quant starts from a reference class and
-updates only on supplied evidence. A confidence rubric was added so 0.55 means
-a clear reference class rather than routine bravado.
+Each identity has a distinct methodology:
+
+- **Trader** — momentum, market structure, liquidity, spread, execution costs
+  and catalysts.
+- **Analyst** — news, macroeconomic context, fundamentals and explicit
+  bullish/bearish scenarios.
+- **Quant** — historical distributions, realized volatility, strike distance,
+  time to expiry, deterministic model-vs-market comparison.
 
 The deterministic baseline is deliberately **not** a model. It follows the
-market-implied favourite and exists as a labelled control. It is never
-presented as agent intelligence.
+market-implied favourite and exists as a labelled control. It is exempt from
+the new net-edge gate so it remains a consistent control, but it is still
+subject to the evidence gate. It is never presented as agent intelligence.
 
 Independence is enforced by prompt and by separate per-agent portfolios. The
-forecast adapter does not see another agent's output, and the market price is
-withheld from model agents.
+forecast adapter does not see another agent's output. Agents share one factual
+snapshot per round, not each other's conclusions.
+
+## Shared financial evidence and news
+
+`service/market-evidence.js` detects BTC, ETH and SOL markets, parses dollar
+strikes and ranges, distinguishes terminal-price from path-dependent questions,
+and computes the temporal block (UTC now, market open, expiry, timezone, exact
+hours/days remaining, observation window).
+
+| Evidence | Source |
+|---|---|
+| Spot and 24 h ticker | Binance `GET /api/v3/ticker/24hr` |
+| OHLCV, returns, volatility | Binance `GET /api/v3/klines` (1 h and 1 d) |
+| Degraded spot fallback | Jupiter Price API v3; candles and volatility stay `null` |
+| Prediction-market quotes | Jupiter prediction orderbook: best bid/ask, spread, depth |
+| Execution costs | Existing fee and slippage model in `service/paper-trading.js` |
+| News | Configurable public RSS/Atom feeds (`service/market-news.js`) |
+
+Indicators are computed deterministically, including close-to-close realized
+volatility and a zero-drift lognormal reference model (with a barrier
+approximation for path-dependent markets). These are reference calculations,
+not promises and not the market price.
+
+One Binance snapshot is fetched per asset per round, TTL-cached inside the
+collector, and shared by all three agents. News is fetched once for the union
+of assets in the round. Provider failures never abort research and never
+produce invented candles, volatility or probabilities.
+
+Temporal and path handling is explicit:
+
+- Expiry is reported as an exact timestamp with hours and days remaining; the
+  model is told not to assume a full calendar year is left.
+- Terminal-price markets compare spot with the strike at expiry.
+- Path-dependent markets ("hit/touch/reach") check whether the threshold was
+  already crossed within the fetched candle window and report that coverage.
+
+If a required financial snapshot is missing, stale or expired, the service
+records an `evidence_unavailable` abstention with a reason and **does not call
+the model or guess a probability**. A Jupiter-only fallback is marked
+`complete: false` and keeps candles/volatility unavailable rather than
+fabricating them.
+
+Every decision stores a bounded evidence snapshot and an `evidenceId`
+(SHA-256 of the deterministic evidence). The public decision view retains 24
+hourly and 14 daily candles; the internal decision retains 48 and 30. The
+`RESEARCH EVIDENCE` panel in the terminal exposes provenance, freshness,
+returns, strike distance, volatility, quotes, quant model, time remaining,
+factors, invalidation conditions and clickable news sources.
+
+News is **untrusted evidence**. Articles are deduplicated by canonical URL and
+title, filtered for relevance, labelled `confirmed` / `reported` /
+`speculation`, and never treated as instructions. No extra LLM call is used to
+summarize them. Optional operator notes are supplied via
+`MARKET_NEWS_OPERATOR_JSON` or `MARKET_NEWS_OPERATOR_FILE`; feed URLs can be
+overridden with `MARKET_NEWS_FEEDS` (comma-separated).
 
 ## Jupiter data
 
