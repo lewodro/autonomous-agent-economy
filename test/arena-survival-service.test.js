@@ -49,6 +49,13 @@ test('authoritative Survival service checkpoints, recovers, records research, an
   const profile=survival.mergeProfiles(profiles()).find(agent=>agent.id===current.leader_id);
   assert.equal(profile.survival.latest_placement,1);
   assert.equal(profile.survival.average_placement,1);
+  assert.equal(profile.survival.best_placement,1);
+  assert.equal(profile.survival.top3,1);
+  assert.equal(profile.survival.current_win_streak,1);
+  assert.equal(profile.survival.best_win_streak,1);
+  const runnerUp=survival.mergeProfiles(profiles()).find(agent=>agent.id!==current.leader_id);
+  assert.ok(runnerUp.survival.best_placement>=1&&runnerUp.survival.best_placement<=20);
+  assert.equal(runnerUp.survival.current_win_streak,0);
 
   const firstMatch=current.match_id;
   const historyBefore=structuredClone(survival.saved.history);

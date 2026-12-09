@@ -36,6 +36,7 @@ import {
   recordRivalryMatch, rivalryRecordFor, rivalryStyle, saveRivalryState,
   type RivalryMatchState,
 } from './rivalry.js';
+import { publishGameplay, syncGameplayProfile } from './gameplay-profile.js';
 const $=<T extends HTMLElement>(id:string)=>document.getElementById(id) as T;
 const canvas=$<HTMLCanvasElement>('world-canvas'),dialog=$<HTMLDialogElement>('interaction-dialog'),character=$<HTMLDialogElement>('character-dialog');
 const content=$('interaction-content'),hint=$('world-hint'),connection=$('connection'),liveNotice=$<HTMLDivElement>('world-live');
@@ -78,6 +79,7 @@ let trophyToastTimer=0,trophyToastQueue:TrophyDefinition[]=[],trophyToastActive=
 // their own visitor-local stores but render in the same journal.
 let diary:DiaryState=loadDiary();
 let rivalryState=loadRivalryState();
+void syncGameplayProfile().then(profile=>{if(profile)rivalryState=loadRivalryState();});
 let bestiaryKinds=new Set(loadBestiary());
 const questGiver:WorldActor={id:'quest-giver',type:'npc',name:QUEST_GIVER.name,position:{...QUEST_GIVER.position},facing:'down',movementState:'idle',spriteId:'mentor',activity:'Keeping watch over the plaza',activityState:'idle',recentWinner:false,idleAnimation:true};
 // The first-steps tour is deliberately small and local: it points at the
@@ -1665,6 +1667,7 @@ function showRivalry(id: string): void {
         match=advanceRivalryMatch(match,move,npcMove);
         if(match.done&&!matchRecorded){
           matchRecorded=true;rivalryState=saveRivalryState(recordRivalryMatch(rivalryState,id,match.outcome??'loss'));
+          void publishGameplay({action:'rivalry',agent_id:id,record:rivalryRecordFor(rivalryState,id)});
         }
         paint(move);
       };

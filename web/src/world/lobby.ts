@@ -1,9 +1,11 @@
 import { HttpArenaGateway, type AgentProfile, type ArenaRoom, type ArenaStatistics, type ArenaStreak, type LiveDuel, type LiveDuelBoard, type MatchRecord } from './gateway.js';
 import { acceptsSurvivalUpdate, loadSurvivalSnapshot, SurvivalRenderer, hitTest, type Selection, type SurvivalEvent, type SurvivalSnapshot } from './survival.js';
 import { loadFollowing, saveFollowing, toggleFollowing } from './following.js';
+import { loadPreferences, publishGameplay, publishPreference, syncGameplayProfile } from './gameplay-profile.js';
+import { SCOUT_LIMIT, loadScoutState, saveScoutState, scoutRecord, settleScouts, toggleScoutPick } from './scouting.js';
 const gateway=new HttpArenaGateway(),rooms=document.getElementById('rooms')!,status=document.getElementById('lobby-status')!,agents=document.getElementById('arena-agents')!;
 const survivalView=document.getElementById('survival-view')!,roomsView=document.getElementById('rooms-view')!;
-const survivalRoster=document.getElementById('survival-roster')!,survivalResult=document.getElementById('survival-result')!;
+const survivalRoster=document.getElementById('survival-roster')!,survivalResult=document.getElementById('survival-result')!,survivalScout=document.getElementById('survival-scout')!;
 const feedList=document.getElementById('arena-feed-list')!,feedStatus=document.getElementById('arena-feed-status')!;
 const followingList=document.getElementById('following-list') as HTMLElement;
 const followingEmpty=document.getElementById('following-empty') as HTMLElement;
@@ -15,8 +17,8 @@ const rivalryEmpty=document.getElementById('rivalry-empty') as HTMLElement;
 const rivalriesStatus=document.getElementById('rivalries-status') as HTMLElement;
 const reduceMotion=window.matchMedia('(prefers-reduced-motion: reduce)');
 let stopped=false;window.addEventListener('pagehide',()=>stopped=true);
-let gameMode='survival',modeReady=false,snapshot:SurvivalSnapshot|undefined,selection:Selection|undefined,survivalRenderer:SurvivalRenderer|undefined;
-let followed=new Set(loadFollowing()),followingOnly=false,statsCache:ArenaStatistics|undefined,profileCache:AgentProfile[]=[];
+let gameMode='survival',modeReady=false,snapshot:SurvivalSnapshot|undefined,selection:Selection|undefined,survivalRenderer:SurvivalRenderer|undefined,preferredFocus:string|undefined;
+let followed=new Set(loadFollowing()),followingOnly=false,statsCache:ArenaStatistics|undefined,profileCache:AgentProfile[]=[],scoutState=loadScoutState();
 let followingSignature='',rivalrySignature='';
 const survivalCanvas=document.getElementById('survival-field') as HTMLCanvasElement;
 const survivalStatus=document.getElementById('survival-status')!;
@@ -70,7 +72,7 @@ const EVENT_TAGS:Record<string,string>={
   SurvivalMatchStarted:'START',SurvivalMatchCompleted:'RESULT',AgentSpawned:'SPAWN',TargetSelected:'TARGET',
   TargetChanged:'TARGET',ChaseStarted:'CHASE',AttackStarted:'ATTACK',AttackLanded:'HIT',DamageTaken:'DAMAGE',
   RetreatStarted:'RETREAT',AgentCornered:'CORNER',AgentEscaped:'ESCAPE',AgentEliminated:'OUT',
-  WinnerDeclared:'WINNER',ResearchUpdated:'RESEARCH',
+  LeaderChanged:'LEADER',WinnerDeclared:'WINNER',ResearchUpdated:'RESEARCH',
 };
 function pushFeed(entry:FeedEntry):void{
   if(feedKeys.has(entry.key))return;
@@ -122,10 +124,10 @@ function observeSurvivalEvents(s:SurvivalSnapshot):void{
 /* ---------------------------------------------------------------
    Survival participant strip: real sprites, health and eliminations.
    --------------------------------------------------------------- */
-const rosterChips=new Map<string,HTMLElement>();
+const rosterChips=new Map<string,HTMLButtonElement>();
 let rosterSignature='';
 function paintRoster(s:SurvivalSnapshot):void{
-  const signature=`${s.match_id}|${s.agents.map(agent=>`${agent.id}:${agent.status}:${agent.hp}`).join(',')}`;
+  const signature=`${s.match_id}|${s.agents.map(agent=>`${agent.id}:${agent.status}:${agent.hp}`).join(',')}|${selection?.kind||''}:${selection?.id||''}`;
   if(signature===rosterSignature)return;
   rosterSignature=signature;
   const seen=new Set<string>();
@@ -133,7 +135,7 @@ function paintRoster(s:SurvivalSnapshot):void{
     for(const agent of s.agents){
       seen.add(agent.id);let chip=rosterChips.get(agent.id);
       if(!chip){
-        chip=document.createElement('div');chip.className='roster-chip is-entering';chip.dataset.rosterAgent=agent.id;
+        chip=document.createElement('button');chip.type='button';chip.className='roster-chip is-entering';chip.dataset.rosterAgent=agent.id;
         const img=document.createElement('img');img.src='/'+agent.sprite;img.alt='';img.width=30;img.height=30;img.decoding='async';
         const body=document.createElement('div');body.className='roster-chip__body';
         const name=document.createElement('span');const bar=document.createElement('i');const fill=document.createElement('b');
@@ -146,11 +148,50 @@ function paintRoster(s:SurvivalSnapshot):void{
       chip.querySelector<HTMLElement>('i b')!.style.width=`${Math.round(ratio*100)}%`;
       chip.classList.toggle('is-eliminated',agent.status==='eliminated'||agent.status==='spectating');
       chip.classList.toggle('is-hurt',agent.status!=='eliminated'&&ratio<=.3);
-      chip.setAttribute('aria-label',`${agent.name}: ${agent.status}, ${agent.hp} of ${agent.max_hp} HP`);
-      chip.title=`${agent.name} · ${agent.status} · ${agent.hp}/${agent.max_hp} HP`;
+      chip.setAttribute('aria-label',`Inspect ${agent.name}: ${agent.status}, ${agent.hp} of ${agent.max_hp} HP`);
+      chip.setAttribute('aria-pressed',String(selection?.kind==='agent'&&selection.id===agent.id));
+      chip.title=`${agent.name} · ${agent.insight?.archetype||agent.strategy} · ${agent.status} · ${agent.hp}/${agent.max_hp} HP`;
     }
     for(const [id,chip] of rosterChips)if(!seen.has(id)){chip.remove();rosterChips.delete(id);}
   });
+}
+
+/* ---------------------------------------------------------------
+   Scouting activity. Picks are settled only from real final
+   placements in the authoritative finished snapshot.
+   --------------------------------------------------------------- */
+let scoutSignature='';
+function paintScout(s:SurvivalSnapshot):void{
+  if(s.status==='finished'){
+    const placements=new Map(s.agents.map(agent=>[agent.id,agent.metrics.final_placement]));
+    scoutState=saveScoutState(settleScouts(scoutState,s.match_id,placements));
+  }
+  const record=scoutRecord(scoutState,s.match_id);
+  const signature=`${s.match_id}|${record.picks.map(pick=>pick.agentId).join(',')}|${record.finished}|${scoutState.stats.matches}:${scoutState.stats.best}`;
+  if(signature===scoutSignature)return;
+  scoutSignature=signature;
+  survivalScout.replaceChildren();
+  const head=document.createElement('div');head.className='survival-scout__head';
+  const label=document.createElement('p');label.className='eyebrow';label.textContent=`SCOUT PICKS · ${record.picks.length}/${SCOUT_LIMIT}`;
+  const stats=document.createElement('span');stats.className='survival-scout__record';
+  stats.textContent=`${scoutState.stats.matches} matches · ${scoutState.stats.winners} winners called · ${scoutState.stats.top3} top-3 · best ${scoutState.stats.best}`;
+  head.append(label,stats);survivalScout.append(head);
+  const slots=document.createElement('div');slots.className='survival-scout__slots';
+  if(!record.picks.length){const hint=document.createElement('p');hint.className='survival-scout__hint';hint.textContent='Select an agent on the field, then press SCOUT in the match monitor.';slots.append(hint);}
+  for(const pick of record.picks){
+    const result=record.results.find(value=>value.agentId===pick.agentId);
+    const button=document.createElement('button');button.type='button';button.className='survival-scout__pick';button.dataset.scoutId=pick.agentId;button.disabled=record.finished;
+    button.textContent=`${pick.name}${result?` · ${result.placement===1?'WINNER':result.placement?`#${result.placement}`:'UNPLACED'}`:''}`;
+    button.setAttribute('aria-label',`${record.finished?'Settled pick':'Remove pick'}: ${pick.name}`);
+    slots.append(button);
+  }
+  survivalScout.append(slots);
+  if(record.finished){
+    const result=document.createElement('p');result.className='survival-scout__result';
+    const winners=record.results.filter(value=>value.hit).length,top3=record.results.filter(value=>value.top3).length;
+    result.textContent=`Scout report settled · ${winners} winner${winners===1?'':'s'} · ${top3} top-3 · score ${record.score}`;
+    survivalScout.append(result);
+  }
 }
 
 /* ---------------------------------------------------------------
@@ -185,13 +226,14 @@ function applyMode(mode:string):void{
   if(!survival){for(const card of rooms.querySelectorAll<HTMLElement>('.room-card'))card.hidden=!card.id.startsWith(mode==='rps'?'room-rps-':'room-ttt-');}
   else if(snapshot)paintSurvival();
 }
-function setMode(mode:string):void{
+function setMode(mode:string,publish=true):void{
   const survival=mode==='survival';
   const nextView=survival?survivalView:roomsView;
   const previousView=survival?roomsView:survivalView;
   for(const button of document.querySelectorAll<HTMLButtonElement>('[data-game-mode]'))button.setAttribute('aria-pressed',String(button.dataset.gameMode===mode));
   const changed=mode!==gameMode;
   gameMode=mode;
+  if(publish)publishPreference('arenaMode',mode as 'survival'|'rps'|'tictactoe');
   if(!changed||!modeReady||reduceMotion.matches){applyMode(mode);modeReady=true;return;}
   modeReady=true;
   previousView.classList.remove('is-entering');
@@ -287,6 +329,7 @@ function renderRivalries():void{
 }
 function toggleFollow(id:string):void{
   followed=new Set(saveFollowing(toggleFollowing([...followed],id)));
+  publishGameplay({action:'watchlist',agents:[...followed]});
   renderAgentFollowState();renderFollowing();renderLiveBoard();
 }
 for(const container of [agents,followingList])container.addEventListener('click',event=>{
@@ -298,27 +341,61 @@ followingToggle.addEventListener('click',()=>{
   followingOnly=!followingOnly;
   followingToggle.setAttribute('aria-pressed',String(followingOnly));
   followingToggle.classList.toggle('is-active',followingOnly);
+  publishPreference('followingOnly',followingOnly);
   liveSignature='';renderLiveBoard();
 });
 function paintSurvival():void{
-  if(!snapshot)return;flashStat('survival-alive',`${snapshot.agents.filter(a=>a.status==='alive').length} / ${snapshot.agents.length}`);
+  if(!snapshot)return;
+  if(!selection&&preferredFocus){const focused=snapshot.agents.find(agent=>agent.id===preferredFocus&&agent.status==='alive');if(focused)selection={kind:'agent',id:focused.id};preferredFocus=undefined;}
+  flashStat('survival-alive',`${snapshot.agents.filter(a=>a.status==='alive').length} / ${snapshot.agents.length}`);
   const leader=snapshot.agents.find(a=>a.id===snapshot!.leader_id);
   flashStat('survival-round',String(snapshot.round).padStart(2,'0'));flashStat('survival-fights',String(snapshot.engagements.filter(e=>e.status==='fighting').length));
   flashStat('survival-leader',leader?.name||'—');flashStat('survival-eliminated',String(snapshot.agents.filter(a=>a.status==='eliminated').length));
   const overlay=document.getElementById('survival-overlay')!;overlay.hidden=true;survivalStatus.textContent=`${snapshot.status.toUpperCase()}${snapshot.status==='finished'&&leader?' · WINNER '+leader.name:''} · MATCH ${snapshot.match_id} · SEQ ${snapshot.sequence}`;
   survivalRenderer??=new SurvivalRenderer(survivalCanvas);survivalRenderer.render(snapshot,selection);
-  paintRoster(snapshot);paintResult(snapshot);observeSurvivalEvents(snapshot);
+  paintRoster(snapshot);paintResult(snapshot);paintScout(snapshot);observeSurvivalEvents(snapshot);
   if(selection?.kind==='agent'){
     const a=snapshot.agents.find(agent=>agent.id===selection!.id);if(!a){selection=undefined;return;}
     const target=snapshot.agents.find(v=>v.id===a.target_id),m=a.metrics,insight=a.insight;
-    inspector(a.name.toUpperCase(),[`Strategy: ${a.strategy}`,`HP: ${a.hp} / ${a.max_hp}`,`State: ${insight?.state||a.status}`,`Objective: ${insight?.objective||'Survive the arena'}`,`Target: ${target?.name||'None'}`,`Decision: ${insight?.decision||a.recent_action}`,`Reason: ${insight?.reason||'No decision recorded'}`,`Threat: ${insight?.threat||'Unknown'}`,...(insight?.recent_events||[]).slice(-3).reverse().map(event=>`Event: ${event}`),`Research: ${a.research||'No recent structured research.'}`,`Record: ${a.wins} wins · ${a.losses} losses`,...(m?[`Combat: ${m.attacks_landed} hits · ${m.damage_dealt} dealt · ${m.damage_taken} taken`,`Survival: ${m.time_alive} rounds · ${m.retreat_count} retreats · ${m.times_cornered} cornered · ${m.escapes} escapes`,`Placement: ${m.final_placement===null?'in progress':`#${m.final_placement}`}`]:[])],`/world?agent=${encodeURIComponent(a.id)}`);
+    inspector(a.name.toUpperCase(),[`Strategy: ${a.strategy}`,`HP: ${a.hp} / ${a.max_hp}`,`State: ${insight?.state||a.status}`,`Style: ${insight?.archetype||'Unknown'}`,`Objective: ${insight?.objective||'Survive the arena'}`,`Target: ${target?.name||'None'}`,`Decision: ${insight?.decision||a.recent_action}`,`Reason: ${insight?.reason||'No decision recorded'}`,`Threat: ${insight?.threat||'Unknown'}`,...(insight?.recent_events||[]).slice(-3).reverse().map(event=>`Event: ${event}`),`Research: ${a.research||'No recent structured research.'}`,`Record: ${a.wins} wins · ${a.losses} losses`,...(m?[`Combat: ${m.attacks_landed} hits · ${m.damage_dealt} dealt · ${m.damage_taken} taken`,`Survival: ${m.time_alive} rounds · ${m.retreat_count} retreats · ${m.times_cornered} cornered · ${m.escapes} escapes`,`Placement: ${m.final_placement===null?'in progress':`#${m.final_placement}`}`]:[])],`/world?agent=${encodeURIComponent(a.id)}`);
+    const follow=document.createElement('button');follow.type='button';follow.className='agent-card__follow';follow.dataset.followId=a.id;follow.dataset.followName=a.name;
+    paintFollowButton(follow,a.id,a.name);
+    const scoutRecordNow=scoutRecord(scoutState,snapshot.match_id),picked=scoutRecordNow.picks.some(pick=>pick.agentId===a.id);
+    const scout=document.createElement('button');scout.type='button';scout.className='survival-scout-button';scout.dataset.scoutId=a.id;
+    scout.textContent=scoutRecordNow.finished?'SCOUTING CLOSED':picked?'REMOVE PICK':scoutRecordNow.picks.length>=SCOUT_LIMIT?'PICKS FULL':'SCOUT';
+    scout.disabled=scoutRecordNow.finished||(!picked&&scoutRecordNow.picks.length>=SCOUT_LIMIT);
+    document.getElementById('survival-inspector-body')!.append(follow,scout);
   }else if(selection?.kind==='fight'){
     const e=snapshot.engagements.find(f=>f.id===selection!.id);if(!e){selection=undefined;return;}
     const a=snapshot.agents.find(v=>v.id===e.attacker_id)!,b=snapshot.agents.find(v=>v.id===e.target_id)!;
-    inspector(`${a.name.toUpperCase()} VS ${b.name.toUpperCase()}`,[`${a.name}: ${a.hp} / ${a.max_hp} HP · ${e.status}`,`${b.name}: ${b.hp} / ${b.max_hp} HP · ${e.status}`,`Recent damage: ${e.recent_damage??'—'}`,...e.recent_actions.slice(-4)]);
-  }else inspector('LIVE SURVIVAL MATCH',[`Match ${snapshot.match_id} · round ${snapshot.round}`,`${snapshot.engagements.length} active engagements`,...snapshot.events.slice(-5).reverse().map(event=>`R${event.round} · ${event.summary}`)]);
+    inspector(`${a.name.toUpperCase()} VS ${b.name.toUpperCase()}`,[`${a.name}: ${a.hp} / ${a.max_hp} HP · ${e.status} · ${a.insight?.archetype||a.strategy}`,`${b.name}: ${b.hp} / ${b.max_hp} HP · ${e.status} · ${b.insight?.archetype||b.strategy}`,`Recent damage: ${e.recent_damage??'—'}`,...e.recent_actions.slice(-4)]);
+  }else{
+    const alive=snapshot.agents.filter(agent=>agent.status==='alive');
+    const leader=snapshot.agents.find(agent=>agent.id===snapshot!.leader_id);
+    const hunter=[...alive].sort((x,y)=>y.metrics.eliminations-x.metrics.eliminations||y.metrics.damage_dealt-x.metrics.damage_dealt)[0];
+    const fight=snapshot.engagements.filter(value=>value.status==='fighting').map(value=>{const a=snapshot!.agents.find(agent=>agent.id===value.attacker_id),b=snapshot!.agents.find(agent=>agent.id===value.target_id);return a&&b?{a,b,d:Math.hypot(a.x-b.x,a.y-b.y)}:null;}).filter((value):value is {a:SurvivalSnapshot['agents'][number];b:SurvivalSnapshot['agents'][number];d:number}=>Boolean(value)).sort((x,y)=>x.d-y.d)[0];
+    inspector('LIVE SURVIVAL MATCH',[
+      `Match ${snapshot.match_id} · round ${snapshot.round} · ${alive.length} alive · ${snapshot.engagements.length} active engagements`,
+      leader?`Leader: ${leader.name} (${leader.insight?.archetype||leader.strategy}) · ${leader.hp} HP · ${leader.metrics.eliminations} eliminations`:'No leader yet',
+      hunter&&hunter.metrics.eliminations?`Most eliminations: ${hunter.name} · ${hunter.metrics.eliminations}`:'No eliminations yet',
+      fight?`Closest fight: ${fight.a.name} vs ${fight.b.name} · ${Math.round(fight.d)} units apart`:'No active fights',
+      ...snapshot.events.slice(-5).reverse().map(event=>`R${event.round} · ${event.summary}`)]);
+  }
 }
-survivalCanvas.addEventListener('pointerdown',event=>{if(!snapshot)return;const p=survivalRenderer?.point(event,snapshot);if(!p)return;selection=hitTest(snapshot,p.x,p.y,survivalRenderer?.positions());paintSurvival();});
+survivalCanvas.addEventListener('pointerdown',event=>{if(!snapshot)return;const p=survivalRenderer?.point(event,snapshot);if(!p)return;selection=hitTest(snapshot,p.x,p.y,survivalRenderer?.positions());if(selection?.kind==='agent')publishPreference('survivalFocus',selection.id);paintSurvival();});
+survivalRoster.addEventListener('click',event=>{const target=event.target;if(!(target instanceof Element))return;const chip=target.closest<HTMLElement>('[data-roster-agent]');if(!chip||!snapshot)return;selection={kind:'agent',id:chip.dataset.rosterAgent!};publishPreference('survivalFocus',selection.id);paintSurvival();});
+document.getElementById('survival-inspector-body')!.addEventListener('click',event=>{
+  const target=event.target;if(!(target instanceof Element))return;
+  const scout=target.closest<HTMLButtonElement>('[data-scout-id]');
+  if(scout&&snapshot){
+    event.preventDefault();
+    const agent=snapshot.agents.find(value=>value.id===scout.dataset.scoutId);
+    if(agent){scoutState=saveScoutState(toggleScoutPick(scoutState,snapshot.match_id,{agentId:agent.id,name:agent.name}));paintSurvival();}
+    return;
+  }
+  const button=target.closest<HTMLButtonElement>('[data-follow-id]');if(!button)return;
+  event.preventDefault();toggleFollow(button.dataset.followId!);paintFollowButton(button,button.dataset.followId!,button.dataset.followName);
+});
 async function refreshSurvival():Promise<void>{
   if(stopped)return;
   try{const next=await loadSurvivalSnapshot();if(acceptsSurvivalUpdate(snapshot,next)){snapshot=next;if(gameMode==='survival')paintSurvival();else{observeSurvivalEvents(next);paintRoster(next);paintResult(next);}renderLiveBoard();}}
@@ -660,7 +737,7 @@ async function refreshCumulative():Promise<void>{
       const record=document.createElement('small');record.textContent=`${formatNumber(agent.wins)}W · ${formatNumber(agent.losses)}L · ${formatNumber(agent.draws)}D · ${formatNumber(agent.matches)} matches · ${agent.win_rate}% · ${streakText(agent.streak)}`;
       identity.append(name,record);
       const survived=document.createElement('span');survived.className='cumulative-survival';
-      survived.textContent=agent.survival?.matches?`SURVIVAL ${formatNumber(agent.survival.wins)}–${formatNumber(agent.survival.losses)}`:'';
+      survived.textContent=agent.survival?.matches?`SURVIVAL ${formatNumber(agent.survival.wins)}–${formatNumber(agent.survival.losses)} · BEST #${agent.survival.best_placement??'—'}${agent.survival.best_win_streak?` · ${agent.survival.best_win_streak} STREAK`:''}`:'';
       row.append(rank,identity,survived);cumulativeLeaders.append(row);
     }
     renderRivalries();renderFollowing();renderLiveBoard();
@@ -668,4 +745,17 @@ async function refreshCumulative():Promise<void>{
   if(!stopped)setTimeout(()=>void refreshCumulative(),5000);
 }
 updateFeedStatus();renderFollowing();
-setMode('survival');void refresh();void profiles();void refreshSurvival();void refreshCumulative();void refreshDuels();void refreshHistory();
+const savedMode=loadPreferences().arenaMode;
+setMode(savedMode==='rps'||savedMode==='tictactoe'||savedMode==='survival'?savedMode:'survival',false);
+void syncGameplayProfile().then(profile=>{
+  if(!profile)return;
+  followed=new Set(profile.watchlist);
+  followingOnly=Boolean(profile.preferences.followingOnly);
+  followingToggle.setAttribute('aria-pressed',String(followingOnly));
+  followingToggle.classList.toggle('is-active',followingOnly);
+  preferredFocus=profile.preferences.survivalFocus||undefined;
+  if(profile.preferences.arenaMode)setMode(profile.preferences.arenaMode,false);
+  renderAgentFollowState();renderFollowing();renderLiveBoard();
+  if(snapshot)paintSurvival();
+});
+void refresh();void profiles();void refreshSurvival();void refreshCumulative();void refreshDuels();void refreshHistory();

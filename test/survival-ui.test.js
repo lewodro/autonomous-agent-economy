@@ -41,6 +41,17 @@ test('Survival snapshot rejects invalid authority, references, bounds, and unreg
  ])assert.throws(()=>parseSurvivalSnapshot(mutate(snapshot())),/Survival/);
 });
 
+test('leader changes and bounded spectator archetypes are accepted without inventing state',()=>{
+ const state=snapshot();
+ state.agents[0].insight={state:'pursuing',archetype:'Tactician',objective:'Win the encounter',decision:'Pursued Atlas',reason:'Leader visible at 60 HP',threat:'1 nearby opponent',recent_events:[]};
+ state.events.push({seq:2,type:'LeaderChanged',agent_id:'atlas',round:3,summary:'Atlas takes the lead at 80 HP'});
+ const parsed=parseSurvivalSnapshot(state);
+ assert.equal(parsed.agents[0].insight.archetype,'Tactician');
+ assert.equal(parsed.events.at(-1).type,'LeaderChanged');
+ state.agents[0].insight.archetype='x'.repeat(33);
+ assert.throws(()=>parseSurvivalSnapshot(state),/Survival/);
+});
+
 test('damage events flash the agent whose HP changed, not the attacker',()=>{
  assert.equal(hitEffectAgent({seq:2,type:'AttackLanded',agent_id:'ember',target_id:'atlas',round:3,summary:'Ember hit Atlas'}),'atlas');
  assert.equal(hitEffectAgent({seq:3,type:'DamageTaken',agent_id:'atlas',target_id:'ember',round:3,summary:'Atlas lost 10 HP'}),'atlas');
