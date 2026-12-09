@@ -33,14 +33,17 @@ following are read by `service/market-model.js`, `service/market-research.js`,
 | `MARKET_MODEL_BASE_URL` | yes in production | `https://api.openai.com/v1` | OpenAI-compatible base URL. Production requires HTTPS, non-loopback. |
 | `MARKET_MODEL_NAME` | yes | `gpt-4o-mini` | Model identifier sent to the endpoint. |
 | `MARKET_MODEL_API_KEY_ENV` | optional | `OPENAI_API_KEY` | Name of the env var that holds the key. The key itself is never read by the browser. |
-| `MARKET_MODEL_MAX_TOKENS` | optional | `420` | Clamped to 64–2000. |
+| `MARKET_MODEL_MAX_TOKENS` | optional | `420` | Clamped to 64–4096; includes DeepSeek reasoning tokens when thinking is enabled. |
+| `MARKET_MODEL_THINKING` / `MARKET_MODEL_REASONING_EFFORT` | optional | `0` / `low` | DeepSeek thinking opt-in; supported effort is low, high or max. |
 | `MARKET_MODEL_TIMEOUT_MS` | optional | `30000` | Per-request timeout, minimum 2 s. |
 | `MARKET_MODEL_RETRIES` | optional | `1` | Clamped to 0–3. |
 | `MARKET_MODEL_TEMPERATURE` | optional | `0.2` | Clamped to 0–1.5. |
 | `MARKET_RESEARCH_OPERATOR_TOKEN` | production yes | none | Required for write routes outside loopback; sent as `x-market-research-token`. |
 | `MARKET_RESEARCH_AUTO_MS` | optional | `0` (off) | In-process scheduler interval. |
 | `MARKET_RESEARCH_AUTO_ROUNDS` | optional | off | Set `1` to run a model round on each tick. |
-| `MARKET_RESEARCH_MARKET_LIMIT` | optional | `4` | Markets per discovery/round. |
+| `MARKET_RESEARCH_MARKET_LIMIT` | optional | `4` | Maximum markets receiving paid research per round. Production cap is 12 model calls (four markets × three agents). |
+| `MARKET_MONITOR_LIMIT` | optional | research limit | Separate Jupiter market universe, capped at eight. |
+| `MARKET_QUOTE_REFRESH_MS` | optional | `0` | Separate quote/depth monitor with no model, news or candle calls. Use 10 seconds only when API capacity supports all monitored markets; keyless polling of four markets needs about 20 seconds and may briefly display STALE. |
 | `MARKET_RESEARCH_STARTING_CASH` | optional | `1000` | Paper starting cash. |
 | `MARKET_RESEARCH_MAX_DAYS` / `MARKET_RESEARCH_NEAR_DAYS` | optional | adapter defaults | Discovery horizon / preferred near-term window. |
 | `MARKET_INFERENCE_MAX_REQUESTS` | optional | `300` | Secondary request guard per UTC day, per process. |
