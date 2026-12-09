@@ -449,7 +449,7 @@ function showDiary():void {
   }
   const rivalryAgents=diary.agents.filter(id=>rivalryRecordFor(rivalryState,id).matches>0);
   text('h3','RIVALRY RPS RECORDS',agents);
-  if(!rivalryAgents.length)text('p','Challenge any agent to begin a replayable match. Your personal rivalry history stays in this browser.',agents).className='diary-note';
+  if(!rivalryAgents.length)text('p','Challenge any agent to begin a replayable match. Guest rivalry history stays in this browser; signed-in history follows your account.',agents).className='diary-note';
   for(const id of rivalryAgents){
     const name=profiles.find(value=>value.id===id)?.name??id;const record=rivalryRecordFor(rivalryState,id);
     const row=text('p',`${name} · ${record.matches} match${record.matches===1?'':'es'} · ${record.wins} wins · ${record.losses} losses · best streak ${record.bestStreak}`,agents);row.className='diary-entry is-found';
@@ -1641,7 +1641,7 @@ function showRivalry(id: string): void {
     text('p','FIRST TO TWO ROUNDS · Replay any time. No items, credits or economic rewards.',stats);
     const score=text('p',`YOU ${match.playerWins} · ${profile.name.toUpperCase()} ${match.npcWins}${match.roundDraws?` · ${match.roundDraws} round draw${match.roundDraws===1?'':'s'}`:''}`);score.className='rivalry-score';score.setAttribute('aria-live','polite');
     const rounds=text('div','');rounds.className='rivalry-rounds';rounds.setAttribute('aria-live','polite');
-    if(!match.rounds.length)text('p','Pick rock, paper or scissors. Your match history stays in this browser.',rounds);
+    if(!match.rounds.length)text('p','Pick rock, paper or scissors. Guest history stays in this browser; signed-in history follows your account.',rounds);
     for(const [index,round] of match.rounds.entries()){
       const outcome=round.outcome==='win'?'YOU WIN':round.outcome==='loss'?`${profile.name.toUpperCase()} WINS`:'DRAW';
       const row=text('p','',rounds);row.className=`rivalry-round rivalry-round--${round.outcome}`;
