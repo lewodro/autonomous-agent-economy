@@ -44,6 +44,15 @@ test('deduplicates by canonical URL and title, and filters irrelevant sport', as
   assert.ok(result.items.every(item => item.url && item.publishedAt && item.source));
 });
 
+test('entity decoding is single-pass and raw blocks tolerate close-tag whitespace', () => {
+  const xml = `<item><title>Safe</title><link>https://example.com/safe</link><description><![CDATA[Before <script type=\"x\">bad()</script > middle <style>x{}</style > after &amp;lt;b&amp;gt;]]></description></item>`;
+  const [item] = parseFeed(`<rss><channel>${xml}</channel></rss>`);
+  assert.equal(item.summary.includes('bad()'), false);
+  assert.equal(item.summary.includes('x{}'), false);
+  assert.match(item.summary, /Before middle after &lt;b&gt;/);
+  assert.equal(item.summary.includes('<b>'), false, 'nested entities are not recursively unescaped');
+});
+
 test('labels confirmed facts separately from speculation', () => {
   assert.equal(classifyHeadline('SEC approves the ETF'), 'confirmed');
   assert.equal(classifyHeadline('Solana upgrade reportedly delayed'), 'speculation');

@@ -44,13 +44,15 @@ function fixtures({now = Date.UTC(2026, 11, 8, 12)} = {}) {
 function fakeFetch({now = Date.UTC(2026, 11, 8, 12), failBinance = false, failJupiter = false} = {}) {
   const data = fixtures({now});
   return async url => {
-    if (url.includes('api.binance.com')) {
+    const requestUrl = typeof url === 'string' ? url : url instanceof URL ? url.href : url.url;
+    const parsedUrl = new URL(requestUrl);
+    if (parsedUrl.origin === 'https://api.binance.com') {
       if (failBinance) throw new Error('binance down');
-      if (url.includes('/ticker/24hr')) return {ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode(JSON.stringify(data.ticker)).buffer};
-      if (url.includes('interval=1h')) return {ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode(JSON.stringify(data.hourly)).buffer};
-      if (url.includes('interval=1d')) return {ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode(JSON.stringify(data.daily)).buffer};
+      if (parsedUrl.pathname === '/api/v3/ticker/24hr') return {ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode(JSON.stringify(data.ticker)).buffer};
+      if (parsedUrl.searchParams.get('interval') === '1h') return {ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode(JSON.stringify(data.hourly)).buffer};
+      if (parsedUrl.searchParams.get('interval') === '1d') return {ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode(JSON.stringify(data.daily)).buffer};
     }
-    if (url.includes('api.jup.ag/price')) {
+    if (parsedUrl.origin === 'https://api.jup.ag' && parsedUrl.pathname === '/price/v3') {
       if (failJupiter) throw new Error('jupiter down');
       return {ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode(JSON.stringify({
         [BTC.jupiterMint]: {usdPrice: 50_000, priceChange24h: 1.2, liquidity: 1_000_000, blockId: 1},
