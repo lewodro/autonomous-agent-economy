@@ -117,6 +117,20 @@ export function recentPublicWins(history:readonly MatchRecord[],agentId:string):
   }
   return wins;
 }
+/** The most recent recorded public match for this agent, phrased without inventing details. */
+function lastPublicMatch(profile:ThoughtProfile, history:readonly MatchRecord[]):string|undefined {
+  if(!profile.id)return undefined;
+  const match=[...history]
+    .filter(value=>value.players.some(player=>player.id===profile.id))
+    .sort((a,b)=>String(b.completedAt).localeCompare(String(a.completedAt)))[0];
+  if(!match)return undefined;
+  const position=match.players.findIndex(player=>player.id===profile.id);
+  const opponent=match.players[position===0?1:0];
+  if(position<0||!opponent)return undefined;
+  const game=match.game==='tictactoe'?'Tic-Tac-Toe':match.game==='rps'?'RPS':'Survival';
+  const won=match.result!=='draw'&&(match.result==='a'?position===0:position===1);
+  return `My last ${game} match: I ${match.result==='draw'?'drew with':won?'beat':'lost to'} ${opponent.name}.`;
+}
 function publicLesson(profile:ThoughtProfile):string|undefined {
   const record=profile.memory?.at(-1);
   if(!record?.matchId||!record.observed||!['rps','tictactoe','survival'].includes(record.game))return undefined;
@@ -134,6 +148,7 @@ export function publicSpeech(profile:ThoughtProfile,activity:WorldActivityState,
   if(category===1){const lesson=publicLesson(profile);if(lesson)return {text:lesson,synthetic:false};}
   if(category===2&&profile.id&&recentPublicWins(context.publicHistory||[],profile.id)>=2)
     return {text:'I think I just won two matches in a row. How do you like our world?',synthetic:false};
+  if(category===4){const line=lastPublicMatch(profile,context.publicHistory||[]);if(line)return {text:line,synthetic:false};}
   if(category===3&&situation)return {text:situation[Math.floor(choice/7)%situation.length]!,synthetic:true};
   const lines=THOUGHTS[speechStyle(profile.strategy)];
   return {text:lines[choice%lines.length]!,synthetic:true};

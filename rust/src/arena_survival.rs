@@ -10,7 +10,9 @@ const ATTACK_COOLDOWN: u8 = 4;
 const EVENT_LIMIT: usize = 512;
 const MAX_AGENTS: usize = 20;
 mod intelligence;
-use intelligence::{decide, navigate, observe, remember_attack, remember_hit, Behavior, Mind};
+use intelligence::{
+    decide, navigate, observe, personality, remember_attack, remember_hit, Behavior, Mind,
+};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -143,6 +145,7 @@ pub enum EventType {
     AgentCornered,
     AgentEscaped,
     AgentEliminated,
+    LeaderChanged,
     WinnerDeclared,
     ResearchUpdated,
 }
@@ -343,7 +346,11 @@ pub fn start(config: Config, updated_at: String) -> Result<Simulation, String> {
                 cooldown: 0,
                 cornered: false,
                 metrics: Metrics::default(),
-                mind: Mind::new(config.seed, index),
+                mind: {
+                    let mut mind = Mind::new(config.seed, index);
+                    mind.archetype = personality(agent).archetype.into();
+                    mind
+                },
             }
         })
         .collect::<Vec<_>>();
@@ -378,18 +385,21 @@ pub fn start(config: Config, updated_at: String) -> Result<Simulation, String> {
     for index in 0..simulation.agents.len() {
         let id = simulation.agents[index].id.clone();
         let hint = simulation.config.agents[index].research_hint.as_ref();
+        let archetype = personality(&simulation.config.agents[index]).archetype;
         let summary = hint
             .map(|memory| {
                 format!(
-                    "{} spawned using research from {}",
+                    "{} the {} spawned using research from {}",
                     simulation.config.agents[index].name,
+                    archetype,
                     memory.source_match.as_deref().unwrap_or("a prior match")
                 )
             })
             .unwrap_or_else(|| {
                 format!(
-                    "{} spawned at ({}, {})",
+                    "{} the {} spawned at ({}, {})",
                     simulation.config.agents[index].name,
+                    archetype,
                     simulation.agents[index].x,
                     simulation.agents[index].y
                 )
@@ -491,6 +501,7 @@ pub fn advance(sim: &mut Simulation, updated_at: String) -> Result<Vec<Event>, S
         return Err("Survival match is already finished".into());
     }
     let old_sequence = sim.sequence;
+    let previous_leader = sim.leader_id.clone();
     sim.round += 1;
     sim.last_updated_at = updated_at;
     let alive = (0..sim.agents.len())
@@ -667,14 +678,27 @@ pub fn advance(sim: &mut Simulation, updated_at: String) -> Result<Vec<Event>, S
             &mut engagement,
             format!("{} hit for {}", sim.config.agents[i].name, actual),
         );
+        let blow = if actual >= 15 {
+            "crushing"
+        } else if actual >= 11 {
+            "heavy"
+        } else if actual >= 8 {
+            "solid"
+        } else {
+            "glancing"
+        };
         emit(
             sim,
             EventType::AttackLanded,
             id.clone(),
             Some(target_id.clone()),
             format!(
-                "{} hit {} for {} damage",
-                sim.config.agents[i].name, sim.config.agents[j].name, actual
+                "{} lands a {} {} damage hit on {} · {} HP left",
+                sim.config.agents[i].name,
+                blow,
+                actual,
+                sim.config.agents[j].name,
+                sim.agents[j].hp
             ),
         );
         emit(
@@ -706,14 +730,29 @@ pub fn advance(sim: &mut Simulation, updated_at: String) -> Result<Vec<Event>, S
             sim.agents[j].mind.destination = None;
             sim.agents[j].metrics.final_placement = Some(place);
             sim.agents[i].metrics.eliminations += 1;
+            let ordinal = match place % 100 {
+                11..=13 => format!("{place}th"),
+                _ => match place % 10 {
+                    1 => format!("{place}st"),
+                    2 => format!("{place}nd"),
+                    3 => format!("{place}rd"),
+                    _ => format!("{place}th"),
+                },
+            };
             emit(
                 sim,
                 EventType::AgentEliminated,
                 target_id.clone(),
                 Some(id.clone()),
                 format!(
-                    "{} is eliminated by {} in round {}",
-                    sim.config.agents[j].name, sim.config.agents[i].name, sim.round
+                    "{} is eliminated by {} · {} place · survived {} rounds · {} now has {} elimination{}",
+                    sim.config.agents[j].name,
+                    sim.config.agents[i].name,
+                    ordinal,
+                    sim.agents[j].metrics.time_alive,
+                    sim.config.agents[i].name,
+                    sim.agents[i].metrics.eliminations,
+                    if sim.agents[i].metrics.eliminations == 1 { "" } else { "s" }
                 ),
             );
         }
@@ -751,6 +790,19 @@ pub fn advance(sim: &mut Simulation, updated_at: String) -> Result<Vec<Event>, S
                 )
             })
             .map(|a| a.id.clone());
+        if sim.leader_id.is_some() && sim.leader_id != previous_leader {
+            let id = sim.leader_id.clone().unwrap();
+            let index = sim.agents.iter().position(|a| a.id == id).unwrap();
+            let name = sim.config.agents[index].name.clone();
+            let hp = sim.agents[index].hp;
+            emit(
+                sim,
+                EventType::LeaderChanged,
+                id,
+                None,
+                format!("{name} takes the lead at {hp} HP"),
+            );
+        }
     }
     validate(sim)?;
     Ok(sim
@@ -815,7 +867,17 @@ fn finish(sim: &mut Simulation) -> Result<(), String> {
             EventType::WinnerDeclared,
             winner_id.clone(),
             None,
-            format!("{} is the last agent standing", winner_name),
+            format!(
+                "{} is the last agent standing with {} HP and {} elimination{}",
+                winner_name,
+                sim.agents[w].hp,
+                sim.agents[w].metrics.eliminations,
+                if sim.agents[w].metrics.eliminations == 1 {
+                    ""
+                } else {
+                    "s"
+                }
+            ),
         );
         for i in 0..sim.agents.len() {
             let summary = research_summary(&sim.agents[i]);
@@ -974,6 +1036,7 @@ pub fn validate(sim: &Simulation) -> Result<(), String> {
             || a.mind.reason.len() > 180
             || a.mind.decision.len() > 180
             || a.mind.threat.len() > 120
+            || a.mind.archetype.len() > 32
             || a.mind.next_decision_round > sim.round.saturating_add(10)
             || a.mind
                 .destination
@@ -1185,6 +1248,16 @@ mod tests {
             .filter(|a| a.status == AgentStatus::Eliminated)
             .all(|a| a.mind.state == Behavior::Eliminated
                 && a.mind.decision.starts_with("Eliminated by")));
+        assert!(s.agents.iter().all(|a| !a.mind.archetype.is_empty()));
+        assert!(s
+            .events
+            .iter()
+            .filter(|e| e.event_type == EventType::AgentEliminated)
+            .all(|e| e.summary.contains("place") && e.summary.contains("survived")));
+        assert!(s
+            .events
+            .iter()
+            .any(|e| e.event_type == EventType::LeaderChanged));
         let landed = s
             .events
             .iter()

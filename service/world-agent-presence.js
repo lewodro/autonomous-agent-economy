@@ -38,6 +38,47 @@ function direction(dx, dy) {
   return dy < 0 ? 'up' : 'down';
 }
 
+// Named destinations on the shared route. They mirror the public landmarks the
+// visitor can walk to, so an agent's activity describes where it actually is.
+const WORLD_AGENT_AREAS = Object.freeze([
+  { name: 'the Arena', x: 928, y: 674, radius: 190 },
+  { name: 'the plaza fountain', x: 430, y: 430, radius: 180 },
+  { name: 'the Bazaar', x: 681, y: 1292, radius: 200 },
+  { name: 'the Colosseum', x: 1500, y: 860, radius: 220 },
+  { name: 'the botanical garden', x: 1702, y: 620, radius: 170 },
+  { name: 'the forest clearing', x: 1280, y: 500, radius: 160 },
+  { name: 'the detention compound', x: -220, y: 994, radius: 180 },
+]);
+export function worldAgentArea(position) {
+  let best = 'the outer trails';
+  let distance = Infinity;
+  for (const area of WORLD_AGENT_AREAS) {
+    const candidate = Math.hypot(position.x - area.x, position.y - area.y);
+    if (candidate <= area.radius && candidate < distance) { best = area.name; distance = candidate; }
+  }
+  return best;
+}
+
+/** Strategy-shaped pacing. Deterministic per identity; no model inference. */
+export function worldAgentBehavior(profile, seed = hash(profile?.id || profile?.name || 'agent')) {
+  const strategy = String(profile?.strategy || '').toLowerCase();
+  let speed = 35 + seed % 22;
+  let pauseBase = 700;
+  let pauseSpread = 3_800;
+  let reverseChance = 8;
+  let arenaBias = 0;
+  if (/aggress|gambler|wild|degen|rival|challeng/.test(strategy)) {
+    speed += 14; pauseBase = 350; pauseSpread = 1_800; reverseChance = 18; arenaBias = 1;
+  } else if (/defen|conserv|observer|mentor|builder|careful/.test(strategy)) {
+    speed -= 8; pauseBase = 1_400; pauseSpread = 5_200; reverseChance = 4; arenaBias = -1;
+  } else if (/analyst|quant|strateg|trader|adapt/.test(strategy)) {
+    pauseBase = 1_100; pauseSpread = 4_200; reverseChance = 10;
+  } else if (/explor|social|random/.test(strategy)) {
+    speed += 6; pauseBase = 500; pauseSpread = 2_600; reverseChance = 26;
+  }
+  return { speed: Math.max(24, speed), pauseBase, pauseSpread, reverseChance, arenaBias };
+}
+
 export class WorldAgentPresenceService {
   constructor({ profiles, now = () => Date.now(), tickMs = 100, rosterMs = 5_000, maxAgents = MAX_WORLD_AGENTS } = {}) {
     if (typeof profiles !== 'function') throw new Error('World agents require a canonical profile provider');
@@ -58,7 +99,7 @@ export class WorldAgentPresenceService {
   }
 
   publicAgent(agent) {
-    const { waypoint, routeDirection, speed, pauseUntil, ...value } = agent;
+    const { waypoint, routeDirection, speed, pauseUntil, behavior, stops, chatUntil, chatWith, lastChatAt, celebrateUntil, returnUntil, lastArenaStatus, lastWinner, ...value } = agent;
     return value;
   }
 
@@ -85,12 +126,19 @@ export class WorldAgentPresenceService {
         existing.display_name = profile.name;
         existing.strategy = profile.strategy;
         existing.sprite = profile.sprite;
-        existing.recent_winner = Boolean(profile.recentWinner);
+        const winner = Boolean(profile.recentWinner);
+        if (winner && !existing.lastWinner) existing.celebrateUntil = now + 12_000;
+        if (existing.lastArenaStatus === 'fighting' && profile.arenaStatus !== 'fighting') existing.returnUntil = now + 9_000;
+        existing.lastWinner = winner;
+        existing.lastArenaStatus = profile.arenaStatus;
+        existing.recent_winner = winner;
         return;
       }
       const seed = hash(profile.id);
       const waypoint = (index * 11 + seed) % WORLD_AGENT_ROUTE.length;
       const position = WORLD_AGENT_ROUTE[waypoint];
+      const behavior = worldAgentBehavior(profile, seed);
+      const winner = Boolean(profile.recentWinner);
       const agent = {
         player_id: `agent:${profile.id}`,
         agent_id: profile.id,
@@ -102,17 +150,60 @@ export class WorldAgentPresenceService {
         position: { ...position },
         direction: 'down',
         animation_state: 'idle',
-        activity: 'Taking a world break',
+        activity: `Taking a break near ${worldAgentArea(position)}`,
         updated_at: new Date(now).toISOString(),
-        recent_winner: Boolean(profile.recentWinner),
+        recent_winner: winner,
         waypoint,
         routeDirection: seed % 2 === 0 ? 1 : -1,
-        speed: 35 + seed % 22,
-        pauseUntil: now + 500 + seed % 3_500
+        speed: behavior.speed,
+        pauseUntil: now + 500 + seed % 3_500,
+        behavior,
+        stops: 0,
+        chatUntil: 0,
+        chatWith: null,
+        lastChatAt: 0,
+        celebrateUntil: winner ? now + 12_000 : 0,
+        returnUntil: profile.arenaStatus === 'finished' ? now + 9_000 : 0,
+        lastArenaStatus: profile.arenaStatus,
+        lastWinner: winner
       };
       this.agents.set(profile.id, agent);
       this.emit('AgentJoined', { agent: this.publicAgent(agent) });
     });
+  }
+
+  pauseActivity(agent, now) {
+    const area = worldAgentArea(agent.position);
+    if (agent.celebrateUntil > now) return `Celebrating a recent win near ${area}`;
+    if (agent.returnUntil > now) return `Back from the Arena · resting near ${area}`;
+    return `Visiting ${area}`;
+  }
+
+  /** Short, deterministic plaza conversations; both agents pause and face each other. */
+  socialize(now) {
+    const agents = [...this.agents.values()];
+    for (let left = 0; left < agents.length; left++) {
+      for (let right = left + 1; right < agents.length; right++) {
+        const a = agents[left];
+        const b = agents[right];
+        if (a.chatUntil > now || b.chatUntil > now) continue;
+        if (now - Math.max(a.lastChatAt, b.lastChatAt) < 15_000) continue;
+        if (Math.hypot(a.position.x - b.position.x, a.position.y - b.position.y) > 54) continue;
+        const roll = hash(`${a.agent_id}:${b.agent_id}:${a.stops + b.stops}`) % 100;
+        if (roll >= 35) continue;
+        const until = now + 2_200 + roll * 30;
+        for (const [one, other] of [[a, b], [b, a]]) {
+          one.chatUntil = until;
+          one.lastChatAt = now;
+          one.chatWith = other.display_name;
+          one.animation_state = 'idle';
+          one.activity = `Talking with ${other.display_name}`;
+          one.direction = direction(other.position.x - one.position.x, other.position.y - one.position.y);
+          one.updated_at = new Date(now).toISOString();
+          this.emit('AgentUpdated', { agent: this.publicAgent(one) });
+        }
+      }
+    }
   }
 
   tick() {
@@ -122,10 +213,21 @@ export class WorldAgentPresenceService {
     this.lastTickAt = now;
     if (!seconds) return;
     for (const agent of this.agents.values()) {
+      if (agent.chatUntil > now) {
+        agent.animation_state = 'idle';
+        agent.activity = `Talking with ${agent.chatWith || 'another agent'}`;
+        agent.updated_at = new Date(now).toISOString();
+        continue;
+      }
+      if (agent.chatUntil) {
+        agent.chatUntil = 0;
+        agent.chatWith = null;
+        agent.pauseUntil = now + 250;
+      }
       if (now < agent.pauseUntil) {
         if (agent.animation_state !== 'idle') {
           agent.animation_state = 'idle';
-          agent.activity = 'Taking a world break';
+          agent.activity = this.pauseActivity(agent, now);
           agent.updated_at = new Date(now).toISOString();
           this.emit('AgentUpdated', { agent: this.publicAgent(agent) });
         }
@@ -139,19 +241,32 @@ export class WorldAgentPresenceService {
       if (distance <= Math.max(4, agent.speed * seconds)) {
         agent.position = { ...target };
         agent.waypoint = nextIndex;
+        agent.stops += 1;
         agent.animation_state = 'idle';
-        agent.activity = 'Visiting a town landmark';
-        agent.pauseUntil = now + 700 + hash(`${agent.agent_id}:${nextIndex}`) % 3_800;
+        const area = worldAgentArea(agent.position);
+        let pause = agent.behavior.pauseBase + hash(`${agent.agent_id}:${nextIndex}`) % agent.behavior.pauseSpread;
+        if (area === 'the Arena') pause *= 1 + Math.max(0, agent.behavior.arenaBias) * 0.8;
+        if (area === 'the botanical garden' && agent.behavior.arenaBias < 0) pause *= 1.6;
+        agent.pauseUntil = now + pause;
+        agent.activity = this.pauseActivity(agent, now);
+        if (agent.stops % 2 === 0 && hash(`${agent.agent_id}:stop:${agent.stops}`) % 100 < agent.behavior.reverseChance) {
+          agent.routeDirection *= -1;
+        }
       } else {
         const amount = agent.speed * seconds / distance;
         agent.position = { x: agent.position.x + dx * amount, y: agent.position.y + dy * amount };
         agent.direction = direction(dx, dy);
         agent.animation_state = 'walk';
-        agent.activity = 'Walking through the shared world';
+        agent.activity = agent.celebrateUntil > now
+          ? `Celebrating a recent win near ${worldAgentArea(agent.position)}`
+          : agent.returnUntil > now
+            ? `Back from the Arena · heading toward ${worldAgentArea(target)}`
+            : `Heading toward ${worldAgentArea(target)}`;
       }
       agent.updated_at = new Date(now).toISOString();
       this.emit('AgentMoved', { agent: this.publicAgent(agent) });
     }
+    this.socialize(now);
   }
 
   start() {
