@@ -28,7 +28,7 @@ import {
   settlePosition,
   simulatedFeeUsd,
 } from '../service/paper-trading.js';
-import { MarketResearchService } from '../service/market-research.js';
+import { DailyMarketInferenceBudget, MarketResearchService } from '../service/market-research.js';
 import { InferenceBudget } from '../service/model-adapter.js';
 
 const AGENT = {
@@ -865,4 +865,50 @@ test('the public API view filters forecasts by agent and market', async () => {
   assert.equal(service.publicAgent('missing'), null);
   const filtered = service.publicDecisions({ agentId: 'baseline-market', marketId: 'MKT-1' });
   assert.equal(filtered.every(item => item.agentId === 'baseline-market' && item.marketId === 'MKT-1'), true);
+});
+
+test('market inference guard renews at UTC midnight while preserving daily caps', () => {
+  let now = Date.UTC(2026, 11, 8, 23, 59, 0);
+  const budget = new DailyMarketInferenceBudget({requests: 2, tokens: 100, clock: () => now});
+  budget.reserve('trader', {max_requests: 2}, 40);
+  budget.reserve('trader', {max_requests: 2}, 40);
+  assert.throws(() => budget.reserve('trader', {max_requests: 2}, 1), /exhausted/);
+  assert.equal(budget.view().day, '2026-12-08');
+  now = Date.UTC(2026, 11, 9, 0, 0, 0);
+  assert.equal(budget.view().requests, 0);
+  budget.reserve('trader', {max_requests: 2}, 40);
+  assert.equal(budget.view().day, '2026-12-09');
+  assert.equal(budget.view().requests, 1);
+});
+
+test('scheduled research skips overlapping ticks and reports empty model rounds', async () => {
+  const service = new MarketResearchService({
+    store: new MemoryStore(),
+    marketData: stubMarketData(),
+    modelConfig: {configured: false, enabled: false, reason: 'No model in test', provider: null, model: null},
+    clock: () => Date.UTC(2026, 11, 8, 12),
+    autoRounds: true,
+    logger: {warn() {}},
+  });
+  await service.open();
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  let refreshes = 0;
+  let rounds = 0;
+  service.refresh = async () => { refreshes++; };
+  service.runRound = async () => { rounds++; await gate; return {round: {modelDecisions: 0}}; };
+  const first = service.schedulerTick();
+  await Promise.resolve();
+  await service.schedulerTick();
+  assert.equal(refreshes, 1);
+  assert.equal(rounds, 1);
+  release();
+  await first;
+  assert.equal(service.tickRunning, false);
+  assert.equal(service.state.scheduler.rounds, 1);
+
+  service.model.config.configured = true;
+  await service.schedulerTick();
+  assert.equal(service.state.scheduler.rounds, 1);
+  assert.equal(service.state.scheduler.lastError.code, 'MARKET_MODEL_ROUND_EMPTY');
 });

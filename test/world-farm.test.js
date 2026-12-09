@@ -527,3 +527,34 @@ test('a signed-in account is not marked temporary', async () => {
     assert.equal(account.signed_in, true);
   } finally { await close(); }
 });
+
+test('a failed background farm write is caught and requests a safe reload once', async () => {
+  const failures = [];
+  const {farm, close} = await setup({onPersistenceFailure: error => failures.push(error.code)});
+  try {
+    farm.tick = () => true;
+    farm.persist = async () => { throw Object.assign(new Error('conflicting revision'), {code: 'STALE_WORLD_STATE', rowId: 'main'}); };
+    await farm.tickAndPersist();
+    await farm.tickAndPersist();
+    assert.equal(farm.tickPersistenceFailed, true);
+    assert.deepEqual(failures, ['STALE_WORLD_STATE']);
+  } finally { await close(); }
+});
+
+test('background farm ticks do not queue overlapping whole-world writes', async () => {
+  const {farm, close} = await setup();
+  try {
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    let writes = 0;
+    farm.tick = () => true;
+    farm.persist = async () => { writes++; await gate; };
+    const first = farm.tickAndPersist();
+    await farm.tickAndPersist();
+    assert.equal(writes, 1);
+    release();
+    await first;
+    await farm.tickAndPersist();
+    assert.equal(writes, 2);
+  } finally { await close(); }
+});
