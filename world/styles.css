@@ -1489,3 +1489,8 @@
  .rivalry-round{align-items:flex-start}.rivalry-round>span:nth-child(2){min-width:100%;order:3;margin-top:3px}.rivalry-round strong{order:2}
  .rivalry-actions button{flex:1;min-height:44px}.profile-actions .rivalry-challenge{min-height:44px}
 }
+/* Repeatable shared-table rematch */
+button[data-action="rematch"]{border-color:var(--gold);color:#f0dfbb;min-height:44px;touch-action:manipulation}
+button[data-action="rematch"]:hover:not(:disabled){background:#4b5943;border-color:#d8c77a}
+#table-board button{touch-action:manipulation}
+@media(max-width:680px){button[data-action="rematch"]{flex:1;min-height:44px}}

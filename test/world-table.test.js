@@ -63,3 +63,35 @@ test('table polling clears a transient connection warning after recovery without
   globalThis.document=oldDocument;globalThis.fetch=oldFetch;
  }
 });
+
+test('either seated player can rematch after a verified result; seats persist and a fresh verified match starts',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'world-rematch-')),t=new TableSession(dir);await t.restore();
+ await t.act(x,'join',{mode:'human'});await t.act(o,'join',{mode:'human'});await t.act(x,'start');
+ for(const [person,cell] of [[x,0],[o,3],[x,1],[o,4],[x,2]])await t.act(person,'move',{cell,revision:t.state.revision});
+ const finished=t.snapshot(x);assert.equal(finished.status,'finished');assert.equal(finished.match.result,'a');assert.ok(verifyTicTacToeProof(finished.match));
+ const priorId=finished.match.id,priorPlayers=finished.match.players;
+ const rematched=await t.act(o,'rematch');
+ assert.equal(rematched.status,'playing');assert.equal(rematched.match.status,'playing');assert.notEqual(rematched.match.id,priorId);
+ assert.deepEqual(rematched.match.players,priorPlayers);assert.deepEqual(rematched.match.board,Array(9).fill(null));assert.deepEqual(rematched.match.moves,[]);assert.equal(rematched.match.result,null);
+ assert.deepEqual(rematched.players.map(p=>p.id),priorPlayers);
+ await assert.rejects(()=>t.act(o,'move',{cell:0,revision:rematched.revision}),/turn/);
+ const moved=await t.act(x,'move',{cell:4,revision:rematched.revision});assert.equal(moved.match.moves.length,1);assert.equal(moved.match.board[4],'a');
+ const restored=new TableSession(dir);await restored.restore();assert.equal(restored.snapshot(x).match.id,rematched.match.id);assert.equal(restored.snapshot(x).match.moves.length,1);
+});
+
+test('NPC practice can rematch repeatedly with the same recognizable opponent',async()=>{
+ const t=new TableSession(await mkdtemp(path.join(os.tmpdir(),'world-npc-rematch-')));await t.restore();await t.act(x,'join',{mode:'npc'});await t.act(x,'start');
+ async function playPractice(){while(t.state.status==='playing'){const cell=t.state.match.board.findIndex(v=>v===null);await t.act(x,'move',{cell,revision:t.state.revision});}}
+ await playPractice();assert.equal(t.snapshot(x).match.players[1],'npc-founder');
+ await t.act(x,'rematch');await playPractice();assert.equal(t.snapshot(x).match.players[1],'npc-founder');
+ await t.act(x,'rematch');assert.equal(t.snapshot(x).status,'playing');
+});
+
+test('rematch rejects unseated callers, unfinished matches, empty tables and invalid lifecycle calls',async()=>{
+ const t=new TableSession(await mkdtemp(path.join(os.tmpdir(),'world-rematch-reject-')));await t.restore();
+ await assert.rejects(()=>t.act(x,'rematch'),/Sit at the table|No finished/); // unseated on empty table
+ await t.act(x,'join',{mode:'human'});await t.act(o,'join',{mode:'human'});
+ await assert.rejects(()=>t.act(x,'rematch'),/No finished/); // ready, not finished
+ await t.act(x,'start');await assert.rejects(()=>t.act(x,'rematch'),/No finished/); // playing
+ await assert.rejects(()=>t.act(stranger,'rematch'),/Sit at the table/); // unseated spectator
+});
