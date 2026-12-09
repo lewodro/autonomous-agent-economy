@@ -1,12 +1,23 @@
-import { HttpArenaGateway, type ArenaRoom, type LiveDuel, type LiveDuelBoard, type MatchRecord } from './gateway.js';
+import { HttpArenaGateway, type AgentProfile, type ArenaRoom, type ArenaStatistics, type ArenaStreak, type LiveDuel, type LiveDuelBoard, type MatchRecord } from './gateway.js';
 import { acceptsSurvivalUpdate, loadSurvivalSnapshot, SurvivalRenderer, hitTest, type Selection, type SurvivalEvent, type SurvivalSnapshot } from './survival.js';
+import { loadFollowing, saveFollowing, toggleFollowing } from './following.js';
 const gateway=new HttpArenaGateway(),rooms=document.getElementById('rooms')!,status=document.getElementById('lobby-status')!,agents=document.getElementById('arena-agents')!;
 const survivalView=document.getElementById('survival-view')!,roomsView=document.getElementById('rooms-view')!;
 const survivalRoster=document.getElementById('survival-roster')!,survivalResult=document.getElementById('survival-result')!;
 const feedList=document.getElementById('arena-feed-list')!,feedStatus=document.getElementById('arena-feed-status')!;
+const followingList=document.getElementById('following-list') as HTMLElement;
+const followingEmpty=document.getElementById('following-empty') as HTMLElement;
+const followingStatus=document.getElementById('following-status') as HTMLElement;
+const followingToggle=document.getElementById('following-only') as HTMLButtonElement;
+const liveFollowingEmpty=document.getElementById('live-following-empty') as HTMLElement;
+const rivalryList=document.getElementById('rivalry-list') as HTMLElement;
+const rivalryEmpty=document.getElementById('rivalry-empty') as HTMLElement;
+const rivalriesStatus=document.getElementById('rivalries-status') as HTMLElement;
 const reduceMotion=window.matchMedia('(prefers-reduced-motion: reduce)');
 let stopped=false;window.addEventListener('pagehide',()=>stopped=true);
 let gameMode='survival',modeReady=false,snapshot:SurvivalSnapshot|undefined,selection:Selection|undefined,survivalRenderer:SurvivalRenderer|undefined;
+let followed=new Set(loadFollowing()),followingOnly=false,statsCache:ArenaStatistics|undefined,profileCache:AgentProfile[]=[];
+let followingSignature='',rivalrySignature='';
 const survivalCanvas=document.getElementById('survival-field') as HTMLCanvasElement;
 const survivalStatus=document.getElementById('survival-status')!;
 const lastStatValues=new Map<string,string>();
@@ -198,6 +209,97 @@ function inspector(title:string,paragraphs:string[],href?:string,label='VIEW FUL
   for(const text of paragraphs){const p=document.createElement('p');p.textContent=text;body.append(p);}
   if(href){const a=document.createElement('a');a.href=href;a.className='button';a.textContent=label;body.append(a);}
 }
+
+/* ---------------------------------------------------------------
+   Watchlist and earned rivalries. Every value shown here comes from
+   completed server matches. Follows are a local spectator preference.
+   --------------------------------------------------------------- */
+function streakText(streak?:ArenaStreak):string{
+  if(!streak)return 'No duel streak yet';
+  const last=streak.last==='w'?'W':streak.last==='l'?'L':streak.last==='d'?'D':'—';
+  const current=streak.current>0?`${streak.current}-win streak`:`Last ${last}`;
+  return `${current} · best ${streak.best}`;
+}
+function paintFollowButton(button:HTMLButtonElement,id:string,name?:string):void{
+  const on=followed.has(id);
+  button.textContent=on?'★ FOLLOWING':'☆ FOLLOW';
+  button.setAttribute('aria-pressed',String(on));
+  button.setAttribute('aria-label',`${on?'Unfollow':'Follow'} ${name||id}`);
+  button.classList.toggle('is-following',on);
+}
+function renderAgentFollowState():void{
+  for(const button of agents.querySelectorAll<HTMLButtonElement>('[data-follow-id]'))paintFollowButton(button,button.dataset.followId!,button.dataset.followName);
+}
+function agentLiveLabel(id:string):string{
+  if(snapshot&&snapshot.status!=='finished'&&snapshot.agents.some(agent=>agent.id===id&&agent.status==='alive'))return 'SURVIVAL · ALIVE';
+  const live=roomCache.find(room=>isLiveRoom(room)&&room.participants.some(agent=>agent.id===id));
+  if(live)return `${GAME_SHORT[live.game]||live.game.toUpperCase()} · ${live.id.toUpperCase()}`;
+  const finished=roomCache.find(room=>room.status==='finished'&&room.participants.some(agent=>agent.id===id));
+  if(finished)return `${GAME_SHORT[finished.game]||finished.game.toUpperCase()} · JUST FINISHED`;
+  return profileCache.find(profile=>profile.id===id)?.arenaStatus.toUpperCase()||'BETWEEN MATCHES';
+}
+function renderFollowing():void{
+  const ids=[...followed];
+  followingStatus.textContent=ids.length?`${ids.length} followed · stored in this browser`:'No agents followed yet.';
+  followingEmpty.hidden=ids.length>0;followingList.hidden=ids.length===0;
+  const signature=ids.map(id=>`${id}:${agentLiveLabel(id)}`).join('|');
+  if(signature===followingSignature)return;
+  followingSignature=signature;followingList.replaceChildren();
+  const byId=new Map((statsCache?.agents||[]).map(agent=>[agent.id,agent]));
+  for(const id of ids){
+    const agent=byId.get(id)||profileCache.find(profile=>profile.id===id);
+    const card=document.createElement('article');card.className='following-card';card.dataset.followCard=id;
+    if(agent?.sprite){const img=document.createElement('img');img.src='/'+agent.sprite;img.alt='';img.width=34;img.height=34;img.decoding='async';card.append(img);}
+    const body=document.createElement('div');body.className='following-card__body';
+    const name=document.createElement('a');name.href='/world?agent='+encodeURIComponent(id);name.className='following-card__name';name.textContent=agent?.name||id;
+    const winRate=agent?('win_rate' in agent?agent.win_rate:agent.matches?Math.round(agent.wins/agent.matches*1000)/10:0):0;
+    const record=document.createElement('small');record.textContent=agent?`${agent.wins}W · ${agent.losses}L · ${agent.draws}D · ${winRate}%`:'Record loading…';
+    const streak=document.createElement('small');streak.className='following-card__streak';streak.textContent=streakText(agent?.streak);
+    body.append(name,record,streak);
+    const state=document.createElement('span');state.className='following-card__state';state.textContent=agentLiveLabel(id);
+    const unfollow=document.createElement('button');unfollow.type='button';unfollow.className='following-card__unfollow';unfollow.dataset.followId=id;unfollow.dataset.followName=agent?.name||id;unfollow.textContent='UNFOLLOW';unfollow.setAttribute('aria-pressed','true');
+    card.append(body,state,unfollow);
+    const liveRoom=roomCache.find(room=>isLiveRoom(room)&&room.participants.some(member=>member.id===id));
+    if(liveRoom){const watch=document.createElement('a');watch.className='following-card__watch';watch.href=gateway.watchMatch(liveRoom);watch.textContent='WATCH';card.append(watch);}
+    followingList.append(card);
+  }
+}
+function renderRivalries():void{
+  const rows=statsCache?.rivalries||[];
+  rivalriesStatus.textContent=rows.length?`${rows.length} recorded matchups · all-time`:'No rivalries recorded yet.';
+  rivalryEmpty.hidden=rows.length>0;
+  const signature=rows.map(row=>`${row.a.id}|${row.b.id}|${row.a_wins}|${row.b_wins}|${row.draws}|${row.last_at}`).join(';');
+  if(signature===rivalrySignature)return;
+  rivalrySignature=signature;rivalryList.replaceChildren();
+  for(const row of rows){
+    const item=document.createElement('li');item.className='rivalry-row';item.dataset.rivalry=`${row.a.id}|${row.b.id}`;
+    if(followed.has(row.a.id)&&followed.has(row.b.id))item.dataset.followed='both';
+    const names=document.createElement('div');names.className='rivalry-row__names';
+    const a=document.createElement('a');a.href='/world?agent='+encodeURIComponent(row.a.id);a.textContent=row.a.name;
+    const vs=document.createElement('span');vs.textContent='VS';
+    const b=document.createElement('a');b.href='/world?agent='+encodeURIComponent(row.b.id);b.textContent=row.b.name;
+    names.append(a,vs,b);
+    const score=document.createElement('strong');score.className='rivalry-row__score';score.textContent=`${row.a_wins} – ${row.b_wins}`;
+    const meta=document.createElement('small');meta.className='rivalry-row__meta';
+    meta.textContent=`${row.matches} matches · ${row.draws} draws${row.last_at?` · last ${new Date(row.last_at).toLocaleDateString()}`:''}`;
+    item.append(names,score,meta);rivalryList.append(item);
+  }
+}
+function toggleFollow(id:string):void{
+  followed=new Set(saveFollowing(toggleFollowing([...followed],id)));
+  renderAgentFollowState();renderFollowing();renderLiveBoard();
+}
+for(const container of [agents,followingList])container.addEventListener('click',event=>{
+  const target=event.target;if(!(target instanceof Element))return;
+  const button=target.closest<HTMLButtonElement>('[data-follow-id]');if(!button)return;
+  event.preventDefault();toggleFollow(button.dataset.followId!);
+});
+followingToggle.addEventListener('click',()=>{
+  followingOnly=!followingOnly;
+  followingToggle.setAttribute('aria-pressed',String(followingOnly));
+  followingToggle.classList.toggle('is-active',followingOnly);
+  liveSignature='';renderLiveBoard();
+});
 function paintSurvival():void{
   if(!snapshot)return;flashStat('survival-alive',`${snapshot.agents.filter(a=>a.status==='alive').length} / ${snapshot.agents.length}`);
   const leader=snapshot.agents.find(a=>a.id===snapshot!.leader_id);
@@ -323,33 +425,38 @@ function duelState(duel:LiveDuel):string{
 function tableState(room:ArenaRoom):string{
   return `${room.status==='live'?'FIGHTING':room.status==='starting'?'STARTING':room.status.toUpperCase()} · ${room.phase.toUpperCase()}${room.spectators?` · ${room.spectators} WATCHING`:''}`;
 }
-interface LiveRow {key:string;source:'human'|'table'|'survival';game:string;players:{name:string;image?:string}[];state:string;href?:string;survival?:boolean}
+interface LiveRow {key:string;source:'human'|'table'|'survival';game:string;players:{name:string;image?:string}[];ids:string[];followed:boolean;state:string;href?:string;survival?:boolean}
 function liveRows():LiveRow[]{
   const rows:LiveRow[]=[];
   for(const duel of duelCache.live){
     if(duel.status!=='playing')continue;
     rows.push({key:`h-${duel.duel_id}`,source:'human',game:duel.game,
       players:duel.players.map(player=>({name:player.name,image:avatarPreview(player.avatar)})),
-      state:duelState(duel),href:`/duel/${encodeURIComponent(duel.duel_id)}?spectate=1`});
+      ids:[],followed:false,state:duelState(duel),href:`/duel/${encodeURIComponent(duel.duel_id)}?spectate=1`});
   }
   for(const room of roomCache){
     if(!isLiveRoom(room)||room.participants.length<2)continue;
+    const ids=room.participants.map(agent=>agent.id);
     rows.push({key:`t-${room.id}`,source:'table',game:room.game,
       players:room.participants.map(agent=>({name:agent.name,image:'/'+agent.sprite})),
-      state:tableState(room),href:gateway.watchMatch(room)});
+      ids,followed:ids.some(id=>followed.has(id)),state:tableState(room),href:gateway.watchMatch(room)});
   }
   if(snapshot&&snapshot.status!=='finished'&&snapshot.agents.length){
     const alive=snapshot.agents.filter(agent=>agent.status==='alive');
+    const ids=alive.map(agent=>agent.id);
     const leader=snapshot.agents.find(agent=>agent.id===snapshot!.leader_id);
     rows.push({key:'s-survival',source:'survival',game:'survival',
       players:[{name:leader?leader.name:'FIELD',image:leader?'/'+leader.sprite:undefined},{name:`${alive.length} ALIVE`}],
+      ids,followed:ids.some(id=>followed.has(id)),
       state:`ROUND ${String(snapshot.round).padStart(2,'0')} · ${snapshot.engagements.filter(value=>value.status==='fighting').length} FIGHTS`,survival:true});
   }
   return rows;
 }
 function liveRowElement(row:LiveRow):HTMLElement{
   const card=document.createElement('article');card.className='live-match';card.dataset.liveKey=row.key;card.dataset.source=row.source;
-  const game=document.createElement('span');game.className='live-match__game';game.textContent=GAME_SHORT[row.game]||row.game.toUpperCase();
+  if(row.followed)card.dataset.followed='true';
+  const game=document.createElement('span');game.className='live-match__game';game.textContent=`${GAME_SHORT[row.game]||row.game.toUpperCase()}${row.followed?' ★':''}`;
+  if(row.followed)card.setAttribute('aria-label','Followed agent competing');
   const players=document.createElement('div');players.className='live-match__players';
   row.players.forEach((player,index)=>{
     if(index)players.append(Object.assign(document.createElement('span'),{className:'live-match__vs',textContent:'VS'}));
@@ -378,8 +485,9 @@ function retargetKeyed(container:HTMLElement,attr:string,keys:string[]):void{
   }
 }
 function renderLiveBoard():void{
-  const rows=liveRows();
-  const signature=rows.map(row=>`${row.key}:${row.state}:${row.players.map(player=>player.name).join('/')}`).join('|');
+  const allRows=liveRows();
+  const rows=allRows.filter(row=>!followingOnly||row.followed).sort((a,b)=>Number(b.followed)-Number(a.followed));
+  const signature=rows.map(row=>`${row.key}:${row.state}:${row.players.map(player=>player.name).join('/')}:${row.followed?'f':'n'}`).join('|')+`|${followingOnly?'filtered':'all'}`;
   if(signature===liveSignature&&!liveMatches.querySelector('.is-leaving'))return;
   liveSignature=signature;
   withFlip(liveMatches,'liveKey',()=>{
@@ -389,14 +497,27 @@ function renderLiveBoard():void{
     for(const row of rows){
       let node=existing.get(row.key);
       if(!node){node=liveRowElement(row);if(!reduceMotion.matches){node.classList.add('is-entering');requestAnimationFrame(()=>requestAnimationFrame(()=>node!.classList.remove('is-entering')));}}
-      else node.classList.remove('is-leaving');
+      else{
+        node.classList.remove('is-leaving');
+        if(row.followed)node.dataset.followed='true';else delete node.dataset.followed;
+        node.querySelector('.live-match__game')!.textContent=`${GAME_SHORT[row.game]||row.game.toUpperCase()}${row.followed?' ★':''}`;
+        if(row.followed)node.setAttribute('aria-label','Followed agent competing');else node.removeAttribute('aria-label');
+      }
       liveMatches.append(node);
     }
   });
+  const followedLive=allRows.filter(row=>row.followed).length;
   const human=rows.filter(row=>row.source==='human').length;
   const tables=rows.filter(row=>row.source==='table').length;
-  liveBoardStatus.textContent=rows.length?`${human} HUMAN · ${tables} TABLE${tables===1?'':'S'}`: 'NO LIVE MATCHES';
-  liveEmpty.hidden=rows.length>0;
+  liveBoardStatus.textContent=rows.length
+    ?`${human} HUMAN · ${tables} TABLE${tables===1?'':'S'}${followedLive?` · ${followedLive} FOLLOWED`:''}${followingOnly?' · FILTERED':''}`
+    :followingOnly?'NO FOLLOWED MATCH LIVE':'NO LIVE MATCHES';
+  liveEmpty.hidden=rows.length>0||followingOnly;
+  liveFollowingEmpty.hidden=!(followingOnly&&rows.length===0);
+  if(followingOnly&&rows.length===0){
+    const note=liveFollowingEmpty.querySelector('span');
+    if(note)note.textContent=followed.size?'Your watchlist is between matches. The feed and recent results still update.':'Follow an agent below to use this filter.';
+  }
 }
 liveMatches.addEventListener('click',event=>{
   const target=event.target;
@@ -468,17 +589,33 @@ async function profiles():Promise<void>{
   if(stopped)return;
   try{
     const list=await gateway.getAgentProfiles();if(stopped)return;
+    profileCache=list;
     document.getElementById('agents-unavailable')?.remove();
+    const seen=new Set<string>();
     for(const profile of list){
-      let a=document.getElementById('agent-'+profile.id) as HTMLAnchorElement|null;
-      if(!a){a=document.createElement('a');a.id='agent-'+profile.id;a.href='/world?agent='+encodeURIComponent(profile.id);a.className='button';agents.append(a);}
+      seen.add(profile.id);
+      let card=document.getElementById('agent-card-'+profile.id) as HTMLElement|null;
+      if(!card){
+        card=document.createElement('article');card.id='agent-card-'+profile.id;card.className='agent-card';card.dataset.agentId=profile.id;
+        const a=document.createElement('a');a.id='agent-'+profile.id;a.href='/world?agent='+encodeURIComponent(profile.id);a.className='button agent-card__link';
+        const follow=document.createElement('button');follow.type='button';follow.className='agent-card__follow';follow.dataset.followId=profile.id;
+        const meta=document.createElement('small');meta.className='agent-card__meta';
+        card.append(a,follow,meta);agents.append(card);
+      }
+      const a=card.querySelector<HTMLAnchorElement>('a')!;
       a.dataset.status=profile.arenaStatus;
       const state=profile.arenaStatus==='fighting'?`FIGHTING · ${profile.roomId}`:profile.arenaStatus==='finished'?'JUST FINISHED':'QUEUED';
       a.textContent=`${profile.recentWinner?'♛ ':''}${profile.name} · ${state} · ${profile.matches} matches / ${profile.wins} wins`;
+      card.querySelector<HTMLElement>('.agent-card__meta')!.textContent=streakText(profile.streak);
+      const follow=card.querySelector<HTMLButtonElement>('[data-follow-id]')!;
+      follow.dataset.followName=profile.name;
+      paintFollowButton(follow,profile.id,profile.name);
     }
+    for(const card of agents.querySelectorAll<HTMLElement>('[data-agent-id]'))if(!seen.has(card.dataset.agentId!))card.remove();
   }catch{
     if(!stopped&&!document.getElementById('agents-unavailable')){const warning=node('p','Agent profiles are temporarily unavailable. Reconnecting…',agents);warning.id='agents-unavailable';}
   }
+  renderFollowing();renderLiveBoard();
   if(!stopped)setTimeout(profiles,5000);
 }
 const cumulativeTotals=document.getElementById('cumulative-totals') as HTMLElement;
@@ -496,6 +633,7 @@ async function refreshCumulative():Promise<void>{
   if(stopped)return;
   try{
     const stats=await gateway.statistics();if(stopped)return;
+    statsCache=stats;
     cumulativeStatus.textContent=stats.cumulative
       ?`ALL-TIME · ${stats.updated_at?`last match ${new Date(stats.updated_at).toLocaleString()}`:'updating live'}`
       :'NO CUMULATIVE MATCHES YET · SHOWING RETAINED RUNS';
@@ -519,14 +657,15 @@ async function refreshCumulative():Promise<void>{
       const rank=document.createElement('span');rank.className='cumulative-rank';rank.textContent=String(index+1).padStart(2,'0');
       const identity=document.createElement('span');identity.className='cumulative-identity';
       const name=document.createElement('strong');name.textContent=`${agent.recentWinner?'♛ ':''}${agent.name}`;
-      const record=document.createElement('small');record.textContent=`${formatNumber(agent.wins)}W · ${formatNumber(agent.losses)}L · ${formatNumber(agent.draws)}D · ${formatNumber(agent.matches)} matches · ${agent.win_rate}%`;
+      const record=document.createElement('small');record.textContent=`${formatNumber(agent.wins)}W · ${formatNumber(agent.losses)}L · ${formatNumber(agent.draws)}D · ${formatNumber(agent.matches)} matches · ${agent.win_rate}% · ${streakText(agent.streak)}`;
       identity.append(name,record);
       const survived=document.createElement('span');survived.className='cumulative-survival';
       survived.textContent=agent.survival?.matches?`SURVIVAL ${formatNumber(agent.survival.wins)}–${formatNumber(agent.survival.losses)}`:'';
       row.append(rank,identity,survived);cumulativeLeaders.append(row);
     }
+    renderRivalries();renderFollowing();renderLiveBoard();
   }catch{cumulativeStatus.textContent='CUMULATIVE STATISTICS UNAVAILABLE · RETRYING…';}
   if(!stopped)setTimeout(()=>void refreshCumulative(),5000);
 }
-updateFeedStatus();
+updateFeedStatus();renderFollowing();
 setMode('survival');void refresh();void profiles();void refreshSurvival();void refreshCumulative();void refreshDuels();void refreshHistory();

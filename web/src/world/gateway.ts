@@ -2,9 +2,18 @@ export interface ArenaRoom {
   id:string;game:'rps'|'tictactoe';status:'waiting'|'starting'|'live'|'finished'|'resetting'|'failed';phase:string;
   mode:'simulation';runId:string;matchId:string|null;participants:{id:string;name:string;sprite:string}[];url:string;spectators?:number;
 }
+export type ArenaDuelResult='w'|'l'|'d';
+export interface ArenaStreak {current:number;best:number;last:ArenaDuelResult|null;form:ArenaDuelResult[]}
+export interface ArenaRivalrySummary {
+  opponent:{id:string;name:string};matches:number;wins:number;losses:number;draws:number;last_at:string|null;
+}
+export interface ArenaRivalry {
+  a:{id:string;name:string};b:{id:string;name:string};matches:number;a_wins:number;b_wins:number;draws:number;last_at:string|null;
+}
 export interface AgentProfile {
   id:string;name:string;sprite:string;strategy:string;matches:number;wins:number;losses:number;draws:number;
   scope:string;recentWinner:boolean;roomId:string|null;arenaStatus:'fighting'|'finished'|'queued';
+  streak?:ArenaStreak;rivalries?:ArenaRivalrySummary[];
   memory:{matchId:string;opponent:string;move:string;observed:string;runId:string;game:string}[];
   latestMatch:{runId:string;matchId:string;game:string}|null;
   mind?:{version:number;agent_id:string;identity:{personality:string;strategy:string};goals:{type:string;summary:string}[];memory:{short_term:unknown[];long_term:unknown[];opponent_notes:unknown[]};controller:{type:string};visibility:'public'|'private'};
@@ -18,6 +27,7 @@ export interface ArenaStatistics {
   scope:string;updated_at:string|null;cumulative?:boolean;totals:{matches:number;decisions:number;draws:number};
   games:{rps:{matches:number;draws:number;decisions:number};tictactoe:{matches:number;draws:number;decisions:number};survival:{matches:number;draws:number;decisions:number}};
   agents:(AgentProfile&{win_rate:number})[];
+  rivalries?:ArenaRivalry[];
 }
 /** Public, read-only match summaries. They never carry a visitor session or RPS pick. */
 export interface LiveDuelPlayer {player_id:string;name:string;marker:'a'|'b';avatar:string}
