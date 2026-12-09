@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Last Seat · Economy Operator</title>
+<style>
+body{margin:0;background:#0e1915;color:#e6efe9;font:15px system-ui,sans-serif}main{max-width:1280px;margin:30px auto;padding:0 18px 64px}h1,h2,h3{color:#cdebd4}h1{font-size:clamp(1.7rem,4vw,2.6rem)}h2{font-size:1.15rem;margin-top:0}a{color:#a9d6b7}button{background:#2d6347;color:#fff;border:0;border-radius:6px;padding:9px 13px;margin:4px 4px 4px 0;cursor:pointer}button.secondary{background:#274454}button.danger{background:#7a3434}button:disabled{opacity:.45;cursor:not-allowed}section{border:1px solid #30483b;border-radius:10px;padding:16px;margin:16px 0;overflow:auto;background:#111f19}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}.grid.two{grid-template-columns:repeat(auto-fit,minmax(320px,1fr))}label{display:block;margin:9px 0 3px;color:#a7b8ac;font-size:13px}input,select,textarea{width:100%;box-sizing:border-box;background:#0a130f;color:#e6efe9;border:1px solid #30483b;border-radius:5px;padding:8px}textarea{min-height:80px;font:12px ui-monospace,monospace}input[type=checkbox]{width:auto}.muted{color:#9fb2a5}.warn{color:#ffc879}.ok{color:#8fe0a8}.bad{color:#ff9b9b}code{overflow-wrap:anywhere;font-size:12px}.row{border-top:1px solid #30483b;padding:11px 0}.row:first-child{border-top:0}.pill{display:inline-block;border:1px solid #486456;border-radius:999px;padding:2px 8px;margin:2px 4px 2px 0;font-size:12px}.pill.bad{border-color:#7a3434;color:#ffb1b1}.pill.ok{border-color:#3f7656;color:#a8e6ba}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}.card{border:1px solid #30483b;border-radius:8px;padding:12px;background:#0c1712}.card strong{display:block;font-size:12px;color:#9fb2a5;text-transform:uppercase;letter-spacing:.08em}.card span{display:block;font-size:1.35rem;margin-top:4px}.status{line-height:1.6}.actions{display:flex;flex-wrap:wrap;align-items:center}
+</style></head>
+<body><main>
+<h1>Economy operator</h1>
+<p class="muted">Private, authenticated operator view. This page edits persisted settings and creates dry-run previews through the existing services. It cannot sign, trade, pay out, distribute SOL or spend treasury funds. Inference promotional credits are spend-only and never payout-eligible. <a href="/operator/rewards">Reward previews</a> · <a href="/operator/payouts">Payout operations</a> · <a href="/api/economy/public">Public economy status</a></p>
+
+<section id="status">Loading…</section>
+
+<section>
+  <h2>Feature controls and emergency pause</h2>
+  <p class="muted">Runtime controls can only pause. A product must first be enabled by deployment configuration; this page can never enable real execution. The emergency pause wins over every product.</p>
+  <div id="controls" class="grid"></div>
+  <div class="actions"><button id="save-controls">SAVE CONTROLS</button><span id="controls-result" class="muted"></span></div>
+</section>
+
+<section>
+  <h2>Inference budgets, conversion rates and token configuration</h2>
+  <div class="grid">
+    <label>Global promotional budget (credits)<input id="promo-budget" inputmode="numeric"></label>
+    <label>Per-account promotional cap (credits)<input id="promo-cap" inputmode="numeric"></label>
+    <label>Daily requests per account<input id="daily-limit" inputmode="numeric"></label>
+    <label>Credits per 1K tokens<input id="credits-per-1k" inputmode="numeric"></label>
+    <label>Input micro-USD per 1K tokens<input id="input-micro" inputmode="numeric"></label>
+    <label>Output micro-USD per 1K tokens<input id="output-micro" inputmode="numeric"></label>
+    <label>Maximum input tokens<input id="max-input" inputmode="numeric"></label>
+    <label>Maximum output tokens<input id="max-output" inputmode="numeric"></label>
+    <label>Revenue reserve (micro-USD)<input id="revenue-reserve" inputmode="numeric"></label>
+    <label>Future token mint<input id="token-mint" placeholder="Solana token mint"></label>
+    <label>Token program<input id="token-program" placeholder="SPL token program"></label>
+    <label>Maximum snapshot accounts<input id="token-max-accounts" inputmode="numeric"></label>
+  </div>
+  <label>Excluded owner wallets (comma separated)</label><input id="excluded-owners">
+  <label>Excluded token accounts (comma separated)</label><input id="excluded-accounts">
+  <label>Treasury address excluded from rewards</label><input id="treasury-exclusion">
+  <label>Liquidity pool owner wallets (comma separated)</label><input id="liquidity-owners">
+  <div class="actions"><button id="save-settings">SAVE ECONOMY SETTINGS</button><span id="settings-result" class="muted"></span></div>
+</section>
+
+<section>
+  <h2>Inference promotions and review queue</h2>
+  <div id="inference-summary" class="muted">Loading…</div>
+  <div class="grid">
+    <label>Account key<input id="promo-account" placeholder="clerk:user_..."></label>
+    <label>Credits to grant<input id="promo-credits" inputmode="numeric"></label>
+    <label>Reason<input id="promo-reason" maxlength="240"></label>
+    <label>Idempotency request id (optional)<input id="promo-request" placeholder="promo-2026-12-09-user"></label>
+  </div>
+  <div class="actions"><button id="grant-promo">GRANT PROMOTIONAL CREDITS</button><button id="refresh-inference" class="secondary">REFRESH</button><span id="promo-result" class="muted"></span></div>
+  <div id="promo-grants"></div>
+  <div id="review-queue"></div>
+</section>
+
+<section>
+  <h2>Holder snapshot and SOL reward preview</h2>
+  <p class="muted">Snapshots are read-only RPC scans. A token account is never a recipient; only its owner wallet is eligible. Every batch is stored as PREVIEW_ONLY or CANCELLED.</p>
+  <div class="grid">
+    <label>Snapshot mint<input id="snapshot-mint" placeholder="Defaults to configured token mint"></label>
+    <label>Formula<select id="formula-kind"><option value="pro_rata">Pro-rata</option><option value="equal">Equal</option><option value="fixed">Fixed per recipient</option></select></label>
+    <label>Reward pool (SOL)<input id="pool-sol" value="0.1" inputmode="decimal"></label>
+    <label>Fixed per recipient (SOL)<input id="fixed-sol" value="0" inputmode="decimal"></label>
+    <label>Weight power<input id="weight-power" value="1" inputmode="numeric"></label>
+    <label>Minimum holdings (base units)<input id="min-shares" value="1" inputmode="numeric"></label>
+    <label>Maximum per recipient (SOL, blank = none)<input id="max-sol" inputmode="decimal"></label>
+    <label>Minimum per recipient (SOL, blank = none)<input id="min-sol" inputmode="decimal"></label>
+    <label>Require verified linked wallet<select id="require-verified"><option value="false">No (snapshot owner only)</option><option value="true">Yes (primary verified link)</option></select></label>
+  </div>
+  <label>Excluded owner wallets for this batch (comma separated)</label><input id="batch-excluded-owners">
+  <label>Excluded token accounts for this batch (comma separated)</label><input id="batch-excluded-accounts">
+  <label>Liquidity pool owners for this batch (comma separated)</label><input id="batch-liquidity-owners">
+  <label>Allowlisted owner wallets (blank = all)</label><input id="batch-allowlist">
+  <label>Blocklisted owner wallets</label><input id="batch-blocklist">
+  <label>Custom owner weights JSON (optional)</label><textarea id="custom-weights" placeholder='{"OwnerWallet":"2"}'></textarea>
+  <label>Operator note<input id="batch-note" maxlength="500"></label>
+  <div class="actions"><button id="collect-snapshot" class="secondary">COLLECT SNAPSHOT</button><button id="create-preview">CREATE PREVIEW BATCH</button><span id="snapshot-result" class="muted"></span></div>
+  <label>Snapshot JSON (collected or pasted)</label><textarea id="snapshot-json" placeholder='{"mint":"...","slot":0,"blockTime":0,"owners":[...]}'></textarea>
+</section>
+
+<section>
+  <h2>Revenue-based distribution preview</h2>
+  <p class="muted">Converts already-recognised, distributable project revenue into a dry-run SOL pool using an operator-supplied conversion rate. No oracle, no spend.</p>
+  <div class="grid">
+    <label>Additional reserve (micro-USD, blank = saved reserve)<input id="revenue-preview-reserve" inputmode="numeric"></label>
+    <label>Distribution share (basis points)<input id="revenue-share-bps" value="10000" inputmode="numeric"></label>
+    <label>Conversion rate (micro-USD per SOL)<input id="micro-usd-per-sol" placeholder="e.g. 200000000" inputmode="numeric"></label>
+  </div>
+  <div class="actions"><button id="preview-revenue" class="secondary">CALCULATE PREVIEW</button><button id="preview-revenue-batch">CALCULATE AND CREATE BATCH</button><span id="revenue-preview-result" class="muted"></span></div>
+  <div id="revenue-preview-output"></div>
+</section>
+
+<section><h2>Persistent preview batches</h2><p class="muted">Duplicate previews of the same snapshot, formula and allocation reuse the existing batch.</p><div id="batches">Loading…</div></section>
+
+<section>
+  <h2>Revenue ledger</h2>
+  <div id="revenue-summary" class="muted">Loading…</div>
+  <div class="grid">
+    <label>Source<select id="revenue-source"><option value="jupiter_integration_fee">jupiter_integration_fee</option><option value="hosted_inference">hosted_inference</option><option value="agent_subscription">agent_subscription</option><option value="agent_marketplace">agent_marketplace</option><option value="other_project_revenue">other_project_revenue</option><option value="operating_cost">operating_cost</option><option value="network_fee">network_fee</option><option value="refund">refund</option></select></label>
+    <label>Amount (micro-USD)<input id="revenue-amount" inputmode="numeric"></label>
+    <label>Reference id<input id="revenue-reference" placeholder="invoice-or-tx-reference"></label>
+    <label>Asset<input id="revenue-asset" value="USD"></label>
+    <label>On-chain signature (optional)<input id="revenue-signature"></label>
+    <label>Expected lamports (optional)<input id="revenue-lamports" inputmode="numeric"></label>
+  </div>
+  <div class="actions"><button id="record-revenue">RECORD EVENT</button><span id="revenue-result" class="muted"></span></div>
+  <div id="revenue-events"></div>
+</section>
+
+<section><h2>Audit history</h2><div id="audit">Loading…</div></section>
+
+<section><h2>Mainnet execution readiness</h2><div id="readiness">Loading…</div></section>
+</main>
+<script type="module">
+const $=id=>document.querySelector(id);
+let sessionToken,current;
+async function loadClerk(){
+  const config=await fetch('/api/world/auth',{credentials:'same-origin'}).then(r=>r.json());
+  if(!config.configured||!config.publishable_key)throw new Error('Clerk is not configured.');
+  let host;try{host=atob(config.publishable_key.match(/^pk_(?:test|live)_(.+)$/)?.[1]||'').replace(/\$$/,'');}catch{}
+  if(!host||!/^[-a-z0-9.]+\.[a-z]{2,}$/i.test(host))throw new Error('Clerk publishable key is invalid.');
+  const origin=`https://${host}`;
+  const loadScript=(src,marker,key)=>new Promise((resolve,reject)=>{
+    if(document.querySelector(`script[${marker}]`)){resolve();return;}
+    const script=document.createElement('script');script.src=src;script.async=true;script.crossOrigin='anonymous';script.setAttribute(marker,'1');
+    if(key)script.setAttribute('data-clerk-publishable-key',key);
+    script.onload=resolve;script.onerror=()=>reject(new Error('Could not load Clerk.'));document.head.append(script);
+  });
+  await loadScript(`${origin}/npm/@clerk/ui@1/dist/ui.browser.js`,'data-clerk-ui');
+  await loadScript(`${origin}/npm/@clerk/clerk-js@6/dist/clerk.browser.js`,'data-clerk-browser',config.publishable_key);
+  if(!window.Clerk)throw new Error('Clerk did not initialize.');
+  await window.Clerk.load();
+  if(!window.Clerk.user){window.Clerk.openSignIn();throw new Error('Sign in with an allowlisted operator account, then reopen this page.');}
+  sessionToken=await window.Clerk.session?.getToken();
+  if(!sessionToken)throw new Error('Could not read the current Clerk session.');
+}
+async function api(path,body){
+  if(!sessionToken)await loadClerk();
+  sessionToken=await window.Clerk.session?.getToken();
+  if(!sessionToken)throw new Error('Current Clerk session expired; sign in again.');
+  const headers={Authorization:`Bearer ${sessionToken}`};
+  if(body)headers['Content-Type']='application/json';
+  const response=await fetch(path,{method:body?'POST':'GET',headers,body:body?JSON.stringify(body):undefined,credentials:'same-origin'});
+  const data=await response.json().catch(()=>({}));
+  if(!response.ok)throw new Error(data.error||`Request failed (${response.status})`);
+  return data;
+}
+const list=value=>String(value||'').split(',').map(item=>item.trim()).filter(Boolean);
+const el=(tag,value)=>{const node=document.createElement(tag);node.textContent=value==null?'':String(value);return node;};
+function card(parent,label,value,hint){const node=document.createElement('div');node.className='card';node.append(el('strong',label));node.append(el('span',value));if(hint)node.append(el('small',hint));parent.append(node);return node;}
+function row(parent,...parts){const node=document.createElement('div');node.className='row';for(const part of parts)node.append(el('span',part));parent.append(node);return node;}
+
+function renderControls(settings,flags){
+  const container=$('#controls');container.replaceChildren();
+  const emergency=document.createElement('label');const box=document.createElement('input');box.type='checkbox';box.id='control-emergency';box.checked=Boolean(settings.controls.emergency_paused);
+  emergency.append(box,document.createTextNode(' Emergency pause (all products)'));container.append(emergency);
+  for(const product of flags.products){
+    const label=document.createElement('label');const checkbox=document.createElement('input');checkbox.type='checkbox';
+    checkbox.dataset.product=product.id;checkbox.checked=Boolean(settings.controls.paused?.[product.id]);
+    label.append(checkbox,document.createTextNode(` Pause ${product.label||product.id}`));
+    const status=el('span',` · ${product.status}${product.requested?' · env-enabled':''}`);status.className='muted';label.append(status);
+    container.append(label);
+  }
+}
+function renderStatus(data){
+  const container=$('#status');container.replaceChildren();
+  const products=data.effective.flags.products;
+  const paused=products.filter(product=>['operator_paused','emergency_paused'].includes(product.status)).length;
+  const cards=document.createElement('div');cards.className='cards';
+  card(cards,'Emergency pause',data.effective.flags.emergency_paused?'ON':'OFF');
+  card(cards,'Paused products',paused);
+  card(cards,'Inference',data.inference.enabled?'ENABLED':'DISABLED');
+  card(cards,'Reward store',data.rewards.batch_store_available?'POSTGRES':'UNAVAILABLE');
+  card(cards,'Snapshot RPC',data.rewards.snapshot_rpc_configured?'CONFIGURED':'NOT CONFIGURED');
+  card(cards,'Revenue ledger',data.revenue.available?'POSTGRES':'UNAVAILABLE');
+  card(cards,'Real execution','DISABLED');
+  container.append(cards);
+  const statuses=document.createElement('p');statuses.className='status';
+  statuses.textContent='Products: '+products.map(product=>`${product.id}=${product.status}`).join(' · ');
+  container.append(statuses);
+  const treasury=document.createElement('p');treasury.className='muted';
+  treasury.textContent=`Treasury: ${data.treasury.status} · network ${data.treasury.network} · ${data.treasury.public_address||'no public address'} · payouts ${data.treasury.payouts_enabled?'enabled':'disabled'}`;
+  container.append(treasury);
+  const boundary=el('p',data.boundaries.source_of_truth);boundary.className='muted';container.append(boundary);
+}
+function fillSettings(settings){
+  $('#promo-budget').value=settings.inference.promo_budget_credits;
+  $('#promo-cap').value=settings.inference.promo_per_account_cap;
+  $('#daily-limit').value=settings.inference.daily_request_limit;
+  $('#credits-per-1k').value=settings.inference.credits_per_1k_tokens;
+  $('#input-micro').value=settings.inference.input_micro_usd_per_1k_tokens;
+  $('#output-micro').value=settings.inference.output_micro_usd_per_1k_tokens;
+  $('#max-input').value=settings.inference.max_input_tokens;
+  $('#max-output').value=settings.inference.max_output_tokens;
+  $('#revenue-reserve').value=settings.revenue.reserve_micro_usd;
+  $('#token-mint').value=settings.token.mint||'';
+  $('#token-program').value=settings.token.token_program_id;
+  $('#token-max-accounts').value=settings.token.max_accounts;
+  $('#excluded-owners').value=(settings.exclusions.owners||[]).join(',');
+  $('#excluded-accounts').value=(settings.exclusions.token_accounts||[]).join(',');
+  $('#treasury-exclusion').value=settings.exclusions.treasury_address||'';
+  $('#liquidity-owners').value=(settings.exclusions.liquidity_pool_owners||[]).join(',');
+  if(!$('#snapshot-mint').value)$('#snapshot-mint').value=settings.token.mint||'';
+}
+function settingsPatch(){
+  return {
+    inference:{
+      promo_budget_credits:Number($('#promo-budget').value||0),
+      promo_per_account_cap:Number($('#promo-cap').value||0),
+      daily_request_limit:Number($('#daily-limit').value||1),
+      credits_per_1k_tokens:Number($('#credits-per-1k').value||1),
+      input_micro_usd_per_1k_tokens:Number($('#input-micro').value||0),
+      output_micro_usd_per_1k_tokens:Number($('#output-micro').value||0),
+      max_input_tokens:Number($('#max-input').value||1),
+      max_output_tokens:Number($('#max-output').value||1),
+    },
+    token:{mint:$('#token-mint').value.trim()||null,token_program_id:$('#token-program').value.trim(),max_accounts:Number($('#token-max-accounts').value||1)},
+    revenue:{reserve_micro_usd:Number($('#revenue-reserve').value||0)},
+    exclusions:{owners:list($('#excluded-owners').value),token_accounts:list($('#excluded-accounts').value),treasury_address:$('#treasury-exclusion').value.trim()||null,liquidity_pool_owners:list($('#liquidity-owners').value)},
+    controls:{emergency_paused:Boolean($('#control-emergency')?.checked),paused:Object.fromEntries([...document.querySelectorAll('#controls input[data-product]')].map(box=>[box.dataset.product,box.checked]))},
+  };
+}
+
+function renderInference(data){
+  const summary=$('#inference-summary');summary.replaceChildren();
+  if(!data.enabled){summary.append(el('p','Inference credits are disabled by deployment configuration.'));$('#promo-grants').replaceChildren();$('#review-queue').replaceChildren();return;}
+  const budgets=data.budgets||{};
+  summary.append(el('p',`Model ${data.model} · global promo ${budgets.promo_budget_credits} credits · per-account cap ${budgets.promo_per_account_cap} · daily requests ${budgets.daily_request_limit} · reservation ${budgets.reservation_credits} credits`));
+  summary.append(el('p',`Granted ${data.summary.granted_credits} of ${data.summary.budget_credits} credits across ${data.summary.grants} grants · provider ceiling ${budgets.provider_cost_ceiling_micro_usd} micro-USD per request`));
+  const grants=$('#promo-grants');grants.replaceChildren();
+  grants.append(el('h3','Recent promotional grants'));
+  if(!data.grants.length)grants.append(el('p','No promotional grants recorded.'));
+  for(const grant of data.grants){const item=document.createElement('div');item.className='row';item.append(el('strong',`${grant.credits} credits · ${grant.account_key}`));item.append(el('div',`${grant.reason} · ${grant.actor} · ${new Date(grant.created_at).toLocaleString()}`));grants.append(item);}
+  const queue=$('#review-queue');queue.replaceChildren();
+  queue.append(el('h3','Requests requiring review'));
+  if(!data.review_requests.length)queue.append(el('p','No ambiguous requests.'));
+  for(const request of data.review_requests){
+    const item=document.createElement('div');item.className='row';
+    item.append(el('strong',`${request.id} · ${request.status}`));
+    item.append(el('div',`${request.account_ref||request.account_key} · ${request.reserved_credits} credits reserved · ${request.error_code||''}`));
+    const refund=document.createElement('button');refund.textContent='REFUND';refund.onclick=()=>resolveReview(request.id,'refund');
+    const charge=document.createElement('button');charge.className='danger';charge.textContent='CHARGE MAX';charge.onclick=()=>resolveReview(request.id,'charge-max');
+    item.append(refund,charge);queue.append(item);
+  }
+}
+async function resolveReview(id,outcome){
+  if(!confirm(`Resolve ${id} as ${outcome}?`))return;
+  try{await api(`/api/operator/economy/inference/review/${id}/${outcome}`,{});await load();}catch(error){alert(error.message);}
+}
+function renderBatches(batches){
+  const container=$('#batches');container.replaceChildren();
+  if(!batches.length){container.append(el('p','No preview batches recorded.'));return;}
+  for(const batch of batches){
+    const item=document.createElement('div');item.className='row';
+    item.append(el('strong',`${batch.id} · ${batch.status}`));
+    item.append(el('div',`${batch.recipient_count} recipients · ${batch.total_lamports} lamports · slot ${batch.snapshot_slot||'n/a'} · ${new Date(batch.created_at).toLocaleString()}`));
+    item.append(el('code',batch.fingerprint));
+    if(batch.status==='PREVIEW_ONLY'){
+      const button=document.createElement('button');button.className='danger';button.textContent='CANCEL PREVIEW';
+      button.onclick=async()=>{const reason=prompt('Cancellation reason');if(!reason)return;button.disabled=true;try{await api(`/api/operator/economy/rewards/batches/${batch.id}/cancel`,{reason});await load();}catch(error){alert(error.message);button.disabled=false;}};
+      item.append(button);
+    }
+    container.append(item);
+  }
+}
+function renderRevenue(data){
+  const summary=$('#revenue-summary');summary.replaceChildren();
+  if(!data.available){summary.append(el('p',data.reason||'Revenue ledger is unavailable.'));return;}
+  const s=data.summary;
+  summary.append(el('p',`Gross ${s.gross_revenue_usd} USD · refunds ${s.refunds_micro_usd} micro · operating ${s.operating_costs_micro_usd} · network ${s.network_fees_micro_usd} · net ${s.net_revenue_usd} · distributable ${s.distributable_usd} · pending ${s.pending_verification_micro_usd}`));
+  summary.append(el('p',`Reserve ${s.reserve_micro_usd} micro-USD · on-chain verified ${s.onchain_verified_revenue_micro_usd} · off-chain recorded ${s.offchain_recorded_revenue_micro_usd}`));
+  const events=$('#revenue-events');events.replaceChildren();
+  events.append(el('h3','Recent revenue events'));
+  if(!data.events?.length)events.append(el('p','No revenue events recorded.'));
+  for(const event of data.events||[]){
+    const item=document.createElement('div');item.className='row';
+    item.append(el('strong',`${event.source} · ${event.amount_micro_usd} micro-USD · ${event.status}`));
+    item.append(el('div',`${event.reference_id} · ${event.asset} · ${new Date(event.created_at).toLocaleString()}`));
+    if(event.on_chain_signature){item.append(el('code',event.on_chain_signature));if(event.status==='pending_verification'){const button=document.createElement('button');button.textContent='VERIFY ON-CHAIN';button.onclick=async()=>{button.disabled=true;try{await api(`/api/operator/economy/revenue/${event.id}/verify`,{});await load();}catch(error){alert(error.message);button.disabled=false;}};item.append(button);}}
+    events.append(item);
+  }
+}
+function renderAudit(data){
+  const container=$('#audit');container.replaceChildren();
+  const settings=data.settings_audit||[],rewards=data.reward_audit||[];
+  container.append(el('h3','Settings audit'));
+  if(!settings.length)container.append(el('p','No settings audit entries.'));else for(const entry of settings){const item=document.createElement('div');item.className='row';item.append(el('strong',`${entry.action} · ${entry.actor}`));item.append(el('code',JSON.stringify(entry.details)));item.append(el('div',new Date(entry.created_at).toLocaleString()));container.append(item);}
+  container.append(el('h3','Reward audit'));
+  if(!rewards.length)container.append(el('p','No reward audit entries.'));else for(const entry of rewards){const item=document.createElement('div');item.className='row';item.append(el('strong',`${entry.action} · ${entry.actor}`));item.append(el('div',`${entry.batch_id||'no batch'} · ${new Date(entry.created_at).toLocaleString()}`));container.append(item);}
+}
+function renderReadiness(data){
+  const container=$('#readiness');container.replaceChildren();
+  const readiness=data.readiness||{};
+  container.append(el('p','Real execution: '+(readiness.execution_enabled?'ENABLED — REFUSE TO USE':'DISABLED')));
+  const facts=readiness.facts||{};
+  container.append(el('p',`Verified ${readiness.verified_at}. Swap: ${facts.swap?.api} · Prediction: ${facts.prediction?.api} · Perps: ${facts.perpetuals?.api_status}`));
+  container.append(el('p',`Swap flow: ${facts.swap?.execution_flow}`));
+  container.append(el('p',`Prediction minimum $${facts.prediction?.minimum_order_usd}, restricted buys: ${(facts.prediction?.restricted_buy_regions||[]).join(', ')}`));
+  container.append(el('p',`Perps: ${facts.perpetuals?.note}`));
+  const listNode=document.createElement('ul');for(const blocker of readiness.blockers||[])listNode.append(el('li',blocker));container.append(listNode);
+  const forecast=document.createElement('pre');forecast.textContent=JSON.stringify(data.forecast||{},null,2);container.append(forecast);
+}
+
+async function load(){
+  current=await api('/api/operator/economy');
+  renderStatus(current);fillSettings(current.settings);renderControls(current.settings,current.effective.flags);
+  renderInference({enabled:current.inference.enabled,model:current.effective.inference.model,budgets:current.effective.inference,summary:current.inference.summary||{},grants:current.inference.grants||[],review_requests:current.inference.review_requests||[]});
+  renderBatches(current.rewards.batches||[]);renderRevenue(current.revenue);renderReadiness(current);
+  await Promise.all([loadAudit(),loadInference()]);
+}
+async function loadInference(){
+  try{const data=await api('/api/operator/economy/inference');renderInference(data);}catch(error){$('#inference-summary').textContent=error.message;}
+}
+async function loadAudit(){
+  try{renderAudit(await api('/api/operator/economy/audit?limit=50'));}catch(error){$('#audit').textContent=error.message;}
+}
+
+$('#save-controls').onclick=async()=>{const button=$('#save-controls');button.disabled=true;try{const patch=settingsPatch();const result=await api('/api/operator/economy/settings',{controls:patch.controls});$('#controls-result').textContent='Saved. Effective status reloaded.';await load();}catch(error){$('#controls-result').textContent=error.message;}finally{button.disabled=false;}};
+$('#save-settings').onclick=async()=>{const button=$('#save-settings');button.disabled=true;try{const patch=settingsPatch();delete patch.controls;await api('/api/operator/economy/settings',patch);$('#settings-result').textContent='Settings saved and applied to the running inference gateway.';await load();}catch(error){$('#settings-result').textContent=error.message;}finally{button.disabled=false;}};
+$('#refresh-inference').onclick=()=>loadInference().catch(error=>{$('#inference-summary').textContent=error.message;});
+$('#grant-promo').onclick=async()=>{const button=$('#grant-promo');button.disabled=true;try{const body={account_key:$('#promo-account').value.trim(),credits:Number($('#promo-credits').value||0),reason:$('#promo-reason').value.trim()};const requestId=$('#promo-request').value.trim();if(requestId)body.request_id=requestId;const result=await api('/api/operator/economy/inference/promotions',body);$('#promo-result').textContent=`Granted ${result.grant.credits} credits${result.duplicate?' (duplicate reused)':''}.`;await loadInference();}catch(error){$('#promo-result').textContent=error.message;}finally{button.disabled=false;}};
+$('#collect-snapshot').onclick=async()=>{const button=$('#collect-snapshot');button.disabled=true;try{const mint=$('#snapshot-mint').value.trim();const result=await api(`/api/operator/economy/rewards/snapshot${mint?`?mint=${encodeURIComponent(mint)}`:''}`);$('#snapshot-json').value=JSON.stringify(result.snapshot);$('#snapshot-result').textContent=`Snapshot: ${result.snapshot.ownerCount??result.snapshot.owners?.length??0} owners, slot ${result.snapshot.slot}.`;}catch(error){$('#snapshot-result').textContent=error.message;}finally{button.disabled=false;}};
+function rewardConfig(){
+  const kind=$('#formula-kind').value;const formula={kind};
+  if(kind==='fixed')formula.rewardPerRecipientSol=$('#fixed-sol').value;else formula.rewardPoolSol=$('#pool-sol').value;
+  if(kind==='pro_rata')formula.weightPower=Number($('#weight-power').value||1);
+  const weights=$('#custom-weights').value.trim();if(weights)formula.customWeights=JSON.parse(weights);
+  if($('#max-sol').value.trim())formula.maxPerRecipientSol=$('#max-sol').value.trim();
+  if($('#min-sol').value.trim())formula.minPerRecipientSol=$('#min-sol').value.trim();
+  return {
+    tokenMint:$('#snapshot-mint').value.trim()||null,
+    formula,
+    eligibility:{minShares:$('#min-shares').value||'1',requireVerifiedWallet:$('#require-verified').value==='true',allowlistedAddresses:list($('#batch-allowlist').value),blocklistedAddresses:list($('#batch-blocklist').value)},
+    exclusions:{owners:list($('#batch-excluded-owners').value),tokenAccounts:list($('#batch-excluded-accounts').value),liquidityPoolOwners:list($('#batch-liquidity-owners').value)},
+  };
+}
+async function createPreview(useRevenue){
+  const body={config:rewardConfig(),note:$('#batch-note').value||null};
+  const pasted=$('#snapshot-json').value.trim();if(pasted)body.snapshot=JSON.parse(pasted);else body.collect=true;
+  if(useRevenue){
+    const previewBody={...(useRevenue===true?{}:useRevenue),config:body.config,note:body.note,snapshot:body.snapshot,collect:!body.snapshot,create_batch:true};
+    const result=await api('/api/operator/economy/rewards/revenue-preview',previewBody);
+    return result;
+  }
+  return api('/api/operator/economy/rewards/batches',body);
+}
+$('#create-preview').onclick=async()=>{const button=$('#create-preview');button.disabled=true;try{const result=await createPreview(false);$('#snapshot-result').textContent=`${result.duplicate?'Duplicate preview reused':'Preview created'}: ${result.id} · ${result.status} · ${result.preview.proposals.length} recipients · ${result.preview.totalPlannedLamports} lamports.`;await load();}catch(error){$('#snapshot-result').textContent=error.message;}finally{button.disabled=false;}};
+async function revenuePreview(createBatch){
+  const reserveText=$('#revenue-preview-reserve').value.trim();
+  const body={share_bps:Number($('#revenue-share-bps').value||10000),micro_usd_per_sol:Number($('#micro-usd-per-sol').value||0)};
+  if(reserveText)body.reserve_micro_usd=Number(reserveText);
+  if(createBatch){body.create_batch=true;body.collect=!$('#snapshot-json').value.trim();if($('#snapshot-json').value.trim())body.snapshot=JSON.parse($('#snapshot-json').value);body.config=rewardConfig();body.note=$('#batch-note').value||null;}
+  return api('/api/operator/economy/rewards/revenue-preview',body);
+}
+function renderRevenuePreview(result){
+  const output=$('#revenue-preview-output');output.replaceChildren();
+  const preview=result.preview;
+  output.append(el('p',`Distributable ${preview.revenue.distributable_micro_usd} micro-USD · reserve ${preview.policy.additional_reserve_micro_usd} · share ${preview.policy.distribution_share_bps} bps · budget ${preview.reward_pool.budget_usd} USD · reward pool ${preview.reward_pool.sol} SOL (${preview.reward_pool.lamports} lamports)`));
+  output.append(el('p',`Execution disabled: ${preview.executable?'NO — REFUSE TO USE':'YES'}`));
+  if(result.batch)output.append(el('p',`Batch ${result.batch.duplicate?'reused':'created'}: ${result.batch.id} · ${result.batch.status}`));
+}
+$('#preview-revenue').onclick=async()=>{const button=$('#preview-revenue');button.disabled=true;try{renderRevenuePreview(await revenuePreview(false));$('#revenue-preview-result').textContent='Preview calculated only.';}catch(error){$('#revenue-preview-result').textContent=error.message;}finally{button.disabled=false;}};
+$('#preview-revenue-batch').onclick=async()=>{const button=$('#preview-revenue-batch');button.disabled=true;try{const result=await revenuePreview(true);renderRevenuePreview(result);$('#revenue-preview-result').textContent='Preview batch stored; no distribution executed.';await load();}catch(error){$('#revenue-preview-result').textContent=error.message;}finally{button.disabled=false;}};
+$('#record-revenue').onclick=async()=>{const button=$('#record-revenue');button.disabled=true;try{const body={source:$('#revenue-source').value,amount_micro_usd:Number($('#revenue-amount').value||0),reference_id:$('#revenue-reference').value.trim(),asset:$('#revenue-asset').value.trim()||'USD'};const signature=$('#revenue-signature').value.trim();if(signature)body.on_chain_signature=signature;const lamports=$('#revenue-lamports').value.trim();if(lamports)body.expected_lamports=Number(lamports);const result=await api('/api/operator/economy/revenue',body);$('#revenue-result').textContent=`Recorded ${result.event?.id||result.id||result.reference_id||'event'}${result.status?` · ${result.status}`:''}.`;await load();}catch(error){$('#revenue-result').textContent=error.message;}finally{button.disabled=false;}};
+
+load().catch(error=>{$('#status').textContent=error.message;});
+</script></body></html>

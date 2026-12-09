@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node server.js",
     "test": "node --test && node scripts/test-mcp-bridge.js",
-    "test:postgres": "node --test --test-concurrency=1 scripts/postgres-persistence-ci.js scripts/postgres-payout-ci.js scripts/postgres-operator-preflight-ci.js scripts/postgres-market-spend-ci.js scripts/postgres-inference-ci.js scripts/postgres-rewards-ci.js",
+    "test:postgres": "node --test --test-concurrency=1 scripts/postgres-persistence-ci.js scripts/postgres-payout-ci.js scripts/postgres-operator-preflight-ci.js scripts/postgres-market-spend-ci.js scripts/postgres-inference-ci.js scripts/postgres-rewards-ci.js scripts/postgres-revenue-ci.js scripts/postgres-economy-settings-ci.js",
     "test:devnet:payout-manual": "node scripts/devnet-manual-payout-smoke.js",
     "test:devnet:payout-spl": "node scripts/devnet-spl-payout-smoke.js",
     "test:devnet:spl-fixture": "node scripts/devnet-spl-test-fixture.js",

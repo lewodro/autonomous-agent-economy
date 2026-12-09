@@ -107,6 +107,15 @@ export class RewardDistributionBatchStore {
     return result.rows.map(row => ({...row, total_lamports: String(row.total_lamports), snapshot_slot: row.snapshot_slot === null ? null : String(row.snapshot_slot)}));
   }
 
+  async audit({limit = 50, batchId = null} = {}) {
+    this._requireAvailable();
+    const bounded = Math.max(1, Math.min(200, Number(limit) || 50));
+    const result = batchId
+      ? await this.store.pool.query('select batch_id,actor,action,details,created_at from world_reward_distribution_audit where batch_id=$1 order by created_at desc,id desc limit $2', [String(batchId), bounded])
+      : await this.store.pool.query('select batch_id,actor,action,details,created_at from world_reward_distribution_audit order by created_at desc,id desc limit $1', [bounded]);
+    return result.rows;
+  }
+
   async get(id) {
     this._requireAvailable();
     const result = await this.store.pool.query('select * from world_reward_distribution_batches where id=$1', [String(id || '')]);

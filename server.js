@@ -56,6 +56,13 @@ import { InferenceCreditGateway, readInferenceCreditConfig } from './service/inf
 import { InferenceConversationService } from './service/inference-conversations.js';
 import { readRewardTokenConfig, snapshotTokenHolders } from './service/reward-snapshot.js';
 import { RewardDistributionBatchStore } from './service/reward-distribution-batches.js';
+import { publicEconomicFlags, readEconomicFlags } from './service/economy-flags.js';
+import { RevenueLedger } from './service/revenue-ledger.js';
+import { JUPITER_CAPABILITIES, previewJupiterSwap, previewPredictionMarket, readTradingConfig } from './service/trade-readiness.js';
+import { EconomyOperatorSettings, applyOperatorControls } from './service/economy-operator-settings.js';
+import { previewRevenueDistribution } from './service/revenue-distribution-preview.js';
+import { executionReadinessReport, JUPITER_VERIFIED_FACTS, assertExecutionAllowed, buildWalletChallenge, verifyWalletOwnership, validateJupiterOrderForWallet, confirmationPolicy, classifyConfirmation } from './service/non-custodial-execution.js';
+import { readForecastSignerPolicy, validateForecastCommitmentSpend, forecastPublicVerification } from './service/forecast-signer-policy.js';
 const root = fileURLToPath(new URL('.', import.meta.url));
 const avatarManifest = JSON.parse(await readFile(path.join(root, 'assets/avatars/index.json'), 'utf8'));
 const approvedAvatarIds = avatarManifest.avatars?.filter(avatar => avatar.approved === true).map(avatar => avatar.id) || [];
@@ -63,7 +70,12 @@ const deployment = validateDeploymentConfig();
 const payoutConfig=readPayoutConfig();
 const payoutAdminClerkIds=new Set(String(process.env.WORLD_PAYOUT_ADMIN_CLERK_IDS||'').split(',').map(value=>value.trim()).filter(Boolean));
 const payoutExecutorClerkIds=new Set(String(process.env.WORLD_PAYOUT_EXECUTOR_CLERK_IDS||'').split(',').map(value=>value.trim()).filter(Boolean));
-const inferenceCreditConfig=readInferenceCreditConfig(process.env);
+const baseInferenceCreditConfig=readInferenceCreditConfig(process.env);
+let inferenceCreditConfig=baseInferenceCreditConfig;
+const economicFlags=readEconomicFlags();
+const tradingConfig=readTradingConfig();
+const revenueRpcUrl=(()=>{const value=process.env.WORLD_REVENUE_RPC_URL||process.env.WORLD_REWARD_SNAPSHOT_RPC_URL;if(!value)return null;try{const url=new URL(value);if(url.protocol!=='https:'||url.username||url.password)return null;return url.href;}catch{return null;}})();
+const economyPreviews=new SlidingWindowLimiter({limit:30,windowMs:60_000});
 const { production, publicDevnet, publicOrigins, publicModelInferenceEnabled } = deployment;
 const walletVerificationDomain=process.env.WORLD_PUBLIC_DOMAIN||(production?'lastseat.ing':null);
 const fundedApiEnabled=!production||process.env.ECONOMY_LAB==='1'||publicDevnet;
@@ -113,6 +125,7 @@ const worldEconomy=new WorldEconomy(path.join(directory,'world-economy'),{
 });
 const worldTable=new TableSession(path.join(directory,'world'));
 const worldStore=new WorldStore({directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null});
+const revenueLedger=new RevenueLedger({store:worldStore});
 const treasuryStore=new WorldStore({directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'treasury-ledger',fileName:'treasury-ledger.json'});
 const treasury=new TreasuryLedger(treasuryStore,{
   address:process.env.WORLD_TREASURY_ADDRESS||null,
@@ -189,6 +202,12 @@ const inferenceConversations=new InferenceConversationService({store:worldStore,
 const rewardTokenConfig=readRewardTokenConfig();
 const rewardBatches=new RewardDistributionBatchStore({store:worldStore});
 const rewardSnapshotRpcUrl=(()=>{const value=process.env.WORLD_REWARD_SNAPSHOT_RPC_URL;if(!value)return null;try{const url=new URL(value);if(url.protocol!=='https:'||url.username||url.password)return null;return url.href;}catch{return null;}})();
+const economySettings=new EconomyOperatorSettings({store:worldStore,base:{inference:baseInferenceCreditConfig,token:rewardTokenConfig}});
+const forecastSignerPolicy=readForecastSignerPolicy(process.env);
+function currentEconomicFlags(){return applyOperatorControls(economicFlags,economySettings.settings.controls);}
+function effectiveRewardToken(){return economySettings.effectiveToken(rewardTokenConfig);}
+function effectiveInferenceConfig(){return economySettings.effectiveInference(baseInferenceCreditConfig);}
+function applyRuntimeInferenceConfig(){inferenceCreditConfig=effectiveInferenceConfig();inferenceCreditGateway.config=inferenceCreditConfig;return inferenceCreditConfig;}
 let payoutService=null;
 const payoutPreflight = new PayoutOperatorPreflight(worldStore);
 const caveService=new CaveService({
@@ -273,6 +292,12 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
       return res.end(await readFile(path.join(root,'operator-rewards.html')));
     }
+    if(route==='/operator/economy'){
+      if(req.method!=='GET')return json(res,405,{error:'Method not allowed'});
+      if(!isPayoutAdminAccount)return json(res,403,{error:'Operator access is not configured for this account'});
+      res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
+      return res.end(await readFile(path.join(root,'operator-economy.html')));
+    }
     if(route==='/operator/payouts'){
       if(req.method!=='GET')return json(res,405,{error:'Method not allowed'});
       if(!isPayoutAdminAccount)return json(res,403,{error:'Operator access is not configured for this account'});
@@ -347,6 +372,202 @@ const server = http.createServer(async (req, res) => {
         return json(res,200,await rewardBatches.get(match[1]));
       }
       return json(res,404,{error:'Unknown operator reward action'});
+    }
+    if(route==='/api/operator/revenue'||route.startsWith('/api/operator/revenue/')){
+      const bearer=/^Bearer ([A-Za-z0-9._-]{20,8192})$/.exec(String(req.headers.authorization||''));
+      if(!bearer||!clerk.configured)return json(res,401,{error:'A current Clerk session is required'});
+      let operatorIdentity;try{operatorIdentity=await clerk.verify(bearer[1]);}catch{return json(res,401,{error:'Clerk session could not be verified'});}
+      if(!isPayoutAdmin(operatorIdentity.key,payoutAdminClerkIds)||payoutAdminActor!==operatorIdentity.key)return json(res,403,{error:'Operator access denied'});
+      const actor=operatorIdentity.key;
+      if(route==='/api/operator/revenue'){
+        if(req.method==='GET')return json(res,200,{available:revenueLedger.available,summary:revenueLedger.available?await revenueLedger.summary({reserveMicroUsd:Number(url.searchParams.get('reserve_micro_usd')||0)}):null,events:revenueLedger.available?await revenueLedger.list({limit:url.searchParams.get('limit')}):[],sources:['jupiter_integration_fee','hosted_inference','agent_subscription','agent_marketplace','other_project_revenue','operating_cost','network_fee','refund']});
+        if(req.method==='POST'){
+          const data=await body(req,16_384);
+          return json(res,200,await revenueLedger.record({source:data.source,amountMicroUsd:data.amount_micro_usd,referenceId:data.reference_id,actor,asset:data.asset,onChainSignature:data.on_chain_signature||null,expectedLamports:data.expected_lamports??null,metadata:data.metadata||{}}));
+        }
+        return json(res,405,{error:'Method not allowed'});
+      }
+      const verify=route.match(/^\/api\/operator\/revenue\/(rev_[A-Za-z0-9-]{20,60})\/verify$/);
+      if(verify){
+        if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
+        if(!revenueRpcUrl)return json(res,503,{error:'A read-only revenue verification RPC is not configured',code:'REVENUE_RPC_NOT_CONFIGURED'});
+        const rpc=new SolanaRpc({url:revenueRpcUrl});
+        return json(res,200,await revenueLedger.verifyOnChain(verify[1],{rpc,treasuryAddress:process.env.WORLD_TREASURY_ADDRESS||payoutConfig.publicTreasuryAddress}));
+      }
+      return json(res,404,{error:'Unknown operator revenue action'});
+    }
+    if(route==='/api/operator/economy'||route.startsWith('/api/operator/economy/')){
+      const bearer=/^Bearer ([A-Za-z0-9._-]{20,8192})$/.exec(String(req.headers.authorization||''));
+      if(!bearer||!clerk.configured)return json(res,401,{error:'A current Clerk session is required'});
+      let operatorIdentity;try{operatorIdentity=await clerk.verify(bearer[1]);}catch{return json(res,401,{error:'Clerk session could not be verified'});}
+      if(!isPayoutAdmin(operatorIdentity.key,payoutAdminClerkIds)||payoutAdminActor!==operatorIdentity.key)return json(res,403,{error:'Operator access denied'});
+      const actor=operatorIdentity.key;
+      const token=effectiveRewardToken();
+      const inferenceConfig=effectiveInferenceConfig();
+      const collectRewardSnapshot=async mint=>{
+        if(!rewardSnapshotRpcUrl)throw Object.assign(new Error('A read-only reward snapshot RPC is not configured'),{code:'SNAPSHOT_RPC_NOT_CONFIGURED',status:503});
+        if(!mint)throw Object.assign(new Error('A token mint is required'),{code:'MINT_REQUIRED',status:400});
+        const rpc=new SolanaRpc({url:rewardSnapshotRpcUrl});
+        return snapshotTokenHolders({rpc,mint,tokenProgramId:token.tokenProgramId,maxAccounts:token.maxAccounts});
+      };
+      if(route==='/api/operator/economy'&&req.method==='GET'){
+        const flags=currentEconomicFlags();
+        let revenue;
+        if(revenueLedger.available){
+          try{revenue={available:true,...await revenueLedger.summary({reserveMicroUsd:economySettings.settings.revenue.reserve_micro_usd})};}
+          catch{revenue={available:false,error:'Revenue summary unavailable'};}
+        }else revenue={available:false,reason:'Postgres-backed revenue accounting is not configured'};
+        let batches=[];
+        if(rewardBatches.available){try{batches=await rewardBatches.list({limit:20});}catch{batches=[];}}
+        let promotion=null,review=[],grants=[];
+        if(inferenceConfig.enabled){
+          promotion=await inferenceCreditGateway.promotionSummary();
+          review=await inferenceCreditGateway.operatorReview();
+          grants=await inferenceCreditGateway.promotionGrants({limit:25});
+        }
+        return json(res,200,{
+          generated_at:new Date().toISOString(),
+          settings:economySettings.snapshot(),
+          effective:{
+            flags:publicEconomicFlags(flags),
+            inference:{enabled:Boolean(inferenceConfig.enabled),model:inferenceConfig.enabled?inferenceConfig.model:null,promo_budget_credits:inferenceConfig.promoBudgetCredits||0,promo_per_account_cap:inferenceConfig.promoPerAccountCap||0,daily_request_limit:inferenceConfig.dailyRequestLimit||null,reservation_credits:inferenceConfig.enabled?inferenceCreditGateway.reservationCredits():null},
+            token,
+            exclusions:economySettings.effectiveExclusions(rewardTokenConfig),
+          },
+          revenue,
+          treasury:treasury.publicSnapshot(),
+          rewards:{available:rewardBatches.available,snapshot_rpc_configured:Boolean(rewardSnapshotRpcUrl),batch_store_available:rewardBatches.available,execution_disabled:true,batches},
+          inference:{enabled:Boolean(inferenceConfig.enabled),summary:promotion,grants,review_requests:review,note:'Promotional inference credits are spend-only and never payout-eligible.'},
+          readiness:executionReadinessReport(),
+          forecast:{policy:forecastSignerPolicy,mainnet_signing_enabled:false},
+          boundaries:{
+            source_of_truth:'This page edits settings only. Accounting stays in the existing inference, revenue, reward-batch, treasury and payout services.',
+            real_execution_enabled:false,
+            reward_execution_implemented:false,
+            real_trading_implemented:false,
+            treasury_spending:false,
+            private_keys_accepted:false,
+          },
+        });
+      }
+      if(route==='/api/operator/economy/settings'){
+        if(req.method==='GET')return json(res,200,{settings:economySettings.snapshot(),flags:publicEconomicFlags(currentEconomicFlags()),inference:{enabled:Boolean(inferenceConfig.enabled),model:inferenceConfig.enabled?inferenceConfig.model:null}});
+        if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
+        const data=await body(req,65_536);
+        const patch=data.settings&&typeof data.settings==='object'&&!Array.isArray(data.settings)?data.settings:data;
+        const saved=await economySettings.update(patch,{actor});
+        const applied=applyRuntimeInferenceConfig();
+        return json(res,200,{ok:true,settings:saved,effective:{flags:publicEconomicFlags(currentEconomicFlags()),inference:{enabled:Boolean(applied.enabled),model:applied.enabled?applied.model:null,promo_budget_credits:applied.promoBudgetCredits||0,promo_per_account_cap:applied.promoPerAccountCap||0,daily_request_limit:applied.dailyRequestLimit||null},exclusions:economySettings.effectiveExclusions(rewardTokenConfig)}});
+      }
+      if(route==='/api/operator/economy/rewards/snapshot'){
+        if(req.method!=='GET')return json(res,405,{error:'Method not allowed'});
+        const mint=url.searchParams.get('mint')||token.mint;
+        return json(res,200,{snapshot:await collectRewardSnapshot(mint)});
+      }
+      if(route==='/api/operator/economy/rewards/revenue-preview'){
+        if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
+        if(!revenueLedger.available)return json(res,503,{error:'Postgres-backed revenue accounting is not configured',code:'REVENUE_UNAVAILABLE'});
+        const data=await body(req,1_000_000);
+        const summary=await revenueLedger.summary({reserveMicroUsd:0});
+        const reserve=Number.isSafeInteger(data.reserve_micro_usd)?data.reserve_micro_usd:economySettings.settings.revenue.reserve_micro_usd;
+        const preview=previewRevenueDistribution({summary,reserveMicroUsd:reserve,shareBps:Number.isSafeInteger(data.share_bps)?data.share_bps:10_000,microUsdPerSol:Number(data.micro_usd_per_sol)});
+        let batch=null;
+        if(data.create_batch===true){
+          let snapshot=data.snapshot||null;
+          if(!snapshot&&data.collect===true)snapshot=await collectRewardSnapshot(data.config?.tokenMint||token.mint);
+          if(!snapshot)return json(res,400,{error:'Provide a snapshot, enable collect, or configure the snapshot RPC',code:'SNAPSHOT_REQUIRED'});
+          const formula={...(data.config?.formula||{kind:'pro_rata'})};
+          if(formula.kind==='fixed')formula.rewardPerRecipientSol=formula.rewardPerRecipientSol||preview.reward_pool.sol;
+          else formula.rewardPoolSol=preview.reward_pool.sol;
+          const config={...(data.config||{}),tokenMint:data.config?.tokenMint||token.mint,formula,exclusions:{...economySettings.effectiveExclusions(rewardTokenConfig),...(data.config?.exclusions||{})}};
+          batch=await rewardBatches.create({config,snapshot,actor,note:data.note||null});
+        }
+        return json(res,200,{preview,batch});
+      }
+      if(route==='/api/operator/economy/rewards/batches'){
+        if(req.method==='GET')return json(res,200,{batches:await rewardBatches.list({limit:url.searchParams.get('limit')})});
+        if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
+        const data=await body(req,6_000_000);
+        let snapshot=data.snapshot||null;
+        const config={...(data.config||{})};
+        config.tokenMint=config.tokenMint||token.mint;
+        config.exclusions={...economySettings.effectiveExclusions(rewardTokenConfig),...(config.exclusions||{})};
+        if(!snapshot&&data.collect===true)snapshot=await collectRewardSnapshot(config.tokenMint);
+        if(!snapshot)return json(res,400,{error:'Provide a snapshot, enable collect, or configure the snapshot RPC',code:'SNAPSHOT_REQUIRED'});
+        return json(res,200,await rewardBatches.create({config,snapshot,actor,note:data.note||null}));
+      }
+      if(route==='/api/operator/economy/rewards/audit'&&req.method==='GET')return json(res,200,{audit:await rewardBatches.audit({limit:url.searchParams.get('limit')})});
+      if(route.startsWith('/api/operator/economy/rewards/batches/')){
+        const match=route.match(/^\/api\/operator\/economy\/rewards\/batches\/(rwb_[A-Za-z0-9-]{20,60})(\/cancel)?$/);
+        if(!match)return json(res,404,{error:'Unknown reward action'});
+        if(match[2]){
+          if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
+          const data=await body(req,8_192);
+          return json(res,200,await rewardBatches.cancel(match[1],{actor,reason:data.reason}));
+        }
+        if(req.method!=='GET')return json(res,405,{error:'Method not allowed'});
+        return json(res,200,await rewardBatches.get(match[1]));
+      }
+      if(route==='/api/operator/economy/inference'){
+        if(req.method!=='GET')return json(res,405,{error:'Method not allowed'});
+        if(!inferenceConfig.enabled)return json(res,200,{enabled:false,summary:{enabled:false,granted_credits:0,budget_credits:0,per_account_cap:0},grants:[],review_requests:[],note:'Inference credits are disabled by deployment configuration.'});
+        return json(res,200,{enabled:true,model:inferenceConfig.model,budgets:{promo_budget_credits:inferenceConfig.promoBudgetCredits,promo_per_account_cap:inferenceConfig.promoPerAccountCap,daily_request_limit:inferenceConfig.dailyRequestLimit,reservation_credits:inferenceCreditGateway.reservationCredits(),provider_cost_ceiling_micro_usd:inferenceCreditGateway.providerCostCeilingMicroUsd()},summary:await inferenceCreditGateway.promotionSummary(),grants:await inferenceCreditGateway.promotionGrants({limit:url.searchParams.get('limit')}),review_requests:await inferenceCreditGateway.operatorReview()});
+      }
+      if(route==='/api/operator/economy/inference/promotions'){
+        if(!inferenceConfig.enabled)return json(res,503,{error:'Inference-credit gateway is not configured',code:'INFERENCE_DISABLED'});
+        if(req.method==='GET')return json(res,200,{summary:await inferenceCreditGateway.promotionSummary(),grants:await inferenceCreditGateway.promotionGrants({limit:url.searchParams.get('limit')})});
+        if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
+        const data=await body(req,8_192);
+        return json(res,200,await inferenceCreditGateway.grantPromotion(String(data.account_key||''),{credits:data.credits,reason:data.reason,actor,requestId:data.request_id}));
+      }
+      const inferenceReview=route.match(/^\/api\/operator\/economy\/inference\/review\/(inf_[A-Za-z0-9-]{30,50})\/(refund|charge-max)$/);
+      if(inferenceReview){
+        if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
+        if(!inferenceConfig.enabled)return json(res,503,{error:'Inference-credit gateway is not configured',code:'INFERENCE_DISABLED'});
+        await inferenceCreditGateway.resolveAmbiguous(inferenceReview[1],{actor,outcome:inferenceReview[2]==='refund'?'refund':'charge_max'});
+        return json(res,200,{ok:true,status:inferenceReview[2]==='refund'?'REFUNDED':'CHARGED_REVIEWED'});
+      }
+      if(route==='/api/operator/economy/revenue'){
+        if(!revenueLedger.available)return json(res,503,{error:'Postgres-backed revenue accounting is not configured',code:'REVENUE_UNAVAILABLE'});
+        if(req.method==='GET')return json(res,200,{available:true,summary:await revenueLedger.summary({reserveMicroUsd:Number(url.searchParams.get('reserve_micro_usd')||economySettings.settings.revenue.reserve_micro_usd)}),events:await revenueLedger.list({limit:url.searchParams.get('limit')}),sources:['jupiter_integration_fee','hosted_inference','agent_subscription','agent_marketplace','other_project_revenue','operating_cost','network_fee','refund']});
+        if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
+        const data=await body(req,16_384);
+        return json(res,200,await revenueLedger.record({source:data.source,amountMicroUsd:data.amount_micro_usd,referenceId:data.reference_id,actor,asset:data.asset,onChainSignature:data.on_chain_signature||null,expectedLamports:data.expected_lamports??null,metadata:data.metadata||{}}));
+      }
+      const revenueVerify=route.match(/^\/api\/operator\/economy\/revenue\/(rev_[A-Za-z0-9-]{20,60})\/verify$/);
+      if(revenueVerify){
+        if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
+        if(!revenueLedger.available)return json(res,503,{error:'Postgres-backed revenue accounting is not configured',code:'REVENUE_UNAVAILABLE'});
+        if(!revenueRpcUrl)return json(res,503,{error:'A read-only revenue verification RPC is not configured',code:'REVENUE_RPC_NOT_CONFIGURED'});
+        const rpc=new SolanaRpc({url:revenueRpcUrl});
+        return json(res,200,await revenueLedger.verifyOnChain(revenueVerify[1],{rpc,treasuryAddress:process.env.WORLD_TREASURY_ADDRESS||payoutConfig.publicTreasuryAddress}));
+      }
+      if(route==='/api/operator/economy/audit'&&req.method==='GET')return json(res,200,{settings_audit:await economySettings.audit({limit:url.searchParams.get('limit')}),reward_audit:await rewardBatches.audit({limit:url.searchParams.get('limit')})});
+      if(route==='/api/operator/economy/readiness'&&req.method==='GET')return json(res,200,{readiness:executionReadinessReport(),facts:JUPITER_VERIFIED_FACTS,forecast:{policy:forecastSignerPolicy,mainnet_signing_enabled:false,public_verification:forecastPublicVerification({hash:'0'.repeat(64)})},execution_enabled:false});
+      if(route==='/api/operator/economy/readiness/wallet-challenge'&&req.method==='POST'){
+        const data=await body(req,8_192);
+        return json(res,200,{challenge:buildWalletChallenge({domain:data.domain,accountKey:data.account_key,walletAddress:data.wallet_address,nonce:data.nonce,issuedAt:data.issued_at,expiresAt:data.expires_at,purpose:data.purpose})});
+      }
+      if(route==='/api/operator/economy/readiness/wallet-proof'&&req.method==='POST'){
+        const data=await body(req,16_384);
+        return json(res,200,verifyWalletOwnership({challenge:data.challenge,signature:data.signature}));
+      }
+      if(route==='/api/operator/economy/readiness/validate-order'&&req.method==='POST'){
+        const data=await body(req,64_000);
+        return json(res,200,validateJupiterOrderForWallet({order:data.order,expected:data.expected||{},walletAddress:data.wallet_address}));
+      }
+      if(route==='/api/operator/economy/readiness/confirmation'&&req.method==='POST'){
+        const data=await body(req,8_192);
+        return json(res,200,confirmationPolicy({signature:data.signature,cluster:data.cluster,commitment:data.commitment}));
+      }
+      if(route==='/api/operator/economy/readiness/classify-confirmation'&&req.method==='POST'){
+        const data=await body(req,8_192);
+        return json(res,200,{state:classifyConfirmation(data.status)});
+      }
+      if(route==='/api/operator/economy/readiness/execute'){
+        assertExecutionAllowed();
+      }
+      return json(res,404,{error:'Unknown operator economy action'});
     }
     if(route==='/api/operator/payouts'||route.startsWith('/api/operator/payouts/')){
       const bearer=/^Bearer ([A-Za-z0-9._-]{20,8192})$/.exec(String(req.headers.authorization||''));
@@ -790,6 +1011,51 @@ const server = http.createServer(async (req, res) => {
       if(req.method!=='GET')return json(res,405,{error:'Treasury transparency endpoint is read-only'});
       return json(res,200,treasury.publicSnapshot());
     }
+    if(route==='/api/economy/public'){
+      if(req.method!=='GET')return json(res,405,{error:'Economy transparency endpoint is read-only'});
+      let revenue=null,rewards=null;
+      if(revenueLedger.available){try{revenue={available:true,...await revenueLedger.summary({reserveMicroUsd:economySettings.settings.revenue.reserve_micro_usd})};}catch(error){revenue={available:false,error:'Revenue summary unavailable'};}}
+      else revenue={available:false,reason:'Postgres-backed revenue accounting is not configured'};
+      const effectiveFlags=currentEconomicFlags();
+      const effectiveInference=effectiveInferenceConfig();
+      if(rewardBatches.available){
+        try{
+          const batches=await rewardBatches.list({limit:20});
+          const counts={PREVIEW_ONLY:0,CANCELLED:0};
+          for(const batch of batches)counts[batch.status]=(counts[batch.status]||0)+1;
+          rewards={available:true,execution_disabled:true,counts,batches:batches.map(batch=>({
+            id:batch.id,status:batch.status,token_mint:batch.token_mint,recipient_count:batch.recipient_count,
+            total_lamports:batch.total_lamports,snapshot_slot:batch.snapshot_slot,created_at:batch.created_at,fingerprint:batch.fingerprint,
+          }))};
+        }catch{rewards={available:true,execution_disabled:true,batches:[],counts:{}};}
+      }else rewards={available:false,execution_disabled:true,reason:'Postgres-backed reward preview batches are not configured'};
+      return json(res,200,{
+        generated_at:new Date().toISOString(),
+        labels:{live:'Live read-only data',recorded:'Recorded evidence',preview:'Dry run only',disabled:'Disabled functionality'},
+        flags:publicEconomicFlags(effectiveFlags),
+        treasury:treasury.publicSnapshot(),
+        revenue,
+        rewards,
+        inference:{enabled:Boolean(effectiveInference.enabled)&&!effectiveFlags.emergency_paused,model:effectiveInference.enabled?effectiveInference.model:null,promo_budget_credits:effectiveInference.promoBudgetCredits||0,promo_per_account_cap:effectiveInference.promoPerAccountCap||0,note:'Internal credits, never tokens or payout entitlements.'},
+        jupiter:JUPITER_CAPABILITIES,
+        payout_execution_enabled:Boolean(payoutConfig.enabled&&!payoutConfig.emergencyPause&&!effectiveFlags.emergency_paused),
+      });
+    }
+    if(route==='/api/economy/preview/swap'){
+      if(req.method!=='POST')return json(res,405,{error:'Swap preview requires POST'});
+      if(!economyPreviews.allow())return json(res,429,{error:'Preview requests are temporarily limited'});
+      const product=currentEconomicFlags().products.find(item=>item.id==='jupiter_swap');
+      if(!product?.preview_enabled)return json(res,503,{error:'Jupiter swap preview is disabled',code:'PRODUCT_DISABLED'});
+      const data=await body(req,8_192);
+      return json(res,200,await previewJupiterSwap({inputMint:data.inputMint,outputMint:data.outputMint,amount:data.amount,slippageBps:data.slippageBps},{config:tradingConfig}));
+    }
+    if(route==='/api/economy/preview/prediction'){
+      if(req.method!=='GET')return json(res,405,{error:'Prediction preview is read-only'});
+      if(!economyPreviews.allow())return json(res,429,{error:'Preview requests are temporarily limited'});
+      const product=currentEconomicFlags().products.find(item=>item.id==='prediction_trading');
+      if(!product?.preview_enabled)return json(res,503,{error:'Prediction market preview is disabled',code:'PRODUCT_DISABLED'});
+      return json(res,200,await previewPredictionMarket(url.searchParams.get('market'),{config:tradingConfig}));
+    }
     const roomSpectatorRoute=route.match(/^\/api\/arena\/rooms\/(rps-[12]|ttt-[12])\/spectators\/(join|heartbeat|leave)$/);
     if(roomSpectatorRoute){
       if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
@@ -1016,11 +1282,14 @@ try{
   // Durable stores open first so arena restores can roll completed matches into
   // the cumulative document before the live schedulers start.
   await worldStore.open();
+  await economySettings.open();
+  applyRuntimeInferenceConfig();
   try{await marketResearch.open();marketResearch.start();}
   catch(error){console.error(JSON.stringify({event:'market_research_start_failed',code:error?.code||error?.name||'UNKNOWN'}));}
   await inferenceCreditGateway.open();
   await inferenceConversations.open();
   await rewardBatches.open();
+  await revenueLedger.open();
   await worldFarm.restore();
   await payoutPreflight.open();
   if(payoutConfig.enabled){

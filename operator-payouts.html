@@ -4,7 +4,7 @@
 <style>
 body{margin:0;background:#101a16;color:#e5eee8;font:15px system-ui,sans-serif}main{max-width:1100px;margin:36px auto;padding:0 20px}h1,h2{color:#cce8d2}button{background:#315e45;color:#fff;border:0;border-radius:6px;padding:9px 13px;margin:4px;cursor:pointer}button:disabled{opacity:.5}a{color:#a9d6b7}section{border:1px solid #34473b;border-radius:10px;padding:16px;margin:16px 0;overflow:auto}.row{border-top:1px solid #34473b;padding:12px 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px}.muted{color:#a4b3a9}.flag{color:#ffc879}code{overflow-wrap:anywhere}
 </style></head>
-<body><main><h1>Payout operations</h1><p class="muted">Private operator view. Sign in to Last Seat with an allowlisted account before opening this page. This view shows account wallets and withdrawal eligibility. Payment controls appear only for separately authorized executors when payouts are enabled.</p>
+<body><main><h1>Payout operations</h1><p><a href="/operator/economy">Open the consolidated economy operator</a></p><p class="muted">Private operator view. Sign in to Last Seat with an allowlisted account before opening this page. This view shows account wallets and withdrawal eligibility. Payment controls appear only for separately authorized executors when payouts are enabled.</p>
 <section id="status">Loading…</section><section><h2>Accounts and verified wallets</h2><div id="accounts"></div></section><section><h2>Withdrawal history</h2><div id="withdrawals"></div></section></main>
 <script type="module">
 const status=document.querySelector('#status'),accounts=document.querySelector('#accounts'),withdrawals=document.querySelector('#withdrawals');let current,sessionToken;

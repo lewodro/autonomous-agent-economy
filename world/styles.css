@@ -1694,3 +1694,24 @@ button[data-action="rematch"]:hover:not(:disabled){background:#4b5943;border-col
 .inference-table td{color:#dbe7d5}
 .inference-separation{border-color:#7b6d46}
 @media(max-width:760px){.inference-columns{grid-template-columns:1fr}.inference-form-row{align-items:stretch}.inference-form-row select{min-width:0;width:100%}}
+/* Blockchain House economy desk — public, read-only economic status. */
+.economy-desk{margin-top:18px;border-top:1px solid #3d5648;padding-top:14px}
+.economy-desk h2{font-size:1rem;letter-spacing:.1em;color:#d8b865}
+.economy-summary{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0;font-size:.78rem;line-height:1.5}
+.economy-summary p{margin:0;color:#ffbdb3}
+.economy-chip{display:inline-block;padding:2px 6px;border:1px solid #435a47;font-size:.62rem;letter-spacing:.08em;color:#9fb09a;white-space:nowrap}
+.economy-chip--live{border-color:#4d8c5f;color:#a8f0bd}
+.economy-chip--preview{border-color:#b69a4d;color:#f2da94}
+.economy-chip--disabled{border-color:#8a4a45;color:#ffbdb3}
+.economy-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:7px;margin:10px 0}
+.economy-card{display:flex;flex-direction:column;gap:4px;padding:9px;border:1px solid #31453a;background:#0e1c16}
+.economy-card span{font-size:.6rem;letter-spacing:.1em;color:#8fa388}
+.economy-card strong{font-size:.9rem;color:#fff4cf;overflow-wrap:anywhere}
+.economy-card small{font-size:.64rem;line-height:1.35;color:#9eb3a5}
+.economy-products,.economy-sources{margin-top:10px}
+.economy-product{display:flex;flex-direction:column;gap:4px;padding:7px 0;border-bottom:1px dashed #31453a}
+.economy-product strong{font-size:.76rem;color:#dbe7d5}
+.economy-product small{font-size:.66rem;line-height:1.4;color:#93a68c}
+.economy-source{font-size:.68rem;color:#b9cdb4;margin:4px 0}
+.economy-links{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.economy-links a{display:inline-flex;align-items:center;min-height:40px;padding:7px 10px;border:1px solid #d8b865;background:#203c30;color:#f4e8c3;font:700 10px ui-monospace,monospace;letter-spacing:.06em;text-decoration:none}
