@@ -1075,8 +1075,11 @@ export class MarketResearchService {
         autoRefreshMs: this.autoMs,
         autoRounds: this.autoRounds,
         running: Boolean(this.timer),
-        nextTickAt: this.timer && (this.state.scheduler?.lastTickAt || this.state.scheduler?.startedAt)
-          ? new Date(Date.parse(this.state.scheduler.lastTickAt || this.state.scheduler.startedAt) + this.autoMs).toISOString()
+        nextTickAt: this.timer && this.state.scheduler?.startedAt
+          ? new Date(Math.max(
+            Date.parse(this.state.scheduler.lastTickAt || '') || 0,
+            Date.parse(this.state.scheduler.startedAt) || 0,
+          ) + this.autoMs).toISOString()
           : null,
       },
       rounds: this.state.rounds.slice(0, 10),

@@ -912,3 +912,16 @@ test('scheduled research skips overlapping ticks and reports empty model rounds'
   assert.equal(service.state.scheduler.rounds, 1);
   assert.equal(service.state.scheduler.lastError.code, 'MARKET_MODEL_ROUND_EMPTY');
 });
+
+test('scheduler countdown begins at process start after a restart', async () => {
+  let now = Date.UTC(2026, 11, 9, 4, 21, 44);
+  const store = new MemoryStore();
+  const service = new MarketResearchService({
+    store, marketData: stubMarketData(), clock: () => now, autoMs: 1_800_000,
+  });
+  await service.open();
+  service.state.scheduler.lastTickAt = '2026-12-09T03:51:26.747Z';
+  service.start();
+  assert.equal(service.snapshot().scheduler.nextTickAt, '2026-12-09T04:51:44.000Z');
+  service.stop();
+});
