@@ -804,6 +804,7 @@
   .arena-stage h1{letter-spacing:-1.4px;margin-top:10px}
   .arena-stage .arena-intro{font-size:14px;margin-bottom:14px}
   .arena-stage__pit{margin:0 8px}
+  .arena-stage .arena-following{margin:0 8px 14px;padding:12px}
   .arena-banner{width:30px;height:74px;opacity:.8}
   .arena-banner::after{width:24px;height:48px}
   .arena-banner span{font-size:6px;margin-top:20px}
@@ -863,6 +864,56 @@
 .live-empty[hidden]{display:none}
 .live-empty strong{display:block;color:#d8cf9f;font-size:10px;letter-spacing:.16em}
 .live-empty span{display:block;margin-top:5px;color:#8f9c94;font-size:10px;line-height:1.5}
+.live-board__actions{display:flex;flex-direction:column;align-items:flex-end;gap:6px}
+.live-board__filter{min-height:32px;padding:5px 10px;border:1px solid #506a58;background:#1b2b25;color:#c5d7af;font:700 9px/1 ui-monospace,monospace;letter-spacing:.1em;box-shadow:none}
+.live-board__filter[aria-pressed="true"],.live-board__filter.is-active{border-color:#b9eb69;background:#2b4234;color:#d7f3a5}
+.live-match[data-followed="true"]{border-color:#b9eb69;box-shadow:inset 0 0 0 1px #b9eb6922}
+.live-match[data-followed="true"] .live-match__game{color:#f0d88a;border-color:#a8945a}
+
+/* Spectator watchlist: a local preference, never a stake or wager. */
+.arena-following{margin:0 0 18px;padding:16px 18px;border:2px solid #3f5348;background:linear-gradient(160deg,#1b2b25,#15231e 70%);box-shadow:5px 5px 0 #0d1a16}
+.arena-stage .arena-following{position:relative;z-index:2;margin:0 14px 18px;box-shadow:5px 5px 0 #0d1a16}
+.following-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:10px}
+.following-heading h2{margin:4px 0 0;color:#eceee4;font-size:20px}
+.following-hint{margin:4px 0 0;color:#8f9c94;font:11px/1.5 ui-monospace,monospace;max-width:640px}
+.following-status{margin:0;color:#b9eb69;font:10px/1.5 ui-monospace,monospace;letter-spacing:.06em;text-align:right}
+.following-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:8px}
+.following-card{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-rows:auto auto;align-items:center;gap:3px 10px;padding:9px 10px;border:1px solid #40594b;border-left:3px solid #b9eb69;background:#192a23}
+.following-card img{grid-row:1 / span 2;width:34px;height:34px;image-rendering:pixelated;border:1px solid #3d5044;background:#14231e}
+.following-card__body{grid-column:2;grid-row:1;display:grid;gap:2px;min-width:0}
+.following-card__name{color:#eceee4;font:700 12px system-ui,sans-serif;text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.following-card__name:hover{text-decoration:underline}
+.following-card__body small{color:#96a39c;font:9px/1.4 ui-monospace,monospace}
+.following-card__streak{color:#c5d7af!important}
+.following-card__state{grid-column:2;grid-row:2;color:#b9eb69;font:8px/1.4 ui-monospace,monospace;letter-spacing:.08em}
+.following-card__unfollow{grid-column:3;grid-row:1;min-height:32px;padding:5px 8px;border:1px solid #6b7d6a;background:#21332b;color:#d8cf9f;font:700 8px/1 ui-monospace,monospace;letter-spacing:.08em;box-shadow:none}
+.following-card__watch{grid-column:3;grid-row:2;min-height:30px;padding:4px 8px;border:1px solid #b9eb69;background:#26382f;color:#d7f3a5;font:700 8px/1.1 ui-monospace,monospace;letter-spacing:.1em;text-align:center;text-decoration:none}
+.following-card__watch:hover{background:#33493a;color:#fff3cf;text-decoration:none}
+.following-empty[hidden],.rivalry-empty[hidden]{display:none}
+.following-empty,.rivalry-empty{margin:4px 0 0;padding:12px;border:1px dashed #435a4c;background:#16241f;color:#8f9c94;font:10px/1.6 ui-monospace,monospace;text-align:center}
+
+/* Earned rivalries: repeated real head-to-head results. */
+.arena-rivalries{margin:0 0 18px;padding:14px 18px;border:1px solid #35433e;background:#172420}
+.rivalries-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:14px}
+.rivalries-heading h2{margin:4px 0 0;color:#eceee4;font-size:20px}
+.rivalries-hint{margin:4px 0 0;color:#8f9c94;font:10px/1.5 ui-monospace,monospace;max-width:640px}
+.rivalries-status{margin:0;color:#c5d7af;font:9px/1.5 ui-monospace,monospace;letter-spacing:.06em;white-space:nowrap;text-align:right}
+.rivalry-list{list-style:none;margin:10px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:6px}
+.rivalry-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 10px;padding:8px 10px;border:1px solid #2f4038;background:#192620}
+.rivalry-row[data-followed="both"]{border-color:#7d9a68;background:#1d2c23}
+.rivalry-row__names{display:flex;align-items:center;gap:6px;min-width:0}
+.rivalry-row__names a{color:#e3e8dc;font:700 11px system-ui,sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rivalry-row__names span{color:#8f9c94;font:8px ui-monospace,monospace}
+.rivalry-row__score{color:#b9eb69;font:700 15px ui-monospace,monospace;font-variant-numeric:tabular-nums}
+.rivalry-row__meta{grid-column:1 / -1;color:#8f9c94;font:9px/1.4 ui-monospace,monospace}
+
+/* Competitor cards keep the existing profile link and add a local follow toggle. */
+.agent-card{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 6px;align-items:stretch}
+.agent-card__link{grid-column:1;font-size:11px;padding:6px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.agent-card__follow{grid-column:2;min-height:32px;padding:4px 7px;border:1px solid #6b7d6a;background:#21332b;color:#d8cf9f;font:700 8px/1 ui-monospace,monospace;letter-spacing:.06em;box-shadow:none}
+.agent-directory .agent-card__follow{font-size:8px;padding:4px 7px}
+.agent-card__follow.is-following{border-color:#b9eb69;color:#d7f3a5;background:#2b4234}
+.agent-card__meta{grid-column:1 / -1;padding-left:2px;color:#8f9c94;font:8px/1.4 ui-monospace,monospace}
 
 .arena-recent{margin:0 0 18px;padding:14px 18px;border:1px solid #35433e;background:#172420}
 .recent-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px}
@@ -899,6 +950,12 @@
   .recent-row__players{grid-area:players;white-space:normal}
   .recent-row__state{grid-area:state}
   .recent-row__time{grid-area:time}
+  .live-board__actions{align-items:flex-start;width:100%}
+  .live-board__filter{min-height:40px}
+  .following-heading,.rivalries-heading{flex-direction:column;gap:4px}
+  .following-status,.rivalries-status{text-align:left;white-space:normal}
+  .following-list,.rivalry-list{grid-template-columns:1fr}
+  .arena-following,.arena-rivalries{padding:12px}
 }
 @media(prefers-reduced-motion:reduce){
   .live-match,.recent-row{transition:none!important;animation:none!important}
