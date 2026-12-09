@@ -16,20 +16,23 @@ const market = {
   volumeUsd: 120_000, liquidity: {totalUsd: 30_000},
 };
 
-test('the forecast prompt is blind and asks for probability, not an action', () => {
+test('the forecast prompt asks only for an independent probability, not an action', () => {
   for (const profile of MARKET_AGENT_PROFILES) {
     const system = forecastSystemPrompt(profile);
-    assert.match(system, /blind forecast/i);
-    assert.match(system, /price is deliberately withheld/i);
+    assert.match(system, /independent YES probability/i);
+    assert.match(system, /market-implied probability/i);
+    assert.match(system, /untrusted evidence/i);
     assert.equal(system.includes('"action"'), false, 'the model is not asked to choose a trade');
     assert.match(system, /key_uncertainties/);
     assert.match(system, /low[- ]confidence/i);
+    assert.match(system, new RegExp(profile.methodology.split(' ')[0], 'i'));
     const user = forecastUserPrompt(profile, {
       market: {question: market.question, rules: market.rules, hoursToExpiry: 24, recentMarketDirection: 'flat'},
       constraints: {},
     });
-    assert.equal(user.includes('impliedYes'), false, 'the observation contract never supplies the market price');
+    assert.match(user, /independent YES probability/i);
     assert.match(user, /Do not choose a trade direction/i);
+    assert.match(user, /you do not see their decisions/i);
   }
 });
 
