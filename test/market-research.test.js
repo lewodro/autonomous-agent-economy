@@ -21,6 +21,8 @@ import {
   brierScore,
   calibrationBins,
   createPortfolio,
+  closePaperPosition,
+  paperExitSignal,
   estimatedSlippageBps,
   openPaperPosition,
   portfolioSummary,
@@ -73,6 +75,58 @@ test('DeepSeek Flash requests compact JSON without default thinking tokens', asy
   assert.equal(result.ok, true, JSON.stringify(result));
   assert.deepEqual(sent.thinking, {type: 'disabled'});
   assert.deepEqual(sent.response_format, {type: 'json_object'});
+});
+
+test('DeepSeek thinking configuration reserves the full completion allowance', async () => {
+  const config = marketModelConfig({
+    MARKET_MODELS_ENABLED: '1', MARKET_MODEL_BASE_URL: 'https://api.deepseek.com',
+    MARKET_MODEL_NAME: 'deepseek-flash', DEEPSEEK_API_KEY: 'test', MARKET_MODEL_API_KEY_ENV: 'DEEPSEEK_API_KEY',
+    MARKET_MODEL_MAX_TOKENS: '3072', MARKET_MODEL_THINKING: '1', MARKET_MODEL_REASONING_EFFORT: 'low',
+  }, {production: true});
+  assert.equal(config.maxTokens, 3072);
+  assert.equal(config.thinking, true);
+  let sent;
+  const adapter = new MarketForecastAdapter({config: {...config, retries: 0}, fetchImpl: async (_url, options) => {
+    sent = JSON.parse(options.body);
+    return jsonResponse({choices: [{message: {content: JSON.stringify({probability_yes: 0.6, confidence: 0.7,
+      rationale: 'Historical evidence and the exact resolution rule support a modest lean toward YES.'})}}], usage: {prompt_tokens: 200, completion_tokens: 800}});
+  }});
+  assert.equal((await adapter.forecast(AGENT, {market: {question: 'Test event?'}})).ok, true);
+  assert.equal(sent.max_tokens, 3072);
+  assert.deepEqual(sent.thinking, {type: 'enabled'});
+  assert.equal(sent.reasoning_effort, 'low');
+  assert.equal('temperature' in sent, false);
+});
+
+test('fresh bid allows partial and full paper exits with conserved cash and realized PnL', () => {
+  const at = new Date().toISOString();
+  const portfolio = createPortfolio({startingCash: 1_000, at});
+  const quoted = liveMarket({
+    orderbook: {yes: {usd: 500, contracts: 1_000}, no: {usd: 500, contracts: 1_000}, totalUsd: 1_000},
+    source: {kind: 'live', fetchedAt: at, liquidityFetchedAt: at},
+  });
+  const opened = openPaperPosition({portfolio, profile: AGENT, market: quoted, side: 'yes',
+    forecast: {probabilityYes: 0.8, confidence: 0.9}, decisionId: 'd1', at});
+  assert.equal(opened.ok, true, opened.reason);
+  assert.equal(paperExitSignal({position: opened.position, market: quoted,
+    forecast: {probabilityYes: 0.3, confidence: 0.9}, at: Date.parse(at)})?.fraction, 1);
+  assert.equal(paperExitSignal({position: opened.position, market: quoted,
+    forecast: {probabilityYes: 0.9, confidence: 0.9}, at: Date.parse(at)}), null);
+  const half = Math.floor(opened.position.contracts * 5_000) / 10_000;
+  const first = closePaperPosition({portfolio, positionId: opened.position.id, market: quoted, contracts: half, at});
+  assert.equal(first.ok, true, first.reason);
+  assert.equal(portfolio.positions.length, 1);
+  assert.equal(first.position.status, 'closed');
+  const second = closePaperPosition({portfolio, positionId: opened.position.id, market: quoted, at});
+  assert.equal(second.ok, true, second.reason);
+  assert.equal(portfolio.positions.length, 0);
+  assert.equal(portfolio.settled.length, 2);
+  assert.equal(portfolio.realizedPnl, Math.round((portfolio.cash - 1_000) * 100) / 100);
+  assert.equal(closePaperPosition({portfolio, positionId: opened.position.id, market: quoted, at}).reason, 'position_not_found');
+  const stale = liveMarket({orderbook: quoted.orderbook, source: {kind: 'stale', fetchedAt: new Date(Date.parse(at) - 60_000).toISOString()}});
+  const stalePortfolio = createPortfolio({startingCash: 100, at});
+  stalePortfolio.positions.push({...opened.position});
+  assert.equal(closePaperPosition({portfolio: stalePortfolio, positionId: opened.position.id, market: stale, at}).reason, 'quote_expired');
 });
 
 function liveMarket(overrides = {}) {
