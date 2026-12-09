@@ -18,11 +18,12 @@ function validateName(value, pattern, label) {
  * file implementation remains available for local/offline development.
  */
 export class DurableStateDatabase {
-  constructor({ directory, databaseUrl = null, pool = null } = {}) {
+  constructor({ directory, databaseUrl = null, pool = null, logger = console } = {}) {
     this.directory = directory;
     this.databaseUrl = databaseUrl;
     this.mode = databaseUrl || pool ? 'postgres' : 'json';
     this.pool = pool;
+    this.logger = logger;
     this.ownsPool = false;
     this.queue = Promise.resolve();
   }
@@ -42,6 +43,7 @@ export class DurableStateDatabase {
           connectionTimeoutMillis: 10_000,
           ssl: /sslmode=require|render\.com/.test(this.databaseUrl) ? { rejectUnauthorized: false } : undefined,
         });
+        this.pool.on('error', error => this.logger?.error?.(JSON.stringify({event: 'durable_state_idle_client_error', code: error?.code || error?.name || 'UNKNOWN'})));
         this.ownsPool = true;
       }
       await this.pool.query(`create table if not exists ${TABLE} (
