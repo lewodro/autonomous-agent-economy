@@ -397,3 +397,74 @@ test('the cumulative document uses its own durable row and file', async () => {
     await reopenedFarm.close(); await reopenedArena.close();
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
+
+test('duel streaks and earned rivalries derive from settled matches and survive restart', async () => {
+  const { directory, store, stats, close } = await setup();
+  try {
+    const matches = [rpsMatch('duel-1', 'a'), rpsMatch('duel-2', 'a'), rpsMatch('duel-3', 'b')];
+    assert.equal(stats.recordRooms([run({ runId: 'duel-run', matches })]), 3);
+    const snapshot = stats.snapshot();
+    assert.deepEqual(snapshot.agents['agent-1'].duel, { streak: 0, best_streak: 2, last_result: 'l', form: ['w', 'w', 'l'] });
+    assert.deepEqual(snapshot.agents['agent-2'].duel, { streak: 1, best_streak: 1, last_result: 'w', form: ['l', 'l', 'w'] });
+    assert.deepEqual(snapshot.agents['agent-1'].rivals['agent-2'], { matches: 3, wins: 2, losses: 1, draws: 0, last_at: '2026-01-01T00:00:00.000Z' });
+    assert.deepEqual(snapshot.agents['agent-2'].rivals['agent-1'], { matches: 3, wins: 1, losses: 2, draws: 0, last_at: '2026-01-01T00:00:00.000Z' });
+
+    const statistics = stats.statistics({ scope: 'x', updated_at: null, totals: { matches: 0, decisions: 0, draws: 0 }, games: { rps: { matches: 0, draws: 0, decisions: 0 }, tictactoe: { matches: 0, draws: 0, decisions: 0 }, survival: { matches: 0, draws: 0, decisions: 0 } }, agents: [] });
+    assert.deepEqual(statistics.rivalries, [{ a: { id: 'agent-1', name: 'Founder' }, b: { id: 'agent-2', name: 'Trader' }, matches: 3, a_wins: 2, b_wins: 1, draws: 0, last_at: '2026-01-01T00:00:00.000Z' }]);
+    const founder = statistics.agents.find(agent => agent.id === 'agent-1');
+    assert.equal(founder.streak.best, 2);
+    assert.equal(founder.rivalries[0].opponent.name, 'Trader');
+    assert.equal(founder.rivalries[0].wins, 2);
+    assert.equal(stats.recordRooms([run({ runId: 'duel-run', matches })]), 0, 'rivalries are not double-counted');
+
+    await stats.persist(); await store.close();
+    const reopenedStore = new WorldStore({ directory, rowId: 'arena-stats', fileName: 'arena-stats.json' });
+    await reopenedStore.open();
+    const restored = new ArenaCumulativeStats(reopenedStore);
+    await restored.restore();
+    assert.deepEqual(restored.snapshot(), snapshot, 'streaks and rivalries survive a restart');
+    assert.equal(restored.recordRooms([run({ runId: 'duel-run', matches })]), 0);
+    await reopenedStore.close();
+  } finally { await close(); }
+});
+
+test('legacy v1 cumulative documents migrate without losing totals or identity', async () => {
+  const metrics = { damage_dealt: 0, damage_taken: 0, attacks_landed: 0, target_changes: 0, retreat_count: 0, time_alive: 0, eliminations: 0, times_cornered: 0, escapes: 0 };
+  const legacy = {
+    version: 1, updated_at: '2026-03-01T00:00:00.000Z',
+    games: { rps: { matches: 3, draws: 1, decisions: 5 }, tictactoe: { matches: 0, draws: 0, decisions: 0 }, survival: { matches: 0, draws: 0, decisions: 0 } },
+    agents: {
+      'agent-1': {
+        name: 'Founder', sprite: 'assets/founder.png', strategy: 'Balanced pioneer',
+        arena: { matches: 3, wins: 2, losses: 0, draws: 1 },
+        survival: { matches: 0, wins: 0, losses: 0, placement_total: 0, latest_final_placement: null, latest_research: null, latest_match_id: null, latest_completed_at: null, metrics },
+      },
+    },
+    cursors: { rooms: {}, survival: [] },
+  };
+  const stats = new ArenaCumulativeStats({ load: async () => structuredClone(legacy), save: async () => {} });
+  await stats.restore();
+  const migrated = stats.snapshot();
+  assert.equal(migrated.version, 2);
+  assert.equal(migrated.games.rps.matches, 3);
+  assert.equal(migrated.agents['agent-1'].arena.wins, 2);
+  assert.deepEqual(migrated.agents['agent-1'].duel, { streak: 0, best_streak: 0, last_result: null, form: [] });
+  assert.deepEqual(migrated.agents['agent-1'].rivals, {});
+});
+
+test('v2 duel and rivalry records fail closed when malformed', async () => {
+  const { stats, close } = await setup();
+  try {
+    stats.recordRooms([run({ runId: 'malformed-source', matches: [rpsMatch('m-1', 'a')] })]);
+    const valid = stats.snapshot();
+    const badDuel = structuredClone(valid); badDuel.agents['agent-1'].duel.form.push('x');
+    await assert.rejects(() => new ArenaCumulativeStats({ load: async () => badDuel }).restore(), /Invalid Arena cumulative duel record/);
+    const badStreak = structuredClone(valid); badStreak.agents['agent-1'].duel.best_streak = 0; badStreak.agents['agent-1'].duel.streak = 4;
+    await assert.rejects(() => new ArenaCumulativeStats({ load: async () => badStreak }).restore(), /Invalid Arena cumulative duel record/);
+    const badRival = structuredClone(valid); badRival.agents['agent-1'].rivals['agent-2'].wins = 9;
+    await assert.rejects(() => new ArenaCumulativeStats({ load: async () => badRival }).restore(), /rivalry record does not reconcile/);
+    const unsafe = structuredClone(valid);
+    Object.defineProperty(unsafe.agents, '__proto__', { value: structuredClone(valid.agents['agent-1']), enumerable: true, configurable: true, writable: true });
+    await assert.rejects(() => new ArenaCumulativeStats({ load: async () => unsafe }).restore(), /Invalid Arena cumulative agent record/);
+  } finally { await close(); }
+});

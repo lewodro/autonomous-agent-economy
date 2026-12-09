@@ -1,7 +1,11 @@
-const VERSION = 1;
+const VERSION = 2;
+const LEGACY_VERSION = 1;
 const GAME_KEYS = Object.freeze(['rps', 'tictactoe', 'survival']);
 const SURVIVAL_CURSOR_LIMIT = 128;
 const ROOM_CURSOR_LIMIT = 512;
+const FORM_LIMIT = 12;
+const RIVAL_LIMIT = 24;
+const DUEL_RESULTS = Object.freeze(['w', 'l', 'd']);
 /** Kept in sync with the Survival research rollup in service/arena-survival.js. */
 const SURVIVAL_METRICS = Object.freeze([
   'damage_dealt', 'damage_taken', 'attacks_landed', 'target_changes',
@@ -10,16 +14,32 @@ const SURVIVAL_METRICS = Object.freeze([
 
 const count = value => (Number.isFinite(value) ? value : 0);
 const isCount = value => Number.isSafeInteger(value) && value >= 0;
+const isDuelResult = value => value === null || DUEL_RESULTS.includes(value);
+const isFormResult = value => DUEL_RESULTS.includes(value);
+const safeKey = value => typeof value === 'string' && value.length > 0 && value.length <= 128
+  && value !== '__proto__' && value !== 'constructor' && value !== 'prototype';
 const emptyGame = () => ({ matches: 0, draws: 0, decisions: 0 });
 const emptyArena = () => ({ matches: 0, wins: 0, losses: 0, draws: 0 });
+const emptyDuel = () => ({ streak: 0, best_streak: 0, last_result: null, form: [] });
+const emptyRival = () => ({ matches: 0, wins: 0, losses: 0, draws: 0, last_at: null });
 const emptyMetrics = () => Object.fromEntries(SURVIVAL_METRICS.map(key => [key, 0]));
 const emptySurvival = () => ({
   matches: 0, wins: 0, losses: 0, placement_total: 0,
   latest_final_placement: null, latest_research: null, latest_match_id: null, latest_completed_at: null,
   metrics: emptyMetrics(),
 });
-const emptyAgent = id => ({ id, name: null, sprite: null, strategy: null, arena: emptyArena(), survival: emptySurvival() });
+const emptyAgent = id => ({
+  id, name: null, sprite: null, strategy: null,
+  arena: emptyArena(), duel: emptyDuel(), rivals: {}, survival: emptySurvival(),
+});
 const totalMatches = state => GAME_KEYS.reduce((total, game) => total + state.games[game].matches, 0);
+/** Rivalry history stays bounded so the durable document cannot grow with every opponent. */
+function trimRivals(agent) {
+  const entries = Object.entries(agent.rivals || {});
+  if (entries.length <= RIVAL_LIMIT) return;
+  entries.sort((a, b) => String(b[1].last_at || '').localeCompare(String(a[1].last_at || '')) || b[1].matches - a[1].matches);
+  agent.rivals = Object.fromEntries(entries.slice(0, RIVAL_LIMIT));
+}
 
 function emptyState() {
   return {
@@ -34,9 +54,10 @@ function emptyState() {
 function normalize(saved) {
   const state = emptyState();
   if (saved === null || saved === undefined) return state;
-  if (typeof saved !== 'object' || Array.isArray(saved) || saved.version !== VERSION) {
+  if (typeof saved !== 'object' || Array.isArray(saved) || ![LEGACY_VERSION, VERSION].includes(saved.version)) {
     throw new Error('Invalid Arena cumulative statistics document');
   }
+  const legacy = saved.version === LEGACY_VERSION;
   for (const game of GAME_KEYS) {
     const source = saved.games?.[game];
     if (!source || !['matches', 'draws', 'decisions'].every(field => isCount(source[field]))) {
@@ -59,7 +80,7 @@ function normalize(saved) {
     state.games[game] = { matches: count(source.matches), draws: count(source.draws), decisions: count(source.decisions) };
   }
   for (const [id, source] of Object.entries(saved.agents || {})) {
-    if (!source || typeof source !== 'object' || Array.isArray(source)) throw new Error('Invalid Arena cumulative agent record');
+    if (!safeKey(id) || !source || typeof source !== 'object' || Array.isArray(source)) throw new Error('Invalid Arena cumulative agent record');
     const agent = emptyAgent(id);
     for (const field of ['name', 'sprite', 'strategy']) if (typeof source[field] === 'string') agent[field] = source[field];
     for (const field of Object.keys(agent.arena)) {
@@ -67,6 +88,30 @@ function normalize(saved) {
       agent.arena[field] = source.arena[field];
     }
     if (agent.arena.wins + agent.arena.losses + agent.arena.draws !== agent.arena.matches) throw new Error('Arena cumulative agent record does not reconcile');
+    if (!legacy) {
+      const duel = source.duel;
+      if (!duel || typeof duel !== 'object' || Array.isArray(duel)
+          || !isCount(duel.streak) || !isCount(duel.best_streak)
+          || duel.best_streak < duel.streak || !isDuelResult(duel.last_result)
+          || !Array.isArray(duel.form) || duel.form.length > FORM_LIMIT
+          || !duel.form.every(isFormResult)) {
+        throw new Error('Invalid Arena cumulative duel record');
+      }
+      agent.duel = { streak: duel.streak, best_streak: duel.best_streak, last_result: duel.last_result, form: [...duel.form] };
+      const rivals = source.rivals;
+      if (!rivals || typeof rivals !== 'object' || Array.isArray(rivals) || Object.keys(rivals).length > RIVAL_LIMIT) {
+        throw new Error('Invalid Arena cumulative rivalry index');
+      }
+      for (const [opponent, record] of Object.entries(rivals)) {
+        if (!safeKey(opponent) || !record || typeof record !== 'object' || Array.isArray(record)
+            || !['matches', 'wins', 'losses', 'draws'].every(field => isCount(record[field]))
+            || (record.last_at !== null && typeof record.last_at !== 'string')) {
+          throw new Error('Invalid Arena cumulative rivalry record');
+        }
+        if (record.wins + record.losses + record.draws !== record.matches) throw new Error('Arena cumulative rivalry record does not reconcile');
+        agent.rivals[opponent] = { matches: record.matches, wins: record.wins, losses: record.losses, draws: record.draws, last_at: record.last_at };
+      }
+    }
     for (const field of ['matches', 'wins', 'losses', 'placement_total']) {
       if (!isCount(source.survival?.[field])) throw new Error('Invalid Arena cumulative Survival record');
       agent.survival[field] = source.survival[field];
@@ -209,7 +254,8 @@ export class ArenaCumulativeStats {
   }
 
   agent(id) {
-    this.state.agents[id] ??= emptyAgent(id);
+    if (!safeKey(id)) throw new Error('Invalid Arena agent id');
+    if (!Object.prototype.hasOwnProperty.call(this.state.agents, id)) this.state.agents[id] = emptyAgent(id);
     return this.state.agents[id];
   }
 
@@ -220,28 +266,33 @@ export class ArenaCumulativeStats {
 
   /** Records every newly settled RPS/Tic-Tac-Toe match from retained runs. */
   recordRooms(runs = []) {
-    let recorded = 0;
+    const additions = [];
+    const cursors = { ...this.state.cursors.rooms };
     for (const run of runs) {
       if (!run?.runId || !run.state) continue;
       const matches = (run.state.matches || []).filter(match => match.status === 'settled');
       let start = 0;
-      const cursor = this.state.cursors.rooms[run.runId];
+      const cursor = cursors[run.runId];
       if (cursor) {
         const index = matches.findIndex(match => match.id === cursor);
         if (index >= 0) start = index + 1;
       }
       for (const match of matches.slice(start)) {
-        this.recordVersus(run, match);
-        recorded++;
+        additions.push({ run, match, time: completionTime(run, match) || '' });
       }
-      if (matches.length) this.state.cursors.rooms[run.runId] = matches.at(-1).id;
+      if (matches.length) cursors[run.runId] = matches.at(-1).id;
     }
+    // Streaks and rivalries are order-sensitive. Apply newly settled matches in
+    // completion order even when several retained runs arrive in one pass.
+    additions.sort((a, b) => a.time.localeCompare(b.time));
+    for (const { run, match } of additions) this.recordVersus(run, match);
+    this.state.cursors.rooms = cursors;
     // Cursors are only dropped by the bounded retention window. Deleting a
     // cursor merely because this call did not include its run would let a
     // later pass recount an entire retained run.
-    const cursors = Object.entries(this.state.cursors.rooms);
-    if (cursors.length > ROOM_CURSOR_LIMIT) this.state.cursors.rooms = Object.fromEntries(cursors.slice(-ROOM_CURSOR_LIMIT));
-    return recorded;
+    const retained = Object.entries(this.state.cursors.rooms);
+    if (retained.length > ROOM_CURSOR_LIMIT) this.state.cursors.rooms = Object.fromEntries(retained.slice(-ROOM_CURSOR_LIMIT));
+    return additions.length;
   }
 
   recordVersus(run, match) {
@@ -250,8 +301,12 @@ export class ArenaCumulativeStats {
     summary.matches++;
     if (match.result === 'draw') summary.draws++;
     summary.decisions += game === 'tictactoe' ? (match.moves?.length || 0) : Object.keys(match.reveals || {}).length;
-    const winnerId = match.result === 'a' || match.result === 'b' ? match.players[match.result === 'a' ? 0 : 1] : null;
-    for (const id of match.players || []) {
+    const players = Array.isArray(match.players) ? match.players : [];
+    const winnerId = match.result === 'a' || match.result === 'b' ? players[match.result === 'a' ? 0 : 1] : null;
+    const resultFor = id => (match.result === 'draw' ? 'd' : winnerId === id ? 'w' : 'l');
+    const completedAt = completionTime(run, match);
+    for (const id of players) {
+      if (!safeKey(id)) continue;
       const agent = this.agent(id);
       const source = run.state.agents?.find(candidate => candidate.id === id);
       if (source) {
@@ -263,8 +318,27 @@ export class ArenaCumulativeStats {
       if (match.result === 'draw') agent.arena.draws++;
       else if (winnerId === id) agent.arena.wins++;
       else agent.arena.losses++;
+      const result = resultFor(id);
+      agent.duel.last_result = result;
+      agent.duel.form = [...agent.duel.form, result].slice(-FORM_LIMIT);
+      agent.duel.streak = result === 'w' ? agent.duel.streak + 1 : 0;
+      if (agent.duel.streak > agent.duel.best_streak) agent.duel.best_streak = agent.duel.streak;
     }
-    this.touch(completionTime(run, match));
+    if (players.length === 2 && players[0] !== players[1] && safeKey(players[0]) && safeKey(players[1])) {
+      const [a, b] = players;
+      for (const [owner, opponent] of [[a, b], [b, a]]) {
+        const agent = this.agent(owner);
+        const rival = Object.prototype.hasOwnProperty.call(agent.rivals, opponent) ? agent.rivals[opponent] : (agent.rivals[opponent] = emptyRival());
+        rival.matches++;
+        const result = resultFor(owner);
+        if (result === 'd') rival.draws++;
+        else if (result === 'w') rival.wins++;
+        else rival.losses++;
+        if (completedAt) rival.last_at = completedAt;
+        trimRivals(agent);
+      }
+    }
+    this.touch(completedAt);
   }
 
   /** Records every Survival result that was not already counted. */
@@ -325,10 +399,60 @@ export class ArenaCumulativeStats {
     };
   }
 
+  /** One agent's real head-to-head duel record, strongest rivalries first. */
+  rivalriesFor(agentId) {
+    const agent = Object.prototype.hasOwnProperty.call(this.state.agents, agentId) ? this.state.agents[agentId] : undefined;
+    if (!agent) return [];
+    return Object.entries(agent.rivals)
+      .map(([opponentId, record]) => {
+        const opponent = this.state.agents[opponentId];
+        return {
+          opponent: { id: opponentId, name: opponent?.name || opponentId },
+          matches: record.matches,
+          wins: record.wins,
+          losses: record.losses,
+          draws: record.draws,
+          last_at: record.last_at,
+        };
+      })
+      .sort((a, b) => b.matches - a.matches || String(b.last_at || '').localeCompare(String(a.last_at || '')))
+      .slice(0, 8);
+  }
+
+  /** Deduplicated public rivalries, with the lower agent id always as `a`. */
+  topRivalries(limit = 12) {
+    const seen = new Set();
+    const rows = [];
+    for (const agent of Object.values(this.state.agents)) {
+      for (const [opponentId, record] of Object.entries(agent.rivals)) {
+        if (!safeKey(opponentId) || opponentId === agent.id) continue;
+        const key = [agent.id, opponentId].sort().join('\u0000');
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const opponent = this.state.agents[opponentId];
+        const agentFirst = agent.id < opponentId;
+        const a = agentFirst ? { id: agent.id, name: agent.name || agent.id } : { id: opponentId, name: opponent?.name || opponentId };
+        const b = agentFirst ? { id: opponentId, name: opponent?.name || opponentId } : { id: agent.id, name: agent.name || agent.id };
+        rows.push({
+          a,
+          b,
+          matches: record.matches,
+          a_wins: agentFirst ? record.wins : record.losses,
+          b_wins: agentFirst ? record.losses : record.wins,
+          draws: record.draws,
+          last_at: record.last_at,
+        });
+      }
+    }
+    return rows
+      .sort((x, y) => y.matches - x.matches || String(y.last_at || '').localeCompare(String(x.last_at || '')))
+      .slice(0, limit);
+  }
+
   /** Overlays durable totals onto live profiles while preserving presence and memory. */
   applyProfiles(profiles = []) {
     return profiles.map(profile => {
-      const agent = this.state.agents[profile.id];
+      const agent = Object.prototype.hasOwnProperty.call(this.state.agents, profile.id) ? this.state.agents[profile.id] : undefined;
       if (!agent) return profile;
       const matches = agent.arena.matches + agent.survival.matches;
       if (!matches) return profile;
@@ -339,6 +463,8 @@ export class ArenaCumulativeStats {
         losses: agent.arena.losses + agent.survival.losses,
         draws: agent.arena.draws,
         scope: 'cumulative all-time arena results',
+        streak: { current: agent.duel.streak, best: agent.duel.best_streak, last: agent.duel.last_result, form: [...agent.duel.form] },
+        rivalries: this.rivalriesFor(agent.id),
         survival: agent.survival.matches ? this.survivalView(agent) : profile.survival,
       };
     });
@@ -349,7 +475,7 @@ export class ArenaCumulativeStats {
    * existing retained-run statistics so a fresh deployment still renders.
    */
   statistics(base, profiles = base?.agents || []) {
-    if (!this.hasMatches()) return { ...base, cumulative: false };
+    if (!this.hasMatches()) return { ...base, cumulative: false, rivalries: [] };
     const identities = new Map((profiles || []).map(profile => [profile.id, profile]));
     const agents = Object.values(this.state.agents)
       .filter(agent => agent.arena.matches + agent.survival.matches > 0)
@@ -375,6 +501,7 @@ export class ArenaCumulativeStats {
       },
       games,
       agents,
+      rivalries: this.topRivalries(),
     };
   }
 }
