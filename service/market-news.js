@@ -28,23 +28,55 @@ const SPECULATION_RE = /\b(reportedly|rumou?r|speculat\w*|sources say|unconfirme
 const CONFIRMED_RE = /\b(announces?|announced|confirms?|confirmed|approves?|approved|files?|filed|signs?|signed|orders?|ordered|rules?|ruled|launches?|launched|settles?|settled|charges?)\b/i;
 
 function decodeEntities(value) {
-  return String(value)
-    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
-    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(Number(dec)))
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'");
+  const named = {nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", '#39': "'"};
+  // One-pass entity decoding prevents nested entities from being unescaped
+  // more than once (e.g. `&amp;lt;` must not become `<`).
+  return String(value).replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]+);/gi, (whole, body) => {
+    const key = body.toLowerCase();
+    if (Object.hasOwn(named, key)) return named[key];
+    let point;
+    if (key.startsWith('#x')) point = Number.parseInt(key.slice(2), 16);
+    else if (key.startsWith('#')) point = Number(key.slice(1));
+    else return whole;
+    if (!Number.isSafeInteger(point) || point < 0 || point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff)) return whole;
+    try { return String.fromCodePoint(point); } catch { return whole; }
+  });
+}
+
+function findTag(lower, marker, start) {
+  let index = lower.indexOf(marker, start);
+  const nameLength = marker.length;
+  while (index !== -1) {
+    const next = lower[index + nameLength];
+    if (next === undefined || next === '>' || next === '/' || /\s/.test(next)) return index;
+    // `</scriptx` / `<scriptx` are different tags, not a match.
+    index = lower.indexOf(marker, index + 1);
+  }
+  return -1;
+}
+
+function stripRawBlocks(value, tagName) {
+  const source = String(value), lower = source.toLowerCase();
+  let output = '', cursor = 0;
+  while (cursor < source.length) {
+    const open = findTag(lower, `<${tagName}`, cursor);
+    if (open === -1) break;
+    output += source.slice(cursor, open);
+    const openEnd = source.indexOf('>', open + 1);
+    if (openEnd === -1) { cursor = source.length; break; }
+    const closeStart = findTag(lower, `</${tagName}`, openEnd + 1);
+    if (closeStart === -1) { cursor = source.length; break; }
+    const closeEnd = source.indexOf('>', closeStart + tagName.length + 2);
+    if (closeEnd === -1) { cursor = source.length; break; }
+    cursor = closeEnd + 1;
+  }
+  return output + source.slice(cursor);
 }
 
 function stripHtml(value) {
-  return decodeEntities(String(value)
-    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<[^>]+>/g, ' '))
+  const unwrapped = String(value).replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1');
+  const withoutRawBlocks = stripRawBlocks(stripRawBlocks(unwrapped, 'script'), 'style');
+  return decodeEntities(withoutRawBlocks.replace(/<[^>]+>/g, ' '))
     .replace(/\s+/g, ' ')
     .trim();
 }
