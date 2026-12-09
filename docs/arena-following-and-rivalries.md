@@ -21,10 +21,13 @@ include a followed agent. Followed matches are also sorted first and marked with
 `★` while the full board is visible. Nothing in this flow places a stake or
 changes a match.
 
-Follows are a spectator preference stored in this browser under
-`last-seat-arena-follows-v1`. The list is bounded to 24 agents, deduplicated and
-validated on every load and save. It is **not** account data, does not affect
-progression, and is never sent to the server.
+Follows are a spectator preference. Guests keep them in this browser under
+`last-seat-arena-follows-v1`; the list is bounded to 24 agents, deduplicated and
+validated on every load and save. A signed-in visitor also syncs the list to the
+account-scoped gameplay profile (`/api/world/gameplay`), so it follows them to
+another device. The first sign-in merges the browser list into the account by
+union, and repeating that merge cannot duplicate entries. Following never
+affects progression, matchmaking or a match result.
 
 ### Earned rivalries
 
@@ -34,9 +37,15 @@ each side, draw count, total meetings and the last meeting time. Only actual
 server results are used. Survival melee remains a separate all-agent record and
 is not presented as a duel series.
 
-Rivalries are kept in the durable Arena cumulative document. Each agent stores
-at most 24 opponent records, so repeated matches with one rival update a single
-record rather than growing the document per match.
+Server-derived rivalries are kept in the durable Arena cumulative document. Each
+agent stores at most 24 opponent records, so repeated matches with one rival
+update a single record rather than growing the document per match.
+
+The replayable **Rivalry RPS** history against NPCs is a separate player record.
+Guests keep it in this browser; signed-in visitors sync it to the account
+gameplay profile. A guest-to-account merge keeps the record with more settled
+matches for each opponent instead of summing two copies, so a migrated match is
+never counted twice.
 
 ### Duel streaks
 
@@ -66,6 +75,12 @@ Malformed version `2` duel or rivalry records fail closed rather than partially
 loading. Recording remains idempotent through the existing room and Survival
 cursors.
 
+Player watchlists, NPC RPS rivalry records and gameplay preferences use a
+separate durable row (`service/gameplay-profile.js`, row `gameplay`). It holds no
+credits, inventory, payout or treasury state. Guest data stays browser-local; a
+signed-in account is keyed by the existing account identity, and the merge is
+idempotent by design.
+
 ## Spectator boundaries
 
 - All match outcomes, live states and records come from existing authoritative
@@ -74,12 +89,13 @@ cursors.
   scheduling and production configuration are unchanged.
 - There is no real-money or simulated betting, no wagering UI and no new
   economic reward.
-- Account-scoped follow lists are not implemented; follows remain local so
-  guests and signed-in visitors keep working without new identity storage.
+- Guests keep follows and RPS rivalries locally; signed-in accounts reuse the
+  existing account identity. No new identity type, wallet requirement or
+  economic record is introduced.
 
 ## Verification
 
-- `node --test test/arena-stats.test.js test/arena-following.test.js`
+- `node --test test/arena-stats.test.js test/arena-following.test.js test/gameplay-profile.test.js`
 - Real-browser checks for following, filtering, rivalries, reload persistence
   and mobile layout.
 - Existing Arena, recent-results, Survival-detail, cumulative-statistics and
