@@ -90,6 +90,25 @@ test('operator revenue and reward interfaces require an authenticated allowliste
   }
 });
 
+test('operator economy console and settings require an authenticated allowlisted operator', { timeout: 30_000 }, async () => {
+  const server = await startServer();
+  try {
+    const page = await fetch(`${server.base}/operator/economy`);
+    assert.equal(page.status, 403);
+
+    for (const path of ['/api/operator/economy', '/api/operator/economy/settings', '/api/operator/economy/readiness']) {
+      const response = await getJson(`${server.base}${path}`);
+      assert.equal(response.status, 401);
+    }
+    const settings = await getJson(`${server.base}/api/operator/economy/settings`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({revenue: {reserve_micro_usd: 1}}),
+    });
+    assert.equal(settings.status, 401);
+  } finally {
+    await server.stop();
+  }
+});
+
 test('emergency pause overrides enabled preview flags', { timeout: 30_000 }, async () => {
   const server = await startServer({
     WORLD_JUPITER_SWAP_ENABLED: '1',

@@ -137,6 +137,14 @@ requests a signature, trades or distributes funds.
 
 ### Related pages
 
+- [Economy operator console](operator-economy.md) covers persisted settings,
+  inference budgets, reward previews, revenue previews, exclusions, audit and
+  emergency controls.
+- [Mainnet execution readiness](mainnet-execution-readiness.md) covers the
+  verified Jupiter facts, wallet ownership proof, transaction validation,
+  signing boundaries, confirmation handling and perps blockers.
+- [Forecast commitment signer](forecast-commitment-signer.md) covers the bounded
+  dedicated signer, fee budget and public verification policy.
 - [Inference credit redemption](inference-credit-redemption.md) explains
   promotional inference credits and why they are never payout-eligible.
 - [Reward distribution](reward-distribution.md) covers read-only holder
