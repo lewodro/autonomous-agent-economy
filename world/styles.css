@@ -1533,3 +1533,54 @@ button[data-action="rematch"]{border-color:var(--gold);color:#f0dfbb;min-height:
 button[data-action="rematch"]:hover:not(:disabled){background:#4b5943;border-color:#d8c77a}
 #table-board button{touch-action:manipulation}
 @media(max-width:680px){button[data-action="rematch"]{flex:1;min-height:44px}}
+
+/* Inference Desk — account-scoped hosted agent conversations. */
+.inference-page{min-height:100vh;background:#10211c;color:#eadfbd;font-family:ui-monospace,monospace;padding:0 0 64px}
+.inference-shell{max-width:1180px;margin:0 auto;padding:clamp(18px,4vw,52px)}
+.inference-heading{border:2px solid #6f7e62;background:#172c25;padding:clamp(18px,3vw,34px);box-shadow:10px 10px 0 #0a1713}
+.inference-heading h1{font-size:clamp(2rem,6vw,3.6rem);margin:.2em 0;letter-spacing:.08em}
+.inference-heading p{max-width:800px;line-height:1.65}
+.inference-heading .eyebrow{color:#d8b865;letter-spacing:.18em}
+.inference-status{margin:14px 0 0;padding:9px 11px;border:1px solid #4e675a;background:#0e1c16;color:#f0cf75;line-height:1.5;overflow-wrap:anywhere}
+.inference-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin-top:18px}
+.inference-card{border:1px solid #4e675a;background:#142720;padding:16px;display:flex;flex-direction:column;gap:7px}
+.inference-card span{color:#9eb3a5;font-size:.72rem;letter-spacing:.12em}
+.inference-card strong{color:#f4e8c3;font-size:1.35rem;overflow-wrap:anywhere}
+.inference-card small{color:#9eb3a5;line-height:1.45}
+.inference-panel{margin-top:16px;border:1px solid #4e675a;background:#142720;padding:18px}
+.inference-panel h2{margin:0 0 8px;color:#d8b865;font-size:1rem;letter-spacing:.1em}
+.inference-panel p{line-height:1.6;color:#c8d6c5}
+.inference-panel button,.inference-composer button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:9px 14px;border:1px solid #d8b865;background:#203c30;color:#f4e8c3;font:700 11px ui-monospace,monospace;letter-spacing:.07em;cursor:pointer}
+.inference-panel button:disabled,.inference-composer button:disabled{opacity:.5;cursor:not-allowed}
+.inference-form-row{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.inference-form-row label{color:#9eb3a5;font-size:.78rem;letter-spacing:.08em}
+.inference-form-row select,.inference-form-row textarea,.inference-form-row input{min-height:42px;border:1px solid #4e675a;background:#0e1c16;color:#f4e8c3;font:inherit;padding:8px 10px}
+.inference-form-row select{min-width:240px}
+.inference-columns{display:grid;grid-template-columns:minmax(240px,340px) minmax(0,1fr);gap:16px;align-items:start}
+.inference-list{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:6px;max-height:420px;overflow:auto}
+.inference-list li{color:#9eb3a5}
+.inference-conversation-button{width:100%;min-height:42px;padding:8px 10px;border:1px solid #3d5648;background:#0e1c16;color:#dbe7d5;text-align:left;font:inherit;font-size:.8rem;cursor:pointer;overflow-wrap:anywhere}
+.inference-conversation-button[data-active="true"]{border-color:#d8b865;background:#203c30;color:#fff4cf}
+.inference-thread-panel{min-height:420px}
+.inference-thread-meta{font-size:.78rem;color:#9eb3a5;letter-spacing:.03em}
+.inference-thread{list-style:none;margin:10px 0;padding:0;display:flex;flex-direction:column;gap:9px;max-height:460px;overflow:auto}
+.inference-message{border:1px solid #3d5648;background:#0e1c16;padding:10px 12px}
+.inference-message--agent{border-color:#4d8c5f;background:#11251b}
+.inference-message strong{display:block;color:#d8b865;font-size:.72rem;letter-spacing:.12em;margin-bottom:5px}
+.inference-message p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;color:#e7efdf;line-height:1.55;font-family:ui-sans-serif,system-ui,sans-serif;font-size:.9rem}
+.inference-message-badge{display:inline-block;margin-top:7px;padding:2px 6px;border:1px solid #b69a4d;color:#f2da94;font-size:.65rem;letter-spacing:.08em}
+.inference-empty{color:#9eb3a5;padding:12px}
+.inference-composer{display:flex;flex-direction:column;gap:8px;margin-top:10px;border-top:1px dashed #31453a;padding-top:12px}
+.inference-composer label{color:#9eb3a5;font-size:.74rem;letter-spacing:.1em}
+.inference-composer textarea{width:100%;border:1px solid #4e675a;background:#0e1c16;color:#f4e8c3;font:inherit;padding:10px;resize:vertical}
+.inference-cost{flex:1;min-width:200px;color:#9eb3a5;font-size:.74rem}
+.inference-message-status{min-height:1.4em;margin:10px 0 0;color:#cfe0c8}
+.inference-message-status[data-kind="warn"]{color:#f2da94}
+.inference-message-status[data-kind="error"]{color:#ffbdb3}
+.inference-table-wrap{overflow:auto;margin-top:8px}
+.inference-table{width:100%;border-collapse:collapse;font-size:.78rem}
+.inference-table th,.inference-table td{padding:8px 9px;border-bottom:1px solid #31453a;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+.inference-table th{color:#9eb3a5;letter-spacing:.08em;font-weight:700}
+.inference-table td{color:#dbe7d5}
+.inference-separation{border-color:#7b6d46}
+@media(max-width:760px){.inference-columns{grid-template-columns:1fr}.inference-form-row{align-items:stretch}.inference-form-row select{min-width:0;width:100%}}

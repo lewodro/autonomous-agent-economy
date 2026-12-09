@@ -18,6 +18,9 @@ WORLD_INFERENCE_CREDITS_PER_1K_TOKENS=1
 WORLD_INFERENCE_INPUT_MICRO_USD_PER_1K_TOKENS=<provider input price in micro-USD>
 WORLD_INFERENCE_OUTPUT_MICRO_USD_PER_1K_TOKENS=<provider output price in micro-USD>
 WORLD_INFERENCE_DAILY_REQUESTS_PER_ACCOUNT=20
+# Optional operator-funded promotional inference budget. Both default to 0.
+WORLD_INFERENCE_PROMO_BUDGET_CREDITS=0
+WORLD_INFERENCE_PROMO_PER_ACCOUNT_CAP=0
 ```
 
 The API key environment variable name is configurable, but the value must exist in the server environment. Input/output prices are explicitly configured per model and persisted as integer micro-USD based on provider-reported usage; update them whenever provider pricing changes. The provider endpoint must pass the existing outbound transport policy. Requests are limited by prompt byte size, output tokens, response body size, and daily account request count. The UI/service should explain the configured rate before the player submits a request.
@@ -28,6 +31,48 @@ The API key environment variable name is configurable, but the value must exist 
 - `POST /api/world/inference/complete` accepts `{ "request_id": "...", "prompt": "..." }` from a signed-in account. The server reserves the configured maximum cost before contacting the provider, then bills from provider-reported token usage and releases the unused reservation.
 
 The durable Postgres request row makes request IDs idempotent. Successful replays return the stored response without calling the provider again. Provider timeouts, server errors, malformed usage, or a crash after reservation can leave the request in `REQUIRES_REVIEW`; its maximum reservation remains unavailable until an allowlisted operator resolves it. Operator endpoints are `GET /api/operator/inference/review` and `POST /api/operator/inference/{id}/refund` or `/charge-max`, using the same current Clerk session and operator allowlist as payout operations. Refund only after confirming no billable provider call occurred; `charge-max` settles the maximum reserved cost when an ambiguous provider outcome may have been billed. All actions are audited. The gateway never retries such a provider request automatically because a timeout may occur after billable work was accepted. It does not implement account purchases or administrative credit grants.
+
+## Promotional inference credits
+
+Promotional credits are an operator-funded, spend-only inference allocation.
+They live in the separate account field `inference_promo_credits`, are consumed
+before economic credits, and are never added to `payout_eligible_credits`.
+Grants are idempotent, capped by a total promotional budget and a per-account
+cap, and recorded in `world_inference_promo_grants` plus the account ledger and
+operator audit. Refunds and settlements split promotional and economic portions
+so an unused reservation returns to the correct bucket. Promotion is closed
+unless `WORLD_INFERENCE_PROMO_BUDGET_CREDITS` is positive.
+
+- `GET /api/operator/inference/promotions` returns granted credits and budget.
+- `POST /api/operator/inference/promotions` accepts
+  `{ "account_key": "clerk:...", "credits": 100, "reason": "...", "request_id": "..." }`.
+
+## Conversations and user experience
+
+`service/inference-conversations.js` provides account-scoped, persistent
+conversations with the existing Trader, Analyst and Quant agent identities. It
+stores conversations and messages in Postgres, reuses `InferenceCreditGateway`
+for reservation/settlement, and bounds prompt size, message count, conversation
+count and history bytes. Only the owning account can read a conversation; a
+request ID is idempotent per conversation. Provider keys are never stored in or
+returned by these routes.
+
+- `GET /api/world/inference/balance` returns economic credits, promotional
+  credits, payout-eligible credits and the exact maximum reserve plus provider
+  cost ceiling for the next request.
+- `GET /api/world/inference/agents` lists the reused agent identities.
+- `GET|POST /api/world/inference/conversations` lists or creates conversations.
+- `GET /api/world/inference/conversations/{id}` returns the conversation and
+  persistent message history.
+- `POST /api/world/inference/conversations/{id}/messages` accepts
+  `{ "request_id": "...", "prompt": "..." }`, reserves credits, calls the
+  provider, persists the reply and reports `SUCCEEDED`, `FAILED` or
+  `REQUIRES_REVIEW`.
+
+The `/world/inference` page shows balances, the pre-request reserve, the agent
+conversation interface, request status and usage history. It reuses the existing
+world Clerk sign-in and is disabled with an explicit message until both the
+gateway is configured and funded.
 
 The response is private to the account. Token usage, internal credit charge, and estimated provider cost in integer micro-USD are tracked in durable rows and account ledger events. Provider keys, emails, Clerk IDs, and prompts are not added to public world state or telemetry. The gateway requires Postgres and refuses startup in JSON fallback mode when enabled.
 

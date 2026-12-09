@@ -52,6 +52,9 @@ import { WORLD_QUESTS, questById, verifyQuestEvidence } from './service/world-qu
 import { isPayoutAdmin, mayExecutePayout } from './service/payout-admin-auth.js';
 import { PayoutOperatorPreflight } from './service/payout-operator-preflight.js';
 import { InferenceCreditGateway, readInferenceCreditConfig } from './service/inference-credit-gateway.js';
+import { InferenceConversationService } from './service/inference-conversations.js';
+import { readRewardTokenConfig, snapshotTokenHolders } from './service/reward-snapshot.js';
+import { RewardDistributionBatchStore } from './service/reward-distribution-batches.js';
 const root = fileURLToPath(new URL('.', import.meta.url));
 const avatarManifest = JSON.parse(await readFile(path.join(root, 'assets/avatars/index.json'), 'utf8'));
 const approvedAvatarIds = avatarManifest.avatars?.filter(avatar => avatar.approved === true).map(avatar => avatar.id) || [];
@@ -84,6 +87,7 @@ const privateArenaStarts=new SlidingWindowLimiter({limit:3,windowMs:10*60_000});
 const compoundCommands=new SlidingWindowLimiter({limit:1200,windowMs:60_000});
 const compoundInputs=new SlidingWindowLimiter({limit:12_000,windowMs:60_000});
 const worldEconomyCommands=new SlidingWindowLimiter({limit:240,windowMs:60_000});
+const inferenceCommands=new SlidingWindowLimiter({limit:30,windowMs:60_000});
 const arenaCumulativeStore=new WorldStore({directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'arena-stats',fileName:'arena-stats.json',continueAfterWriteFailure:true});
 const arenaCumulative=new ArenaCumulativeStats(arenaCumulativeStore);
 const arenaRooms=new ArenaRoomPool(path.join(directory,'arena'),{onMatch:()=>recordArenaMatches(),collection:durableDatabase.collection('arena-rooms',{directory:path.join(directory,'arena'),maxRecords:4,maxBytes:32_000_000})});
@@ -176,6 +180,10 @@ const worldFarm=new WorldFarm(worldStore,{
   onPersistenceFailure:error=>scheduleWorldStoreRestart(error),
 });
 const inferenceCreditGateway=new InferenceCreditGateway({store:worldStore,farm:worldFarm,config:inferenceCreditConfig});
+const inferenceConversations=new InferenceConversationService({store:worldStore,gateway:inferenceCreditGateway});
+const rewardTokenConfig=readRewardTokenConfig();
+const rewardBatches=new RewardDistributionBatchStore({store:worldStore});
+const rewardSnapshotRpcUrl=(()=>{const value=process.env.WORLD_REWARD_SNAPSHOT_RPC_URL;if(!value)return null;try{const url=new URL(value);if(url.protocol!=='https:'||url.username||url.password)return null;return url.href;}catch{return null;}})();
 let payoutService=null;
 const payoutPreflight = new PayoutOperatorPreflight(worldStore);
 const caveService=new CaveService({
@@ -253,6 +261,12 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost'), route = url.pathname;
     const payoutAdminActor=accountSession(req);
     const isPayoutAdminAccount=isPayoutAdmin(payoutAdminActor,payoutAdminClerkIds);
+    if(route==='/operator/rewards'){
+      if(req.method!=='GET')return json(res,405,{error:'Method not allowed'});
+      if(!isPayoutAdminAccount)return json(res,403,{error:'Operator access is not configured for this account'});
+      res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
+      return res.end(await readFile(path.join(root,'operator-rewards.html')));
+    }
     if(route==='/operator/payouts'){
       if(req.method!=='GET')return json(res,405,{error:'Method not allowed'});
       if(!isPayoutAdminAccount)return json(res,403,{error:'Operator access is not configured for this account'});
@@ -266,11 +280,67 @@ const server = http.createServer(async (req, res) => {
       if(!isPayoutAdmin(operatorIdentity.key,payoutAdminClerkIds)||payoutAdminActor!==operatorIdentity.key)return json(res,403,{error:'Operator access denied'});
       if(!inferenceCreditConfig.enabled)return json(res,503,{error:'Inference-credit gateway is not configured'});
       if(route==='/api/operator/inference/review'&&req.method==='GET')return json(res,200,{requests:await inferenceCreditGateway.operatorReview()});
+      if(route==='/api/operator/inference/promotions'&&req.method==='GET')return json(res,200,await inferenceCreditGateway.promotionSummary());
+      if(route==='/api/operator/inference/promotions'&&req.method==='POST'){
+        const data=await body(req,8_192);
+        return json(res,200,await inferenceCreditGateway.grantPromotion(String(data.account_key||''),{credits:data.credits,reason:data.reason,actor:operatorIdentity.key,requestId:data.request_id}));
+      }
       if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
       const match=route.match(/^\/api\/operator\/inference\/(inf_[A-Za-z0-9-]{30,50})\/(refund|charge-max)$/);
       if(!match)return json(res,404,{error:'Unknown operator inference action'});
       await inferenceCreditGateway.resolveAmbiguous(match[1],{actor:operatorIdentity.key,outcome:match[2]==='refund'?'refund':'charge_max'});
       return json(res,200,{ok:true,status:match[2]==='refund'?'REFUNDED':'CHARGED_REVIEWED'});
+    }
+    if(route==='/api/operator/rewards'||route.startsWith('/api/operator/rewards/')){
+      const bearer=/^Bearer ([A-Za-z0-9._-]{20,8192})$/.exec(String(req.headers.authorization||''));
+      if(!bearer||!clerk.configured)return json(res,401,{error:'A current Clerk session is required'});
+      let operatorIdentity;try{operatorIdentity=await clerk.verify(bearer[1]);}catch{return json(res,401,{error:'Clerk session could not be verified'});}
+      if(!isPayoutAdmin(operatorIdentity.key,payoutAdminClerkIds)||payoutAdminActor!==operatorIdentity.key)return json(res,403,{error:'Operator access denied'});
+      const actor=operatorIdentity.key;
+      if(route==='/api/operator/rewards'&&req.method==='GET')return json(res,200,{
+        token:rewardTokenConfig,
+        snapshot_rpc_configured:Boolean(rewardSnapshotRpcUrl),
+        batch_store_available:rewardBatches.available,
+        execution_disabled:true,
+        note:'Preview only. No distribution can sign, send or spend treasury funds.',
+      });
+      if(route==='/api/operator/rewards/snapshot'&&req.method==='GET'){
+        if(!rewardSnapshotRpcUrl)return json(res,503,{error:'A read-only reward snapshot RPC is not configured',code:'SNAPSHOT_RPC_NOT_CONFIGURED'});
+        const mint=url.searchParams.get('mint')||rewardTokenConfig.mint;
+        if(!mint)return json(res,400,{error:'A token mint is required',code:'MINT_REQUIRED'});
+        const rpc=new SolanaRpc({url:rewardSnapshotRpcUrl});
+        const snapshot=await snapshotTokenHolders({rpc,mint,tokenProgramId:rewardTokenConfig.tokenProgramId,maxAccounts:rewardTokenConfig.maxAccounts});
+        return json(res,200,{snapshot});
+      }
+      if(route==='/api/operator/rewards/batches'){
+        if(req.method==='GET')return json(res,200,{batches:await rewardBatches.list({limit:url.searchParams.get('limit')})});
+        if(req.method==='POST'){
+          const data=await body(req,6_000_000);
+          let snapshot=data.snapshot||null;
+          if(!snapshot&&data.collect===true){
+            if(!rewardSnapshotRpcUrl)return json(res,503,{error:'A read-only reward snapshot RPC is not configured',code:'SNAPSHOT_RPC_NOT_CONFIGURED'});
+            const mint=data.config?.tokenMint||rewardTokenConfig.mint;
+            if(!mint)return json(res,400,{error:'A token mint is required',code:'MINT_REQUIRED'});
+            const rpc=new SolanaRpc({url:rewardSnapshotRpcUrl});
+            snapshot=await snapshotTokenHolders({rpc,mint,tokenProgramId:rewardTokenConfig.tokenProgramId,maxAccounts:rewardTokenConfig.maxAccounts});
+          }
+          if(!snapshot)return json(res,400,{error:'Provide a snapshot, enable collect, or configure the snapshot RPC',code:'SNAPSHOT_REQUIRED'});
+          return json(res,200,await rewardBatches.create({config:data.config||{},snapshot,actor,note:data.note||null}));
+        }
+        return json(res,405,{error:'Method not allowed'});
+      }
+      if(route.startsWith('/api/operator/rewards/batches/')){
+        const match=route.match(/^\/api\/operator\/rewards\/batches\/(rwb_[A-Za-z0-9-]{20,60})(\/cancel)?$/);
+        if(!match)return json(res,404,{error:'Unknown reward action'});
+        if(match[2]){
+          if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
+          const data=await body(req,8_192);
+          return json(res,200,await rewardBatches.cancel(match[1],{actor,reason:data.reason}));
+        }
+        if(req.method!=='GET')return json(res,405,{error:'Method not allowed'});
+        return json(res,200,await rewardBatches.get(match[1]));
+      }
+      return json(res,404,{error:'Unknown operator reward action'});
     }
     if(route==='/api/operator/payouts'||route.startsWith('/api/operator/payouts/')){
       const bearer=/^Bearer ([A-Za-z0-9._-]{20,8192})$/.exec(String(req.headers.authorization||''));
@@ -464,12 +534,33 @@ const server = http.createServer(async (req, res) => {
       const cookies=[visitorCookie,accountCookie(verified.key)].filter(Boolean);
       return json(res,200,result,{'Set-Cookie':cookies});
     }
-    if(route==='/api/world/inference/usage'||route==='/api/world/inference/complete'){
+    if(route==='/api/world/inference'||route.startsWith('/api/world/inference/')){
       const accountKey=accountSession(req),identity=accountKey?{key:accountKey,provider:'clerk'}:null;
-      if(req.method==='GET'&&route.endsWith('/usage'))return json(res,200,await inferenceCreditGateway.usage(identity));
-      if(req.method!=='POST'||!route.endsWith('/complete'))return json(res,405,{error:'Inference usage is read-only and completion requires POST'});
-      if(!farmCommands.allow())return json(res,429,{error:'Inference requests are temporarily limited'});
-      return json(res,200,await inferenceCreditGateway.complete(identity,await body(req,24_576)));
+      const parts=route.split('/').filter(Boolean); // api,world,inference,...
+      const action=parts[3]||'';
+      if(req.method==='GET'&&action==='usage')return json(res,200,await inferenceCreditGateway.usage(identity));
+      if(req.method==='GET'&&action==='balance')return json(res,200,await inferenceCreditGateway.balance(identity));
+      if(req.method==='GET'&&action==='agents')return json(res,200,{enabled:inferenceConversations.enabled,agents:inferenceConversations.catalog()});
+      if(action==='complete'){
+        if(req.method!=='POST')return json(res,405,{error:'Inference completion requires POST'});
+        if(!inferenceCommands.allow())return json(res,429,{error:'Inference requests are temporarily limited'});
+        return json(res,200,await inferenceCreditGateway.complete(identity,await body(req,24_576)));
+      }
+      if(action==='conversations'){
+        if(req.method==='GET'&&parts.length===4)return json(res,200,await inferenceConversations.list(identity));
+        if(req.method==='POST'&&parts.length===4){
+          if(!inferenceCommands.allow())return json(res,429,{error:'Inference requests are temporarily limited'});
+          return json(res,200,await inferenceConversations.create(identity,await body(req,8_192)));
+        }
+        const conversationId=parts[4]?decodeURIComponent(parts[4]):'';
+        if(req.method==='GET'&&parts.length===5)return json(res,200,await inferenceConversations.get(identity,conversationId));
+        if(req.method==='POST'&&parts.length===6&&parts[5]==='messages'){
+          if(!inferenceCommands.allow())return json(res,429,{error:'Inference requests are temporarily limited'});
+          return json(res,200,await inferenceConversations.send(identity,conversationId,await body(req,24_576)));
+        }
+        return json(res,405,{error:'Unsupported inference conversation action'});
+      }
+      return json(res,404,{error:'Unknown inference route'});
     }
     if(route==='/api/world/farm'||route.startsWith('/api/world/farm/')){
       const visitor=visitorSession(req),cookie=visitor.cookie?{'Set-Cookie':visitor.cookie}:{};
@@ -889,7 +980,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method !== 'GET') return json(res, 405, { error: 'Method not allowed' });
     const pathname = decodeURIComponent(route), page = pathname === '/' ? '/world/index.html' : ['/home','/home/','/landing','/landing/'].includes(pathname) ? '/index.html' : ['/world','/world/','/labs/world'].includes(pathname) ? '/world/index.html' : ['/treasury','/treasury/'].includes(pathname) ? '/world/treasury.html' : ['/blockchain-house','/blockchain-house/'].includes(pathname) ? '/world/blockchain-house.html' : ['/blockchain-house/research','/blockchain-house/research/'].includes(pathname) ? '/world/blockchain-house-research.html' : ['/market-research','/market-research/'].includes(pathname) ? '/world/market-research.html' : ['/compound','/compound/'].includes(pathname) ? '/world/compound.html' : ['/arena','/arena/','/arena/survival/survival-main'].includes(pathname) ? '/world/arena.html' : ['/private-arena','/private-arena/'].includes(pathname) ? '/world/private-arena.html' : pathname === '/cave' ? '/world/cave.html' : pathname === '/snow' ? '/world/snow.html' : /^\/duel\/duel-[a-f0-9-]{36}$/.test(pathname) ? '/world/duel.html' : pathname === '/rps' || /^\/arena\/(rps\/rps-[12]|tictactoe\/ttt-[12])$/.test(pathname) ? '/legacy/index.html' : ['/post', '/post/'].includes(pathname) ? '/post/index.html' : pathname;
     const target = path.resolve(root, `.${page}`), relative = path.relative(root, target);
-    if (relative.startsWith('..') || !/^(index\.html|operator-payouts\.html|styles\.css|(entry|motion)\.(css|js)|legacy\/(index\.html|styles.css|script\.js)|post\/(index\.html|styles.css|devlog.js|devlog.json)|world\/(index\.html|arena.html|private-arena.html|compound.html|treasury.html|blockchain-house.html|blockchain-house-research.html|market-research.html|duel.html|cave.html|snow.html|styles.css)|src\/[\w-]+\.js|web\/dist\/(world\/)?[\w-]+\.js|assets\/(agents|sprites-agent)\/[\w-]+\.png|assets\/aae_avatar_kit\/(avatar-manifest\.json|layers\/(body|hair|outfits|accessories)\/[\w-]+\.png)|assets\/avatars\/(index\.json|clean\/(starter|ember|atlas|nova|echo)(_preview)?\.png))$/.test(relative)) { res.writeHead(404).end('Not found'); return; }
+    if (relative.startsWith('..') || !/^(index\.html|operator-payouts\.html|operator-rewards\.html|styles\.css|(entry|motion)\.(css|js)|legacy\/(index\.html|styles.css|script\.js)|post\/(index\.html|styles.css|devlog.js|devlog.json)|world\/(index\.html|arena.html|private-arena.html|compound.html|treasury.html|inference.html|blockchain-house.html|blockchain-house-research.html|market-research.html|duel.html|cave.html|snow.html|styles.css)|src\/[\w-]+\.js|web\/dist\/(world\/)?[\w-]+\.js|assets\/(agents|sprites-agent)\/[\w-]+\.png|assets\/aae_avatar_kit\/(avatar-manifest\.json|layers\/(body|hair|outfits|accessories)\/[\w-]+\.png)|assets\/avatars\/(index\.json|clean\/(starter|ember|atlas|nova|echo)(_preview)?\.png))$/.test(relative)) { res.writeHead(404).end('Not found'); return; }
     const bytes = await readFile(target);res.writeHead(200, { 'Content-Type': types[path.extname(target)] || 'application/octet-stream', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' }).end(bytes);
   } catch (error) {
     const {status,code,error:safeMessage}=publicRequestError(error,{production});
@@ -910,6 +1001,8 @@ try{
   try{await marketResearch.open();marketResearch.start();}
   catch(error){console.error(JSON.stringify({event:'market_research_start_failed',code:error?.code||error?.name||'UNKNOWN'}));}
   await inferenceCreditGateway.open();
+  await inferenceConversations.open();
+  await rewardBatches.open();
   await worldFarm.restore();
   await payoutPreflight.open();
   if(payoutConfig.enabled){

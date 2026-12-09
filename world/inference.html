@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#142620">
+  <meta name="description" content="Last Seat inference desk: redeem internal credits for hosted agent conversations, review persistent usage history and per-request costs. No provider secrets are exposed.">
+  <title>Inference Desk · Last Seat</title>
+  <link rel="stylesheet" href="/world/styles.css">
+</head>
+<body class="inference-page">
+  <header class="world-header">
+    <a class="brand" href="/blockchain-house" aria-label="Last Seat · Blockchain House">▦ BLOCKCHAIN HOUSE</a>
+    <span class="mode">INFERENCE DESK · INTERNAL CREDITS</span>
+    <nav aria-label="Inference navigation"><a href="/blockchain-house">← House</a> <a href="/treasury">Treasury</a></nav>
+  </header>
+  <main class="inference-shell">
+    <section class="inference-heading">
+      <p class="eyebrow">HOSTED AGENTS · OPT-IN REDEMPTION</p>
+      <h1>INFERENCE DESK</h1>
+      <p>Talk with the existing Last Seat agents. Each request reserves a fixed maximum of internal credits before the provider is called. Inference credits are product credits, not tokens, SOL or a promise of payout.</p>
+      <p id="inference-status" class="inference-status" role="status">Reading inference configuration…</p>
+    </section>
+
+    <section id="inference-signin" class="inference-panel" hidden>
+      <h2>SIGN IN REQUIRED</h2>
+      <p>Conversations and credit balances are account-scoped. Sign in through the existing world account.</p>
+      <button id="inference-signin-button" type="button">SIGN IN</button>
+    </section>
+
+    <section class="inference-grid" aria-label="Inference balance and request estimate">
+      <article class="inference-card"><span>ECONOMIC CREDITS</span><strong id="inference-credits">—</strong><small>Existing game credits. Payout eligibility is tracked separately.</small></article>
+      <article class="inference-card"><span>PROMOTIONAL CREDITS</span><strong id="inference-promo">—</strong><small>Operator-funded, spend-only on inference. Never payout-eligible.</small></article>
+      <article class="inference-card"><span>MAX REQUEST RESERVE</span><strong id="inference-reserve">—</strong><small id="inference-reserve-note">Shown before every redemption.</small></article>
+      <article class="inference-card"><span>TODAY</span><strong id="inference-daily">—</strong><small>Requests against the account-scoped daily limit.</small></article>
+    </section>
+
+    <section class="inference-panel">
+      <h2>NEW CONVERSATION</h2>
+      <p>Agent identities reuse the existing Trader, Analyst and Quant profiles. No new autonomous agent is created.</p>
+      <div class="inference-form-row">
+        <label for="inference-agent">Agent</label>
+        <select id="inference-agent"></select>
+        <button id="inference-new" type="button">START CONVERSATION</button>
+      </div>
+    </section>
+
+    <div class="inference-columns">
+      <section class="inference-panel">
+        <h2>CONVERSATIONS</h2>
+        <ol id="inference-conversations" class="inference-list"><li>No conversations yet.</li></ol>
+      </section>
+      <section class="inference-panel inference-thread-panel">
+        <h2 id="inference-thread-title">CONVERSATION</h2>
+        <p id="inference-thread-meta" class="inference-thread-meta">Select or start a conversation.</p>
+        <ol id="inference-thread" class="inference-thread" aria-live="polite"></ol>
+        <form id="inference-form" class="inference-composer" hidden>
+          <label for="inference-prompt">Message</label>
+          <textarea id="inference-prompt" maxlength="4000" rows="3" placeholder="Ask this agent a question. Avoid pasting secrets."></textarea>
+          <div class="inference-form-row">
+            <span id="inference-cost" class="inference-cost">Reserve shown above before sending.</span>
+            <button id="inference-send" type="submit">SEND REQUEST</button>
+          </div>
+        </form>
+        <p id="inference-message-status" class="inference-message-status" role="status"></p>
+      </section>
+    </div>
+
+    <section class="inference-panel">
+      <h2>INFERENCE USAGE HISTORY</h2>
+      <p>Persistent request records. Reserved credits are released or refunded after settlement. Ambiguous provider outcomes stay reserved until an operator reviews them.</p>
+      <div class="inference-table-wrap">
+        <table class="inference-table">
+          <thead><tr><th>Request</th><th>Status</th><th>Reserved</th><th>Billed</th><th>When</th></tr></thead>
+          <tbody id="inference-usage"><tr><td colspan="5">No inference requests recorded.</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="inference-panel inference-separation">
+      <h2>BOUNDARIES</h2>
+      <p>Provider API keys stay server-side and are never returned to this page. Inference spending uses only the user inference budget; autonomous market research keeps its separate limits. No real-money trading, treasury spending or SOL distribution is performed here.</p>
+    </section>
+  </main>
+  <script type="module" src="/web/dist/world/inference.js"></script>
+</body>
+</html>
