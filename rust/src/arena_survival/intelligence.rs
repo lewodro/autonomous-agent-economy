@@ -143,8 +143,6 @@ pub fn personality(config: &AgentConfig) -> Personality {
         trader()
     } else if s.contains("analyst") {
         analyst()
-    } else if s.contains("founder") {
-        pioneer()
     } else {
         pioneer()
     };
@@ -158,6 +156,7 @@ pub fn personality(config: &AgentConfig) -> Personality {
     p
 }
 
+#[allow(clippy::too_many_arguments)]
 const fn style(
     archetype: &'static str,
     aggression: f32,
@@ -1140,9 +1139,9 @@ mod tests {
         sim.agents[2].y = 140;
         sim.agents[2].hp = 100;
         sim.agents[2].metrics.damage_dealt = 80;
-        for i in 0..3 {
-            sim.agents[i].target_id = None;
-            sim.agents[i].mind.next_decision_round = 1;
+        for agent in sim.agents.iter_mut().take(3) {
+            agent.target_id = None;
+            agent.mind.next_decision_round = 1;
         }
         let p = personality(&sim.config.agents[0]);
         let o = observe(&sim, 0, p);
@@ -1163,9 +1162,9 @@ mod tests {
         sim.round = 5;
         sim.agents[0].mind.last_attacker = Some("agent-3".into());
         sim.agents[0].mind.last_hit_round = 5;
-        for i in 0..3 {
-            sim.agents[i].target_id = None;
-            sim.agents[i].mind.next_decision_round = 6;
+        for agent in sim.agents.iter_mut().take(3) {
+            agent.target_id = None;
+            agent.mind.next_decision_round = 6;
         }
         let p = personality(&sim.config.agents[0]);
         let o = observe(&sim, 0, p);
