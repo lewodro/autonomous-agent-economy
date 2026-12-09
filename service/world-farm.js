@@ -102,6 +102,9 @@ function defaultAccount(identity, now) {
     wallet_status: 'unlinked',
     wallet_links: [],
     credits: 0,
+    // Operator-funded promotional inference credits are spend-only on hosted
+    // inference. They are deliberately not payout-eligible economic credits.
+    inference_promo_credits: 0,
     payout_eligible_credits: 0,
     payout_reserved_credits: 0,
     payout_eligible_inventory: { wheat: 0, carrot: 0, pumpkin: 0 },
@@ -225,6 +228,7 @@ export class WorldFarm {
       account.time_credits ||= 0;
       account.xp ||= 0;
       account.credits ||= 0;
+      account.inference_promo_credits = Math.max(0, Number(account.inference_promo_credits) || 0);
       account.payout_eligible_credits ||= 0;
       account.payout_reserved_credits ||= 0;
       account.payout_eligible_inventory ||= { wheat: 0, carrot: 0, pumpkin: 0 };
@@ -376,6 +380,7 @@ export class WorldFarm {
       provider: account.provider,
       display_name: account.display_name,
       credits: account.credits,
+      inference_promo_credits: Math.max(0, Number(account.inference_promo_credits) || 0),
       payout_eligible_credits: account.payout_eligible_credits,
       payout_reserved_credits: account.payout_reserved_credits,
       xp: account.xp,
