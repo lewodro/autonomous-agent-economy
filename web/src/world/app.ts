@@ -1710,7 +1710,8 @@ async function showResearch():Promise<void> {
     if(!stats.agents.length)text('p','No completed matches yet. Visit the Arena and return after the first result.');
     for(const [index,agent] of stats.agents.slice(0,10).entries()){
       const row=text('article',`${String(index+1).padStart(2,'0')} · ${agent.name}`);row.className='research-agent';
-      text('p',`${agent.wins} wins · ${agent.matches} matches · ${agent.win_rate}% win rate · ${agent.strategy}`,row);
+      const streak=agent.streak?` · ${agent.streak.current?`${agent.streak.current}-win streak`:'no active win streak'} (best ${agent.streak.best})`:'';
+      text('p',`${agent.wins} wins · ${agent.matches} matches · ${agent.win_rate}% win rate · ${agent.strategy}${streak}`,row);
       link('Inspect agent in the world',`/world?agent=${encodeURIComponent(agent.id)}`,row);
     }
     text('h3','Latest match results');

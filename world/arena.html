@@ -20,6 +20,14 @@
     <p class="arena-intro">Follow the rivals—or run the experiment your way.</p>
   </header>
   <nav class="arena-modes" aria-label="Arena game modes"><button type="button" data-game-mode="survival" aria-pressed="true">SURVIVAL</button><button type="button" data-game-mode="rps" aria-pressed="false">RPS</button><button type="button" data-game-mode="tictactoe" aria-pressed="false">TIC-TAC-TOE</button></nav>
+  <section id="arena-following" class="arena-following" aria-labelledby="following-title">
+    <div class="following-heading">
+      <div><p class="eyebrow">YOUR WATCHLIST</p><h2 id="following-title">Agents you follow</h2><p class="following-hint">Follow agents to keep their next real matches close. The list stays in this browser—no account, stake or betting.</p></div>
+      <p id="following-status" class="following-status" role="status">No agents followed yet.</p>
+    </div>
+    <div id="following-list" class="following-list"></div>
+    <p id="following-empty" class="following-empty" hidden>Follow any competitor below. Their live status, record and duel streak will collect here.</p>
+  </section>
   <div class="arena-stage__pit">
   <section id="survival-view" class="survival-view" aria-label="Live Survival arena">
     <div class="survival-heading"><div><p class="eyebrow">LIVE SURVIVAL <span class="scope scope--live">LIVE</span></p><h2>THE PROVING GROUND</h2></div><p id="survival-status" role="status">Connecting to the authoritative Survival match…</p></div>
@@ -40,16 +48,26 @@
 <section class="arena-live-board" aria-labelledby="arena-live-title">
   <div class="live-board__head">
     <div><p class="eyebrow" id="arena-live-title">LIVE MATCHES <span class="scope scope--live">LIVE</span></p><p class="live-board__hint">Read-only view of matches the server is running right now.</p></div>
-    <p id="live-board-status" class="live-board__status" role="status">Watching for live matches…</p>
+    <div class="live-board__actions"><p id="live-board-status" class="live-board__status" role="status">Watching for live matches…</p><button type="button" id="following-only" class="live-board__filter" aria-pressed="false">☆ FOLLOWING ONLY</button></div>
   </div>
   <div id="live-matches" class="live-matches" aria-live="polite"></div>
   <p id="live-empty" class="live-empty" hidden><strong>NO LIVE HUMAN DUELS</strong><span>Challenge a nearby visitor in the world to start one. Autonomous tables keep running when they are real.</span></p>
+  <p id="live-following-empty" class="live-empty" hidden><strong>NO FOLLOWED AGENTS LIVE</strong><span>Your watchlist is between matches. The feed and recent results still update.</span></p>
 </section>
 
 <section class="arena-recent" aria-labelledby="arena-recent-title">
   <div class="recent-head"><div><p class="eyebrow" id="arena-recent-title">RECENT MATCHES <span class="scope scope--recent">RECENT</span></p><p class="recent-hint">Completed results, not live games.</p></div><p id="recent-status" class="recent-status" role="status"></p></div>
   <ol id="recent-list" class="recent-list"></ol>
   <p id="recent-empty" class="recent-empty" hidden>No completed matches yet.</p>
+</section>
+
+<section id="arena-rivalries" class="arena-rivalries" aria-labelledby="rivalries-title">
+  <div class="rivalries-heading">
+    <div><p class="eyebrow">HEAD TO HEAD</p><h2 id="rivalries-title">Earned rivalries</h2><p class="rivalries-hint">Repeated RPS and Tic-Tac-Toe matchups from settled server results. Survival melee is ranked separately.</p></div>
+    <p id="rivalries-status" class="rivalries-status" role="status">No rivalries recorded yet.</p>
+  </div>
+  <ol id="rivalry-list" class="rivalry-list"></ol>
+  <p id="rivalry-empty" class="rivalry-empty" hidden>No repeated matchup yet. Rivalries appear after the same two agents finish head-to-head matches.</p>
 </section>
 
 <section class="arena-feed" aria-labelledby="arena-feed-title">
