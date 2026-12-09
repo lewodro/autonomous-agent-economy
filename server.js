@@ -51,6 +51,7 @@ import { verifyForecastProof, DevnetRpc } from './service/forecast-commitment.js
 import { WORLD_QUESTS, questById, verifyQuestEvidence } from './service/world-quests.js';
 import { isPayoutAdmin, mayExecutePayout } from './service/payout-admin-auth.js';
 import { PayoutOperatorPreflight } from './service/payout-operator-preflight.js';
+import { InferenceCreditGateway, readInferenceCreditConfig } from './service/inference-credit-gateway.js';
 const root = fileURLToPath(new URL('.', import.meta.url));
 const avatarManifest = JSON.parse(await readFile(path.join(root, 'assets/avatars/index.json'), 'utf8'));
 const approvedAvatarIds = avatarManifest.avatars?.filter(avatar => avatar.approved === true).map(avatar => avatar.id) || [];
@@ -58,6 +59,7 @@ const deployment = validateDeploymentConfig();
 const payoutConfig=readPayoutConfig();
 const payoutAdminClerkIds=new Set(String(process.env.WORLD_PAYOUT_ADMIN_CLERK_IDS||'').split(',').map(value=>value.trim()).filter(Boolean));
 const payoutExecutorClerkIds=new Set(String(process.env.WORLD_PAYOUT_EXECUTOR_CLERK_IDS||'').split(',').map(value=>value.trim()).filter(Boolean));
+const inferenceCreditConfig=readInferenceCreditConfig(process.env);
 const { production, publicDevnet, publicOrigins, publicModelInferenceEnabled } = deployment;
 const walletVerificationDomain=process.env.WORLD_PUBLIC_DOMAIN||(production?'lastseat.ing':null);
 const fundedApiEnabled=!production||process.env.ECONOMY_LAB==='1'||publicDevnet;
@@ -173,6 +175,7 @@ const worldFarm=new WorldFarm(worldStore,{
   payoutsEnabled:payoutConfig.enabled,
   onPersistenceFailure:error=>scheduleWorldStoreRestart(error),
 });
+const inferenceCreditGateway=new InferenceCreditGateway({store:worldStore,farm:worldFarm,config:inferenceCreditConfig});
 let payoutService=null;
 const payoutPreflight = new PayoutOperatorPreflight(worldStore);
 const caveService=new CaveService({
@@ -255,6 +258,19 @@ const server = http.createServer(async (req, res) => {
       if(!isPayoutAdminAccount)return json(res,403,{error:'Operator access is not configured for this account'});
       res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
       return res.end(await readFile(path.join(root,'operator-payouts.html')));
+    }
+    if(route==='/api/operator/inference/review'||route.startsWith('/api/operator/inference/')){
+      const bearer=/^Bearer ([A-Za-z0-9._-]{20,8192})$/.exec(String(req.headers.authorization||''));
+      if(!bearer||!clerk.configured)return json(res,401,{error:'A current Clerk session is required'});
+      let operatorIdentity;try{operatorIdentity=await clerk.verify(bearer[1]);}catch{return json(res,401,{error:'Clerk session could not be verified'});}
+      if(!isPayoutAdmin(operatorIdentity.key,payoutAdminClerkIds)||payoutAdminActor!==operatorIdentity.key)return json(res,403,{error:'Operator access denied'});
+      if(!inferenceCreditConfig.enabled)return json(res,503,{error:'Inference-credit gateway is not configured'});
+      if(route==='/api/operator/inference/review'&&req.method==='GET')return json(res,200,{requests:await inferenceCreditGateway.operatorReview()});
+      if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
+      const match=route.match(/^\/api\/operator\/inference\/(inf_[A-Za-z0-9-]{30,50})\/(refund|charge-max)$/);
+      if(!match)return json(res,404,{error:'Unknown operator inference action'});
+      await inferenceCreditGateway.resolveAmbiguous(match[1],{actor:operatorIdentity.key,outcome:match[2]==='refund'?'refund':'charge_max'});
+      return json(res,200,{ok:true,status:match[2]==='refund'?'REFUNDED':'CHARGED_REVIEWED'});
     }
     if(route==='/api/operator/payouts'||route.startsWith('/api/operator/payouts/')){
       const bearer=/^Bearer ([A-Za-z0-9._-]{20,8192})$/.exec(String(req.headers.authorization||''));
@@ -447,6 +463,13 @@ const server = http.createServer(async (req, res) => {
       await experiments.adopt(visitor.id,verified.key);
       const cookies=[visitorCookie,accountCookie(verified.key)].filter(Boolean);
       return json(res,200,result,{'Set-Cookie':cookies});
+    }
+    if(route==='/api/world/inference/usage'||route==='/api/world/inference/complete'){
+      const accountKey=accountSession(req),identity=accountKey?{key:accountKey,provider:'clerk'}:null;
+      if(req.method==='GET'&&route.endsWith('/usage'))return json(res,200,await inferenceCreditGateway.usage(identity));
+      if(req.method!=='POST'||!route.endsWith('/complete'))return json(res,405,{error:'Inference usage is read-only and completion requires POST'});
+      if(!farmCommands.allow())return json(res,429,{error:'Inference requests are temporarily limited'});
+      return json(res,200,await inferenceCreditGateway.complete(identity,await body(req,24_576)));
     }
     if(route==='/api/world/farm'||route.startsWith('/api/world/farm/')){
       const visitor=visitorSession(req),cookie=visitor.cookie?{'Set-Cookie':visitor.cookie}:{};
@@ -886,6 +909,7 @@ try{
   await worldStore.open();
   try{await marketResearch.open();marketResearch.start();}
   catch(error){console.error(JSON.stringify({event:'market_research_start_failed',code:error?.code||error?.name||'UNKNOWN'}));}
+  await inferenceCreditGateway.open();
   await worldFarm.restore();
   await payoutPreflight.open();
   if(payoutConfig.enabled){

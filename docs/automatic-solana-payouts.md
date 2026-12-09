@@ -113,6 +113,8 @@ Player statuses are Pending review, Approved / awaiting signing, Awaiting treasu
 - Review task-reward eligibility and funding provenance separately before making task credits redeemable.
 - Select and independently review the payout asset (SOL or one configured existing SPL token), conversion, funded budget, HSM or local signer custody, RPC availability, fraud policy, and relevant legal/tax/compliance obligations. The implementation does not quote USD.
 
+Inference-credit redemption is in a dependent PR and is not enabled by this payout PR.
+
 ## Controlled activation checklist
 
 1. Merge reviewed payout and economy PRs; deploy the stable release.
