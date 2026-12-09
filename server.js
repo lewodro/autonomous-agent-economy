@@ -123,8 +123,10 @@ const marketResearch=new MarketResearchService({
   production,
   startingCash:Number(process.env.MARKET_RESEARCH_STARTING_CASH||1000),
   marketLimit:Number(process.env.MARKET_RESEARCH_MARKET_LIMIT||4),
+  monitorLimit:Number(process.env.MARKET_MONITOR_LIMIT||process.env.MARKET_RESEARCH_MARKET_LIMIT||4),
   autoMs:Number(process.env.MARKET_RESEARCH_AUTO_MS||0),
   autoRounds:process.env.MARKET_RESEARCH_AUTO_ROUNDS==='1',
+  quoteMonitorMs:Number(process.env.MARKET_QUOTE_REFRESH_MS||0),
 });
 const marketRefreshes=new SlidingWindowLimiter({limit:6,windowMs:60_000});
 const marketRounds=new SlidingWindowLimiter({limit:2,windowMs:60_000});

@@ -20,14 +20,14 @@ test('the forecast prompt asks only for an independent probability, not an actio
   for (const profile of MARKET_AGENT_PROFILES) {
     const system = forecastSystemPrompt(profile);
     assert.match(system, /independent YES probability/i);
-    assert.match(system, /market-implied probability/i);
+    assert.match(system, /Prediction-market prices.*withheld/i);
     assert.match(system, /untrusted evidence/i);
     assert.equal(system.includes('"action"'), false, 'the model is not asked to choose a trade');
     assert.match(system, /key_uncertainties/);
     assert.match(system, /low[- ]confidence/i);
     assert.match(system, new RegExp(profile.methodology.split(' ')[0], 'i'));
     const user = forecastUserPrompt(profile, {
-      market: {question: market.question, rules: market.rules, hoursToExpiry: 24, recentMarketDirection: 'flat'},
+      market: {question: market.question, rules: market.rules, hoursToExpiry: 24},
       constraints: {},
     });
     assert.match(user, /independent YES probability/i);

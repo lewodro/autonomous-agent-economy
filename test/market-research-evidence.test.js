@@ -177,6 +177,70 @@ test('an apparent edge that does not survive executable ask, spread and fees abs
   assert.equal(models[0].forecast.invalidationConditions.length, 1);
 });
 
+test('model forecast input keeps underlying evidence but withholds prediction quotes and prior trades', async () => {
+  const service = new MarketResearchService({
+    store: new MemoryStore(), marketData: marketData(market()),
+    modelConfig: {configured: true, enabled: true, provider: 'stub-model', model: 'stub-1'},
+    evidenceCollector: evidenceCollector(evidenceFixture()), newsCollector: newsCollector(), clock: NOW,
+  });
+  await service.open();
+  const observed = [];
+  service.model = {
+    available: true,
+    async forecast(_profile, observation) {
+      observed.push(observation);
+      return {ok: false, code: 'TEST_ONLY', error: 'Captured without a model call'};
+    },
+  };
+  await service.runRound({trigger: 'blind-input'});
+  assert.equal(observed.length, 3);
+  for (const input of observed) {
+    assert.equal(input.financialEvidence.spot.priceUsd, 94_000);
+    assert.equal(input.financialEvidence.temporal, undefined);
+    assert.equal(input.temporal.hoursRemaining, 548);
+    assert.equal(input.financialEvidence.strike.primary.value, 60_000);
+    assert.equal(input.financialEvidence.news.items[0].publishedAt, new Date(NOW()).toISOString());
+    assert.equal(input.market.impliedYes, undefined);
+    assert.equal(input.market.liquidity, undefined);
+    assert.equal(input.market.recentMarketMove, undefined);
+    assert.equal(input.microstructure, undefined);
+    assert.equal(input.portfolio, undefined);
+    assert.equal(input.previousDecision, undefined);
+    assert.doesNotMatch(JSON.stringify(input), /"(?:impliedYes|orderbook|buyYes|sellYes|executablePrice)"/);
+  }
+});
+
+test('quote monitoring refreshes prices and equity without model calls or per-tick database writes', async () => {
+  let now = NOW();
+  const store = new MemoryStore();
+  const original = market();
+  const data = marketData(original);
+  const service = new MarketResearchService({
+    store, marketData: data,
+    modelConfig: {configured: false, enabled: false, reason: 'test', provider: null, model: null},
+    clock: () => now, quoteMonitorMs: 10_000,
+  });
+  await service.open();
+  await service.refresh();
+  const beforeDecisions = service.state.decisions.length;
+  const firstSaves = store.saves;
+  now += 5_000;
+  data.getMarket = async () => ({market: market({prices: {buyYes: 0.6, sellYes: 0.59, buyNo: 0.41, sellNo: 0.4}, impliedYes: 0.6}), source: {kind: 'live', fetchedAt: new Date(now).toISOString()}});
+  data.getOrderbook = async () => ({orderbook: original.orderbook, source: {kind: 'live', fetchedAt: new Date(now).toISOString()}});
+  assert.equal((await service.monitorQuotes()).updated, 1);
+  assert.equal(service.snapshot().markets[0].prices.buyYes, 0.6);
+  assert.equal(service.snapshot().markets[0].source.kind, 'live');
+  assert.equal(service.state.decisions.length, beforeDecisions);
+  assert.equal(store.saves, firstSaves + 1);
+  now += 5_000;
+  await service.monitorQuotes();
+  assert.equal(store.saves, firstSaves + 1, 'at most one durable quote write per minute');
+  now += 20_000;
+  data.getOrderbook = async () => ({orderbook: original.orderbook, source: {kind: 'stale', fetchedAt: new Date(now - 20_000).toISOString()}});
+  assert.equal((await service.monitorQuotes()).updated, 0);
+  assert.equal(service.snapshot().markets[0].source.kind, 'stale');
+});
+
 test('missing or stale financial evidence records an explicit abstention, not a guessed probability', async () => {
   const stale = {
     evidenceId: 'c'.repeat(64), required: true, available: false, complete: false,

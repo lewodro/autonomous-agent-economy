@@ -300,6 +300,69 @@ export function openPaperPosition({portfolio, profile, market, side, forecast, d
   return {ok: true, position};
 }
 
+/** Sell part or all of an open paper position into a fresh recorded bid. */
+export function closePaperPosition({portfolio, positionId, market, contracts = null, at = new Date().toISOString()}) {
+  const index = portfolio.positions.findIndex(position => position.id === positionId);
+  if (index < 0) return {ok: false, reason: 'position_not_found'};
+  const position = portfolio.positions[index];
+  const now = Date.parse(at);
+  if (!market || market.marketId !== position.marketId || market.status !== 'open' || market.result) return {ok: false, reason: 'market_not_open'};
+  if (effectiveSourceKind(market, now) !== 'live' || !quoteFreshEnough(market, now)) return {ok: false, reason: 'quote_expired'};
+  const quantity = contracts === null ? position.contracts : Math.floor(Number(contracts) * 10_000) / 10_000;
+  if (!Number.isFinite(quantity) || quantity <= 0 || quantity > position.contracts + 0.00001) return {ok: false, reason: 'invalid_contracts'};
+  const bid = Number(market.prices?.[position.side === 'yes' ? 'sellYes' : 'sellNo']);
+  const ask = Number(market.prices?.[position.side === 'yes' ? 'buyYes' : 'buyNo']);
+  if (!Number.isFinite(bid) || bid <= 0 || !Number.isFinite(ask) || ask <= 0) return {ok: false, reason: 'no_executable_bid'};
+  const sideBook = market.orderbook?.[position.side];
+  const depthUsd = Number(sideBook?.usd) || 0;
+  const depthContracts = Number(sideBook?.contracts) || 0;
+  if (depthUsd <= 0 || depthContracts + 0.00001 < quantity || depthUsd + 0.01 < quantity * bid) return {ok: false, reason: 'insufficient_liquidity'};
+  const slipBps = estimatedSlippageBps({referencePrice: ask, oppositePrice: bid, liquidityUsd: depthUsd, notionalUsd: quantity * bid});
+  const exitPrice = ratio(Math.max(0.001, bid * (1 - slipBps / 10_000)));
+  const grossUsd = money(quantity * exitPrice);
+  const feeUsd = simulatedFeeUsd(grossUsd, exitPrice);
+  const proceedsUsd = money(Math.max(0, grossUsd - feeUsd));
+  const full = quantity >= position.contracts - 0.00001;
+  const costUsd = full ? position.costUsd : money(position.costUsd * quantity / position.contracts);
+  const entryFeeUsd = full ? position.feeUsd : money(position.feeUsd * quantity / position.contracts);
+  const realizedPnlUsd = money(proceedsUsd - costUsd);
+  const closed = {...position, id: `${position.id}-exit-${portfolio.settled.length + 1}`, parentPositionId: position.id,
+    status: 'closed', contracts: quantity, costUsd, feeUsd: entryFeeUsd, exitPrice, exitSlippageBps: slipBps,
+    exitFeeUsd: feeUsd, proceedsUsd, realizedPnlUsd, closedAt: at};
+  if (full) portfolio.positions.splice(index, 1);
+  else {
+    position.contracts = Math.round((position.contracts - quantity) * 10_000) / 10_000;
+    position.costUsd = money(position.costUsd - costUsd);
+    position.feeUsd = money(position.feeUsd - entryFeeUsd);
+    position.notionalUsd = money(position.notionalUsd * position.contracts / (position.contracts + quantity));
+  }
+  portfolio.cash = money(portfolio.cash + proceedsUsd);
+  portfolio.feesPaid = money(portfolio.feesPaid + feeUsd);
+  portfolio.realizedPnl = money(portfolio.realizedPnl + realizedPnlUsd);
+  portfolio.settled.push(closed);
+  portfolio.updatedAt = at;
+  return {ok: true, position: closed, remainingContracts: full ? 0 : position.contracts};
+}
+
+/** Compare a new independent estimate with executable exit proceeds. */
+export function paperExitSignal({position, market, forecast, at = Date.now()}) {
+  if (!position || !market || !Number.isFinite(forecast?.probabilityYes) || (forecast.confidence ?? 0) < 0.55) return null;
+  if (effectiveSourceKind(market, at) !== 'live' || !quoteFreshEnough(market, at)) return null;
+  const bid = Number(market.prices?.[position.side === 'yes' ? 'sellYes' : 'sellNo']);
+  const ask = Number(market.prices?.[position.side === 'yes' ? 'buyYes' : 'buyNo']);
+  const depth = Number(market.orderbook?.[position.side]?.usd) || 0;
+  if (!Number.isFinite(bid) || !Number.isFinite(ask) || bid <= 0 || depth <= 0) return null;
+  const quantity = Math.min(position.contracts, Number(market.orderbook[position.side].contracts) || 0, Math.floor(depth / bid * 10_000) / 10_000);
+  if (!(quantity > 0)) return null;
+  const slip = estimatedSlippageBps({referencePrice: ask, oppositePrice: bid, liquidityUsd: depth, notionalUsd: quantity * bid});
+  const gross = quantity * bid * (1 - slip / 10_000);
+  const netPerContract = (gross - simulatedFeeUsd(gross, bid)) / quantity;
+  const probability = position.side === 'yes' ? forecast.probabilityYes : 1 - forecast.probabilityYes;
+  if (probability <= netPerContract - 0.02) return {fraction: Math.min(1, quantity / position.contracts), reason: 'forecast_below_executable_exit_value', netPerContract};
+  if (probability <= netPerContract) return {fraction: Math.min(0.5, quantity / position.contracts), reason: 'edge_eroded_partial_exit', netPerContract};
+  return null;
+}
+
 /**
  * Settle one position from a real market result. The caller must supply the
  * result observed after resolution. Repeated calls are harmless.
@@ -379,7 +442,8 @@ export function portfolioSummary(portfolio, marketsById = new Map(), resolvedFor
   const openValue = openPositionValue(portfolio, marketsById);
   const equity = money(portfolio.cash + openValue);
   const totalPnl = money(equity - portfolio.startingCash);
-  const resolvedPositions = portfolio.settled.length;
+  const resolvedPositions = portfolio.settled.filter(position => position.status === 'settled').length;
+  const closedPositions = portfolio.settled.filter(position => position.status === 'closed').length;
   const accuracy = resolvedPositions ? Math.round((portfolio.wins / resolvedPositions) * 10_000) / 10_000 : null;
   const brier = brierScore(resolvedForecasts);
   return {
@@ -400,6 +464,7 @@ export function portfolioSummary(portfolio, marketsById = new Map(), resolvedFor
     opened: portfolio.opened,
     openPositions: portfolio.positions.length,
     resolvedPositions,
+    closedPositions,
     wins: portfolio.wins,
     losses: portfolio.losses,
     accuracy,

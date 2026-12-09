@@ -63,6 +63,17 @@ function round(value, digits = 6) {
   return Math.round(value * factor) / factor;
 }
 
+function financialSubjectGroup(subject) {
+  if (/\b(bitcoin|btc)\b/i.test(subject)) return 'btc';
+  if (/\b(ethereum|eth)\b/i.test(subject)) return 'eth';
+  if (/\b(solana|sol)\b/i.test(subject)) return 'sol';
+  if (/\bhyperliquid\b/i.test(subject)) return 'hyperliquid';
+  if (/\b(nvidia|nvda)\b/i.test(subject)) return 'nvidia';
+  if (/\b(apple|aapl|microsoft|msft|google|alphabet|googl|amazon|amzn|tesla|tsla)\b/i.test(subject)) return 'tech';
+  if (/\b(fed|inflation|rates|earnings|gdp|unemployment)\b/i.test(subject)) return 'macro';
+  return 'other';
+}
+
 /** Sum a bid ladder in USD. Entries are [price, contracts]. */
 export function orderbookDepth(levels) {
   if (!Array.isArray(levels)) return {levels: 0, contracts: 0, usd: 0};
@@ -453,13 +464,15 @@ export class JupiterMarketDataClient {
           ? /\b(bitcoin|btc|ethereum|eth|solana|sol|hyperliquid|nvidia|nvda)\b/i.test(subject) ? 3
             : /\b(apple|aapl|microsoft|msft|google|alphabet|googl|amazon|amzn|tesla|tsla|fed|inflation|rates|earnings)\b/i.test(subject) ? 2 : 1
           : 0;
-        candidates.push({market, event, implied, volume, daysToClose, relevance, score: volume * urgency, near});
+        candidates.push({market, event, implied, volume, daysToClose, relevance, score: volume * urgency, near, group: financialSubjectGroup(subject)});
       }
     }
     const perEvent = new Map();
     const ranked = candidates.sort((a, b) => (b.relevance - a.relevance) || (b.near - a.near) || (b.score - a.score));
     const selected = [];
-    for (const candidate of ranked) {
+    const firstPerGroup = financialFocus ? ranked.filter((candidate, index) => ranked.findIndex(other => other.group === candidate.group) === index) : [];
+    const rankedForSelection = financialFocus ? [...firstPerGroup, ...ranked.filter(candidate => !firstPerGroup.includes(candidate))] : ranked;
+    for (const candidate of rankedForSelection) {
       if (selected.length >= (financialFocus ? Math.max(6, limit * 3) : limit)) break;
       const eventKey = candidate.event?.eventId || candidate.market.eventId || candidate.market.marketId;
       const count = perEvent.get(eventKey) || 0;
@@ -521,7 +534,20 @@ export class JupiterMarketDataClient {
         return (Number(depthB > 0) - Number(depthA > 0)) || (relevanceB - relevanceA)
           || (depthB - depthA) || (b.volumeUsd - a.volumeUsd);
       });
-      markets.length = Math.min(markets.length, limit);
+      const varied = [];
+      const groups = new Set();
+      for (const candidate of markets) {
+        const group = selected.find(item => item.market.marketId === candidate.marketId)?.group || 'other';
+        if (groups.has(group)) continue;
+        if (!(candidate.liquidity?.totalUsd > 0)) continue;
+        groups.add(group);
+        varied.push(candidate);
+      }
+      for (const candidate of markets) {
+        if (varied.length >= limit) break;
+        if (!varied.includes(candidate)) varied.push(candidate);
+      }
+      markets.splice(0, markets.length, ...varied.slice(0, limit));
       if (includeHistory) for (const market of markets) {
         try {
           const result = await this.getForecast(market.marketId);

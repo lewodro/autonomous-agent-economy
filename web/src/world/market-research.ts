@@ -499,9 +499,13 @@ function renderGuide(data: Snapshot): void {
 
 function renderStatus(data: Snapshot): void {
   const kind = sourceKind(data.source);
+  const latestEvidence = data.recentDecisions.find(decision => decision.evidence?.fetchedAt)?.evidence?.fetchedAt;
+  const latestForecast = data.recentDecisions.find(decision => !decision.baseline)?.createdAt;
   const parts = [
     kind === 'live' ? 'MARKET DATA LIVE' : kind === 'stale' ? 'MARKET DATA STALE' : 'MARKET DATA UNAVAILABLE',
-    data.marketsFetchedAt ? `snapshot ${shortTime(data.marketsFetchedAt)}` : 'no snapshot yet',
+    data.source?.fetchedAt ? `quotes ${shortTime(data.source.fetchedAt)}` : 'no quotes yet',
+    latestEvidence ? `evidence ${shortTime(latestEvidence)}` : 'no evidence yet',
+    latestForecast ? `forecast ${shortTime(latestForecast)}` : 'no forecast yet',
     `${data.markets.length} market${data.markets.length === 1 ? '' : 's'}`,
     `${data.recentDecisions.length} recent decision${data.recentDecisions.length === 1 ? '' : 's'}`,
     `${data.feedback.count} feedback record${data.feedback.count === 1 ? '' : 's'}`,
@@ -532,7 +536,7 @@ function renderHero(data: Snapshot): void {
   $('mr-activity').textContent = `${data.markets.length} current market${data.markets.length === 1 ? '' : 's'} · ${completed && typeof completed.at === 'string' ? `last hosted round ${shortTime(completed.at)}` : 'no completed hosted round'} · ${next}`;
   const kind = sourceKind(data.source);
   $('mr-hero-source').textContent = kind === 'live' ? 'LIVE' : kind === 'stale' ? 'STALE' : 'UNAVAILABLE';
-  $('mr-hero-fresh').textContent = data.marketsFetchedAt ? `Snapshot ${shortTime(data.marketsFetchedAt)}` : 'No snapshot yet';
+  $('mr-hero-fresh').textContent = data.source?.fetchedAt ? `Quotes ${shortTime(data.source.fetchedAt)}` : 'No quotes yet';
   $('mr-hero-fresh').className = kind === 'unavailable' ? 'is-negative' : kind === 'stale' ? 'is-warn' : 'is-positive';
 
   const totalEquity = data.agents.reduce((sum, agent) => sum + (Number.isFinite(agent.metrics.equity) ? agent.metrics.equity : 0), 0);
