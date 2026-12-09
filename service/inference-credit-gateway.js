@@ -27,7 +27,12 @@ export function readInferenceCreditConfig(env=process.env){
   if(!Number.isSafeInteger(maxInputTokens*inputMicroUsdPerThousand+maxOutputTokens*outputMicroUsdPerThousand)||!Number.isSafeInteger((maxInputTokens+maxOutputTokens)*creditsPerThousandTokens))throw new Error('Inference usage cost exceeds safe integer precision');
   const model=env.WORLD_INFERENCE_MODEL;
   if(!/^[A-Za-z0-9._:-]{1,100}$/.test(model))throw new Error('WORLD_INFERENCE_MODEL is invalid');
-  return {enabled:true,baseUrl:baseUrl.replace(/\/+$/,''),keyEnv,model,maxInputTokens,maxOutputTokens,creditsPerThousandTokens,inputMicroUsdPerThousand,outputMicroUsdPerThousand,dailyRequestLimit,timeoutMs:15_000};
+  // Operator-funded promotional inference budget. Zero means promotions are
+  // closed even though the gateway itself may be enabled.
+  const promoBudgetCredits=Number(env.WORLD_INFERENCE_PROMO_BUDGET_CREDITS||'0'),promoPerAccountCap=Number(env.WORLD_INFERENCE_PROMO_PER_ACCOUNT_CAP||'0');
+  integer(promoBudgetCredits,'WORLD_INFERENCE_PROMO_BUDGET_CREDITS',0);integer(promoPerAccountCap,'WORLD_INFERENCE_PROMO_PER_ACCOUNT_CAP',0);
+  if(promoPerAccountCap>promoBudgetCredits&&promoBudgetCredits>0)throw new Error('WORLD_INFERENCE_PROMO_PER_ACCOUNT_CAP must not exceed the total promotional budget');
+  return {enabled:true,baseUrl:baseUrl.replace(/\/+$/,''),keyEnv,model,maxInputTokens,maxOutputTokens,creditsPerThousandTokens,inputMicroUsdPerThousand,outputMicroUsdPerThousand,dailyRequestLimit,promoBudgetCredits,promoPerAccountCap,timeoutMs:15_000};
 }
 
 export class InferenceCreditGateway{
@@ -43,7 +48,14 @@ export class InferenceCreditGateway{
       unique(account_key,request_id))`);
     await this.store.pool.query('create index if not exists world_inference_account_history on world_inference_credit_requests(account_key,created_at desc)');
     await this.store.pool.query('alter table world_inference_credit_requests add column if not exists provider_cost_micro_usd bigint not null default 0');
+    await this.store.pool.query('alter table world_inference_credit_requests add column if not exists promo_reserved bigint not null default 0');
+    await this.store.pool.query('alter table world_inference_credit_requests add column if not exists credits_reserved bigint not null default 0');
+    await this.store.pool.query("update world_inference_credit_requests set credits_reserved=reserved_credits-promo_reserved where credits_reserved=0 and reserved_credits>promo_reserved");
     await this.store.pool.query(`create table if not exists world_inference_admin_audit(id bigserial primary key,actor text not null,request_row_id text not null,action text not null,created_at timestamptz not null default now())`);
+    await this.store.pool.query(`create table if not exists world_inference_promo_grants(
+      id text primary key,account_key text not null,credits bigint not null check(credits>0),reason text not null,actor text not null,
+      request_id text not null,created_at timestamptz not null default now(),unique(account_key,request_id))`);
+    await this.store.pool.query('create index if not exists world_inference_promo_account on world_inference_promo_grants(account_key,created_at desc)');
     await this.store.pool.query("update world_inference_credit_requests set status='REQUIRES_REVIEW',error_code='SERVER_RESTART_DURING_PROVIDER_CALL',updated_at=now() where status='PROCESSING'");
   }
   async usage(identity){
@@ -53,6 +65,32 @@ export class InferenceCreditGateway{
     const daily=await this.store.pool.query("select count(*)::int total from world_inference_credit_requests where account_key=$1 and created_at>=date_trunc('day',now() at time zone 'UTC') at time zone 'UTC'",[identity.key]);
     return {enabled:true,requests:result.rows,daily_requests:daily.rows[0].total};
   }
+  /** Maximum credits one request can reserve, shown before redemption. */
+  reservationCredits(){return Math.ceil((this.config.maxInputTokens+this.config.maxOutputTokens)*this.config.creditsPerThousandTokens/1000);}
+
+  /** Worst-case provider cost for one request, in integer micro-USD. */
+  providerCostCeilingMicroUsd(){return Math.ceil((this.config.maxInputTokens*this.config.inputMicroUsdPerThousand+this.config.maxOutputTokens*this.config.outputMicroUsdPerThousand)/1000);}
+
+  /**
+   * Account-scoped inference balance and the exact maximum cost of the next
+   * request. Promotional credits are reported separately from economic
+   * (payout-eligible) credits and are never merged into them.
+   */
+  async balance(identity){
+    const enabled=Boolean(this.config.enabled);
+    if(!enabled)return {enabled:false,configured:false,model:null,credits:null,promo_credits:null,payout_eligible_credits:null,estimate:null,daily_requests:0,daily_limit:null};
+    const reserve=this.reservationCredits();
+    const base={enabled:true,configured:Boolean(process.env[this.config.keyEnv]),model:this.config.model,
+      estimate:{reserve_credits:reserve,provider_cost_micro_usd:this.providerCostCeilingMicroUsd,max_input_tokens:this.config.maxInputTokens,max_output_tokens:this.config.maxOutputTokens,credits_per_1k_tokens:this.config.creditsPerThousandTokens},
+      daily_limit:this.config.dailyRequestLimit,promo_budget_credits:this.config.promoBudgetCredits,promo_per_account_cap:this.config.promoPerAccountCap};
+    if(!identity?.key?.startsWith('clerk:'))return {...base,signed_in:false,credits:null,promo_credits:null,payout_eligible_credits:null,daily_requests:0};
+    const account=this.farm.state?.accounts?.[identity.key]||null;
+    const daily=await this.store.pool.query("select count(*)::int total from world_inference_credit_requests where account_key=$1 and created_at>=date_trunc('day',now() at time zone 'UTC') at time zone 'UTC'",[identity.key]);
+    const promo=Math.max(0,Number(account?.inference_promo_credits)||0),credits=Math.max(0,Number(account?.credits)||0);
+    return {...base,signed_in:true,credits,promo_credits:promo,payout_eligible_credits:Number(account?.payout_eligible_credits)||0,
+      can_afford:credits+promo>=reserve,daily_requests:daily.rows[0].total};
+  }
+
   async operatorReview(){
     const result=await this.store.pool.query("select id,account_key,request_id,reserved_credits,model,status,error_code,created_at from world_inference_credit_requests where status='REQUIRES_REVIEW' order by created_at limit 100");
     return result.rows.map(row=>({id:row.id,account_ref:`account_${createHash('sha256').update(row.account_key).digest('hex').slice(0,16)}`,request_id:row.request_id,reserved_credits:Number(row.reserved_credits),model:row.model,status:row.status,error_code:row.error_code,created_at:row.created_at}));
@@ -64,8 +102,10 @@ export class InferenceCreditGateway{
       if(!row||row.status!=='REQUIRES_REVIEW')throw new Error('Only an ambiguous inference request can be resolved');
       const account=state.accounts?.[row.account_key];if(!account)throw new Error('Inference account is missing');
       if(outcome==='refund'){
-        account.credits+=Number(row.reserved_credits);account.payout_eligible_credits=(account.payout_eligible_credits||0)+Number(row.eligible_reserved);
-        state.ledger.push({id:`farm_${randomUUID()}`,owner:row.account_key,type:'inference_credit_admin_refund',timestamp:new Date(this.now()).toISOString(),details:{request_id:row.request_id,credits:Number(row.reserved_credits)}});
+        const promo=Number(row.promo_reserved||0),credits=Number(row.credits_reserved??(Number(row.reserved_credits)-promo));
+        account.inference_promo_credits=(Number(account.inference_promo_credits)||0)+promo;
+        account.credits+=credits;account.payout_eligible_credits=(account.payout_eligible_credits||0)+Number(row.eligible_reserved);
+        state.ledger.push({id:`farm_${randomUUID()}`,owner:row.account_key,type:'inference_credit_admin_refund',timestamp:new Date(this.now()).toISOString(),details:{request_id:row.request_id,credits:Number(row.reserved_credits),promo_credits:promo}});
       }
       account.updated_at=new Date(this.now()).toISOString();state.ledger=state.ledger.slice(-10_000);
       const providerCost=outcome==='refund'?0:Math.ceil((this.config.maxInputTokens*this.config.inputMicroUsdPerThousand+this.config.maxOutputTokens*this.config.outputMicroUsdPerThousand)/1000);
@@ -75,8 +115,50 @@ export class InferenceCreditGateway{
     });
     this.farm.state=transaction.state;return transaction.result;
   }
+  /**
+   * Operator-funded promotional inference allocation. Promotional credits are
+   * spend-only on inference and are stored separately from economic credits,
+   * so they can never become payout-eligible.
+   */
+  async grantPromotion(accountKey,{credits,reason,actor,requestId}={}){
+    if(!this.config.enabled)throw Object.assign(new Error('Inference-credit redemption is disabled'),{code:'INFERENCE_DISABLED',status:503});
+    if(!(this.config.promoBudgetCredits>0))throw Object.assign(new Error('Promotional inference is not funded'),{code:'PROMOTION_CLOSED',status:503});
+    if(typeof accountKey!=='string'||!accountKey.startsWith('clerk:'))throw Object.assign(new Error('A signed-in account key is required'),{code:'INVALID_ACCOUNT',status:400});
+    const amount=Number(credits);
+    if(!Number.isSafeInteger(amount)||amount<1)throw Object.assign(new Error('Promotional credits must be a positive integer'),{code:'INVALID_AMOUNT',status:400});
+    if(typeof reason!=='string'||!reason.trim()||reason.length>240)throw Object.assign(new Error('A reason of at most 240 characters is required'),{code:'INVALID_REASON',status:400});
+    if(typeof actor!=='string'||!actor)throw Object.assign(new Error('An operator actor is required'),{code:'INVALID_ACTOR',status:403});
+    const idempotencyKey=String(requestId||`promo-${randomUUID()}`);
+    if(!REQUEST_ID.test(idempotencyKey))throw Object.assign(new Error('A valid request_id is required'),{code:'INVALID_REQUEST_ID',status:400});
+    const id=`prm_${randomUUID()}`;
+    const transaction=await this.store.transactionState(async(client,state)=>{
+      const existing=await client.query('select * from world_inference_promo_grants where account_key=$1 and request_id=$2',[accountKey,idempotencyKey]);
+      if(existing.rows[0])return {grant:{id:existing.rows[0].id,account_key:existing.rows[0].account_key,credits:Number(existing.rows[0].credits),reason:existing.rows[0].reason,created_at:existing.rows[0].created_at},duplicate:true};
+      const account=state.accounts?.[accountKey];if(!account)throw Object.assign(new Error('Account not found'),{code:'ACCOUNT_NOT_FOUND',status:404});
+      const [total,perAccount]=await Promise.all([
+        client.query('select coalesce(sum(credits),0)::bigint total from world_inference_promo_grants'),
+        client.query('select coalesce(sum(credits),0)::bigint total from world_inference_promo_grants where account_key=$1',[accountKey]),
+      ]);
+      if(Number(total.rows[0].total)+amount>this.config.promoBudgetCredits)throw Object.assign(new Error('Total promotional inference budget is exhausted'),{code:'PROMO_BUDGET_EXHAUSTED',status:409});
+      if(Number(perAccount.rows[0].total)+amount>this.config.promoPerAccountCap)throw Object.assign(new Error('Per-account promotional inference cap reached'),{code:'PROMO_ACCOUNT_CAP',status:409});
+      account.inference_promo_credits=(Number(account.inference_promo_credits)||0)+amount;
+      account.updated_at=new Date(this.now()).toISOString();
+      const inserted=await client.query('insert into world_inference_promo_grants(id,account_key,credits,reason,actor,request_id) values($1,$2,$3,$4,$5,$6) returning created_at',[id,accountKey,amount,reason.trim(),actor,idempotencyKey]);
+      await client.query('insert into world_inference_admin_audit(actor,request_row_id,action) values($1,$2,$3)',[actor,id,`grant_promotion:${amount}`]);
+      state.ledger.push({id:`farm_${randomUUID()}`,owner:accountKey,type:'inference_promo_granted',timestamp:new Date(this.now()).toISOString(),details:{grant_id:id,credits:amount,reason:reason.trim()}});state.ledger=state.ledger.slice(-10_000);
+      return {grant:{id,account_key:accountKey,credits:amount,reason:reason.trim(),created_at:inserted.rows[0].created_at},duplicate:false};
+    });
+    this.farm.state=transaction.state;return transaction.result;
+  }
+
+  async promotionSummary(){
+    if(!this.config.enabled)return {enabled:false,granted_credits:0,budget_credits:0,per_account_cap:0};
+    const result=await this.store.pool.query('select coalesce(sum(credits),0)::bigint total,count(*)::int grants from world_inference_promo_grants');
+    return {enabled:true,granted_credits:Number(result.rows[0].total),grants:result.rows[0].grants,budget_credits:this.config.promoBudgetCredits,per_account_cap:this.config.promoPerAccountCap};
+  }
+
   async createReservation(identity,requestId){
-    const reserve=Math.ceil((this.config.maxInputTokens+this.config.maxOutputTokens)*this.config.creditsPerThousandTokens/1000);
+    const reserve=this.reservationCredits();
     if(!Number.isSafeInteger(reserve)||reserve<1)throw new Error('Inference reservation exceeds supported integer precision');
     const transaction=await this.store.transactionState(async(client,state)=>{
       const existing=await client.query('select * from world_inference_credit_requests where account_key=$1 and request_id=$2',[identity.key,requestId]);
@@ -84,12 +166,18 @@ export class InferenceCreditGateway{
       const daily=await client.query("select count(*)::int total from world_inference_credit_requests where account_key=$1 and created_at>=date_trunc('day',now() at time zone 'UTC') at time zone 'UTC'",[identity.key]);
       if(daily.rows[0].total>=this.config.dailyRequestLimit)throw Object.assign(new Error('Daily inference request limit reached'),{code:'INFERENCE_DAILY_LIMIT',status:429});
       const account=state.accounts?.[identity.key];if(!account)throw Object.assign(new Error('Account not found'),{code:'ACCOUNT_NOT_FOUND',status:404});
-      if(account.credits<reserve)throw Object.assign(new Error('Not enough internal credits for this inference reservation'),{code:'INFERENCE_CREDITS_LOW',status:409});
+      const promoBefore=Math.max(0,Number(account.inference_promo_credits)||0);
+      if(Number(account.credits||0)+promoBefore<reserve)throw Object.assign(new Error('Not enough internal credits for this inference reservation'),{code:'INFERENCE_CREDITS_LOW',status:409});
+      // Spend operator-funded promotional inference credits first; economic
+      // credits (and their payout eligibility) are debited only for the rest.
+      const promoReserved=Math.min(promoBefore,reserve),creditsReserved=reserve-promoReserved;
+      account.inference_promo_credits=promoBefore-promoReserved;
       const noneligibleBefore=Math.max(0,account.credits-(account.payout_eligible_credits||0));
-      this.farm.debitCredits(account,reserve);account.updated_at=new Date(this.now()).toISOString();
-      const eligibleReserved=Math.max(0,reserve-noneligibleBefore),id=`inf_${randomUUID()}`;
-      const inserted=await client.query("insert into world_inference_credit_requests(id,account_key,request_id,reserved_credits,eligible_reserved,noneligible_before,model,status) values($1,$2,$3,$4,$5,$6,$7,'PROCESSING') returning *",[id,identity.key,requestId,reserve,eligibleReserved,noneligibleBefore,this.config.model]);
-      state.ledger.push({id:`farm_${randomUUID()}`,owner:identity.key,type:'inference_credit_reserved',timestamp:new Date(this.now()).toISOString(),details:{request_id:requestId,credits:reserve}});state.ledger=state.ledger.slice(-10_000);
+      if(creditsReserved>0)this.farm.debitCredits(account,creditsReserved);
+      account.updated_at=new Date(this.now()).toISOString();
+      const eligibleReserved=Math.max(0,creditsReserved-noneligibleBefore),id=`inf_${randomUUID()}`;
+      const inserted=await client.query("insert into world_inference_credit_requests(id,account_key,request_id,reserved_credits,promo_reserved,credits_reserved,eligible_reserved,noneligible_before,model,status) values($1,$2,$3,$4,$5,$6,$7,$8,$9,'PROCESSING') returning *",[id,identity.key,requestId,reserve,promoReserved,creditsReserved,eligibleReserved,noneligibleBefore,this.config.model]);
+      state.ledger.push({id:`farm_${randomUUID()}`,owner:identity.key,type:'inference_credit_reserved',timestamp:new Date(this.now()).toISOString(),details:{request_id:requestId,credits:reserve,promo_credits:promoReserved}});state.ledger=state.ledger.slice(-10_000);
       return {row:inserted.rows[0],duplicate:false};
     });
     this.farm.state=transaction.state;return transaction.result;
@@ -99,11 +187,15 @@ export class InferenceCreditGateway{
       const locked=await client.query('select * from world_inference_credit_requests where id=$1 for update',[row.id]);const current=locked.rows[0];
       if(!current||current.status!=='PROCESSING')return;
       const account=state.accounts?.[current.account_key];if(!account)throw new Error('Inference account disappeared before settlement');
-      const refund=Number(current.reserved_credits)-billed;
-      if(refund>0){account.credits+=refund;const eligibleUsed=Math.max(0,billed-Number(current.noneligible_before));account.payout_eligible_credits=(account.payout_eligible_credits||0)+Math.max(0,Number(current.eligible_reserved)-eligibleUsed);}
+      const promoReserved=Number(current.promo_reserved||0);
+      const creditsReserved=Number(current.credits_reserved)>0?Number(current.credits_reserved):Math.max(0,Number(current.reserved_credits)-promoReserved);
+      const promoBilled=Math.min(billed,promoReserved),creditsBilled=billed-promoBilled;
+      const promoRefund=promoReserved-promoBilled,creditRefund=creditsReserved-creditsBilled;
+      if(promoRefund>0)account.inference_promo_credits=(Number(account.inference_promo_credits)||0)+promoRefund;
+      if(creditRefund>0){account.credits+=creditRefund;const eligibleUsed=Math.max(0,creditsBilled-Number(current.noneligible_before));account.payout_eligible_credits=(account.payout_eligible_credits||0)+Math.max(0,Number(current.eligible_reserved)-eligibleUsed);}
       account.updated_at=new Date(this.now()).toISOString();
-      if(billed>0)state.ledger.push({id:`farm_${randomUUID()}`,owner:current.account_key,type:'inference_credits_spent',timestamp:new Date(this.now()).toISOString(),details:{request_id:current.request_id,credits:billed,input_tokens:inputTokens,output_tokens:outputTokens,provider_cost_micro_usd:providerCostMicroUsd}});
-      if(refund>0)state.ledger.push({id:`farm_${randomUUID()}`,owner:current.account_key,type:'inference_credit_reservation_released',timestamp:new Date(this.now()).toISOString(),details:{request_id:current.request_id,credits:refund}});
+      if(billed>0)state.ledger.push({id:`farm_${randomUUID()}`,owner:current.account_key,type:'inference_credits_spent',timestamp:new Date(this.now()).toISOString(),details:{request_id:current.request_id,credits:billed,promo_credits:promoBilled,input_tokens:inputTokens,output_tokens:outputTokens,provider_cost_micro_usd:providerCostMicroUsd}});
+      if(promoRefund+creditRefund>0)state.ledger.push({id:`farm_${randomUUID()}`,owner:current.account_key,type:'inference_credit_reservation_released',timestamp:new Date(this.now()).toISOString(),details:{request_id:current.request_id,credits:creditRefund,promo_credits:promoRefund}});
       state.ledger=state.ledger.slice(-10_000);
       await client.query('update world_inference_credit_requests set status=$2,billed_credits=$3,provider_cost_micro_usd=$4,input_tokens=$5,output_tokens=$6,provider_request_id=$7,response_text=$8,error_code=$9,updated_at=now() where id=$1',[row.id,status,billed,providerCostMicroUsd,inputTokens,outputTokens,providerRequestId,responseText,errorCode]);
     });
