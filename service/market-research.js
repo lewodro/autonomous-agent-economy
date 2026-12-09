@@ -3,6 +3,8 @@ import {
   assessForecast,
   createPortfolio,
   openPaperPosition,
+  closePaperPosition,
+  paperExitSignal,
   portfolioEquity,
   portfolioSummary,
   pushEquityPoint,
@@ -223,8 +225,10 @@ export class MarketResearchService {
     logger = console,
     startingCash = 1_000,
     marketLimit = 4,
+    monitorLimit = marketLimit,
     autoMs = 0,
     autoRounds = false,
+    quoteMonitorMs = 0,
     production = false,
     commitmentService = null,
     evidenceCollector = null,
@@ -240,8 +244,10 @@ export class MarketResearchService {
     this.logger = logger;
     this.startingCash = Number.isFinite(startingCash) && startingCash > 0 ? startingCash : 1_000;
     this.marketLimit = clampInt(marketLimit, 1, 8, 4);
+    this.monitorLimit = clampInt(monitorLimit, this.marketLimit, 8, this.marketLimit);
     this.autoMs = clampInt(autoMs, 0, 86_400_000, 0);
     this.autoRounds = Boolean(autoRounds);
+    this.quoteMonitorMs = clampInt(quoteMonitorMs, 0, 60_000, 0);
     this.production = Boolean(production);
     this.modelConfig = modelConfig || marketModelConfig(process.env, {production});
     this.budget = new DailyMarketInferenceBudget({
@@ -269,6 +275,9 @@ export class MarketResearchService {
     this.queue = Promise.resolve();
     this.timer = null;
     this.tickRunning = false;
+    this.quoteTimer = null;
+    this.quoteRunning = false;
+    this.quoteSavedAt = 0;
   }
 
   async open() {
@@ -326,7 +335,7 @@ export class MarketResearchService {
     }
     try {
       const result = await this.marketData.discoverMarkets({
-        limit: this.marketLimit,
+        limit: this.monitorLimit,
         includeOrderbook: true,
         includeHistory: true,
         filter: process.env.MARKET_RESEARCH_FILTER || 'trending',
@@ -429,6 +438,81 @@ export class MarketResearchService {
     });
   }
 
+  /** Quote and depth polling without discovery, financial history, news or inference. */
+  async monitorQuotes() {
+    if (this.quoteRunning || !this.state?.markets?.length) return {skipped: true};
+    this.quoteRunning = true;
+    try {
+      return await this._serialize(async () => {
+        let updated = 0;
+        const markets = [];
+        for (const prior of this.state.markets) {
+          if (prior.status !== 'open' || prior.result) {markets.push(prior); continue;}
+          try {
+            const {market, source} = await this.marketData.getMarket(prior.marketId);
+            if (source?.kind === 'live' && freshnessKind(source, this.clock()) === 'live' && market.result) {
+              const resolved = {...prior, status: market.status, result: market.result, source: {...prior.source, ...source}};
+              markets.push(resolved);
+              this._recordResolutionUnsafe(resolved, nowIso(this.clock));
+              updated += 1;
+              continue;
+            }
+            const depth = await this.marketData.getOrderbook(prior.marketId);
+            if (source?.kind !== 'live' || depth.source?.kind !== 'live' || !depth.orderbook
+                || freshnessKind(source, this.clock()) !== 'live'
+                || freshnessKind(depth.source, this.clock()) !== 'live') {
+              markets.push(prior);
+              continue;
+            }
+            const next = {
+              ...prior,
+              status: market.status,
+              result: market.result,
+              prices: market.prices,
+              impliedYes: market.impliedYes,
+              impliedNo: market.impliedNo,
+              orderbook: depth.orderbook,
+              liquidity: {
+                yesUsd: depth.orderbook.yes.usd,
+                noUsd: depth.orderbook.no.usd,
+                totalUsd: depth.orderbook.totalUsd,
+                yesLevels: depth.orderbook.yes.levels,
+                noLevels: depth.orderbook.no.levels,
+              },
+              source: {...prior.source, ...source, liquidityFetchedAt: depth.source.fetchedAt},
+            };
+            markets.push(next);
+            updated += 1;
+          } catch (error) {
+            this.logger?.warn?.(JSON.stringify({event: 'market_quote_refresh_failed', marketId: prior.marketId, code: error.code || error.name}));
+            markets.push(prior);
+          }
+        }
+        this.state.markets = markets;
+        this._markets = new Map(markets.map(m => [m.marketId, m]));
+        const active = markets.filter(m => m.status === 'open' && !m.result);
+        const stamps = active.map(m => Date.parse(m.source?.fetchedAt || '')).filter(Number.isFinite);
+        if (stamps.length) {
+          const oldest = Math.min(...stamps);
+          this.state.marketSource = {
+            ...this.state.marketSource,
+            fetchedAt: new Date(oldest).toISOString(),
+            kind: active.every(m => effectiveSourceKind(m, this.clock()) === 'live') ? 'live' : 'stale',
+          };
+        }
+        if (updated) {
+          const at = nowIso(this.clock);
+          for (const agent of Object.values(this.state.agents)) pushEquityPoint(agent.portfolio, this._markets, at);
+          if (this.clock() - this.quoteSavedAt >= 60_000) {
+            await this.save();
+            this.quoteSavedAt = this.clock();
+          }
+        }
+        return {updated, monitored: active.length};
+      });
+    } finally {this.quoteRunning = false;}
+  }
+
   _recordResolutionUnsafe(market, at) {
     if (!market || !['yes', 'no'].includes(market.result)) return false;
     let changed = false;
@@ -518,14 +602,6 @@ export class MarketResearchService {
 
   _observation(agent, market, evidence = null, news = null) {
     const profile = agent.profile;
-    const last = this._lastDecision(profile.id, market.marketId);
-    const openOnMarket = agent.portfolio.positions.filter(position => position.marketId === market.marketId);
-    const history = Array.isArray(market.history) ? market.history : [];
-    const first = history[0];
-    const latest = history[history.length - 1];
-    const recentMove = first && latest && Number.isFinite(first.probabilityYes) && Number.isFinite(latest.probabilityYes)
-      ? Math.round((latest.probabilityYes - first.probabilityYes) * 1_000) / 1_000
-      : null;
     const hoursToExpiry = evidence?.temporal?.hoursRemaining ?? (Number.isFinite(market.closeTime)
       ? Math.round((market.closeTime * 1000 - this.clock()) / 36_000) / 100
       : null);
@@ -552,16 +628,9 @@ export class MarketResearchService {
         expiry: market.expiry,
         hoursToExpiry,
         rules: market.rules,
-        volumeUsd: market.volumeUsd,
-        liquidity: market.liquidity,
-        impliedYes: market.impliedYes,
-        recentMarketMove: recentMove,
-        recentMarketDirection: recentMove === null ? 'unknown' : recentMove > 0.01 ? 'up' : recentMove < -0.01 ? 'down' : 'flat',
-        historyPoints: history.length,
         source: {kind: market.source?.kind, fetchedAt: market.source?.fetchedAt},
         researchSources: [
           {kind: 'Jupiter market and rules', endpoint: market.source?.endpoint, fetchedAt: market.source?.fetchedAt},
-          ...(market.historySource?.fetchedAt ? [{kind: 'Jupiter forecast history', fetchedAt: market.historySource.fetchedAt}] : []),
         ],
       },
       temporal: evidence?.temporal || null,
@@ -598,19 +667,9 @@ export class MarketResearchService {
         reason: 'no_evidence_collected',
         news: {kind: 'unavailable', items: []},
       },
-      microstructure: evidence?.microstructure || null,
-      portfolio: {
-        equity: portfolioEquity(agent.portfolio, this._markets),
-        cash: agent.portfolio.cash,
-        exposureUsd: agent.portfolio.positions.reduce((sum, position) => sum + position.costUsd, 0),
-        openOnMarket: openOnMarket.map(position => ({side: position.side, costUsd: position.costUsd, contracts: position.contracts})),
-      },
-      previousDecision: last ? {
-        createdAt: last.createdAt,
-        probabilityYes: last.forecast?.probabilityYes ?? null,
-        execution: last.execution?.status ?? null,
-        assessmentReason: last.assessment?.reason ?? null,
-      } : null,
+      // Prediction-market prices, depth, previous trades and decisions remain
+      // outside the blind model request. They are available to the separate
+      // deterministic execution policy after the independent forecast.
       disclaimer: 'A prediction-market probability is not an underlying asset price. Underlying prices, returns, volatility and strike distance are supplied separately with their own source and timestamp.',
     };
   }
@@ -787,7 +846,24 @@ export class MarketResearchService {
     }
     // original pre-inference market snapshot is preserved for evaluation
     const decision = this._baseDecision({agent, market, forecast, meta, assessment, at, evidence, news});
-    if (assessment.action !== 'abstain' && execMarket) {
+    let exited = false;
+    if (execMarket && !agent.profile.baseline) {
+      for (const position of agent.portfolio.positions.filter(item => item.marketId === market.marketId)) {
+        const signal = paperExitSignal({position, market: execMarket, forecast, at: this.clock()});
+        if (!signal) continue;
+        const quantity = signal.fraction === 1 ? null : Math.floor(position.contracts * signal.fraction * 10_000) / 10_000;
+        const exit = closePaperPosition({portfolio: agent.portfolio, positionId: position.id, market: execMarket, contracts: quantity, at: execAt});
+        if (!exit.ok) continue;
+        decision.assessment = {...assessment, action: 'abstain', reason: signal.reason};
+        decision.execution = {status: signal.fraction === 1 ? 'closed' : 'partial_close', reason: signal.reason,
+          side: position.side, positionId: position.id, contracts: exit.position.contracts,
+          exitPrice: exit.position.exitPrice, exitFeeUsd: exit.position.exitFeeUsd,
+          proceedsUsd: exit.position.proceedsUsd, realizedPnlUsd: exit.position.realizedPnlUsd};
+        exited = true;
+        break;
+      }
+    }
+    if (!exited && assessment.action !== 'abstain' && execMarket) {
       const side = assessment.action === 'buy_yes' ? 'yes' : 'no';
       const opened = openPaperPosition({
         portfolio: agent.portfolio,
@@ -831,7 +907,7 @@ export class MarketResearchService {
       }
     }
     agent.portfolio.decisions += 1;
-    if (decision.execution.status !== 'filled') agent.portfolio.abstentions += 1;
+    if (!['filled', 'closed', 'partial_close'].includes(decision.execution.status)) agent.portfolio.abstentions += 1;
     pushEquityPoint(agent.portfolio, this._markets, at);
     agent.lastRunAt = at;
     agent.lastDecisionAt = at;
@@ -919,11 +995,12 @@ export class MarketResearchService {
       const wanted = new Set(marketIds.filter(id => typeof id === 'string').slice(0, 8));
       selected = available.filter(market => wanted.has(market.marketId));
     }
+    selected = selected.slice(0, this.marketLimit);
     if (!selected.length) {
       throw Object.assign(new Error('No open prediction markets are available from Jupiter'), {code: 'NO_OPEN_MARKETS', status: 503});
     }
-    if (this.production && this.model.available && selected.length * MARKET_AGENT_PROFILES.length > 6) {
-      throw Object.assign(new Error('A research round is limited to six hosted model calls'), {code: 'MARKET_ROUND_CALL_LIMIT', status: 409});
+    if (this.production && this.model.available && selected.length * MARKET_AGENT_PROFILES.length > 12) {
+      throw Object.assign(new Error('A research round is limited to twelve hosted model calls'), {code: 'MARKET_ROUND_CALL_LIMIT', status: 409});
     }
     await this._attachHistoryUnsafe(selected);
     // Fetch shared evidence once per round (one Binance snapshot per asset,
@@ -940,6 +1017,7 @@ export class MarketResearchService {
       decisions: 0,
       modelDecisions: 0,
       filled: 0,
+      exited: 0,
       abstained: 0,
       skipped: 0,
       errors: [],
@@ -958,6 +1036,7 @@ export class MarketResearchService {
           round.decisions += 1;
           if (!agent.profile.baseline && !result.decision.evidenceGate) round.modelDecisions += 1;
           if (result.decision.execution.status === 'filled') round.filled += 1;
+          else if (['closed', 'partial_close'].includes(result.decision.execution.status)) round.exited += 1;
           else round.abstained += 1;
         } catch (error) {
           round.errors.push({agentId: agent.profile.id, marketId: market.marketId, code: error.code || error.name, error: error.message});
@@ -1233,7 +1312,9 @@ export class MarketResearchService {
         modelReason: this.model.available ? null : this.modelConfig.reason,
         autoRefreshMs: this.autoMs,
         autoRounds: this.autoRounds,
+        quoteRefreshMs: this.quoteMonitorMs,
         marketLimit: this.marketLimit,
+        monitorLimit: this.monitorLimit,
         marketHorizonDays: Number(process.env.MARKET_RESEARCH_MAX_DAYS || (this.production ? 30 : 5)),
         watchlistSize: this.state.watchlist?.length || 0,
         decisionCapacity: MAX_DECISIONS,
@@ -1330,6 +1411,10 @@ export class MarketResearchService {
   }
 
   start() {
+    if (this.quoteMonitorMs && !this.quoteTimer) {
+      this.quoteTimer = setInterval(() => { void this.monitorQuotes(); }, this.quoteMonitorMs);
+      this.quoteTimer.unref?.();
+    }
     if (!this.autoMs || this.timer) return;
     this.timer = setInterval(() => { void this.schedulerTick(); }, this.autoMs);
     if (typeof this.timer.unref === 'function') this.timer.unref();
@@ -1371,6 +1456,8 @@ export class MarketResearchService {
   stop() {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    if (this.quoteTimer) clearInterval(this.quoteTimer);
+    this.quoteTimer = null;
   }
 
   async close() {
