@@ -33,4 +33,6 @@ The response is private to the account. Token usage, internal credit charge, and
 
 ## Validation and merge order
 
-This PR depends on PR #115 for durable payout credits and the shared account debit semantics. Merge and deploy #115 first, then review this opt-in inference gateway. Run the isolated Postgres restart suite (`npm run test:postgres`) alongside `node --test`, TypeScript, syntax, and browser CI. The model gateway is separate from Solana withdrawal settlement; Mainnet payouts remain disabled until explicitly activated.
+Durable payout credits and shared account debit semantics are already incorporated in current `main`; this change remains a separate opt-in inference gateway. Run the isolated Postgres restart suite (`npm run test:postgres`) alongside `node --test`, TypeScript, syntax, and browser CI. The model gateway is separate from Solana withdrawal settlement; Mainnet payouts remain disabled until explicitly activated.
+
+Budgets are independent: user inference uses `world_inference_credit_requests` and ordinary account credits; autonomous Agent Markets research uses `market-spend.js` with its own durable daily/total caps ($0.50/day and $5 total in production). No real-money trading or treasury spending is enabled.
