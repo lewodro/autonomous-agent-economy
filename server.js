@@ -171,6 +171,7 @@ const worldFarm=new WorldFarm(worldStore,{
   timeScale:process.env.WORLD_FARM_TIME_SCALE===undefined?1:Number(process.env.WORLD_FARM_TIME_SCALE),
   allowTimeScale:!production,
   payoutsEnabled:payoutConfig.enabled,
+  onPersistenceFailure:error=>scheduleWorldStoreRestart(error),
 });
 let payoutService=null;
 const payoutPreflight = new PayoutOperatorPreflight(worldStore);
@@ -189,6 +190,7 @@ const challengeCommands=new SlidingWindowLimiter({limit:120,windowMs:60_000});
 const caveCommands=new SlidingWindowLimiter({limit:240,windowMs:60_000});
 const duelCommands=new SlidingWindowLimiter({limit:600,windowMs:60_000});
 let shuttingDown=false;
+let worldStoreRestartScheduled=false;
 const worldAgents=new WorldAgentPresenceService({profiles:()=>arenaRooms.profiles()});
 const worldPresence=new WorldPresenceService({allowedAvatars:approvedAvatarIds,identitySecret:process.env.HOST_SESSION_SECRET||'local-world-presence-identity-secret',agentPresence:worldAgents});
 const worldChallenges=new WorldChallengeService({
@@ -870,6 +872,7 @@ const server = http.createServer(async (req, res) => {
     const {status,code,error:safeMessage}=publicRequestError(error,{production});
     if(status>=500)console.error(JSON.stringify({event:'request_failed',code:typeof code==='string'?code:'INTERNAL_ERROR'}));
     json(res,status,{error:safeMessage,...(typeof code==='string'?{code}:{})});
+    if(error?.code==='STALE_WORLD_STATE'&&error?.rowId==='main')scheduleWorldStoreRestart(error);
   }
 });
 try{
@@ -939,6 +942,15 @@ async function shutdown(signal){
     console.log(JSON.stringify({event:'server_shutdown_complete',drained:completed}));
   })();
   return shutdownTask;
+}
+function scheduleWorldStoreRestart(error){
+  if(!production||shuttingDown||worldStoreRestartScheduled)return;
+  worldStoreRestartScheduled=true;
+  console.error(JSON.stringify({event:'world_store_restart_required',code:error?.code||error?.name||'UNKNOWN',rowId:error?.rowId||'main',expectedRevision:error?.expectedRevision??null,observedRevision:error?.observedRevision??null}));
+  // A failed compare-and-swap leaves local state unsafe to write. Restarting
+  // reloads the newer PostgreSQL revision without replacing it.
+  setTimeout(()=>process.exit(1),12_000).unref();
+  void shutdown('WORLD_STORE_RELOAD').then(()=>process.exit(1),()=>process.exit(1));
 }
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { void shutdown(signal); });
 server.on('error', error => { console.error(error.message); core.stop(); process.exit(1); });

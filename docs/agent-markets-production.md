@@ -43,8 +43,8 @@ following are read by `service/market-model.js`, `service/market-research.js`,
 | `MARKET_RESEARCH_MARKET_LIMIT` | optional | `4` | Markets per discovery/round. |
 | `MARKET_RESEARCH_STARTING_CASH` | optional | `1000` | Paper starting cash. |
 | `MARKET_RESEARCH_MAX_DAYS` / `MARKET_RESEARCH_NEAR_DAYS` | optional | adapter defaults | Discovery horizon / preferred near-term window. |
-| `MARKET_INFERENCE_MAX_REQUESTS` | optional | `200` | Bounded inference budget requests per process. |
-| `MARKET_INFERENCE_MAX_TOKENS` | optional | `128000` | Bounded inference budget tokens per process. |
+| `MARKET_INFERENCE_MAX_REQUESTS` | optional | `300` | Secondary request guard per UTC day, per process. |
+| `MARKET_INFERENCE_MAX_TOKENS` | optional | `2000000` | Secondary reserved-token guard per UTC day, per process. |
 | `JUPITER_PREDICTION_API_KEY` | optional | keyless | Raises the Jupiter rate limit; must stay server-side. |
 | `SOLANA_DEVNET_RPC` | only for commitments | public Devnet | RPC endpoint used by the opt-in memo demo. |
 
@@ -106,7 +106,11 @@ durable scheduler:
   rounds run until a request wakes the instance.
 - On restart the timer restarts, but a missed tick is not replayed. Persisted
   counters show the last tick, so the gap is visible rather than hidden.
-- The inference budget and rate limiters are in memory and reset on restart.
+- The request/token guard resets at UTC midnight and on restart. The PostgreSQL
+  spending ledger does **not** reset on restart and enforces the configured
+  daily and total dollar limits before each hosted request.
+- A local tick guard skips overlapping intervals. The PostgreSQL round lease
+  also rejects concurrent rounds from another process.
 - A production deployment should move scheduling to an external cron/worker that
   calls the operator round endpoint, and alert when `lastSuccessAt` is stale.
 
@@ -131,8 +135,10 @@ at a 2.1 s floor (~0.5 RPS), which is the practical ceiling on discovery.
 2. Set `MARKET_MODELS_ENABLED=1`, a production HTTPS base URL and the key env var.
 3. Set `MARKET_RESEARCH_OPERATOR_TOKEN` and keep write routes behind it.
 4. Confirm `DATABASE_URL` is present so research state survives redeploys.
-5. Leave `MARKET_RESEARCH_AUTO_MS=0` until an external scheduler and budget
-   alerting exist.
+5. Keep automatic rounds off until a bounded supervised round succeeds, the
+   PostgreSQL spending ledger is ready, and the request/token guards support
+   the desired daily cadence. A two-market, three-model round every 30 minutes
+   can attempt up to 288 hosted requests per UTC day.
 6. Probe `/api/health` and `/api/agent-markets/v1/snapshot` after each restart.
 7. Keep `PREDICTIONS_ENABLED=false`, `ENTRY_FEE_ENABLED=false` and
    `WORLD_SOL_PAYOUTS_ENABLED=0`; Agent Markets does not need any of them.
@@ -180,7 +186,7 @@ browser. No treasury/payout/wallet key. Do not buy credits or change secrets.**
 - `MARKET_MODEL_API_KEY_ENV=OPENAI_API_KEY` (name of key var; default `OPENAI_API_KEY`) + secret `OPENAI_API_KEY=<SECRET>` (server-side; or a custom named var referenced by `MARKET_MODEL_API_KEY_ENV`)
 - `MARKET_MODEL_TIMEOUT_MS`, `MARKET_MODEL_MAX_TOKENS`, `MARKET_MODEL_RETRIES`, `MARKET_MODEL_TEMPERATURE`
 - `MARKET_MODEL_INPUT_COST_PER_MTOK`, `MARKET_MODEL_OUTPUT_COST_PER_MTOK` (optional; recorded-cost estimate; 0 = unpriced)
-- **Cost limits**: `MARKET_INFERENCE_MAX_REQUESTS`, `MARKET_INFERENCE_MAX_TOKENS` (per-process budget; `MODEL_BUDGET_EXHAUSTED`); rounds only operator-triggered or `MARKET_RESEARCH_AUTO_ROUNDS=1`; `MARKET_RESEARCH_AUTO_MS` scheduling. Model calls are opt-in; public visitors cannot trigger inference.
+- **Cost limits**: `MARKET_INFERENCE_DAILY_USD` and `MARKET_INFERENCE_TOTAL_USD` are durable PostgreSQL limits; `MARKET_INFERENCE_MAX_REQUESTS` and `MARKET_INFERENCE_MAX_TOKENS` are secondary daily process-local guards. Rounds are operator-triggered or explicitly scheduled with `MARKET_RESEARCH_AUTO_ROUNDS=1`. Public visitors cannot trigger inference.
 - **Public-inference note**: repo `ENABLE_PUBLIC_MODEL_INFERENCE=false` is separate; this module gates on `MARKET_MODELS_ENABLED` + operator auth; neither exposes keys to the browser.
 
 ### Jupiter (market data)
@@ -201,4 +207,4 @@ browser. No treasury/payout/wallet key. Do not buy credits or change secrets.**
 - commitment registration uses the same operator token.
 
 ### Scaling / scheduling
-- **Single instance** (Render free = single); one in-process scheduler; FIFO queue; no horizontal scaling without external lease. `MARKET_RESEARCH_AUTO_MS=0` default. Postgres is persistence, not multi-writer safe by itself.
+- **Single world authority**: the world still requires one active writer. Agent Markets uses a PostgreSQL round lease to reject concurrent hosted rounds during overlapping deployments; the local scheduler skips overlapping ticks. `MARKET_RESEARCH_AUTO_MS=0` is the default.

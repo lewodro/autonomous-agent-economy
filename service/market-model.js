@@ -290,7 +290,9 @@ export class MarketForecastAdapter {
     };
     const body = JSON.stringify(payload);
     const cost = Buffer.byteLength(body) + this.config.maxTokens;
-    const settings = {max_requests: profile.maxRequests || 24};
+    // The market budget is scoped to a UTC day. Keep each agent within that
+    // daily guard instead of imposing an unrelated process-lifetime cap.
+    const settings = {max_requests: profile.maxRequests ?? this.budget?.limit.requests ?? 24};
     const started = this.now();
     const maxRetries = this.requireSpend ? 0 : this.config.retries;
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
