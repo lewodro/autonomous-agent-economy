@@ -49,11 +49,14 @@ interface Market {
 }
 
 interface Forecast {
-  probabilityYes: number;
+  probabilityYes: number | null;
   confidence: number;
   rationale: string;
   evidence?: string[];
+  bullishFactors?: string[];
+  bearishFactors?: string[];
   uncertainties?: string[];
+  invalidationConditions?: string[];
 }
 
 interface Commitment {
@@ -72,6 +75,44 @@ interface Commitment {
   verifies?: boolean | null;
 }
 
+interface EvidenceNewsItem {
+  title: string;
+  url?: string | null;
+  source?: string | null;
+  publishedAt?: string | null;
+  label?: string;
+  summary?: string;
+  untrusted?: boolean;
+}
+
+interface DecisionEvidence {
+  evidenceId?: string | null;
+  asset?: {symbol: string; name: string} | null;
+  required?: boolean;
+  available?: boolean;
+  complete?: boolean;
+  reason?: string | null;
+  fetchedAt?: string | null;
+  spot?: {priceUsd?: number | null; provider?: string; fetchedAt?: string | null; stale?: boolean; ageMs?: number | null} | null;
+  changes?: {h1?: number | null; h24?: number | null; d7?: number | null; d30?: number | null} | null;
+  volume?: {base24h?: number | null; quote24hUsd?: number | null} | null;
+  volatility?: {h24Annualized?: number | null; d7Annualized?: number | null; d30Annualized?: number | null} | null;
+  highsLows?: {h24?: {high?: number | null; low?: number | null}; d7?: {high?: number | null; low?: number | null}; d30?: {high?: number | null; low?: number | null}} | null;
+  candles?: {hourly?: Array<{t: number; c: number}>; daily?: Array<{t: number; c: number}>} | null;
+  strike?: {primary?: {value: number; distanceUsd: number; distancePct: number; relative: string} | null; parsed?: string} | null;
+  quant?: {strikeModels?: Array<{strike: number; probabilityYes: number; model: string}>} | null;
+  temporal?: {currentUtc?: string; expiresAt?: string | null; hoursRemaining?: number | null; daysRemaining?: number | null; expired?: boolean; resolutionTimezone?: string} | null;
+  pathDependent?: {isPathDependent?: boolean; alreadyTriggered?: boolean} | null;
+  microstructure?: {
+    impliedYes?: number | null;
+    yes?: {bid?: number | null; ask?: number | null; spread?: {bps?: number | null; percent?: number | null}; slippageBps?: number | null; depthUsd?: number | null};
+    no?: {bid?: number | null; ask?: number | null; spread?: {bps?: number | null; percent?: number | null}; slippageBps?: number | null; depthUsd?: number | null};
+  } | null;
+  source?: {provider?: string; kind?: string; fetchedAt?: string | null; candleProvider?: string | null} | null;
+  freshness?: {stale?: boolean; ageMs?: number | null} | null;
+  news?: {kind?: string; fetchedAt?: string | null; notice?: string; items?: EvidenceNewsItem[]} | null;
+}
+
 interface Decision {
   id: string;
   agentId: string;
@@ -83,7 +124,10 @@ interface Decision {
   market?: {impliedYes?: number | null; closeTime?: number | null; expiry?: string | null; source?: MarketSource | null};
   forecast?: Forecast | null;
   model?: {provider?: string; model?: string; latencyMs?: number; costUsd?: number | null; attempts?: number | null} | null;
-  assessment?: {action?: string; edge?: number | null; reason?: string} | null;
+  assessment?: {action?: string; edge?: number | null; rawEdge?: number | null; netEdge?: number | null; reason?: string} | null;
+  evidenceId?: string | null;
+  evidenceGate?: boolean;
+  evidence?: DecisionEvidence | null;
   execution?: {status?: string; reason?: string; side?: 'yes' | 'no' | null; contracts?: number; entryPrice?: number; feeUsd?: number; costUsd?: number} | null;
   commitment?: Commitment | null;
   outcome?: {result?: 'yes' | 'no'; brier?: number | null; correctSide?: boolean | null} | null;
@@ -709,11 +753,158 @@ async function selectMarket(marketId: string): Promise<void> {
   }
 }
 
+function compactMoney(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value)) return '—';
+  const abs = Math.abs(value);
+  if (abs >= 1_000_000_000) return `$${(value / 1_000_000_000).toFixed(2)}B`;
+  if (abs >= 1_000_000) return `$${(value / 1_000_000).toFixed(2)}M`;
+  if (abs >= 1_000) return `$${(value / 1_000).toFixed(1)}K`;
+  return money(value);
+}
+
+function signedNumber(value: number | null | undefined, digits = 2): string {
+  if (value == null || !Number.isFinite(value)) return '—';
+  return `${value > 0 ? '+' : ''}${value.toFixed(digits)}%`;
+}
+
+function freshnessLabel(evidence: DecisionEvidence): string {
+  if (evidence.freshness?.stale || evidence.spot?.stale) return 'STALE';
+  if (evidence.available === false) return 'UNAVAILABLE';
+  if (evidence.complete === false) return 'PARTIAL';
+  return 'LIVE';
+}
+
+function priceSparkline(candles: Array<{t: number; c: number}> | undefined): SVGSVGElement | null {
+  if (!candles || candles.length < 2) return null;
+  const values = candles.map(candle => candle.c).filter(value => Number.isFinite(value));
+  if (values.length < 2) return null;
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const span = max - min || 1;
+  const points = values.map((value, index) => {
+    const x = (index / (values.length - 1)) * 100;
+    const y = 26 - ((value - min) / span) * 24;
+    return `${x.toFixed(2)},${y.toFixed(2)}`;
+  }).join(' ');
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('class', 'mr-spark');
+  svg.setAttribute('viewBox', '0 0 100 28');
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', `Price history ${compactMoney(values[0])} to ${compactMoney(values[values.length - 1])}`);
+  const line = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+  line.setAttribute('points', points);
+  line.setAttribute('fill', 'none');
+  line.setAttribute('stroke', 'currentColor');
+  line.setAttribute('stroke-width', '1.4');
+  svg.append(line);
+  return svg;
+}
+
+function researchRow(grid: HTMLElement, label: string, value: string, note = ''): void {
+  const row = el('div', 'mr-research-row');
+  row.append(el('span', 'mr-research-label', label));
+  const valueNode = el('span', 'mr-research-value', value);
+  if (note) valueNode.append(el('span', 'mr-research-note', note));
+  row.append(valueNode);
+  grid.append(row);
+}
+
+function factorList(label: string, items: string[] | undefined): HTMLElement | null {
+  if (!items?.length) return null;
+  const block = el('div', 'mr-factor-block');
+  block.append(el('strong', '', label));
+  const list = el('ul', 'mr-factor-list');
+  for (const item of items.slice(0, 4)) list.append(el('li', '', item));
+  block.append(list);
+  return block;
+}
+
+function safeNewsLink(item: EvidenceNewsItem): HTMLElement {
+  const line = el('li', 'mr-news-item');
+  line.append(el('span', `mr-news-label mr-news-label--${item.label || 'reported'}`, String(item.label || 'reported').toUpperCase()));
+  if (item.url && /^https?:\/\//i.test(item.url)) {
+    const link = el('a', 'mr-news-link', item.title);
+    link.href = item.url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    line.append(link);
+  } else {
+    line.append(el('span', '', item.title));
+  }
+  const meta = [item.source, item.publishedAt ? shortTime(item.publishedAt) : ''].filter(Boolean).join(' · ');
+  if (meta) line.append(el('span', 'mr-news-meta', meta));
+  return line;
+}
+
+function renderResearchEvidence(decision: Decision): HTMLElement | null {
+  const evidence = decision.evidence;
+  if (!evidence) return null;
+  const details = el('details', 'mr-research-evidence');
+  const summary = el('summary', 'mr-research-summary');
+  summary.append(el('span', 'mr-research-title', 'RESEARCH EVIDENCE'));
+  const asset = evidence.asset?.symbol || 'ASSET';
+  const spot = evidence.spot?.priceUsd;
+  const hours = evidence.temporal?.hoursRemaining;
+  const status = freshnessLabel(evidence);
+  summary.append(el('span', `mr-research-status mr-research-status--${status.toLowerCase()}`, status));
+  summary.append(el('span', 'mr-research-meta', evidence.available === false
+    ? `${asset} · ${evidence.reason || 'evidence unavailable'}`
+    : `${asset} ${spot != null ? compactMoney(spot) : '—'}${hours != null ? ` · ${hours}h left` : ''}`));
+  details.append(summary);
+
+  const body = el('div', 'mr-research-body');
+  const grid = el('div', 'mr-research-grid');
+  researchRow(grid, 'Underlying', spot != null ? compactMoney(spot) : '—', evidence.spot?.provider || 'no source');
+  researchRow(grid, 'Moves', `1h ${signedNumber(evidence.changes?.h1)} · 24h ${signedNumber(evidence.changes?.h24)}`, `7d ${signedNumber(evidence.changes?.d7)} · 30d ${signedNumber(evidence.changes?.d30)}`);
+  const strike = evidence.strike?.primary;
+  researchRow(grid, 'Strike distance', strike ? `${compactMoney(strike.value)} · ${strike.distanceUsd > 0 ? '+' : ''}${compactMoney(strike.distanceUsd)}` : '—', strike ? `${signedNumber(strike.distancePct)} vs spot (${strike.relative.replace(/_/g, ' ')})` : 'no strike parsed');
+  researchRow(grid, 'Volatility', evidence.volatility?.d30Annualized != null ? `${(evidence.volatility.d30Annualized * 100).toFixed(1)}% annualized (30d)` : '—', evidence.volatility?.d7Annualized != null ? `7d ${(evidence.volatility.d7Annualized * 100).toFixed(1)}%` : '');
+  researchRow(grid, '24h volume', evidence.volume?.quote24hUsd != null ? compactMoney(evidence.volume.quote24hUsd) : '—', evidence.highsLows?.h24?.high != null ? `24h high ${compactMoney(evidence.highsLows.h24.high)} / low ${compactMoney(evidence.highsLows.h24.low)}` : '');
+  const yes = evidence.microstructure?.yes;
+  const no = evidence.microstructure?.no;
+  researchRow(grid, 'YES bid / ask', `${pct(yes?.bid)} / ${pct(yes?.ask)}`, yes?.spread?.bps != null ? `${yes.spread.bps} bps spread · est. slippage ${yes.slippageBps ?? '—'} bps` : '');
+  researchRow(grid, 'NO bid / ask', `${pct(no?.bid)} / ${pct(no?.ask)}`, no?.spread?.bps != null ? `${no.spread.bps} bps spread · est. slippage ${no.slippageBps ?? '—'} bps` : '');
+  researchRow(grid, 'Time remaining', hours != null ? `${hours}h (${evidence.temporal?.daysRemaining ?? '—'}d)` : '—', evidence.temporal?.expiresAt ? `expires ${shortTime(evidence.temporal.expiresAt)} ${evidence.temporal.resolutionTimezone || ''}` : '');
+  const quant = evidence.quant?.strikeModels?.[0];
+  researchRow(grid, 'Quant model', quant ? `${pct(quant.probabilityYes)} YES` : '—', quant ? `${quant.model} · deterministic` : 'insufficient data');
+  const fetched = evidence.spot?.fetchedAt || evidence.source?.fetchedAt;
+  researchRow(grid, 'Provenance', evidence.source?.provider || '—', `${evidence.source?.candleProvider || ''}${fetched ? ` · ${timeAgo(fetched)}` : ''}`);
+  body.append(grid);
+
+  const chartCandles = (evidence.candles?.hourly?.length ? evidence.candles.hourly : evidence.candles?.daily) || [];
+  const chart = priceSparkline(chartCandles);
+  if (chart) {
+    const chartWrap = el('div', 'mr-research-chart');
+    chartWrap.append(el('span', 'mr-research-label', 'Price'), chart);
+    body.append(chartWrap);
+  }
+
+  const factors = el('div', 'mr-factor-grid');
+  for (const block of [
+    factorList('BULLISH', decision.forecast?.bullishFactors),
+    factorList('BEARISH', decision.forecast?.bearishFactors),
+    factorList('INVALIDATION', decision.forecast?.invalidationConditions),
+  ]) if (block) factors.append(block);
+  if (factors.childElementCount) body.append(factors);
+
+  if (evidence.news?.items?.length) {
+    const newsBlock = el('div', 'mr-news-block');
+    newsBlock.append(el('strong', '', 'RECENT NEWS · UNTRUSTED EXTERNAL EVIDENCE'));
+    const list = el('ul', 'mr-news-list');
+    for (const item of evidence.news.items.slice(0, 6)) list.append(safeNewsLink(item));
+    newsBlock.append(list);
+    body.append(newsBlock);
+  }
+  details.append(body);
+  return details;
+}
+
 function renderDecision(decision: Decision, compact = false): HTMLElement {
   const row = el('article', `mr-decision${compact ? ' mr-decision--compact' : ''}`);
   const head = el('div', 'mr-decision-head');
   head.append(el('strong', '', decision.agentName));
   if (decision.baseline) head.append(chip('BASELINE', 'mr-badge--neutral'));
+  if (decision.evidenceGate) head.append(chip('EVIDENCE GATE', 'mr-badge--stale'));
   head.append(el('span', 'mr-subtle', shortTime(decision.createdAt)));
   const outcome = resultChip(decision.outcome?.result);
   if (outcome) head.append(outcome);
@@ -726,6 +917,7 @@ function renderDecision(decision: Decision, compact = false): HTMLElement {
     el('span', '', `forecast ${pct(forecast)}`),
     el('span', '', `market ${pct(implied)}`),
     el('span', '', `edge ${decision.assessment?.edge == null ? '—' : signedPct(decision.assessment.edge)}`),
+    ...(decision.assessment?.netEdge == null ? [] : [el('span', '', `net ${signedPct(decision.assessment.netEdge)}`)]),
     el('span', '', `confidence ${pct(decision.forecast?.confidence, 0)}`),
   );
   row.append(numbers);
@@ -735,6 +927,8 @@ function renderDecision(decision: Decision, compact = false): HTMLElement {
     for (const item of decision.forecast.evidence.slice(0, 3)) evidence.append(el('li', '', item));
     row.append(evidence);
   }
+  const research = renderResearchEvidence(decision);
+  if (research) row.append(research);
   const execution = decision.execution;
   if (execution) {
     const label = execution.status === 'filled'
