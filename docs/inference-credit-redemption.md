@@ -1,6 +1,6 @@
 # Inference credit redemption
 
-This dependent change adds an opt-in, server-side model gateway. It uses the player's existing internal credit balance and calls the configured model provider without returning or logging its API key. This balance remains an internal product credit: it is not a token, a promise of money, or a payout entitlement. Spending eligible credits through this gateway reduces the payout-eligible balance using the same account debit rule as Marketplace spending.
+This dependent change adds an opt-in, server-side model gateway. It uses the player's existing internal credit balance and calls the configured hosted DeepSeek (or other OpenAI-compatible) model provider without returning or logging its API key. This balance remains an internal product credit: it is not a token, a promise of money, or a payout entitlement. Spending eligible credits through this gateway reduces the payout-eligible balance using the same account debit rule as Marketplace spending.
 
 ## Configuration
 
@@ -8,10 +8,10 @@ Disabled unless `WORLD_INFERENCE_CREDITS_ENABLED=1`. Configure the following tog
 
 ```text
 WORLD_INFERENCE_CREDITS_ENABLED=1
-WORLD_INFERENCE_BASE_URL=https://api.openai.com/v1
-WORLD_INFERENCE_API_KEY_ENV=OPENAI_API_KEY
-OPENAI_API_KEY=<server-side Render secret>
-WORLD_INFERENCE_MODEL=<provider model name>
+WORLD_INFERENCE_BASE_URL=https://api.deepseek.com/v1
+WORLD_INFERENCE_API_KEY_ENV=DEEPSEEK_API_KEY
+DEEPSEEK_API_KEY=<server-side Render secret>
+WORLD_INFERENCE_MODEL=deepseek-flash
 WORLD_INFERENCE_MAX_INPUT_TOKENS=2000
 WORLD_INFERENCE_MAX_OUTPUT_TOKENS=500
 WORLD_INFERENCE_CREDITS_PER_1K_TOKENS=1
