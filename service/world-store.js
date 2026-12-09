@@ -41,6 +41,9 @@ export class WorldStore {
         connectionTimeoutMillis: 10_000,
         ssl: /sslmode=require|render\.com/.test(this.databaseUrl) ? { rejectUnauthorized: false } : undefined,
       });
+      // pg emits errors from idle clients on the Pool. Without a listener,
+      // a database restart or terminated idle connection crashes Node.
+      this.pool.on('error', error => this.logger?.error?.(JSON.stringify({event: 'world_store_idle_client_error', rowId: this.rowId, code: error?.code || error?.name || 'UNKNOWN'})));
       await this.pool.query(`create table if not exists ${TABLE} (
         id text primary key,
         state jsonb not null,
