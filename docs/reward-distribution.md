@@ -7,8 +7,53 @@ sign a transaction, inspect live token holders, contact Solana, or enable
 Mainnet/Devnet payouts. Output proposals are `DRY_RUN_NOT_SENT`, require
 explicit approval, and `executable` is always `false`.
 
-No server route or scheduler imports this helper. There is no token launch,
-reward pool, snapshot source or distribution schedule in this change.
+`snapshotTokenHolders` in `service/reward-snapshot.js` performs read-only
+Solana JSON-RPC reads (`getSlot`, `getBlockTime`, `getTokenSupply`,
+`getProgramAccounts`) and records slot, block time, mint, token program,
+provenance, parsed supply and account/owner counts. It never signs or sends.
+`RewardDistributionBatchStore` in
+`service/reward-distribution-batches.js` persists deterministic
+`PREVIEW_ONLY` / `CANCELLED` batches and audit rows with duplicate protection by
+fingerprint. There is still no execution, signing, transfer or scheduler path.
+
+## Holder snapshots and owner wallets
+
+A token account address is a custody address, **not** a recipient wallet. The
+planner's snapshot mode aggregates token accounts by the SPL token account's
+`owner` field and only ever proposes that owner address. A manually linked
+public address is not proof of ownership; set
+`eligibility.requireVerifiedWallet: true` together with verified primary wallet
+links to require an account match.
+
+Optional `exclusions` support excluded owner wallets, excluded token accounts
+(their holdings are subtracted without excluding the owner's other tokens),
+treasury address, liquidity-pool owners and arbitrary operator lists. Snapshot
+metadata and `ownership` labels (`rpc_token_account_owner` or
+`rpc_owner_matched_to_verified_link`) are retained in the preview.
+
+Per-recipient `formula.maxPerRecipientSol` /
+`maxPerRecipientLamports` and `minPerRecipientSol` /
+`minPerRecipientLamports` bounds are applied deterministically after allocation;
+`cappedCount` and `belowMinimumCount` report the effect. `customWeights` is an
+optional owner-to-integer map.
+
+## Operator preview interface
+
+With Postgres storage, an allowlisted payout operator can use:
+
+- `GET /api/operator/rewards` for token config, snapshot RPC availability and
+  the explicit `execution_disabled: true` flag;
+- `GET /api/operator/rewards/snapshot?mint=...` for a read-only holder snapshot
+  from `WORLD_REWARD_SNAPSHOT_RPC_URL` (HTTPS only; no default endpoint);
+- `POST /api/operator/rewards/batches` with `{config, snapshot}` or
+  `{config, collect: true}` to create or reuse a preview batch;
+- `GET /api/operator/rewards/batches`, `GET .../{id}` and
+  `POST .../{id}/cancel`.
+
+`/operator/rewards` is the authenticated operator page. Batches are stored in
+`world_reward_distribution_batches` with `world_reward_distribution_audit`.
+Real distributions remain disabled and must later reuse `SolanaPayoutService`
+under explicit legal, security and operator approval.
 
 ## Reusing existing infrastructure later
 

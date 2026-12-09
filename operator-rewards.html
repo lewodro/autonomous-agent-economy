@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Last Seat · Reward Distribution Preview</title>
+<style>
+body{margin:0;background:#101a16;color:#e5eee8;font:15px system-ui,sans-serif}main{max-width:1100px;margin:36px auto;padding:0 20px}h1,h2{color:#cce8d2}button{background:#315e45;color:#fff;border:0;border-radius:6px;padding:9px 13px;margin:4px 4px 4px 0;cursor:pointer}button:disabled{opacity:.5}a{color:#a9d6b7}section{border:1px solid #34473b;border-radius:10px;padding:16px;margin:16px 0;overflow:auto}label{display:block;margin:9px 0 3px;color:#a4b3a9;font-size:13px}input,select,textarea{width:100%;box-sizing:border-box;background:#0c1511;color:#e5eee8;border:1px solid #34473b;border-radius:5px;padding:8px}textarea{min-height:90px;font:12px ui-monospace,monospace}.row{border-top:1px solid #34473b;padding:12px 0}.muted{color:#a4b3a9}.warn{color:#ffc879}code{overflow-wrap:anywhere}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
+</style></head>
+<body><main>
+<h1>Reward distribution preview</h1>
+<p class="muted">Private operator view. Sign in with an allowlisted account. This page computes deterministic previews only. It cannot sign, send, spend treasury funds or activate a distribution. A token account address is never a recipient; only the SPL token-account owner is eligible.</p>
+<section id="status">Loading…</section>
+<section>
+  <h2>1. Holder snapshot</h2>
+  <p id="snapshot-rpc" class="muted"></p>
+  <label>Token mint <input id="mint" placeholder="Token mint public key"></label>
+  <label><input id="collect" type="checkbox" style="width:auto"> Collect a read-only snapshot from the configured RPC</label>
+  <label>Or paste a snapshot JSON (owners array from a previous read-only scan)</label>
+  <textarea id="snapshot-json" placeholder='{"mint":"...","slot":0,"blockTime":0,"owners":[{"owner":"...","amount":"1000","tokenAccounts":[]}]}'></textarea>
+  <button id="collect-snapshot" type="button">COLLECT SNAPSHOT NOW</button>
+  <p id="snapshot-result" class="muted"></p>
+</section>
+<section>
+  <h2>2. Formula, eligibility and exclusions</h2>
+  <div class="grid">
+    <label>Formula <select id="kind"><option value="pro_rata">Pro-rata</option><option value="equal">Equal</option><option value="fixed">Fixed per recipient</option></select></label>
+    <label>Reward pool (SOL) <input id="pool-sol" value="0.1" inputmode="decimal"></label>
+    <label>Fixed per recipient (SOL) <input id="fixed-sol" value="0" inputmode="decimal"></label>
+    <label>Weight power <input id="weight-power" value="1" inputmode="numeric"></label>
+    <label>Minimum holdings (base units) <input id="min-shares" value="1" inputmode="numeric"></label>
+    <label>Maximum per recipient (SOL, blank = none) <input id="max-sol" inputmode="decimal"></label>
+    <label>Minimum per recipient (SOL, blank = none) <input id="min-sol" inputmode="decimal"></label>
+    <label>Require verified linked wallet <select id="require-verified"><option value="false">No (snapshot owner only)</option><option value="true">Yes (match primary verified link)</option></select></label>
+  </div>
+  <label>Excluded owner wallets (comma separated)</label><input id="excluded-owners">
+  <label>Excluded token accounts (comma separated)</label><input id="excluded-accounts">
+  <label>Liquidity pool owner wallets (comma separated)</label><input id="liquidity-owners">
+  <label>Allowlisted owner wallets (comma separated, blank = all)</label><input id="allowlist">
+  <label>Blocklisted owner wallets (comma separated)</label><input id="blocklist">
+  <label>Custom owner weights JSON (optional)</label><textarea id="custom-weights" placeholder='{"OwnerWallet":"2"}'></textarea>
+  <label>Operator note</label><input id="note" maxlength="500">
+  <button id="preview" type="button">CREATE PREVIEW BATCH</button>
+  <p id="preview-result" class="muted"></p>
+</section>
+<section><h2>3. Preview batches</h2><div id="batches"></div></section>
+<section><h2>4. Boundaries</h2><p class="muted">Batches are stored as PREVIEW_ONLY or CANCELLED. Duplicate previews of the same snapshot, formula and allocation reuse the existing batch. Real execution must separately reuse SolanaPayoutService after legal, security and operator approval.</p></section>
+</main>
+<script type="module">
+const $=id=>document.querySelector(id);let sessionToken,current;
+async function loadClerk(){const config=await fetch('/api/world/auth',{credentials:'same-origin'}).then(r=>r.json());if(!config.configured||!config.publishable_key)throw new Error('Clerk is not configured.');let host;try{host=atob(config.publishable_key.match(/^pk_(?:test|live)_(.+)$/)?.[1]||'').replace(/\$$/,'');}catch{}if(!host||!/^[-a-z0-9.]+\.[a-z]{2,}$/i.test(host))throw new Error('Clerk publishable key is invalid.');const origin=`https://${host}`;const loadScript=(src,marker,key)=>new Promise((resolve,reject)=>{if(document.querySelector(`script[${marker}]`)){resolve();return;}const script=document.createElement('script');script.src=src;script.async=true;script.crossOrigin='anonymous';script.setAttribute(marker,'1');if(key)script.setAttribute('data-clerk-publishable-key',key);script.onload=resolve;script.onerror=()=>reject(new Error('Could not load Clerk.'));document.head.append(script);});await loadScript(`${origin}/npm/@clerk/ui@1/dist/ui.browser.js`,'data-clerk-ui');await loadScript(`${origin}/npm/@clerk/clerk-js@6/dist/clerk.browser.js`,'data-clerk-browser',config.publishable_key);if(!window.Clerk)throw new Error('Clerk did not initialize.');await window.Clerk.load();if(!window.Clerk.user){window.Clerk.openSignIn();throw new Error('Sign in with an allowlisted operator account, then reopen this page.');}sessionToken=await window.Clerk.session?.getToken();if(!sessionToken)throw new Error('Could not read the current Clerk session.');}
+async function api(path,body){if(!sessionToken)await loadClerk();sessionToken=await window.Clerk.session?.getToken();if(!sessionToken)throw new Error('Current Clerk session expired; sign in again.');const headers={Authorization:`Bearer ${sessionToken}`};if(body)headers['Content-Type']='application/json';const response=await fetch(path,{method:body?'POST':'GET',headers,body:body?JSON.stringify(body):undefined,credentials:'same-origin'});const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.error||`Request failed (${response.status})`);return data;}
+const list=value=>String(value||'').split(',').map(item=>item.trim()).filter(Boolean);
+function config(){const kind=$('#kind').value;const formula={kind};if(kind==='fixed')formula.rewardPerRecipientSol=$('#fixed-sol').value;else formula.rewardPoolSol=$('#pool-sol').value;if(kind==='pro_rata')formula.weightPower=Number($('#weight-power').value||1);const weights=$('#custom-weights').value.trim();if(weights)formula.customWeights=JSON.parse(weights);if($('#max-sol').value.trim())formula.maxPerRecipientSol=$('#max-sol').value.trim();if($('#min-sol').value.trim())formula.minPerRecipientSol=$('#min-sol').value.trim();return{tokenMint:$('#mint').value.trim()||null,formula,eligibility:{minShares:$('#min-shares').value||'1',requireVerifiedWallet:$('#require-verified').value==='true',allowlistedAddresses:list($('#allowlist').value),blocklistedAddresses:list($('#blocklist').value)},exclusions:{owners:list($('#excluded-owners').value),tokenAccounts:list($('#excluded-accounts').value),liquidityPoolOwners:list($('#liquidity-owners').value)}};}
+function add(parent,tag,value){const item=document.createElement(tag);item.textContent=value;parent.append(item);return item;}
+async function load(){current=await api('/api/operator/rewards');$('#status').replaceChildren();add($('#status'),'p',`Token mint: ${current.token.mint||'not configured'} · program: ${current.token.tokenProgramId}`);add($('#status'),'p',`Snapshot RPC: ${current.snapshot_rpc_configured?'CONFIGURED (read-only)':'NOT CONFIGURED'} · batch store: ${current.batch_store_available?'POSTGRES':'UNAVAILABLE (Postgres required)'}`);add($('#status'),'p',current.note);add($('#status'),'p','Execution disabled: '+(current.execution_disabled?'YES':'NO — REFUSE TO USE'));if(current.token.mint&&!$('#mint').value)$('#mint').value=current.token.mint;loadBatches();}
+async function loadBatches(){const container=$('#batches');container.replaceChildren();try{const result=await api('/api/operator/rewards/batches?limit=50');if(!result.batches.length){add(container,'p','No preview batches recorded.');return;}for(const batch of result.batches){const row=document.createElement('div');row.className='row';add(row,'strong',`${batch.id} · ${batch.status}`);add(row,'div',`${batch.recipient_count} recipients · ${batch.total_lamports} lamports · slot ${batch.snapshot_slot||'n/a'} · ${new Date(batch.created_at).toLocaleString()}`);add(row,'code',batch.fingerprint);if(batch.status==='PREVIEW_ONLY'){const button=document.createElement('button');button.textContent='CANCEL PREVIEW';button.onclick=async()=>{const reason=prompt('Cancellation reason');if(!reason)return;button.disabled=true;try{await api(`/api/operator/rewards/batches/${batch.id}/cancel`,{reason});await loadBatches();}catch(error){alert(error.message);button.disabled=false;}};row.append(button);}container.append(row);}}catch(error){add(container,'p',error.message);}}
+$('#collect-snapshot').onclick=async()=>{const button=$('#collect-snapshot');button.disabled=true;try{const mint=$('#mint').value.trim();const result=await api(`/api/operator/rewards/snapshot${mint?`?mint=${encodeURIComponent(mint)}`:''}`);$('#snapshot-json').value=JSON.stringify(result.snapshot);$('#snapshot-result').textContent=`Snapshot: ${result.snapshot.ownerCount} owners, ${result.snapshot.accountCount} token accounts, slot ${result.snapshot.slot}, block time ${result.snapshot.blockTime}.`;}catch(error){$('#snapshot-result').textContent=error.message;}finally{button.disabled=false;}};
+$('#preview').onclick=async()=>{const button=$('#preview');button.disabled=true;try{const body={config:config(),note:$('#note').value||null};const pasted=$('#snapshot-json').value.trim();if(pasted)body.snapshot=JSON.parse(pasted);else if($('#collect').checked)body.collect=true;const result=await api('/api/operator/rewards/batches',body);$('#preview-result').textContent=`${result.duplicate?'Duplicate preview reused':'Preview created'}: ${result.id} · ${result.status} · ${result.preview.proposals.length} recipients · ${result.preview.totalPlannedLamports} lamports.`;await loadBatches();}catch(error){$('#preview-result').textContent=error.message;}finally{button.disabled=false;}};
+load().catch(error=>{$('#status').textContent=error.message;});
+</script></body></html>
