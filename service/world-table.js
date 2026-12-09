@@ -7,6 +7,9 @@ import { chooseTicTacToeCell } from '../src/strategies.js';
 import { withStorageFailure } from './http-error.js';
 const empty = revision => ({version:1,id:'plaza-table',status:'empty',revision,players:[],match:null,updatedAt:Date.now()});
 export const visitorHash = token => createHash('sha256').update(token).digest('hex');
+function newMatch(players){
+  return {id:randomUUID(),type:'tictactoe',players,status:'playing',board:Array(9).fill(null),moves:[],result:null};
+}
 export function visitorIdentity(req) {
   const token=req.headers.cookie?.match(/(?:^|;\s*)world_visitor=([a-f0-9-]{36})(?:;|$)/)?.[1]||randomUUID();
   return {token,hash:visitorHash(token)};
@@ -60,12 +63,15 @@ export class TableSession {
         next.players.push({id:next.players.length?'human-o':'human-x',name:next.players.length?'Visitor O':'Visitor X',kind:'human',credential});
         if(data.mode==='npc')next.players.push({id:'npc-founder',name:'Founder · practice policy',kind:'npc'});
         next.status=next.players.length===2?'ready':'waiting';
-        if(next.status==='ready')next.match={id:randomUUID(),type:'tictactoe',players:next.players.map(p=>p.id),status:'playing',board:Array(9).fill(null),moves:[],result:null};
+        if(next.status==='ready')next.match=newMatch(next.players.map(p=>p.id));
       }else{
         if(!member)throw Object.assign(new Error('Sit at the table before playing'),{status:403});
         if(action==='leave')next=empty(next.revision);
         else if(action==='start'){
           if(next.status!=='ready')throw new Error('The table is not ready');next.status='playing';
+        }else if(action==='rematch'){
+          if(next.status!=='finished'||!next.match)throw new Error('No finished table game to rematch');
+          next.match=newMatch(next.match.players);next.status='playing';
         }else if(action==='move'){
           if(next.status!=='playing')throw new Error('No active table game');
           if(data.revision!==next.revision)throw Object.assign(new Error('The board changed. Try your move again.'),{status:409});
