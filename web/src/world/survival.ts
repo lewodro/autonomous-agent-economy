@@ -3,9 +3,9 @@ import { drawActorSprite } from './renderer.js';
 import { request } from './gateway.js';
 import type { Position } from './model.js';
 
-export type SurvivalEventType='SurvivalMatchStarted'|'SurvivalMatchCompleted'|'AgentSpawned'|'TargetSelected'|'TargetChanged'|'ChaseStarted'|'AttackStarted'|'AttackLanded'|'DamageTaken'|'RetreatStarted'|'AgentCornered'|'AgentEscaped'|'AgentEliminated'|'WinnerDeclared'|'ResearchUpdated';
+export type SurvivalEventType='SurvivalMatchStarted'|'SurvivalMatchCompleted'|'AgentSpawned'|'TargetSelected'|'TargetChanged'|'ChaseStarted'|'AttackStarted'|'AttackLanded'|'DamageTaken'|'RetreatStarted'|'AgentCornered'|'AgentEscaped'|'AgentEliminated'|'LeaderChanged'|'WinnerDeclared'|'ResearchUpdated';
 export interface SurvivalMetrics {damage_dealt:number;damage_taken:number;attacks_landed:number;target_changes:number;retreat_count:number;time_alive:number;eliminations:number;times_cornered:number;escapes:number;final_placement:number|null}
-export interface SurvivalInsight {state:string;objective:string;decision:string;reason:string;threat:string;recent_events:string[]}
+export interface SurvivalInsight {state:string;archetype?:string;objective:string;decision:string;reason:string;threat:string;recent_events:string[]}
 export interface SurvivalAgent {id:string;name:string;sprite:string;x:number;y:number;hp:number;max_hp:number;status:'alive'|'eliminated'|'queued'|'spectating';target_id:string|null;strategy:string;recent_action:string;research:string|null;wins:number;losses:number;direction:'up'|'down'|'left'|'right';movement_intent:'chase'|'retreat'|'reposition'|'idle';insight?:SurvivalInsight|null;metrics:SurvivalMetrics}
 export interface SurvivalObstacle {id:string;x:number;y:number;width:number;height:number;kind:'wall'|'barrier'}
 export interface SurvivalEngagement {id:string;attacker_id:string;target_id:string;status:'chasing'|'fighting'|'retreating';recent_damage:number|null;recent_actions:string[]}
@@ -18,7 +18,7 @@ export function hitEffectAgent(event:SurvivalEvent):string|undefined {
  return undefined;
 }
 
-const eventTypes=new Set<SurvivalEventType>(['SurvivalMatchStarted','SurvivalMatchCompleted','AgentSpawned','TargetSelected','TargetChanged','ChaseStarted','AttackStarted','AttackLanded','DamageTaken','RetreatStarted','AgentCornered','AgentEscaped','AgentEliminated','WinnerDeclared','ResearchUpdated']);
+const eventTypes=new Set<SurvivalEventType>(['SurvivalMatchStarted','SurvivalMatchCompleted','AgentSpawned','TargetSelected','TargetChanged','ChaseStarted','AttackStarted','AttackLanded','DamageTaken','RetreatStarted','AgentCornered','AgentEscaped','AgentEliminated','LeaderChanged','WinnerDeclared','ResearchUpdated']);
 const idOk=(value:unknown):value is string=>typeof value==='string'&&/^[a-zA-Z0-9_-]{1,64}$/.test(value);
 const finite=(value:unknown):value is number=>typeof value==='number'&&Number.isFinite(value);
 function validMetrics(value:unknown):value is SurvivalMetrics {
@@ -30,7 +30,7 @@ function validInsight(value:unknown):value is SurvivalInsight {
  if(value==null)return true;
  if(typeof value!=='object')return false;
  const i=value as SurvivalInsight;
- return typeof i.state==='string'&&i.state.length<=24&&typeof i.objective==='string'&&i.objective.length<=120&&typeof i.decision==='string'&&i.decision.length<=180&&typeof i.reason==='string'&&i.reason.length<=180&&typeof i.threat==='string'&&i.threat.length<=120&&Array.isArray(i.recent_events)&&i.recent_events.length<=6&&i.recent_events.every(event=>typeof event==='string'&&event.length<=180);
+ return typeof i.state==='string'&&i.state.length<=24&&(i.archetype===undefined||typeof i.archetype==='string'&&i.archetype.length<=32)&&typeof i.objective==='string'&&i.objective.length<=120&&typeof i.decision==='string'&&i.decision.length<=180&&typeof i.reason==='string'&&i.reason.length<=180&&typeof i.threat==='string'&&i.threat.length<=120&&Array.isArray(i.recent_events)&&i.recent_events.length<=6&&i.recent_events.every(event=>typeof event==='string'&&event.length<=180);
 }
 function validAgent(value:unknown,width:number,height:number):value is SurvivalAgent {
  if(!value||typeof value!=='object')return false;const a=value as SurvivalAgent;

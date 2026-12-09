@@ -238,6 +238,17 @@ let loading = false;
 let autoMarket = false;
 const held = new Set<string>();
 
+type VerificationState = 'verified' | 'mismatch' | 'onchain' | 'unchecked';
+interface CommitmentViewState {
+  agent: string;
+  market: string;
+  date: 'all' | 'today' | '7d' | '30d';
+  verification: 'all' | VerificationState;
+  page: number;
+}
+const COMMITMENT_PAGE_SIZE = 6;
+const commitmentView: CommitmentViewState = {agent: 'all', market: 'all', date: 'all', verification: 'all', page: 0};
+
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] => {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -383,21 +394,84 @@ function renderDecision(decision: Decision, compact = false): HTMLElement {
   return row;
 }
 
+function commitmentState(commitment: Commitment): VerificationState {
+  if (commitment.verifies === true) return 'verified';
+  if (commitment.verifies === false) return 'mismatch';
+  if (commitment.status === 'committed' || commitment.status === 'submitted') return 'onchain';
+  return 'unchecked';
+}
+const VERIFICATION_LABEL: Record<VerificationState, string> = {
+  verified: 'HASH VERIFIED', mismatch: 'HASH MISMATCH', onchain: 'ON-CHAIN', unchecked: 'HASH ONLY',
+};
+function verificationBadge(state: VerificationState, commitment?: Commitment): HTMLSpanElement {
+  const suffix = state === 'onchain' && commitment?.cluster ? ` · ${commitment.cluster.toUpperCase()}` : '';
+  return chip(`${VERIFICATION_LABEL[state]}${suffix}`, state === 'verified' || state === 'onchain' ? 'mr-badge--live' : state === 'mismatch' ? 'mr-badge--unavailable' : 'mr-badge--neutral');
+}
+/** Only genuine Solscan URLs become links; an arbitrary explorer string is ignored. */
+function solscanHref(commitment: Commitment): string | null {
+  const candidates: Array<string | null | undefined> = [commitment.explorerUrl];
+  const signature = commitment.signature;
+  if (signature && /^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(signature)) {
+    const cluster = commitment.cluster && commitment.cluster !== 'mainnet-beta' ? `?cluster=${encodeURIComponent(commitment.cluster)}` : '';
+    candidates.push(`https://solscan.io/tx/${signature}${cluster}`);
+  }
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    try {
+      const url = new URL(candidate);
+      if (url.protocol === 'https:' && /(^|\.)solscan\.io$/i.test(url.hostname)) return url.toString();
+    } catch { /* not a URL */ }
+  }
+  return null;
+}
+async function copyText(value: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(value);
+    return true;
+  } catch {
+    const area = document.createElement('textarea');
+    area.value = value;
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.append(area);
+    area.select();
+    const copied = document.execCommand('copy');
+    area.remove();
+    return copied;
+  }
+}
+function copyableHash(hash: string): HTMLSpanElement {
+  const wrap = el('span', 'rw-hash-wrap');
+  const code = el('code', 'rw-hash', truncate(hash, 14));
+  code.title = hash;
+  const copy = el('button', 'rw-copy', 'COPY');
+  copy.type = 'button';
+  copy.setAttribute('aria-label', `Copy full hash ${hash.slice(0, 12)}…`);
+  copy.addEventListener('click', () => {
+    void copyText(hash).then(copied => {
+      copy.textContent = copied ? 'COPIED' : 'SELECT';
+      copy.classList.toggle('is-copied', copied);
+      window.setTimeout(() => { copy.textContent = 'COPY'; copy.classList.remove('is-copied'); }, 1400);
+    });
+  });
+  wrap.append(code, copy);
+  return wrap;
+}
 function renderCommitmentLine(commitment: Commitment): HTMLDivElement {
   const line = el('div', 'rw-commit-line');
-  const status = commitment.status || 'unknown';
-  const onchain = status === 'committed' || status === 'submitted';
-  const offchainLabel = status === 'failed' ? 'SUBMIT FAILED' : 'HASH ONLY';
-  line.append(chip(onchain ? `ON-CHAIN · ${(commitment.cluster || 'devnet').toUpperCase()}` : `OFF-CHAIN · ${offchainLabel}`, onchain ? 'mr-badge--live' : 'mr-badge--neutral'));
-  if (commitment.hash) line.append(el('code', 'rw-hash', truncate(commitment.hash, 18)));
-  if (commitment.explorerUrl) {
+  const state = commitmentState(commitment);
+  line.append(verificationBadge(state, commitment));
+  if (commitment.hash) line.append(copyableHash(commitment.hash));
+  const href = solscanHref(commitment);
+  if (href) {
     const link = el('a', 'rw-solscan', 'SOLSCAN ↗');
-    link.href = commitment.explorerUrl;
+    link.href = href;
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
     line.append(link);
   }
-  if (commitment.note) line.append(el('span', 'mr-subtle', commitment.note));
+  if (commitment.errorCode) line.append(chip(commitment.errorCode.replaceAll('_', ' '), 'mr-badge--unavailable'));
   return line;
 }
 
@@ -635,42 +709,119 @@ function calibrationChart(bins: Array<{from: number; to: number; count: number; 
   return svg;
 }
 
+function commitmentBanner(health: Snapshot['capabilities']['commitments'] | undefined): HTMLDivElement {
+  const ready = Boolean(health?.enabled && health?.configured);
+  const box = el('div', `rw-commit-status ${ready ? 'is-ready' : 'is-hash'}`);
+  box.append(chip(
+    ready ? `ON-CHAIN READY · ${(health?.cluster || 'devnet').toUpperCase()}` : health?.enabled ? 'HASH ONLY · SIGNER NOT READY' : 'HASH ONLY · COMMITMENTS DISABLED',
+    ready ? 'mr-badge--live' : 'mr-badge--neutral',
+  ));
+  box.append(el('p', 'mr-help', ready
+    ? 'New model forecasts can be written to Solana as memo commitments. Every hash stays verifiable from its payload, and the baseline control is never presented as on-chain model output.'
+    : 'New model forecasts are SHA-256 hashed and recorded off-chain. This page never signs, trades or moves funds.'));
+  if (ready && health?.address) box.append(el('p', 'mr-subtle', `Signer ${truncate(health.address, 18)} · ${health.cluster || 'devnet'}`));
+  return box;
+}
+function filterField(label: string, options: Array<[string, string]>, value: string, onChange: (value: string) => void): HTMLLabelElement {
+  const wrap = el('label', 'rw-filter');
+  wrap.append(el('span', '', label));
+  const select = el('select');
+  for (const [optionValue, text] of options) {
+    const option = el('option', '', text);
+    option.value = optionValue;
+    option.selected = optionValue === value;
+    select.append(option);
+  }
+  select.addEventListener('change', () => { onChange(select.value); commitmentView.page = 0; renderVerification(); });
+  wrap.append(select);
+  return wrap;
+}
+function commitmentDate(row: CommitmentRow): number {
+  const stamp = Date.parse(row.createdAt || row.commitment.committedAt || '');
+  return Number.isFinite(stamp) ? stamp : 0;
+}
+function inDateRange(row: CommitmentRow, range: CommitmentViewState['date']): boolean {
+  if (range === 'all') return true;
+  const stamp = commitmentDate(row);
+  if (!stamp) return false;
+  if (range === 'today') return new Date(stamp).toDateString() === new Date().toDateString();
+  const days = range === '7d' ? 7 : 30;
+  return Date.now() - stamp <= days * 86_400_000;
+}
+function commitmentCard(row: CommitmentRow): HTMLDetailsElement {
+  const state = commitmentState(row.commitment);
+  const card = el('details', 'rw-commitment-card');
+  card.dataset.verification = state;
+  const summary = el('summary', 'rw-commitment-summary');
+  const top = el('span', 'rw-commitment-top');
+  top.append(el('strong', '', row.agentName), chip(`${pct(row.probabilityYes)} YES`, 'mr-badge--neutral'), verificationBadge(state, row.commitment));
+  const meta = el('span', 'rw-commitment-meta');
+  meta.append(el('span', '', shortTime(row.createdAt)), el('span', '', truncate(row.question, 68)));
+  summary.append(top, meta);
+  card.append(summary);
+  const detail = el('div', 'rw-commitment-body');
+  detail.append(el('p', 'mr-decision-question', row.question));
+  detail.append(renderCommitmentLine(row.commitment));
+  const payload = row.commitment.payload;
+  const facts: Array<[string, string]> = [
+    ['Market', row.marketId],
+    ['Committed', shortTime(row.commitment.committedAt || row.createdAt)],
+  ];
+  if (row.commitment.confirmedAt) facts.push(['Confirmed', shortTime(row.commitment.confirmedAt)]);
+  if (payload) {
+    facts.push(['Snapshot', truncate(payload.marketSnapshotId || '—', 26)], ['Model', payload.modelId || '—']);
+  }
+  facts.push(['Verification', row.commitment.verifies === true ? 'hash matches payload' : row.commitment.verifies === false ? 'hash mismatch' : 'not checked']);
+  detail.append(fieldList(facts));
+  card.append(detail);
+  return card;
+}
 function renderVerification(): void {
   if (!snapshot) return;
   bodyNode.replaceChildren();
-  const health = snapshot.capabilities.commitments;
-  bodyNode.append(sectionHeader('FORECAST COMMITMENTS', health?.configured ? 'ON-CHAIN READY' : 'HASH ONLY'));
-  bodyNode.append(el('p', 'mr-help', 'Every model forecast is canonicalized, hashed with SHA-256 and, when a dedicated devnet key is configured, written to Solana as a Memo transaction. The baseline control is never presented as on-chain model output.'));
-  bodyNode.append(fieldList([
-    ['Commitment service', health?.enabled ? 'enabled' : 'disabled'],
-    ['Transport ready', health?.configured ? 'yes' : 'no'],
-    ['Cluster', health?.cluster || '—'],
-    ['Signer', health?.address || 'not configured'],
-    ['Reason', health?.reason || '—'],
-  ]));
+  bodyNode.append(sectionHeader('FORECAST COMMITMENTS', 'HASH VERIFICATION'));
+  bodyNode.append(commitmentBanner(snapshot.capabilities.commitments));
   const rows = snapshot.commitments ?? [];
   if (!rows.length) {
-    bodyNode.append(el('p', 'mr-empty', 'No forecast commitments recorded yet. Run a research round to create one; without a funded devnet key the hash is still recorded off-chain.'));
+    bodyNode.append(el('p', 'mr-empty', 'No forecast commitments recorded yet. Run a research round to create one; every hash is still recorded and verifiable off-chain.'));
     return;
   }
-  for (const row of rows.slice(0, 10)) {
-    const item = el('div', 'rw-commitment');
-    const head = el('div', 'rw-commitment-head');
-    head.append(el('strong', '', `${row.agentName} · ${pct(row.probabilityYes)} YES`));
-    head.append(el('span', 'mr-subtle', shortTime(row.createdAt)));
-    item.append(head);
-    item.append(el('p', 'mr-decision-question', truncate(row.question, 90)));
-    item.append(renderCommitmentLine(row.commitment));
-    const payload = row.commitment.payload;
-    if (payload) {
-      item.append(fieldList([
-        ['Snapshot', truncate(payload.marketSnapshotId || '—', 22)],
-        ['Model', payload.modelId || '—'],
-        ['Verifies', row.commitment.verifies === true ? 'yes · hash matches payload' : row.commitment.verifies === false ? 'no · mismatch' : 'not checked'],
-      ]));
-    }
-    bodyNode.append(item);
-  }
+  const agents = [...new Map(rows.map(row => [row.agentId, row.agentName])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  const markets = [...new Map(rows.map(row => [row.marketId, row.question])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  const filters = el('div', 'rw-filters');
+  filters.append(
+    filterField('AGENT', [['all', 'All agents'], ...agents.map(([id, name]) => [id, name] as [string, string])], commitmentView.agent, value => { commitmentView.agent = value; }),
+    filterField('MARKET', [['all', 'All markets'], ...markets.map(([id, question]) => [id, truncate(question, 44)] as [string, string])], commitmentView.market, value => { commitmentView.market = value; }),
+    filterField('DATE', [['all', 'All time'], ['today', 'Today'], ['7d', 'Last 7 days'], ['30d', 'Last 30 days']], commitmentView.date, value => { commitmentView.date = value as CommitmentViewState['date']; }),
+    filterField('VERIFICATION', [['all', 'All states'], ['verified', 'Verified'], ['mismatch', 'Mismatch'], ['onchain', 'On-chain'], ['unchecked', 'Hash only']], commitmentView.verification, value => { commitmentView.verification = value as CommitmentViewState['verification']; }),
+  );
+  bodyNode.append(filters);
+  const filtered = rows.filter(row => (commitmentView.agent === 'all' || row.agentId === commitmentView.agent)
+    && (commitmentView.market === 'all' || row.marketId === commitmentView.market)
+    && inDateRange(row, commitmentView.date)
+    && (commitmentView.verification === 'all' || commitmentState(row.commitment) === commitmentView.verification));
+  const pages = Math.max(1, Math.ceil(filtered.length / COMMITMENT_PAGE_SIZE));
+  commitmentView.page = Math.min(Math.max(0, commitmentView.page), pages - 1);
+  const start = commitmentView.page * COMMITMENT_PAGE_SIZE;
+  const pageRows = filtered.slice(start, start + COMMITMENT_PAGE_SIZE);
+  const pager = el('div', 'rw-filter-pager');
+  pager.append(el('span', '', filtered.length ? `${start + 1}–${start + pageRows.length} of ${filtered.length} commitments` : 'No matching commitments'));
+  const controls = el('span', 'rw-pager-controls');
+  const previous = el('button', '', '‹ PREV');
+  previous.type = 'button';
+  previous.disabled = commitmentView.page <= 0;
+  previous.addEventListener('click', () => { commitmentView.page -= 1; renderVerification(); });
+  const next = el('button', '', 'NEXT ›');
+  next.type = 'button';
+  next.disabled = commitmentView.page >= pages - 1;
+  next.addEventListener('click', () => { commitmentView.page += 1; renderVerification(); });
+  controls.append(previous, next);
+  pager.append(controls);
+  bodyNode.append(pager);
+  const list = el('div', 'rw-commitment-list');
+  if (!pageRows.length) list.append(el('p', 'mr-empty', 'No commitments match these filters.'));
+  for (const row of pageRows) list.append(commitmentCard(row));
+  bodyNode.append(list);
 }
 
 function showStation(id: string): void {

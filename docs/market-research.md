@@ -296,6 +296,10 @@ dedicated key.
 | `MARKET_COMMITMENT_EXPLORER_BASE` | Explorer base URL; defaults to `https://solscan.io/tx` |
 | `MARKET_COMMITMENT_ALLOW_MAINNET` | Required for mainnet in production |
 
+This table is operator documentation. The public research wing shows a single
+global commitment status (ready, hash-only or disabled) and does not repeat
+environment-variable guidance on individual forecast cards.
+
 Devnet submission was exercised as far as the environment allowed. The RPC
 health check succeeded. A throwaway, unfunded keypair then signed a real Memo
 transaction and submitted it to Devnet; RPC simulation rejected it with

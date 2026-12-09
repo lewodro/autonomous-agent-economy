@@ -21,6 +21,7 @@ import { hostCookie, hasHostCookie } from './service/host-auth.js';
 import { SlidingWindowLimiter } from './service/rate-limit.js';
 import { ArenaRoomPool } from './service/arena-rooms.js';
 import { ArenaCumulativeStats } from './service/arena-stats.js';
+import { GameplayProfile } from './service/gameplay-profile.js';
 import { TableSession, visitorIdentity } from './service/world-table.js';
 import { publicRequestError } from './service/http-error.js';
 import { WorldPresenceService } from './service/world-presence.js';
@@ -90,6 +91,8 @@ const worldEconomyCommands=new SlidingWindowLimiter({limit:240,windowMs:60_000})
 const inferenceCommands=new SlidingWindowLimiter({limit:30,windowMs:60_000});
 const arenaCumulativeStore=new WorldStore({directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'arena-stats',fileName:'arena-stats.json',continueAfterWriteFailure:true});
 const arenaCumulative=new ArenaCumulativeStats(arenaCumulativeStore);
+const gameplayStore=new WorldStore({directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'gameplay',fileName:'gameplay.json'});
+const gameplayProfile=new GameplayProfile(gameplayStore);
 const arenaRooms=new ArenaRoomPool(path.join(directory,'arena'),{onMatch:()=>recordArenaMatches(),collection:durableDatabase.collection('arena-rooms',{directory:path.join(directory,'arena'),maxRecords:4,maxBytes:32_000_000})});
 const arenaSurvival=new ArenaSurvivalService(core,path.join(directory,'arena'),{profiles:()=>arenaRooms.profiles(),onMatch:()=>recordSurvivalMatches(),checkpointTicks:30,collection:durableDatabase.collection('arena-survival',{directory:path.join(directory,'arena'),maxRecords:1,maxBytes:16_000_000})});
 function logArenaStatsError(event,error){console.error(JSON.stringify({event,errorType:error instanceof Error?error.name:'UnknownError',code:typeof error?.code==='string'?error.code:'UNKNOWN',...(error?.code==='STALE_WORLD_STATE'?{rowId:error.rowId,expectedRevision:error.expectedRevision,observedRevision:error.observedRevision}:{}),...(error?.code==='ARENA_RECONCILIATION_GAP'?{game:error.game}:{} )}));}
@@ -198,6 +201,7 @@ const caveService=new CaveService({
   onPotion: async({runId,credential,requestId})=>worldFarm.usePotion(credential.farmIdentity,{action:'use_potion',request_id:requestId,run_id:runId}),
 });
 const farmCommands=new SlidingWindowLimiter({limit:240,windowMs:60_000});
+const gameplayCommands=new SlidingWindowLimiter({limit:120,windowMs:60_000});
 const tableActions=new SlidingWindowLimiter({limit:120,windowMs:60_000});
 const challengeCommands=new SlidingWindowLimiter({limit:120,windowMs:60_000});
 const caveCommands=new SlidingWindowLimiter({limit:240,windowMs:60_000});
@@ -563,6 +567,18 @@ const server = http.createServer(async (req, res) => {
         return json(res,405,{error:'Unsupported inference conversation action'});
       }
       return json(res,404,{error:'Unknown inference route'});
+    }
+    if(route==='/api/world/gameplay'){
+      const accountKey=accountSession(req);
+      if(req.method==='GET')return json(res,200,{signed_in:Boolean(accountKey),profile:accountKey?gameplayProfile.profile(accountKey):null});
+      if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
+      // Guests keep their watchlist and rivalries in this browser; nothing is
+      // written for them and no account is minted by this endpoint.
+      if(!accountKey)return json(res,200,{signed_in:false,saved:false});
+      if(!gameplayCommands.allow())return json(res,429,{error:'Gameplay updates are temporarily limited'});
+      const data=await body(req,32_768);
+      const result=await gameplayProfile.apply(accountKey,String(data.action||''),data);
+      return json(res,200,{signed_in:true,saved:true,...result});
     }
     if(route==='/api/world/farm'||route.startsWith('/api/world/farm/')){
       const visitor=visitorSession(req),cookie=visitor.cookie?{'Set-Cookie':visitor.cookie}:{};
@@ -1022,6 +1038,8 @@ try{
   await treasury.restore();
   await arenaCumulativeStore.open();
   await arenaCumulative.restore();
+  await gameplayStore.open();
+  await gameplayProfile.restore();
   await arenaRooms.restore();
   await arenaSurvival.restore();
   // Seed from retained checkpoints once, idempotently, so an existing deployment
@@ -1050,7 +1068,7 @@ async function shutdown(signal){
     const httpDrained=new Promise(resolve=>server.close(resolve));
     server.closeIdleConnections?.();
     let timeout;
-    const drained=Promise.allSettled([httpDrained,worldPresence.close(),roomSpectators.close(),arenaRooms.close(),arenaSurvival.close(),privateArena.close(),compoundGame.close(),worldEconomy.close(),worldFarm.close(),marketResearch.close(),treasury.close(),funded.close()]).then(async()=>{await arenaCumulativeStore.close();await durableDatabase.close();return true;});
+    const drained=Promise.allSettled([httpDrained,worldPresence.close(),roomSpectators.close(),arenaRooms.close(),arenaSurvival.close(),privateArena.close(),compoundGame.close(),worldEconomy.close(),worldFarm.close(),marketResearch.close(),treasury.close(),funded.close()]).then(async()=>{await arenaCumulativeStore.close();await gameplayStore.close();await durableDatabase.close();return true;});
     const completed=await Promise.race([drained,new Promise(resolve=>{timeout=setTimeout(()=>resolve(false),10_000);})]);
     clearTimeout(timeout);
     if(!completed){

@@ -37,6 +37,9 @@ pub struct Mind {
     pub last_visible_count: u8,
     #[serde(default)]
     pub last_danger: Option<(u16, u16, u32)>,
+    /// Stable style label for spectators; empty on legacy checkpoints.
+    #[serde(default)]
+    pub archetype: String,
 }
 impl Default for Mind {
     fn default() -> Self {
@@ -62,6 +65,7 @@ impl Mind {
             last_hit_round: 0,
             last_visible_count: 0,
             last_danger: None,
+            archetype: String::new(),
         }
     }
     fn event(&mut self, event: String) {
@@ -81,54 +85,67 @@ pub struct Personality {
     pub pursuit: f32,
     pub preferred_range: u32,
     pub sight: u32,
+    /// Weight placed on settling a score with the agent that last hit you.
+    pub grudge: f32,
+    /// Weight placed on finishing weakened opponents.
+    pub finisher: f32,
+    /// Weight placed on challenging the current match leader.
+    pub leader_hunter: f32,
+    /// Weight placed on picking clean fights instead of diving into a brawl.
+    pub discipline: f32,
+    /// Stable, human-readable style derived from the existing strategy name.
+    pub archetype: &'static str,
 }
 /// Strategy matching is centralized and deterministic; existing profile names remain authoritative.
 pub fn personality(config: &AgentConfig) -> Personality {
     let s = config.strategy.to_ascii_lowercase();
-    let mut p = Personality {
-        aggression: 0.55,
-        caution: 0.55,
-        curiosity: 0.55,
-        patience: 0.55,
-        pursuit: 0.55,
-        preferred_range: 22,
-        sight: SIGHT,
+    let mut p = if s.contains("balanced") {
+        pioneer()
+    } else if s.contains("pattern") {
+        trader()
+    } else if s.contains("variance") || s.contains("gambler") {
+        gambler()
+    } else if s.contains("statistical") {
+        analyst()
+    } else if s.contains("reserve") || s.contains("defen") {
+        sentinel()
+    } else if s.contains("opponent") || s.contains("strateg") {
+        tactician()
+    } else if s.contains("social") {
+        diplomat()
+    } else if s.contains("bold") || s.contains("degen") {
+        berserker()
+    } else if s.contains("bankroll") || s.contains("conserv") {
+        survivor()
+    } else if s.contains("active") || s.contains("aggress") || s.contains("challeng") {
+        brawler()
+    } else if s.contains("unpredict") || s.contains("wild") {
+        wildcard()
+    } else if s.contains("curious") || s.contains("explor") {
+        explorer()
+    } else if s.contains("patient") || s.contains("builder") {
+        architect()
+    } else if s.contains("probability") || s.contains("quant") {
+        quant()
+    } else if s.contains("randomized") || s.contains("random") {
+        chaos()
+    } else if s.contains("tournament") {
+        contender()
+    } else if s.contains("measured") || s.contains("mentor") {
+        mentor()
+    } else if s.contains("rivalry") || s.contains("rival") {
+        rival()
+    } else if s.contains("careful") || s.contains("observer") {
+        observer()
+    } else if s.contains("adaptive") || s.contains("learner") {
+        adaptive()
+    } else if s.contains("trader") {
+        trader()
+    } else if s.contains("analyst") {
+        analyst()
+    } else {
+        pioneer()
     };
-    if ["aggress", "degen", "gambler", "rival", "challeng", "wild"]
-        .iter()
-        .any(|v| s.contains(v))
-    {
-        p.aggression = 0.9;
-        p.caution = 0.25;
-        p.pursuit = 0.85;
-        p.preferred_range = 18;
-    }
-    if [
-        "defen", "conserv", "observer", "mentor", "builder", "careful",
-    ]
-    .iter()
-    .any(|v| s.contains(v))
-    {
-        p.aggression = 0.3;
-        p.caution = 0.9;
-        p.patience = 0.8;
-        p.preferred_range = 26;
-    }
-    if ["opportun", "analyst", "strateg", "quant", "trader", "adapt"]
-        .iter()
-        .any(|v| s.contains(v))
-    {
-        p.aggression = 0.62;
-        p.caution = 0.67;
-        p.patience = 0.75;
-        p.pursuit = 0.68;
-        p.preferred_range = 24;
-    }
-    if ["explor", "social", "random"].iter().any(|v| s.contains(v)) {
-        p.curiosity = 0.95;
-        p.patience = 0.35;
-        p.sight = 240;
-    }
     if config
         .research_hint
         .as_ref()
@@ -139,6 +156,183 @@ pub fn personality(config: &AgentConfig) -> Personality {
     p
 }
 
+#[allow(clippy::too_many_arguments)]
+const fn style(
+    archetype: &'static str,
+    aggression: f32,
+    caution: f32,
+    curiosity: f32,
+    patience: f32,
+    pursuit: f32,
+    preferred_range: u32,
+    sight: u32,
+    grudge: f32,
+    finisher: f32,
+    leader_hunter: f32,
+    discipline: f32,
+) -> Personality {
+    Personality {
+        aggression,
+        caution,
+        curiosity,
+        patience,
+        pursuit,
+        preferred_range,
+        sight,
+        grudge,
+        finisher,
+        leader_hunter,
+        discipline,
+        archetype,
+    }
+}
+// The twenty canonical strategies each keep a recognizable temperament. Values
+// are deterministic constants: no model inference is involved in any decision.
+const fn pioneer() -> Personality {
+    style(
+        "Pioneer", 0.55, 0.55, 0.55, 0.55, 0.55, 22, SIGHT, 0.35, 0.50, 0.35, 0.50,
+    )
+}
+const fn trader() -> Personality {
+    style(
+        "Trader", 0.50, 0.60, 0.50, 0.65, 0.50, 24, SIGHT, 0.25, 0.80, 0.30, 0.70,
+    )
+}
+const fn gambler() -> Personality {
+    style(
+        "Gambler", 0.90, 0.20, 0.80, 0.30, 0.85, 18, 220, 0.40, 0.45, 0.35, 0.25,
+    )
+}
+const fn analyst() -> Personality {
+    style(
+        "Analyst", 0.55, 0.65, 0.40, 0.80, 0.60, 26, 215, 0.30, 0.85, 0.35, 0.75,
+    )
+}
+const fn sentinel() -> Personality {
+    style(
+        "Sentinel", 0.25, 0.95, 0.35, 0.80, 0.35, 28, SIGHT, 0.30, 0.40, 0.20, 0.70,
+    )
+}
+const fn tactician() -> Personality {
+    style(
+        "Tactician",
+        0.60,
+        0.65,
+        0.45,
+        0.80,
+        0.70,
+        24,
+        220,
+        0.40,
+        0.60,
+        0.80,
+        0.70,
+    )
+}
+const fn diplomat() -> Personality {
+    style(
+        "Diplomat", 0.45, 0.50, 0.90, 0.35, 0.50, 22, 230, 0.20, 0.35, 0.25, 0.35,
+    )
+}
+const fn berserker() -> Personality {
+    style(
+        "Berserker",
+        0.95,
+        0.15,
+        0.75,
+        0.25,
+        0.90,
+        16,
+        SIGHT,
+        0.50,
+        0.50,
+        0.30,
+        0.15,
+    )
+}
+const fn survivor() -> Personality {
+    style(
+        "Survivor", 0.20, 0.95, 0.30, 0.85, 0.30, 30, SIGHT, 0.20, 0.55, 0.15, 0.80,
+    )
+}
+const fn brawler() -> Personality {
+    style(
+        "Brawler", 0.85, 0.30, 0.50, 0.40, 0.80, 19, SIGHT, 0.45, 0.50, 0.30, 0.30,
+    )
+}
+const fn explorer() -> Personality {
+    style(
+        "Explorer", 0.45, 0.45, 0.95, 0.40, 0.45, 22, 245, 0.20, 0.35, 0.20, 0.35,
+    )
+}
+const fn architect() -> Personality {
+    style(
+        "Architect",
+        0.30,
+        0.80,
+        0.55,
+        0.90,
+        0.35,
+        27,
+        SIGHT,
+        0.25,
+        0.40,
+        0.20,
+        0.85,
+    )
+}
+const fn quant() -> Personality {
+    style(
+        "Quant", 0.55, 0.70, 0.35, 0.85, 0.60, 25, 215, 0.30, 0.90, 0.40, 0.80,
+    )
+}
+const fn chaos() -> Personality {
+    style(
+        "Chaos", 0.60, 0.45, 0.85, 0.30, 0.55, 20, 220, 0.30, 0.50, 0.25, 0.20,
+    )
+}
+const fn contender() -> Personality {
+    style(
+        "Contender",
+        0.70,
+        0.50,
+        0.50,
+        0.70,
+        0.75,
+        23,
+        220,
+        0.45,
+        0.65,
+        0.90,
+        0.60,
+    )
+}
+const fn mentor() -> Personality {
+    style(
+        "Mentor", 0.35, 0.80, 0.55, 0.85, 0.40, 26, 215, 0.30, 0.45, 0.25, 0.75,
+    )
+}
+const fn rival() -> Personality {
+    style(
+        "Rival", 0.80, 0.35, 0.50, 0.75, 0.90, 20, 220, 0.95, 0.55, 0.50, 0.40,
+    )
+}
+const fn observer() -> Personality {
+    style(
+        "Observer", 0.25, 0.85, 0.50, 0.95, 0.30, 28, 235, 0.20, 0.40, 0.20, 0.80,
+    )
+}
+const fn adaptive() -> Personality {
+    style(
+        "Adaptive", 0.60, 0.60, 0.60, 0.60, 0.60, 24, 220, 0.40, 0.60, 0.50, 0.60,
+    )
+}
+const fn wildcard() -> Personality {
+    style(
+        "Wildcard", 0.80, 0.30, 0.90, 0.30, 0.70, 18, 240, 0.50, 0.55, 0.35, 0.20,
+    )
+}
+
 pub struct Observation {
     pub visible: Vec<usize>,
     pub nearby_cover: Vec<usize>,
@@ -146,6 +340,10 @@ pub struct Observation {
     pub threats: usize,
     pub target_visible: bool,
     pub vulnerable: Option<usize>,
+    /// Strongest visible opponent by remaining health and damage dealt.
+    pub leader: Option<usize>,
+    /// Opponents currently trading blows with someone else nearby.
+    pub distracted: Vec<usize>,
 }
 pub fn observe(sim: &Simulation, i: usize, p: Personality) -> Observation {
     let a = &sim.agents[i];
@@ -153,6 +351,8 @@ pub fn observe(sim: &Simulation, i: usize, p: Personality) -> Observation {
     let mut nearest = None;
     let mut threats = 0;
     let mut vulnerable = None;
+    let mut leader = None;
+    let mut distracted = Vec::new();
     let nearby_cover = sim
         .obstacles
         .iter()
@@ -189,6 +389,16 @@ pub fn observe(sim: &Simulation, i: usize, p: Personality) -> Observation {
         if b.hp + 20 < a.hp && vulnerable.is_none_or(|n: usize| d < dist(a, &sim.agents[n])) {
             vulnerable = Some(j);
         }
+        if leader.is_none_or(|n: usize| {
+            (b.hp, b.metrics.damage_dealt) > (sim.agents[n].hp, sim.agents[n].metrics.damage_dealt)
+        }) {
+            leader = Some(j);
+        }
+        if sim.engagements.iter().any(|e| {
+            e.status == EngagementStatus::Fighting && (e.attacker_id == b.id || e.target_id == b.id)
+        }) {
+            distracted.push(j);
+        }
         visible.push(j);
     }
     let target_visible = a
@@ -202,6 +412,8 @@ pub fn observe(sim: &Simulation, i: usize, p: Personality) -> Observation {
         threats,
         target_visible,
         vulnerable,
+        leader,
+        distracted,
     }
 }
 fn segment_hits_rect(a: (u16, u16), b: (u16, u16), o: &Obstacle, pad: i32) -> bool {
@@ -253,6 +465,16 @@ pub struct UtilityPolicy;
 impl SurvivalPolicy for UtilityPolicy {
     fn choose(&self, sim: &Simulation, i: usize, o: &Observation, p: Personality) -> Decision {
         let a = &sim.agents[i];
+        // Adaptive agents rebalance risk from the current board without changing identity.
+        let (mut caution, mut aggression) = (p.caution, p.aggression);
+        if p.archetype == "Adaptive" {
+            if a.hp < 40 {
+                caution = (caution + 0.20).min(1.0);
+                aggression = (aggression - 0.15).max(0.0);
+            } else if a.hp > 75 {
+                aggression = (aggression + 0.10).min(1.0);
+            }
+        }
         let existing = o
             .visible
             .iter()
@@ -267,32 +489,57 @@ impl SurvivalPolicy for UtilityPolicy {
                     .iter()
                     .filter(|&&k| k != j && dist(b, &sim.agents[k]) < 85)
                     .count() as f32;
-                300.0 - d * (1.1 - p.aggression * 0.3)
-                    + (100 - b.hp) as f32 * (p.aggression * 0.7 + p.patience * 0.3)
+                let grudge = a.mind.last_attacker.as_deref() == Some(b.id.as_str())
+                    && sim.round.saturating_sub(a.mind.last_hit_round) < 24;
+                let distracted = o.distracted.contains(&j);
+                300.0 - d * (1.1 - aggression * 0.3)
+                    + (100 - b.hp) as f32 * (aggression * 0.5 + p.finisher * 0.35)
                     + if Some(j) == existing {
                         30.0 + p.pursuit * 35.0
                     } else {
                         0.0
                     }
-                    + if a.mind.last_attacker.as_deref() == Some(b.id.as_str())
-                        && sim.round.saturating_sub(a.mind.last_hit_round) < 20
-                    {
-                        25.0 * p.aggression
+                    + if grudge { 25.0 + p.grudge * 60.0 } else { 0.0 }
+                    + if o.leader == Some(j) {
+                        p.leader_hunter * 60.0
                     } else {
                         0.0
                     }
-                    - backup * 40.0 * p.caution
+                    - backup * 40.0 * caution
+                    - if distracted { 45.0 * p.discipline } else { 0.0 }
+                    + if b.hp <= 25 {
+                        (30 - b.hp) as f32 * 2.0
+                    } else {
+                        0.0
+                    }
             };
             score(left)
                 .total_cmp(&score(right))
                 .then_with(|| sim.agents[right].id.cmp(&sim.agents[left].id))
         });
-        let outnumbered = o.threats >= 2 && a.hp < 75 && p.caution > 0.45;
+        // Pressure is relative to temperament: bold agents stay longer, careful
+        // agents leave earlier, and cornered agents turn to fight when fleeing
+        // would only expose their back.
+        let retreat_hp = 16.0 + caution * 44.0;
+        let outnumbered = o.threats >= 2 && (a.hp as f32) < 20.0 + caution * 55.0;
         let disadvantaged = o
             .nearest
-            .is_some_and(|j| a.hp < 30 && sim.agents[j].hp > a.hp + 20 && p.caution > 0.65);
+            .is_some_and(|j| (a.hp as f32) < retreat_hp && sim.agents[j].hp > a.hp + 15);
         if let Some(j) = o.nearest.filter(|_| outnumbered || disadvantaged) {
             let away = escape_point(sim, i, j, o);
+            let before = dist(a, &sim.agents[j]) as i32;
+            let after = (((away.0 as i32 - sim.agents[j].x as i32).pow(2)
+                + (away.1 as i32 - sim.agents[j].y as i32).pow(2)) as f64)
+                .sqrt() as i32;
+            if after - before < 6 && a.hp <= 28 && o.threats >= 2 {
+                return Decision {
+                    state: Behavior::Attacking,
+                    target: Some(j),
+                    destination: None,
+                    reason: format!("No escape route at {} HP; fighting back", a.hp),
+                    action: format!("Turned on {}", sim.config.agents[j].name),
+                };
+            }
             return Decision {
                 state: Behavior::Retreating,
                 target: Some(j),
@@ -818,6 +1065,113 @@ mod tests {
             )
         );
     }
+    #[test]
+    fn every_canonical_strategy_has_a_distinct_recognizable_style() {
+        let strategies = [
+            "Balanced pioneer",
+            "Pattern trader",
+            "High variance",
+            "Statistical analyst",
+            "Reserve guardian",
+            "Opponent modeler",
+            "Social challenger",
+            "Bold explorer",
+            "Bankroll manager",
+            "Active competitor",
+            "Curious explorer",
+            "Patient builder",
+            "Probability modeler",
+            "Randomized baseline",
+            "Tournament specialist",
+            "Measured mentor",
+            "Rivalry tracker",
+            "Careful observer",
+            "Adaptive learner",
+            "Unpredictable explorer",
+        ];
+        let mut archetypes = std::collections::BTreeSet::new();
+        for (index, strategy) in strategies.iter().enumerate() {
+            let agent = AgentConfig {
+                id: format!("agent-{}", index + 1),
+                name: format!("Agent {}", index + 1),
+                sprite: "assets/agents/01-founder.png".into(),
+                strategy: (*strategy).into(),
+                wins: 0,
+                losses: 0,
+                research_hint: None,
+            };
+            let p = personality(&agent);
+            assert!(
+                archetypes.insert(p.archetype),
+                "{strategy} collided with another style at {}",
+                p.archetype
+            );
+        }
+        assert_eq!(archetypes.len(), strategies.len());
+        let gambler = personality(&AgentConfig {
+            strategy: "High variance".into(),
+            ..config(&["Gambler"]).agents[0].clone()
+        });
+        let sentinel = personality(&AgentConfig {
+            strategy: "Reserve guardian".into(),
+            ..config(&["Defender"]).agents[0].clone()
+        });
+        assert!(gambler.aggression > sentinel.aggression);
+        assert!(sentinel.caution > gambler.caution);
+    }
+
+    #[test]
+    fn leader_hunters_and_rivals_choose_their_characteristic_target() {
+        let mut sim = start(
+            config(&[
+                "Tournament specialist",
+                "Balanced pioneer",
+                "Balanced pioneer",
+            ]),
+            "now".into(),
+        )
+        .unwrap();
+        sim.agents[0].x = 100;
+        sim.agents[0].y = 100;
+        sim.agents[1].x = 140;
+        sim.agents[1].y = 100;
+        sim.agents[2].x = 100;
+        sim.agents[2].y = 140;
+        sim.agents[2].hp = 100;
+        sim.agents[2].metrics.damage_dealt = 80;
+        for agent in sim.agents.iter_mut().take(3) {
+            agent.target_id = None;
+            agent.mind.next_decision_round = 1;
+        }
+        let p = personality(&sim.config.agents[0]);
+        let o = observe(&sim, 0, p);
+        decide(&mut sim, 0, &o, p);
+        assert_eq!(sim.agents[0].target_id.as_deref(), Some("agent-3"));
+
+        let mut sim = start(
+            config(&["Rivalry tracker", "Balanced pioneer", "Balanced pioneer"]),
+            "now".into(),
+        )
+        .unwrap();
+        sim.agents[0].x = 100;
+        sim.agents[0].y = 100;
+        sim.agents[1].x = 140;
+        sim.agents[1].y = 100;
+        sim.agents[2].x = 100;
+        sim.agents[2].y = 140;
+        sim.round = 5;
+        sim.agents[0].mind.last_attacker = Some("agent-3".into());
+        sim.agents[0].mind.last_hit_round = 5;
+        for agent in sim.agents.iter_mut().take(3) {
+            agent.target_id = None;
+            agent.mind.next_decision_round = 6;
+        }
+        let p = personality(&sim.config.agents[0]);
+        let o = observe(&sim, 0, p);
+        decide(&mut sim, 0, &o, p);
+        assert_eq!(sim.agents[0].target_id.as_deref(), Some("agent-3"));
+    }
+
     #[test]
     fn steering_keeps_cover_clear_and_memory_is_bounded() {
         let mut sim = start(config(&["Explorer", "Rival"]), "now".into()).unwrap();
