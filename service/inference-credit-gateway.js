@@ -156,6 +156,12 @@ export class InferenceCreditGateway{
     const result=await this.store.pool.query('select coalesce(sum(credits),0)::bigint total,count(*)::int grants from world_inference_promo_grants');
     return {enabled:true,granted_credits:Number(result.rows[0].total),grants:result.rows[0].grants,budget_credits:this.config.promoBudgetCredits,per_account_cap:this.config.promoPerAccountCap};
   }
+  async promotionGrants({limit=50}={}){
+    if(!this.config.enabled)return [];
+    const bounded=Math.max(1,Math.min(200,Number(limit)||50));
+    const result=await this.store.pool.query('select id,account_key,credits,reason,actor,request_id,created_at from world_inference_promo_grants order by created_at desc limit $1',[bounded]);
+    return result.rows.map(row=>({...row,credits:Number(row.credits)}));
+  }
 
   async createReservation(identity,requestId){
     const reserve=this.reservationCredits();

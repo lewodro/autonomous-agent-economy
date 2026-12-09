@@ -55,6 +55,16 @@
         <p class="blockchain-note">This building holds no second ledger. The Treasury Directory links to the existing public page for recorded accounting and the public Solana address. The Agent Markets desk reads the public research API.</p>
         <p class="blockchain-note blockchain-annex">Connected research wing: walk to the cyan door on the east wall and press E, or <a href="/blockchain-house/research">enter the Agent Markets research wing</a>. Six stations show live Jupiter markets, model forecasts, measured performance and Solana forecast commitments. Paper only; no wallet or transaction path. The <a href="/market-research">full terminal</a> is also available. A briefing lectern by the entrance opens the six-step guide to the feed, roles, simulation and commitments.</p>
         <p class="blockchain-note">The <a href="/world/inference">Inference Desk</a> lets signed-in users redeem internal credits for hosted conversations with the existing Trader, Analyst and Quant agents. It is disabled until an operator funds and activates it, and promotional inference credits are never payout-eligible. The <a href="/treasury">Treasury Directory</a> shows recorded accounting separately from game credits.</p>
+        <section class="economy-desk" id="economy-desk" aria-live="polite" aria-label="Live economy status">
+          <p class="eyebrow">ECONOMY DESK · READ ONLY</p>
+          <h2>LIVE ECONOMIC STATUS</h2>
+          <div id="economy-summary" class="economy-summary">Reading the public economy snapshot…</div>
+          <div id="economy-cards" class="economy-cards"></div>
+          <div id="economy-products" class="economy-products"></div>
+          <div id="economy-sources" class="economy-sources"></div>
+          <div id="economy-links" class="economy-links"></div>
+          <p class="blockchain-note">This desk distinguishes live read-only data, recorded accounting, dry-run previews and disabled functionality. Paper profits, simulated balances, deposits and trading volume are never counted as revenue. No wallet connection, signature request, trade or distribution is made here.</p>
+        </section>
       </aside>
     </section>
   </main>
@@ -79,5 +89,6 @@
     <p class="blockchain-disclaimer">Paper only. No wallet, no transaction signature, no real funds.</p>
   </dialog>
   <script type="module" src="/web/dist/world/blockchain-house-page.js"></script>
+  <script type="module" src="/web/dist/world/economy-desk.js"></script>
 </body>
 </html>

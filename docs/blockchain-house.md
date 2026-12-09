@@ -65,11 +65,28 @@ All six stations are educational and read-only. The Agent Markets desk reads the
 | Transaction Observatory | Cyan | An illustrative peer network and transaction flow |
 | Treasury Directory | Amber | A signpost to the existing public treasury page |
 
-Only the Treasury Directory carries a link, and it opens the existing
-`/treasury` page in a new tab. The house does not call a private API, hold a
-second ledger, connect a wallet, request a signature, submit a transaction,
-offer a withdrawal or display a live balance. Each exhibit states that boundary
-in its own copy.
+Only the Treasury Directory carries a transaction-free outbound link to the
+existing `/treasury` page. The Economy Desk links to public status pages such as
+the treasury directory, inference desk and market research. The house does not
+call a private API, hold a second ledger, connect a wallet, request a signature,
+submit a transaction, offer a withdrawal or display a live balance. Each exhibit
+states that boundary in its own copy.
+
+## Economy desk
+
+The hall renders the public economic status panel from `GET /api/economy/public`
+through `economy-desk.ts`. It shows treasury status, recorded reserves and
+confirmed payouts, recognised project revenue, distributable revenue, reward
+preview counts, inference status and per-product capabilities. Each value is
+labelled **live**, **recorded**, **preview** or **disabled**. Paper profits,
+simulated balances, deposits and trading volume are never shown as revenue, and
+treasury totals are recorded accounting rather than a live chain balance.
+
+The desk is read-only: it never connects a wallet, requests a signature, trades,
+spends treasury funds or mutates credits. Execution remains disabled or requires
+a separate operator path. See
+[mainnet economic readiness](economy-readiness.md) for flags, Jupiter preview
+boundaries and the revenue ledger.
 
 ## Hidden companion
 
