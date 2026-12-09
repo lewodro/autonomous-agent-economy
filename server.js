@@ -55,6 +55,9 @@ import { InferenceCreditGateway, readInferenceCreditConfig } from './service/inf
 import { InferenceConversationService } from './service/inference-conversations.js';
 import { readRewardTokenConfig, snapshotTokenHolders } from './service/reward-snapshot.js';
 import { RewardDistributionBatchStore } from './service/reward-distribution-batches.js';
+import { publicEconomicFlags, readEconomicFlags } from './service/economy-flags.js';
+import { RevenueLedger } from './service/revenue-ledger.js';
+import { JUPITER_CAPABILITIES, previewJupiterSwap, previewPredictionMarket, readTradingConfig } from './service/trade-readiness.js';
 const root = fileURLToPath(new URL('.', import.meta.url));
 const avatarManifest = JSON.parse(await readFile(path.join(root, 'assets/avatars/index.json'), 'utf8'));
 const approvedAvatarIds = avatarManifest.avatars?.filter(avatar => avatar.approved === true).map(avatar => avatar.id) || [];
@@ -63,6 +66,10 @@ const payoutConfig=readPayoutConfig();
 const payoutAdminClerkIds=new Set(String(process.env.WORLD_PAYOUT_ADMIN_CLERK_IDS||'').split(',').map(value=>value.trim()).filter(Boolean));
 const payoutExecutorClerkIds=new Set(String(process.env.WORLD_PAYOUT_EXECUTOR_CLERK_IDS||'').split(',').map(value=>value.trim()).filter(Boolean));
 const inferenceCreditConfig=readInferenceCreditConfig(process.env);
+const economicFlags=readEconomicFlags();
+const tradingConfig=readTradingConfig();
+const revenueRpcUrl=(()=>{const value=process.env.WORLD_REVENUE_RPC_URL||process.env.WORLD_REWARD_SNAPSHOT_RPC_URL;if(!value)return null;try{const url=new URL(value);if(url.protocol!=='https:'||url.username||url.password)return null;return url.href;}catch{return null;}})();
+const economyPreviews=new SlidingWindowLimiter({limit:30,windowMs:60_000});
 const { production, publicDevnet, publicOrigins, publicModelInferenceEnabled } = deployment;
 const walletVerificationDomain=process.env.WORLD_PUBLIC_DOMAIN||(production?'lastseat.ing':null);
 const fundedApiEnabled=!production||process.env.ECONOMY_LAB==='1'||publicDevnet;
@@ -110,6 +117,7 @@ const worldEconomy=new WorldEconomy(path.join(directory,'world-economy'),{
 });
 const worldTable=new TableSession(path.join(directory,'world'));
 const worldStore=new WorldStore({directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null});
+const revenueLedger=new RevenueLedger({store:worldStore});
 const treasuryStore=new WorldStore({directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'treasury-ledger',fileName:'treasury-ledger.json'});
 const treasury=new TreasuryLedger(treasuryStore,{
   address:process.env.WORLD_TREASURY_ADDRESS||null,
@@ -343,6 +351,29 @@ const server = http.createServer(async (req, res) => {
         return json(res,200,await rewardBatches.get(match[1]));
       }
       return json(res,404,{error:'Unknown operator reward action'});
+    }
+    if(route==='/api/operator/revenue'||route.startsWith('/api/operator/revenue/')){
+      const bearer=/^Bearer ([A-Za-z0-9._-]{20,8192})$/.exec(String(req.headers.authorization||''));
+      if(!bearer||!clerk.configured)return json(res,401,{error:'A current Clerk session is required'});
+      let operatorIdentity;try{operatorIdentity=await clerk.verify(bearer[1]);}catch{return json(res,401,{error:'Clerk session could not be verified'});}
+      if(!isPayoutAdmin(operatorIdentity.key,payoutAdminClerkIds)||payoutAdminActor!==operatorIdentity.key)return json(res,403,{error:'Operator access denied'});
+      const actor=operatorIdentity.key;
+      if(route==='/api/operator/revenue'){
+        if(req.method==='GET')return json(res,200,{available:revenueLedger.available,summary:revenueLedger.available?await revenueLedger.summary({reserveMicroUsd:Number(url.searchParams.get('reserve_micro_usd')||0)}):null,events:revenueLedger.available?await revenueLedger.list({limit:url.searchParams.get('limit')}):[],sources:['jupiter_integration_fee','hosted_inference','agent_subscription','agent_marketplace','other_project_revenue','operating_cost','network_fee','refund']});
+        if(req.method==='POST'){
+          const data=await body(req,16_384);
+          return json(res,200,await revenueLedger.record({source:data.source,amountMicroUsd:data.amount_micro_usd,referenceId:data.reference_id,actor,asset:data.asset,onChainSignature:data.on_chain_signature||null,expectedLamports:data.expected_lamports??null,metadata:data.metadata||{}}));
+        }
+        return json(res,405,{error:'Method not allowed'});
+      }
+      const verify=route.match(/^\/api\/operator\/revenue\/(rev_[A-Za-z0-9-]{20,60})\/verify$/);
+      if(verify){
+        if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
+        if(!revenueRpcUrl)return json(res,503,{error:'A read-only revenue verification RPC is not configured',code:'REVENUE_RPC_NOT_CONFIGURED'});
+        const rpc=new SolanaRpc({url:revenueRpcUrl});
+        return json(res,200,await revenueLedger.verifyOnChain(verify[1],{rpc,treasuryAddress:process.env.WORLD_TREASURY_ADDRESS||payoutConfig.publicTreasuryAddress}));
+      }
+      return json(res,404,{error:'Unknown operator revenue action'});
     }
     if(route==='/api/operator/payouts'||route.startsWith('/api/operator/payouts/')){
       const bearer=/^Bearer ([A-Za-z0-9._-]{20,8192})$/.exec(String(req.headers.authorization||''));
@@ -774,6 +805,49 @@ const server = http.createServer(async (req, res) => {
       if(req.method!=='GET')return json(res,405,{error:'Treasury transparency endpoint is read-only'});
       return json(res,200,treasury.publicSnapshot());
     }
+    if(route==='/api/economy/public'){
+      if(req.method!=='GET')return json(res,405,{error:'Economy transparency endpoint is read-only'});
+      let revenue=null,rewards=null;
+      if(revenueLedger.available){try{revenue={available:true,...await revenueLedger.summary()};}catch(error){revenue={available:false,error:'Revenue summary unavailable'};}}
+      else revenue={available:false,reason:'Postgres-backed revenue accounting is not configured'};
+      if(rewardBatches.available){
+        try{
+          const batches=await rewardBatches.list({limit:20});
+          const counts={PREVIEW_ONLY:0,CANCELLED:0};
+          for(const batch of batches)counts[batch.status]=(counts[batch.status]||0)+1;
+          rewards={available:true,execution_disabled:true,counts,batches:batches.map(batch=>({
+            id:batch.id,status:batch.status,token_mint:batch.token_mint,recipient_count:batch.recipient_count,
+            total_lamports:batch.total_lamports,snapshot_slot:batch.snapshot_slot,created_at:batch.created_at,fingerprint:batch.fingerprint,
+          }))};
+        }catch{rewards={available:true,execution_disabled:true,batches:[],counts:{}};}
+      }else rewards={available:false,execution_disabled:true,reason:'Postgres-backed reward preview batches are not configured'};
+      return json(res,200,{
+        generated_at:new Date().toISOString(),
+        labels:{live:'Live read-only data',recorded:'Recorded evidence',preview:'Dry run only',disabled:'Disabled functionality'},
+        flags:publicEconomicFlags(economicFlags),
+        treasury:treasury.publicSnapshot(),
+        revenue,
+        rewards,
+        inference:{enabled:Boolean(inferenceCreditConfig.enabled)&&!economicFlags.emergency_paused,model:inferenceCreditConfig.enabled?inferenceCreditConfig.model:null,promo_budget_credits:inferenceCreditConfig.promoBudgetCredits||0,promo_per_account_cap:inferenceCreditConfig.promoPerAccountCap||0,note:'Internal credits, never tokens or payout entitlements.'},
+        jupiter:JUPITER_CAPABILITIES,
+        payout_execution_enabled:Boolean(payoutConfig.enabled&&!payoutConfig.emergencyPause&&!economicFlags.emergency_paused),
+      });
+    }
+    if(route==='/api/economy/preview/swap'){
+      if(req.method!=='POST')return json(res,405,{error:'Swap preview requires POST'});
+      if(!economyPreviews.allow())return json(res,429,{error:'Preview requests are temporarily limited'});
+      const product=economicFlags.products.find(item=>item.id==='jupiter_swap');
+      if(!product?.preview_enabled)return json(res,503,{error:'Jupiter swap preview is disabled',code:'PRODUCT_DISABLED'});
+      const data=await body(req,8_192);
+      return json(res,200,await previewJupiterSwap({inputMint:data.inputMint,outputMint:data.outputMint,amount:data.amount,slippageBps:data.slippageBps},{config:tradingConfig}));
+    }
+    if(route==='/api/economy/preview/prediction'){
+      if(req.method!=='GET')return json(res,405,{error:'Prediction preview is read-only'});
+      if(!economyPreviews.allow())return json(res,429,{error:'Preview requests are temporarily limited'});
+      const product=economicFlags.products.find(item=>item.id==='prediction_trading');
+      if(!product?.preview_enabled)return json(res,503,{error:'Prediction market preview is disabled',code:'PRODUCT_DISABLED'});
+      return json(res,200,await previewPredictionMarket(url.searchParams.get('market'),{config:tradingConfig}));
+    }
     const roomSpectatorRoute=route.match(/^\/api\/arena\/rooms\/(rps-[12]|ttt-[12])\/spectators\/(join|heartbeat|leave)$/);
     if(roomSpectatorRoute){
       if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
@@ -1005,6 +1079,7 @@ try{
   await inferenceCreditGateway.open();
   await inferenceConversations.open();
   await rewardBatches.open();
+  await revenueLedger.open();
   await worldFarm.restore();
   await payoutPreflight.open();
   if(payoutConfig.enabled){
