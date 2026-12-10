@@ -23,6 +23,9 @@ test('default settings derive from the existing service configuration', () => {
   assert.equal(settings.token.max_accounts, 5_000);
   assert.equal(settings.exclusions.treasury_address, TREASURY);
   assert.equal(settings.controls.emergency_paused, false);
+  assert.equal(settings.experiment.enabled, false);
+  assert.equal(settings.experiment.top_n, 10);
+  assert.equal(settings.experiment.weights.xp, 3);
 });
 
 test('validation rejects an impossible promotional cap and invalid addresses', () => {
@@ -31,6 +34,8 @@ test('validation rejects an impossible promotional cap and invalid addresses', (
   assert.throws(() => normalizeSettings({token: {mint: 'not-a-key'}}, base()), /valid Solana public key/);
   assert.throws(() => normalizeSettings({exclusions: {owners: ['bad']}}, base()), /valid Solana public key/);
   assert.throws(() => normalizeSettings({inference: {daily_request_limit: 0}}, base()), /daily_request_limit/);
+  assert.throws(() => normalizeSettings({experiment: {top_n: 0}}, base()), /experiment.top_n/);
+  assert.throws(() => normalizeSettings({experiment: {weights: {xp: -1}}}, base()), /experiment.weights.xp/);
 });
 
 test('in-memory updates persist for the process and apply to the existing services', async () => {
@@ -44,6 +49,7 @@ test('in-memory updates persist for the process and apply to the existing servic
     token: {mint: OWNER, max_accounts: 99},
     exclusions: {owners: [OWNER]},
     controls: {paused: {jupiter_swap: true}},
+    experiment: {enabled: true, top_n: 3, reward_credits: 25, weights: {xp: 7}},
   }, {actor: 'clerk:operator'});
   assert.equal(saved.inference.promo_budget_credits, 250);
   assert.equal(saved.inference.promo_per_account_cap, 25);
@@ -51,6 +57,10 @@ test('in-memory updates persist for the process and apply to the existing servic
   assert.equal(saved.token.mint, OWNER);
   assert.equal(saved.token.max_accounts, 99);
   assert.equal(saved.controls.paused.jupiter_swap, true);
+  assert.equal(saved.experiment.enabled, true);
+  assert.equal(saved.experiment.top_n, 3);
+  assert.equal(saved.experiment.weights.xp, 7);
+  assert.equal(saved.experiment.weights.harvested, 60);
 
   const effective = settings.effectiveInference(base().inference);
   assert.equal(effective.promoBudgetCredits, 250);

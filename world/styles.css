@@ -1711,6 +1711,11 @@ button[data-action="rematch"]:hover:not(:disabled){background:#4b5943;border-col
 .economy-card strong{font-size:.9rem;color:#fff4cf;overflow-wrap:anywhere}
 .economy-card small{font-size:.64rem;line-height:1.35;color:#9eb3a5}
 .economy-products,.economy-sources{margin-top:10px}
+.economy-grind{margin-top:10px;padding:8px 0;border-top:1px dashed #31453a}
+.economy-grind h3{font-size:.72rem;letter-spacing:.08em;color:#f2da94;margin:8px 0 4px}
+.economy-grind .grind-row{display:flex;justify-content:space-between;gap:8px;font-size:.68rem;color:#c8dac2;padding:3px 0;border-bottom:1px dotted #263a30}
+.economy-grind .grind-row span:last-child{color:#9fb09a;white-space:nowrap}
+.economy-grind .grind-note{font-size:.64rem;line-height:1.4;color:#9eb3a5;margin:6px 0 0}
 .economy-product{display:flex;flex-direction:column;gap:4px;padding:7px 0;border-bottom:1px dashed #31453a}
 .economy-product strong{font-size:.76rem;color:#dbe7d5}
 .economy-product small{font-size:.66rem;line-height:1.4;color:#93a68c}
