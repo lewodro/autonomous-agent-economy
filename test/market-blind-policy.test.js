@@ -48,6 +48,12 @@ test('forecast validation strips any model-supplied action and keeps uncertainti
   assert.equal(forecast.confidence, 0.58);
   assert.equal('action' in forecast, false, 'direction is owned by the deterministic policy');
   assert.deepEqual(forecast.uncertainties, ['Late injury news is unknown.']);
+  const verbose = validateForecast({
+    probability_yes: 0.63, confidence: 0.58,
+    rationale: 'A complete probability forecast remains usable when the model gives extra supporting factors.',
+    bullish_factors: ['one', 'two', 'three', 'four', 'five'],
+  });
+  assert.deepEqual(verbose.bullishFactors, ['one', 'two', 'three', 'four']);
   assert.throws(() => validateForecast({probability_yes: 0.63, confidence: 0.58, rationale: 'short'}), /rationale/i);
   assert.throws(() => validateForecast({probability_yes: 1.2, confidence: 0.58, rationale: 'A sufficiently long rationale for validation purposes.'}), /probability/i);
 });

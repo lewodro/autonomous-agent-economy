@@ -14,6 +14,7 @@ import { createHash } from 'node:crypto';
 import { estimatedSlippageBps, simulatedFeeUsd } from './paper-trading.js';
 
 export const BINANCE_BASE_URL = 'https://api.binance.com/api/v3';
+export const COINBASE_EXCHANGE_BASE_URL = 'https://api.exchange.coinbase.com/products';
 export const JUPITER_PRICE_BASE_URL = 'https://api.jup.ag/price/v3';
 
 /** Initial asset coverage. Each entry needs a real Binance spot pair. */
@@ -98,12 +99,15 @@ export function extractStrikes(text) {
     const hasUnit = Boolean(dollar || suffix);
     const digits = String(raw).replace(/,/g, '');
     const afterRaw = lower.slice(index + whole.length, index + whole.length + 12);
+    // A timeframe such as "1-minute" must not turn into a $1 million strike.
+    if (suffix && /^[a-z]/.test(afterRaw)) continue;
     // Bare small numbers are usually durations ("24 hours"), percentages or
     // calendar dates, not strikes. A currency symbol or k/m suffix overrides.
-    if (!hasUnit && (value < 100 || (value >= 1900 && value <= 2100 && /^\d{4}$/.test(digits)))) continue;
+    const before = lower.slice(Math.max(0, index - 30), index);
+    const smallPrice = /(?:↓|↑)\s*$/.test(before) || /(?:price|above|below|under|over|hit|reach|touch)\s*$/.test(before);
+    if (!hasUnit && ((value < 100 && !smallPrice) || (value >= 1900 && value <= 2100 && /^\d{4}$/.test(digits)))) continue;
     if (!hasUnit && /^\s*(%|hours?|hrs?|days?|weeks?|months?|years?|minutes?|mins?|tweets?|points?|th\b|st\b|nd\b|rd\b)/.test(afterRaw)) continue;
     // A range like "between 80,000 and 90,000" is one strike pair.
-    const before = lower.slice(Math.max(0, index - 30), index);
     const after = lower.slice(index + whole.length, index + whole.length + 24);
     let direction = 'unspecified';
     if (/(↓|below|under|less than|<|at most|at or below|dip(?:s|ped)? to|drop(?:s|ped)? (?:to|below)|fall(?:s)? (?:to|below)|touch(?:es|ed)? (?:down|below))/.test(before)) direction = 'below';
@@ -395,6 +399,63 @@ function binanceCandle(row) {
   return {t, o: open, h: high, l: low, c: close, v: volume};
 }
 
+function coinbaseCandle(row) {
+  if (!Array.isArray(row) || row.length < 6) return null;
+  const [seconds, low, high, open, close, volume] = row.map(Number);
+  if (![seconds, low, high, open, close, volume].every(Number.isFinite) || seconds <= 0 || close <= 0) return null;
+  return {t: seconds * 1000, o: open, h: high, l: low, c: close, v: volume};
+}
+
+async function fetchCoinbase({asset, fetchImpl, now, timeoutMs}) {
+  const product = `${asset.symbol}-USD`;
+  const base = `${COINBASE_EXCHANGE_BASE_URL}/${product}`;
+  const fetcher = async path => boundedJson(await fetchImpl(`${base}${path}`, {
+    headers: {Accept: 'application/json'}, signal: AbortSignal.timeout(timeoutMs),
+  }));
+  const [ticker, stats, hourly, daily] = await Promise.all([
+    fetcher('/ticker'), fetcher('/stats'),
+    fetcher('/candles?granularity=3600'), fetcher('/candles?granularity=86400'),
+  ]);
+  const spot = Number(ticker?.price);
+  if (!Number.isFinite(spot) || spot <= 0) throw new Error('Coinbase ticker returned no usable spot price');
+  const quoteTime = Date.parse(ticker?.time || '');
+  const at = now();
+  if (!Number.isFinite(quoteTime) || quoteTime > at + 60_000 || at - quoteTime > SPOT_MAX_AGE_MS) {
+    throw new Error('Coinbase ticker is stale or has no timestamp');
+  }
+  const normalize = (rows, limit) => {
+    if (!Array.isArray(rows)) throw new Error('Coinbase returned invalid candles');
+    return rows.map(coinbaseCandle).filter(Boolean).sort((a, b) => a.t - b.t).slice(-limit);
+  };
+  const candlesHourly = normalize(hourly, 200);
+  const candlesDaily = normalize(daily, 60);
+  if (candlesDaily.length < 3 || candlesHourly.length < 2) throw new Error('Coinbase returned too few candles');
+  const high24 = Number(stats?.high), low24 = Number(stats?.low), volume24 = Number(stats?.volume);
+  return {
+    provider: 'coinbase-exchange-spot', endpoint: `${base}/ticker`,
+    fetchedAt: new Date(quoteTime).toISOString(), keyless: true, spot: round(spot, 8),
+    candles: {hourly: candlesHourly, daily: candlesDaily},
+    changes: {
+      h1: changePct(spot, closeAtOrBefore(candlesHourly, at - 3_600_000)?.c),
+      h24: changePct(spot, closeAtOrBefore(candlesHourly, at - 86_400_000)?.c) ?? changePct(spot, Number(stats?.open)),
+      d7: changePct(spot, closeAtOrBefore(candlesDaily, at - 7 * 86_400_000)?.c),
+      d30: changePct(spot, closeAtOrBefore(candlesDaily, at - 30 * 86_400_000)?.c),
+    },
+    volume: {base24h: Number.isFinite(volume24) ? round(volume24, 4) : null, quote24hUsd: null},
+    highsLows: {
+      h24: {high: Number.isFinite(high24) ? round(high24, 8) : null, low: Number.isFinite(low24) ? round(low24, 8) : null},
+      d7: candleHighLow(candlesDaily.slice(-7)), d30: candleHighLow(candlesDaily.slice(-30)),
+    },
+    volatility: {
+      h24Annualized: realizedVolatility(candlesHourly.slice(-25).map(c => c.c), 24 * 365),
+      d7Annualized: realizedVolatility(candlesHourly.slice(-24 * 7).map(c => c.c), 24 * 365),
+      d30Annualized: realizedVolatility(candlesDaily.slice(-31).map(c => c.c), 365),
+      method: 'close-to-close log returns, annualized',
+    },
+    candleCounts: {hourly: candlesHourly.length, daily: candlesDaily.length},
+  };
+}
+
 async function fetchBinance({asset, fetchImpl, now, timeoutMs, logger}) {
   const symbol = asset.binanceSymbol;
   const headers = {Accept: 'application/json'};
@@ -559,9 +620,14 @@ export async function fetchAssetFinancials({asset, now = () => Date.now(), fetch
   } catch (error) {
     logger?.warn?.(JSON.stringify({event: 'market_evidence_binance_failed', asset: asset.symbol, code: error.code || error.name}));
     try {
-      return {data: await fetchJupiterFallback({asset, fetchImpl, now, timeoutMs}), reason: 'binance_unavailable_jupiter_fallback'};
-    } catch (fallbackError) {
-      return {data: null, reason: `financial_data_unavailable:${fallbackError.message || fallbackError.name}`};
+      return {data: await fetchCoinbase({asset, fetchImpl, now, timeoutMs}), reason: 'binance_unavailable_coinbase_fallback'};
+    } catch (coinbaseError) {
+      logger?.warn?.(JSON.stringify({event: 'market_evidence_coinbase_failed', asset: asset.symbol, code: coinbaseError.code || coinbaseError.name}));
+      try {
+        return {data: await fetchJupiterFallback({asset, fetchImpl, now, timeoutMs}), reason: 'historical_feeds_unavailable_jupiter_fallback'};
+      } catch (fallbackError) {
+        return {data: null, reason: `financial_data_unavailable:${fallbackError.message || fallbackError.name}`};
+      }
     }
   }
 }
@@ -579,10 +645,13 @@ export function buildMarketEvidence({
   now = () => Date.now(),
   proposedNotionalUsd = DEFAULT_PROPOSED_NOTIONAL_USD,
 } = {}) {
-  const text = [market?.question, market?.eventTitle, market?.rules?.join(' '), market?.eventTitle].filter(Boolean).join(' ');
+  const text = [market?.question, market?.eventTitle, market?.rules?.join(' ')].filter(Boolean).join(' ');
   const temporal = computeTemporal(market, {now: now(), text});
   const path = detectPathDependence(text);
-  const parsed = extractStrikes(text);
+  // Contract titles identify the traded threshold. Rules contain calendar
+  // dates and candle durations that must not override a title strike.
+  const titleStrikes = extractStrikes(market?.question || market?.eventTitle || '');
+  const parsed = titleStrikes.kind === 'none' ? extractStrikes(text) : titleStrikes;
   const at = now();
   const fetchedAt = data?.fetchedAt || null;
   const ageMs = fetchedAt ? at - Date.parse(fetchedAt) : null;
@@ -595,7 +664,10 @@ export function buildMarketEvidence({
     : null;
   const volatility = data?.volatility?.d30Annualized ?? data?.volatility?.d7Annualized ?? data?.volatility?.h24Annualized ?? null;
   const windowStartMs = temporal.observationWindow?.start ? Date.parse(temporal.observationWindow.start) : null;
-  const triggered = path.pathDependent ? pathTriggered({dailyCandles: data?.candles?.daily, hourlyCandles: data?.candles?.hourly, strikes, windowStart: Number.isFinite(windowStartMs) ? windowStartMs : null, now: at}) : {};
+  // Coinbase candles support historical analysis but cannot prove a contract
+  // whose resolution rules explicitly require Binance candles has triggered.
+  const resolutionVenueMatches = data?.provider === 'binance-spot' || !/binance/i.test(market?.rules?.join(' ') || '');
+  const triggered = path.pathDependent && resolutionVenueMatches ? pathTriggered({dailyCandles: data?.candles?.daily, hourlyCandles: data?.candles?.hourly, strikes, windowStart: Number.isFinite(windowStartMs) ? windowStartMs : null, now: at}) : {};
   const alreadyTriggeredByStrike = Object.fromEntries(Object.entries(triggered).map(([key, value]) => [key, Boolean(value)]));
   const quant = Number.isFinite(spot) && strikes.length
     ? buildQuantBlock({
@@ -651,7 +723,7 @@ export function buildMarketEvidence({
       candleCoverage: {
         dailyDays: data?.candles?.daily?.length || 0,
         hourlyHours: data?.candles?.hourly?.length || 0,
-        note: 'Already-triggered is checked only within the fetched candle window.',
+        note: resolutionVenueMatches ? 'Already-triggered is checked only within the fetched candle window.' : 'Historical candles are from a different venue; they cannot prove a Binance-resolved threshold was touched.',
       },
     },
     microstructure,
@@ -662,8 +734,8 @@ export function buildMarketEvidence({
       fetchedAt,
       kind: stale ? 'stale' : 'live',
       keyless: true,
-      degraded: Boolean(data.degraded),
-      candleProvider: data.provider === 'binance-spot' ? 'binance-klines' : null,
+      degraded: Boolean(data.degraded || (data.provider !== 'binance-spot' && /binance/i.test(market?.rules?.join(' ') || ''))),
+      candleProvider: data.provider === 'binance-spot' ? 'binance-klines' : data.provider === 'coinbase-exchange-spot' ? 'coinbase-exchange-candles' : null,
     } : {provider: asset ? 'unavailable' : 'not_required', kind: 'unavailable', fetchedAt: null},
     freshness: {ageMs, stale, maxAgeMs: SPOT_MAX_AGE_MS, candleCounts: data?.candleCounts || {hourly: 0, daily: 0}},
   };

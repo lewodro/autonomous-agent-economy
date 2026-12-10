@@ -179,9 +179,10 @@ export function forecastUserPrompt(profile, observation) {
 
 function cleanList(value, maxItems, maxLength) {
   const list = Array.isArray(value) ? value : [];
-  if (list.length > maxItems) throw new Error('Too many list items');
-  if (list.some(item => typeof item !== 'string' || item.length > maxLength)) throw new Error('Invalid list item');
-  return list.map(item => item.trim().replace(/\s+/g, ' ').slice(0, maxLength)).filter(Boolean).slice(0, maxItems);
+  if (list.length > 20) throw new Error('Too many list items');
+  return list.filter(item => typeof item === 'string')
+    .map(item => item.trim().replace(/\s+/g, ' ').slice(0, maxLength))
+    .filter(Boolean).slice(0, maxItems);
 }
 
 /**
