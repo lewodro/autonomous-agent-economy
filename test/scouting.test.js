@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {emptyScoutState,loadScoutState,parseScoutState,saveScoutState,scoutRecord,settleScouts,toggleScoutPick,SCOUT_LIMIT} from '../web/dist/world/scouting.js';
+import {emptyScoutState,loadScoutState,parseScoutState,saveScoutState,scoutButtonState,scoutRecord,settleScouts,toggleScoutPick,SCOUT_LIMIT} from '../web/dist/world/scouting.js';
 
 const pick=(id,name=id.toUpperCase())=>({agentId:id,name});
 
@@ -26,6 +26,16 @@ test('settlement uses the authoritative placements exactly once',()=>{
   const settled=settleScouts(state,'survival-7-1',new Map([['agent-1',5]]));
   assert.deepEqual(settled.stats,state.stats,'the same match cannot count twice');
   assert.equal(toggleScoutPick(state,'survival-7-1',pick('agent-4')),state,'a settled match rejects new picks');
+});
+
+test('the scout control never invites a pick for an eliminated agent or a settled match',()=>{
+  const live=scoutRecord(emptyScoutState(),'survival-7-1');
+  assert.deepEqual(scoutButtonState('alive',live,false),{label:'SCOUT',disabled:false});
+  assert.deepEqual(scoutButtonState('eliminated',live,false),{label:'ELIMINATED',disabled:true});
+  const full={...live,picks:[{agentId:'a',name:'A'},{agentId:'b',name:'B'},{agentId:'c',name:'C'}]};
+  assert.deepEqual(scoutButtonState('alive',full,false),{label:'PICKS FULL',disabled:true});
+  assert.deepEqual(scoutButtonState('alive',full,true),{label:'REMOVE PICK',disabled:false});
+  assert.deepEqual(scoutButtonState('alive',{...live,finished:true},false),{label:'SCOUTING CLOSED',disabled:true});
 });
 
 test('a missing placement is recorded honestly as unknown rather than guessed',()=>{

@@ -2,7 +2,7 @@ import { HttpArenaGateway, type AgentProfile, type ArenaRoom, type ArenaStatisti
 import { acceptsSurvivalUpdate, loadSurvivalSnapshot, SurvivalRenderer, hitTest, type Selection, type SurvivalEvent, type SurvivalSnapshot } from './survival.js';
 import { loadFollowing, saveFollowing, toggleFollowing } from './following.js';
 import { loadPreferences, publishGameplay, publishPreference, syncGameplayProfile } from './gameplay-profile.js';
-import { SCOUT_LIMIT, loadScoutState, saveScoutState, scoutRecord, settleScouts, toggleScoutPick } from './scouting.js';
+import { SCOUT_LIMIT, loadScoutState, saveScoutState, scoutButtonState, scoutRecord, settleScouts, toggleScoutPick } from './scouting.js';
 const gateway=new HttpArenaGateway(),rooms=document.getElementById('rooms')!,status=document.getElementById('lobby-status')!,agents=document.getElementById('arena-agents')!;
 const survivalView=document.getElementById('survival-view')!,roomsView=document.getElementById('rooms-view')!;
 const survivalRoster=document.getElementById('survival-roster')!,survivalResult=document.getElementById('survival-result')!,survivalScout=document.getElementById('survival-scout')!;
@@ -282,7 +282,7 @@ function agentLiveLabel(id:string):string{
 }
 function renderFollowing():void{
   const ids=[...followed];
-  followingStatus.textContent=ids.length?`${ids.length} followed · stored in this browser`:'No agents followed yet.';
+  followingStatus.textContent=ids.length?`${ids.length} followed · local, synced when signed in`:'No agents followed yet.';
   followingEmpty.hidden=ids.length>0;followingList.hidden=ids.length===0;
   const signature=ids.map(id=>`${id}:${agentLiveLabel(id)}`).join('|');
   if(signature===followingSignature)return;
@@ -361,9 +361,9 @@ function paintSurvival():void{
     const follow=document.createElement('button');follow.type='button';follow.className='agent-card__follow';follow.dataset.followId=a.id;follow.dataset.followName=a.name;
     paintFollowButton(follow,a.id,a.name);
     const scoutRecordNow=scoutRecord(scoutState,snapshot.match_id),picked=scoutRecordNow.picks.some(pick=>pick.agentId===a.id);
+    const scoutStateNow=scoutButtonState(a.status,scoutRecordNow,picked);
     const scout=document.createElement('button');scout.type='button';scout.className='survival-scout-button';scout.dataset.scoutId=a.id;
-    scout.textContent=scoutRecordNow.finished?'SCOUTING CLOSED':picked?'REMOVE PICK':scoutRecordNow.picks.length>=SCOUT_LIMIT?'PICKS FULL':'SCOUT';
-    scout.disabled=scoutRecordNow.finished||(!picked&&scoutRecordNow.picks.length>=SCOUT_LIMIT);
+    scout.textContent=scoutStateNow.label;scout.disabled=scoutStateNow.disabled;
     document.getElementById('survival-inspector-body')!.append(follow,scout);
   }else if(selection?.kind==='fight'){
     const e=snapshot.engagements.find(f=>f.id===selection!.id);if(!e){selection=undefined;return;}
