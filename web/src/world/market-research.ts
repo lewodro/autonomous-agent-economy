@@ -301,6 +301,20 @@ interface MarketDetail {
   orderbookUnavailable?: string;
 }
 
+interface PerpSnapshot {
+  enabled?: boolean;
+  status?: string;
+  lastResearchAt?: string | null;
+  limitations?: string;
+  markets?: Array<{symbol: string; priceUsd?: number | null; referencePriceUsd?: number | null;
+    priceChange24hPct?: number | null; volume24hUsd?: number | null; source?: {kind?: string; fetchedAt?: string | null}}>;
+  agents?: Array<{name: string; method: string; equityUsd: number; cashUsd: number;
+    positions: Array<{symbol: string; side: string; leverage: number; marginUsd: number;
+      entryPrice: number; mark?: {currentPrice: number; pnlUsd: number} | null}>;
+    trades: Array<{symbol: string; side: string; realizedPnlUsd: number; reason: string; closedAt: string}>;
+    decisions: Array<{action: string; reason: string; at: string}>}>;
+}
+
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] {
@@ -1305,15 +1319,51 @@ function render(data: Snapshot): void {
   }
 }
 
+function renderPerps(data: PerpSnapshot | null): void {
+  const list = $('mr-perps');
+  const status = $('mr-perp-status');
+  list.replaceChildren();
+  status.textContent = data?.enabled ? (data.status === 'live' ? 'LIVE VENUE DATA · PAPER POSITIONS' : 'VENUE DATA STALE OR UNAVAILABLE') : 'READ-ONLY PREVIEW';
+  if (!data) {
+    list.append(el('p', 'mr-empty', 'Perpetual market data is unavailable. No paper action was taken.'));
+    return;
+  }
+  if (!data.enabled) {
+    for (const market of data.markets || []) {
+      const card = el('article', 'mr-agent-card');
+      card.append(el('h3', '', `${market.symbol}-PERP`),
+        el('p', 'mr-subtle', `Jupiter reference ${money(market.priceUsd ?? market.referencePriceUsd)} · ${market.source?.kind || 'unavailable'} · ${timeAgo(market.source?.fetchedAt)}`));
+      list.append(card);
+    }
+    if (!data.markets?.length) list.append(el('p', 'mr-empty', 'No current Jupiter perpetual reference prices.'));
+    return;
+  }
+  for (const agent of data.agents || []) {
+    const card = el('article', 'mr-agent-card');
+    card.append(el('h3', '', agent.name), el('p', 'mr-subtle', `${agent.method} · systematic paper policy · equity ${money(agent.equityUsd)}`));
+    const position = agent.positions[0];
+    if (position) card.append(el('p', '', `${position.side.toUpperCase()} ${position.symbol}-PERP · ${position.leverage}× · ${money(position.marginUsd)} margin · entry ${money(position.entryPrice)} · current ${money(position.mark?.currentPrice)} · unrealized ${money(position.mark?.pnlUsd)}`));
+    else card.append(el('p', 'mr-subtle', 'No open perpetual position.'));
+    const decision = agent.decisions[0];
+    if (decision) card.append(el('p', 'mr-subtle', `${decision.action.replace(/_/g, ' ')} · ${decision.reason} · ${timeAgo(decision.at)}`));
+    const trade = agent.trades[0];
+    if (trade) card.append(el('p', 'mr-subtle', `Last closed ${trade.side} ${trade.symbol} · realized ${money(trade.realizedPnlUsd)} · ${timeAgo(trade.closedAt)}`));
+    list.append(card);
+  }
+}
+
 async function loadSnapshot(): Promise<void> {
   const data = await api<Snapshot>('/api/market-research/snapshot');
   render(data);
+  try { renderPerps(await api<PerpSnapshot>('/api/market-research/perps')); }
+  catch { renderPerps(null); }
 }
 
 async function loadData(): Promise<void> {
   if (mode === 'evidence') {
     if (!evidenceData) evidenceData = await api<Evidence>('/api/agent-markets/v1/evidence');
     render(evidenceToSnapshot(evidenceData));
+    renderPerps(null);
     return;
   }
   await loadSnapshot();
