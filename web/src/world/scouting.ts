@@ -64,6 +64,12 @@ export function saveScoutState(state: ScoutState, storage: ScoutStorage | null =
 export function scoutRecord(state: ScoutState, matchId: string): ScoutRecord {
   return state.matches[matchId] ?? { matchId, picks: [], finished: false, results: [], score: 0 };
 }
+/** Inspector button state. Eliminated agents already have a result, so they cannot be scouted. */
+export function scoutButtonState(status: string, record: ScoutRecord, picked: boolean): { label: string; disabled: boolean } {
+  const eliminated = status !== 'alive';
+  const label = eliminated ? 'ELIMINATED' : record.finished ? 'SCOUTING CLOSED' : picked ? 'REMOVE PICK' : record.picks.length >= SCOUT_LIMIT ? 'PICKS FULL' : 'SCOUT';
+  return { label, disabled: eliminated || record.finished || (!picked && record.picks.length >= SCOUT_LIMIT) };
+}
 /** Toggle one pick for the current match. Finished matches are immutable. */
 export function toggleScoutPick(state: ScoutState, matchId: string, pick: ScoutPick): ScoutState {
   if (!SAFE_AGENT.test(matchId) || !SAFE_AGENT.test(pick.agentId) || !pick.name || pick.name.length > 48) return state;
