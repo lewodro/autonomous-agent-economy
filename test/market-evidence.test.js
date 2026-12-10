@@ -41,7 +41,7 @@ function fixtures({now = Date.UTC(2026, 11, 8, 12)} = {}) {
   }};
 }
 
-function fakeFetch({now = Date.UTC(2026, 11, 8, 12), failBinance = false, failJupiter = false} = {}) {
+function fakeFetch({now = Date.UTC(2026, 11, 8, 12), failBinance = false, failCoinbase = true, failJupiter = false} = {}) {
   const data = fixtures({now});
   return async url => {
     const requestUrl = typeof url === 'string' ? url : url instanceof URL ? url.href : url.url;
@@ -51,6 +51,14 @@ function fakeFetch({now = Date.UTC(2026, 11, 8, 12), failBinance = false, failJu
       if (parsedUrl.pathname === '/api/v3/ticker/24hr') return {ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode(JSON.stringify(data.ticker)).buffer};
       if (parsedUrl.searchParams.get('interval') === '1h') return {ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode(JSON.stringify(data.hourly)).buffer};
       if (parsedUrl.searchParams.get('interval') === '1d') return {ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode(JSON.stringify(data.daily)).buffer};
+    }
+    if (parsedUrl.origin === 'https://api.exchange.coinbase.com') {
+      if (failCoinbase) throw new Error('coinbase down');
+      const encode = value => ({ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode(JSON.stringify(value)).buffer});
+      if (parsedUrl.pathname.endsWith('/ticker')) return encode({price: '50000', time: new Date(now).toISOString()});
+      if (parsedUrl.pathname.endsWith('/stats')) return encode({open: '49400', high: '51000', low: '48000', volume: '25000'});
+      const candles = parsedUrl.searchParams.get('granularity') === '3600' ? data.hourly : data.daily;
+      return encode(candles.map(row => [row[0] / 1000, Number(row[3]), Number(row[2]), Number(row[1]), Number(row[4]), Number(row[5])]).reverse());
     }
     if (parsedUrl.origin === 'https://api.jup.ag' && parsedUrl.pathname === '/price/v3') {
       if (failJupiter) throw new Error('jupiter down');
@@ -105,6 +113,26 @@ test('detects BTC/ETH/SOL and extracts dollar strikes without matching dates or 
 
   const duration = extractStrikes('Will SOL reach $150 within 24 hours in 2026?');
   assert.deepEqual(duration.strikes.map(strike => strike.value), [150], '24 and 2026 are not strikes');
+
+  const smallStrike = extractStrikes('What price will Solana hit in 2026? — ↓ 40');
+  assert.deepEqual(smallStrike.strikes.map(strike => strike.value), [40]);
+  assert.equal(smallStrike.strikes[0].direction, 'below');
+  assert.deepEqual(extractStrikes('Binance 1-minute candle').strikes, []);
+});
+
+test('market title strike takes precedence over numeric resolution rules', () => {
+  const evidence = buildMarketEvidence({
+    market: {
+      question: 'What price will Solana hit in 2026? — ↓ 40',
+      rules: ['Resolves using Binance 1-minute candles and a $1,000,000 volume threshold.'],
+      closeTime: Date.UTC(2027, 0, 1, 5) / 1000,
+    },
+    asset: FINANCIAL_ASSETS.find(asset => asset.symbol === 'SOL'),
+    data: {spot: 61, fetchedAt: new Date(Date.UTC(2026, 11, 9, 12)).toISOString()},
+    now: () => Date.UTC(2026, 11, 9, 12),
+  });
+  assert.equal(evidence.strike.primary.value, 40);
+  assert.equal(evidence.strike.primary.direction, 'below');
 });
 
 test('temporal reasoning reports exact hours and year-end expiry instead of assuming a full year', () => {
@@ -201,7 +229,21 @@ test('falls back to Jupiter price honestly and marks the snapshot incomplete', a
   assert.equal(evidence.spot.priceUsd, 50_000);
   assert.equal(evidence.volatility.d30Annualized, null);
   assert.equal(evidence.candles.daily.length, 0);
-  assert.equal(evidence.reason, 'binance_unavailable_jupiter_fallback');
+  assert.equal(evidence.reason, 'historical_feeds_unavailable_jupiter_fallback');
+  assert.equal(evidence.source.degraded, true);
+});
+
+test('Coinbase fallback supplies real candles without claiming Binance resolution evidence', async () => {
+  const now = Date.UTC(2026, 11, 8, 12);
+  const evidence = await new MarketEvidenceCollector({fetchImpl: fakeFetch({now, failBinance: true, failCoinbase: false}), now: () => now}).collect({market: btcMarket()});
+  assert.equal(evidence.complete, true);
+  assert.equal(evidence.spot.provider, 'coinbase-exchange-spot');
+  assert.equal(evidence.source.candleProvider, 'coinbase-exchange-candles');
+  assert.equal(evidence.candles.daily.length, 60);
+  assert.ok(evidence.volatility.d30Annualized > 0);
+  assert.equal(evidence.strike.primary.value, 40_000);
+  assert.equal(evidence.pathDependent.alreadyTriggered, false);
+  assert.match(evidence.pathDependent.candleCoverage.note, /different venue/);
   assert.equal(evidence.source.degraded, true);
 });
 
