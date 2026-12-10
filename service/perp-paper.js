@@ -4,13 +4,13 @@
  * This is intentionally separate from `paper-trading.js`, which tracks binary
  * YES/NO prediction-market positions. A perpetual position here is a leveraged
  * long or short on an asset price (SOL / BTC / ETH) referenced from Jupiter's
- * Solana price feed. There is no order signing, no funding, no liquidation
- * engine, no real-money execution and no claim of perp-specific mark price or
- * funding rate; the reference price comes from Jupiter Price API with explicit
- * provenance. Liquidation shown is a simplified isolated estimate with no fees.
+ * Solana price feed. The optional ledger uses Jupiter Perps market and pool
+ * observations for simulated fills. There is no order signing, funding, or
+ * real-money execution. Liquidation is a sampled isolated-margin approximation.
  */
 
 export const JUPITER_PRICE_BASE_URL = 'https://api.jup.ag/price/v3';
+export const JUPITER_PERPS_BASE_URL = 'https://perps-api.jup.ag/v1';
 
 export const JUPITER_PERP_MARKETS = Object.freeze([
   // Solana native + wrapped BTC/ETH price mints verified against Jupiter Price v3.
@@ -144,4 +144,49 @@ export function evaluatePaperPerp(position, currentPrice) {
     returnOnMarginPct: round((pnlUsd / margin) * 100, 4),
     liquidated: rawPnl <= -margin,
   };
+}
+
+/** Official Jupiter Perps market and pool observations; no transactions. */
+export async function fetchJupiterPerpMarkets({fetchImpl = globalThis.fetch, markets = JUPITER_PERP_MARKETS, now = () => Date.now()} = {}) {
+  const fetchedAt = new Date(now()).toISOString();
+  const rows = await Promise.all(markets.map(async market => {
+    const read = async (path, limit = 32_768) => {
+      const response = await fetchImpl(`${JUPITER_PERPS_BASE_URL}${path}?mint=${market.priceMint}`, {
+        headers: {Accept: 'application/json'}, signal: AbortSignal.timeout(12_000),
+      });
+      if (!response.ok) throw new Error(`Jupiter Perps returned HTTP ${response.status}`);
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      if (bytes.byteLength > limit) throw new Error('Jupiter Perps response exceeded limit');
+      return JSON.parse(new TextDecoder().decode(bytes));
+    };
+    try {
+      const [stats, pool] = await Promise.all([read('/market-stats'), read('/pool-info')]);
+      const price = Number(stats?.price);
+      const volume = Number(stats?.volume);
+      if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(volume) || volume < 0) throw new Error('Invalid Jupiter Perps market stats');
+      const number = value => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value)) ? Number(value) : null;
+      return {
+        symbol: market.symbol, venueSymbol: market.venueSymbol, priceUsd: round(price),
+        priceChange24hPct: number(stats.priceChange24H),
+        high24hUsd: number(stats.priceHigh24H), low24hUsd: number(stats.priceLow24H),
+        volume24hUsd: round(volume, 2),
+        pool: {
+          longAvailableLiquidity: number(pool.longAvailableLiquidity),
+          shortAvailableLiquidity: number(pool.shortAvailableLiquidity),
+          longBorrowRatePercent: number(pool.longBorrowRatePercent),
+          shortBorrowRatePercent: number(pool.shortBorrowRatePercent),
+          openFeePercent: number(pool.openFeePercent),
+        },
+        source: {kind: 'live', provider: 'jupiter-perps-api', fetchedAt,
+          marketStatsUrl: `${JUPITER_PERPS_BASE_URL}/market-stats?mint=${market.priceMint}`,
+          poolInfoUrl: `${JUPITER_PERPS_BASE_URL}/pool-info?mint=${market.priceMint}`,
+          upstreamQuoteTimestamp: null},
+      };
+    } catch (error) {
+      return {symbol: market.symbol, venueSymbol: market.venueSymbol, priceUsd: null,
+        source: {kind: 'unavailable', provider: 'jupiter-perps-api', fetchedAt, errorCode: error?.code || error?.name || 'UNAVAILABLE'}};
+    }
+  }));
+  return {kind: rows.some(row => row.source.kind === 'live') ? 'live' : 'unavailable', fetchedAt, markets: rows,
+    claims: {perpVenuePrice: true, fundingRate: false, openInterest: false, executableQuote: false, realMoney: false}};
 }
