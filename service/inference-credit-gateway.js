@@ -163,6 +163,22 @@ export class InferenceCreditGateway{
     return result.rows.map(row=>({...row,credits:Number(row.credits)}));
   }
 
+  /** Idempotency lookups for a bounded award run, keyed by request id. */
+  async promotionGrantsByRequestIds(requestIds=[]){
+    const ids=[...new Set((Array.isArray(requestIds)?requestIds:[]).filter(id=>typeof id==='string'&&REQUEST_ID.test(id)))].slice(0,50);
+    if(!this.config.enabled||ids.length===0)return new Map();
+    const result=await this.store.pool.query('select id,account_key,credits,reason,actor,request_id,created_at from world_inference_promo_grants where request_id=any($1::text[])',[ids]);
+    return new Map(result.rows.map(row=>[row.request_id,{...row,credits:Number(row.credits)}]));
+  }
+
+  /** Total promotional credits already granted per account, keyed by account key. */
+  async promotionAccountTotals(accountKeys=[]){
+    const keys=[...new Set((Array.isArray(accountKeys)?accountKeys:[]).filter(key=>typeof key==='string'&&key.startsWith('clerk:')))].slice(0,50);
+    if(!this.config.enabled||keys.length===0)return new Map();
+    const result=await this.store.pool.query('select account_key,coalesce(sum(credits),0)::bigint total from world_inference_promo_grants where account_key=any($1::text[]) group by account_key',[keys]);
+    return new Map(result.rows.map(row=>[row.account_key,Number(row.total)]));
+  }
+
   async createReservation(identity,requestId){
     const reserve=this.reservationCredits();
     if(!Number.isSafeInteger(reserve)||reserve<1)throw new Error('Inference reservation exceeds supported integer precision');

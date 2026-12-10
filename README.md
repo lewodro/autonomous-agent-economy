@@ -61,6 +61,21 @@ Visitors can also run private experiments. Each browser session has its own sele
 
 The current system agents use deterministic strategies and structured memory. This repository does not present them as LLM-driven characters. Model integrations are separate, reviewable boundaries; model output cannot declare a winner or authorize a payment.
 
+## Experiment: developer-funded inference grind league
+
+Last Seat runs a small, deliberately bounded experiment: the developer funds hosted-inference credits for the players who grind the shared world best and longest. It is a reward for playing, not an investment, token sale or cash payout.
+
+- **What winners receive:** spend-only promotional inference credits, usable in the hosted Inference Desk. They are not SOL, not a token, not transferable and never payout-eligible.
+- **Who can win:** signed-in players whose persisted world activity meets the operator's thresholds for play time, recency and farming actions (harvests plus sales). Guest accounts are not eligible because there is no durable signed-in identity to credit.
+- **How ranking works:** a transparent weighted score over persisted `seconds_played`, XP, harvests, sales and credits earned from sales. The console shows the exact weights and an overall board plus "longest online", "best grinders" and "harvest" boards.
+- **Who pays:** the developer, through the existing operator-funded promotional inference budget. There is no treasury spend, token mint, wallet signature or mainnet transaction in this experiment.
+- **Idempotency and caps:** each award run has a deterministic run id, and every grant is unique per player and run. The existing global promotional budget and per-account promotional cap still apply.
+- **Honest limits:** the league uses lifetime counters plus a recency gate because the world does not persist a per-day play-time ledger. It can be paused at any time and is not a promise of future rewards.
+
+The public standings are available at `/api/economy/grind` and appear on the Blockchain House economy desk. Operators configure and preview award runs at `/operator/economy`; nothing is granted until the operator explicitly confirms a run.
+
+To activate it in a deployment, the operator first enables hosted inference (`WORLD_INFERENCE_CREDITS_ENABLED=1` plus a server-side provider key), funds the promotional budget and per-account cap, enables the experiment under `experiment`, and previews a run. Awards remain blocked with an explicit reason until inference, funding, eligible players and caps all line up.
+
 ## Run locally
 
 **Requirements:** Node.js 22 or newer, npm, and Rust 1.89 or newer with Cargo.

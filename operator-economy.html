@@ -55,6 +55,33 @@ body{margin:0;background:#0e1915;color:#e6efe9;font:15px system-ui,sans-serif}ma
 </section>
 
 <section>
+  <h2>Developer-funded inference grind league (experiment)</h2>
+  <p class="muted">Ranks signed-in players by persisted play time, XP and farming actions, then awards spend-only promotional inference credits. The developer funds the existing promotional budget; no token, SOL, wallet signature or payout is involved. Rankings are an experiment and can be paused at any time.</p>
+  <div class="grid">
+    <label><input type="checkbox" id="grind-enabled"> Enable league awards</label>
+    <label>Winners per run<input id="grind-top-n" inputmode="numeric"></label>
+    <label>Minimum seconds played<input id="grind-min-seconds" inputmode="numeric"></label>
+    <label>Active within days<input id="grind-active-days" inputmode="numeric"></label>
+    <label>Minimum harvest + sale actions<input id="grind-min-actions" inputmode="numeric"></label>
+    <label>Top prize (credits)<input id="grind-reward" inputmode="numeric"></label>
+    <label>Rank decay (basis points)<input id="grind-decay" inputmode="numeric"></label>
+  </div>
+  <div class="grid">
+    <label>Weight · seconds played<input id="grind-w-seconds" inputmode="numeric"></label>
+    <label>Weight · XP<input id="grind-w-xp" inputmode="numeric"></label>
+    <label>Weight · harvests<input id="grind-w-harvested" inputmode="numeric"></label>
+    <label>Weight · sales<input id="grind-w-sold" inputmode="numeric"></label>
+    <label>Weight · credits from sales<input id="grind-w-credits" inputmode="numeric"></label>
+  </div>
+  <div class="actions"><button id="save-grind">SAVE GRIND SETTINGS</button><span id="grind-settings-result" class="muted"></span></div>
+  <div class="grid">
+    <label>Run id (deterministic, idempotent)<input id="grind-run" placeholder="grind-2026-12-10"></label>
+  </div>
+  <div class="actions"><button id="preview-grind" class="secondary">PREVIEW AWARDS</button><button id="award-grind">CONFIRM AND AWARD CREDITS</button><a href="/api/economy/grind" target="_blank" rel="noopener">Public leaderboard JSON</a><span id="grind-result" class="muted"></span></div>
+  <div id="grind-output"></div>
+</section>
+
+<section>
   <h2>Holder snapshot and SOL reward preview</h2>
   <p class="muted">Snapshots are read-only RPC scans. A token account is never a recipient; only its owner wallet is eligible. Every batch is stored as PREVIEW_ONLY or CANCELLED.</p>
   <div class="grid">
@@ -221,6 +248,80 @@ function settingsPatch(){
     controls:{emergency_paused:Boolean($('#control-emergency')?.checked),paused:Object.fromEntries([...document.querySelectorAll('#controls input[data-product]')].map(box=>[box.dataset.product,box.checked]))},
   };
 }
+function fillGrind(experiment){
+  $('#grind-enabled').checked=Boolean(experiment.enabled);
+  $('#grind-top-n').value=experiment.top_n;
+  $('#grind-min-seconds').value=experiment.min_seconds_played;
+  $('#grind-active-days').value=experiment.active_within_days;
+  $('#grind-min-actions').value=experiment.min_grind_actions;
+  $('#grind-reward').value=experiment.reward_credits;
+  $('#grind-decay').value=experiment.rank_decay_bps;
+  $('#grind-w-seconds').value=experiment.weights.seconds_played;
+  $('#grind-w-xp').value=experiment.weights.xp;
+  $('#grind-w-harvested').value=experiment.weights.harvested;
+  $('#grind-w-sold').value=experiment.weights.sold;
+  $('#grind-w-credits').value=experiment.weights.credits_from_sales;
+  if(!$('#grind-run').value)$('#grind-run').value=`grind-${new Date().toISOString().slice(0,10)}`;
+}
+function grindPatch(){
+  return {experiment:{
+    enabled:Boolean($('#grind-enabled').checked),
+    top_n:Number($('#grind-top-n').value||1),
+    min_seconds_played:Number($('#grind-min-seconds').value||0),
+    active_within_days:Number($('#grind-active-days').value||1),
+    min_grind_actions:Number($('#grind-min-actions').value||0),
+    reward_credits:Number($('#grind-reward').value||1),
+    rank_decay_bps:Number($('#grind-decay').value||1000),
+    weights:{
+      seconds_played:Number($('#grind-w-seconds').value||0),
+      xp:Number($('#grind-w-xp').value||0),
+      harvested:Number($('#grind-w-harvested').value||0),
+      sold:Number($('#grind-w-sold').value||0),
+      credits_from_sales:Number($('#grind-w-credits').value||0),
+    },
+  }};
+}
+function grindAwardStatus(award){
+  if(award.existing_grant)return 'already awarded';
+  if(award.cap_blocked)return 'per-account cap reached';
+  return 'pending';
+}
+function renderGrind(data){
+  const output=$('#grind-output');output.replaceChildren();
+  const plan=data.plan||{};
+  const leaderboard=data.leaderboard||plan;
+  const rules=plan.rules||leaderboard.rules||{};
+  output.append(el('p',`Eligible signed-in players: ${leaderboard.eligible_count??0} · excluded: ${leaderboard.excluded_count??0} · prize ladder ${(plan.schedule||leaderboard.rewards||[]).join(' / ')||'not configured'} credits`));
+  if(plan.promotion)output.append(el('p',`Promotional budget: ${plan.promotion.granted_credits} of ${plan.promotion.budget_credits} credits granted · ${plan.promotion.remaining_credits} remaining · per-account cap ${plan.promotion.per_account_cap}`));
+  if(plan.blockers?.length){for(const blocker of plan.blockers){const item=el('p',`BLOCKED · ${blocker.code}: ${blocker.message}`);item.className='warn';output.append(item);}}
+  if(plan.run_id)output.append(el('p',`Run ${plan.run_id} · pending ${plan.pending_credits} credits · ${plan.executable?'READY':'NOT READY'}`));
+  const boards=leaderboard.boards||plan.boards||{};
+  const renderBoard=(title,entries)=>{
+    const heading=el('h3',title);output.append(heading);
+    if(!entries?.length){output.append(el('p','No eligible players yet.'));return;}
+    for(const entry of entries){
+      const item=document.createElement('div');item.className='row';
+      item.append(el('strong',`#${entry.rank} ${entry.display_name} · ${entry.score} score · ${entry.seconds_played}s played · ${entry.xp} XP`));
+      item.append(el('div',`${entry.harvested} harvests · ${entry.sold} sales · level ${entry.level}`));
+      output.append(item);
+    }
+  };
+  renderBoard('Overall board',boards.overall);
+  renderBoard('Longest online',boards.longest);
+  renderBoard('Best grinders',boards.best);
+  if(plan.awards?.length){
+    output.append(el('h3','Award plan'));
+    for(const award of plan.awards){
+      const item=document.createElement('div');item.className='row';
+      item.append(el('strong',`#${award.rank} ${award.display_name} · ${award.reward_credits} credits · ${grindAwardStatus(award)}`));
+      item.append(el('code',`${award.account_key} · ${award.request_id}`));
+      output.append(item);
+    }
+  }
+}
+async function loadGrind(){
+  try{renderGrind(await api('/api/operator/economy/grind'));}catch(error){$('#grind-output').textContent=error.message;}
+}
 
 function renderInference(data){
   const summary=$('#inference-summary');summary.replaceChildren();
@@ -304,10 +405,10 @@ function renderReadiness(data){
 
 async function load(){
   current=await api('/api/operator/economy');
-  renderStatus(current);fillSettings(current.settings);renderControls(current.settings,current.effective.flags);
+  renderStatus(current);fillSettings(current.settings);fillGrind(current.settings.experiment);renderControls(current.settings,current.effective.flags);
   renderInference({enabled:current.inference.enabled,model:current.effective.inference.model,budgets:current.effective.inference,summary:current.inference.summary||{},grants:current.inference.grants||[],review_requests:current.inference.review_requests||[]});
   renderBatches(current.rewards.batches||[]);renderRevenue(current.revenue);renderReadiness(current);
-  await Promise.all([loadAudit(),loadInference()]);
+  await Promise.all([loadAudit(),loadInference(),loadGrind()]);
 }
 async function loadInference(){
   try{const data=await api('/api/operator/economy/inference');renderInference(data);}catch(error){$('#inference-summary').textContent=error.message;}
@@ -317,7 +418,10 @@ async function loadAudit(){
 }
 
 $('#save-controls').onclick=async()=>{const button=$('#save-controls');button.disabled=true;try{const patch=settingsPatch();const result=await api('/api/operator/economy/settings',{controls:patch.controls});$('#controls-result').textContent='Saved. Effective status reloaded.';await load();}catch(error){$('#controls-result').textContent=error.message;}finally{button.disabled=false;}};
-$('#save-settings').onclick=async()=>{const button=$('#save-settings');button.disabled=true;try{const patch=settingsPatch();delete patch.controls;await api('/api/operator/economy/settings',patch);$('#settings-result').textContent='Settings saved and applied to the running inference gateway.';await load();}catch(error){$('#settings-result').textContent=error.message;}finally{button.disabled=false;}};
+$('#save-settings').onclick=async()=>{const button=$('#save-settings');button.disabled=true;try{const patch=settingsPatch();delete patch.controls;patch.experiment=grindPatch().experiment;await api('/api/operator/economy/settings',patch);$('#settings-result').textContent='Settings saved and applied to the running inference gateway.';await load();}catch(error){$('#settings-result').textContent=error.message;}finally{button.disabled=false;}};
+$('#save-grind').onclick=async()=>{const button=$('#save-grind');button.disabled=true;try{await api('/api/operator/economy/settings',grindPatch());$('#grind-settings-result').textContent='Grind settings saved. Preview the run before awarding.';await load();}catch(error){$('#grind-settings-result').textContent=error.message;}finally{button.disabled=false;}};
+$('#preview-grind').onclick=async()=>{const button=$('#preview-grind');button.disabled=true;try{const runId=$('#grind-run').value.trim();renderGrind(await api(`/api/operator/economy/grind${runId?`?run_id=${encodeURIComponent(runId)}`:''}`));$('#grind-result').textContent='Preview only. No credits granted.';}catch(error){$('#grind-result').textContent=error.message;}finally{button.disabled=false;}};
+$('#award-grind').onclick=async()=>{const runId=$('#grind-run').value.trim();if(!runId)return $('#grind-result').textContent='A run id is required.';if(!confirm(`Award promotional inference credits for ${runId}? This is idempotent per player and run.`))return;const button=$('#award-grind');button.disabled=true;try{const result=await api('/api/operator/economy/grind/award',{run_id:runId,confirm:true});$('#grind-result').textContent=`Awarded ${result.awarded.length} players (${result.awarded_credits} credits), ${result.duplicates.length} already done, ${result.failed.length} failed.`;renderGrind(result);await load();}catch(error){$('#grind-result').textContent=error.message;}finally{button.disabled=false;}};
 $('#refresh-inference').onclick=()=>loadInference().catch(error=>{$('#inference-summary').textContent=error.message;});
 $('#grant-promo').onclick=async()=>{const button=$('#grant-promo');button.disabled=true;try{const body={account_key:$('#promo-account').value.trim(),credits:Number($('#promo-credits').value||0),reason:$('#promo-reason').value.trim()};const requestId=$('#promo-request').value.trim();if(requestId)body.request_id=requestId;const result=await api('/api/operator/economy/inference/promotions',body);$('#promo-result').textContent=`Granted ${result.grant.credits} credits${result.duplicate?' (duplicate reused)':''}.`;await loadInference();}catch(error){$('#promo-result').textContent=error.message;}finally{button.disabled=false;}};
 $('#collect-snapshot').onclick=async()=>{const button=$('#collect-snapshot');button.disabled=true;try{const mint=$('#snapshot-mint').value.trim();const result=await api(`/api/operator/economy/rewards/snapshot${mint?`?mint=${encodeURIComponent(mint)}`:''}`);$('#snapshot-json').value=JSON.stringify(result.snapshot);$('#snapshot-result').textContent=`Snapshot: ${result.snapshot.ownerCount??result.snapshot.owners?.length??0} owners, slot ${result.snapshot.slot}.`;}catch(error){$('#snapshot-result').textContent=error.message;}finally{button.disabled=false;}};

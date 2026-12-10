@@ -1,4 +1,14 @@
 interface EconomyProduct { id:string; label:string; preview_enabled:boolean; execution_enabled:boolean; status:string; note:string }
+interface GrindEntry { rank:number; account_ref:string; display_name:string; level:number; score:number; seconds_played:number; xp:number; harvested:number; sold:number }
+interface GrindSnapshot {
+  enabled:boolean;
+  eligible_count:number;
+  excluded_count:number;
+  boards:{ overall:GrindEntry[]; longest:GrindEntry[]; best:GrindEntry[]; harvest:GrindEntry[] };
+  rewards:number[];
+  rules:{ top_n:number; min_seconds_played:number; active_within_days:number; min_grind_actions:number; reward_credits:number; rank_decay_bps:number; credits:string };
+  generated_at:string;
+}
 interface EconomySnapshot {
   generated_at:string;
   labels:{live:string;recorded:string;preview:string;disabled:string};
@@ -7,6 +17,7 @@ interface EconomySnapshot {
   revenue:{ available:boolean; gross_revenue_usd?:string; net_revenue_usd?:string; distributable_usd?:string; pending_verification_micro_usd?:number; onchain_verified_revenue_micro_usd?:number; offchain_recorded_revenue_micro_usd?:number; by_source?:Record<string,{micro_usd:number;pending_micro_usd:number}>; reason?:string };
   rewards:{ available:boolean; execution_disabled:boolean; batches?:Array<{id:string;status:string;recipient_count:number;total_lamports:string;created_at:string}>; reason?:string };
   inference:{ enabled:boolean; model:string|null; promo_budget_credits:number; note:string };
+  grind?:GrindSnapshot;
   jupiter:{ swap:{status:string;execution_in_this_build:boolean}; prediction:{status:string;execution_in_this_build:boolean}; perpetual:{status:string;note:string} };
   payout_execution_enabled:boolean;
 }
@@ -65,6 +76,28 @@ function render(state:EconomySnapshot):void {
     row.append(title,status,note); products.append(row);
   }
 
+  if(state.grind) {
+    const grind=$('economy-grind'); grind.replaceChildren();
+    const heading=document.createElement('p'); heading.className='eyebrow'; heading.textContent='GRIND LEAGUE · EXPERIMENT'; grind.append(heading);
+    grind.append(chip(state.grind.enabled ? 'AWARDS ACTIVE' : 'PREVIEW ONLY', state.grind.enabled ? 'preview' : 'disabled'));
+    grind.append(chip(`${state.grind.eligible_count} ELIGIBLE`, 'preview'));
+    const best=state.grind.boards.overall.slice(0,5);
+    if(best.length) {
+      const title=document.createElement('h3'); title.textContent='TOP GRINDERS'; grind.append(title);
+      for(const entry of best) {
+        const row=document.createElement('div'); row.className='grind-row';
+        const name=document.createElement('span'); name.textContent=`#${entry.rank} ${entry.display_name} · Lv ${entry.level}`;
+        const detail=document.createElement('span'); detail.textContent=`${Math.floor(entry.seconds_played/60)} min · ${entry.xp} XP · ${entry.harvested} harvests`;
+        row.append(name,detail); grind.append(row);
+      }
+    } else {
+      const empty=document.createElement('p'); empty.className='grind-note'; empty.textContent='No signed-in player has met the activity thresholds yet. Farm, harvest and sell in the shared world to enter.'; grind.append(empty);
+    }
+    const note=document.createElement('p'); note.className='grind-note';
+    note.textContent=`Signed-in players are ranked on persisted play time, XP and farming actions. The top ${state.grind.rules.top_n} receive spend-only promotional inference credits from the developer-funded budget — never tokens, SOL or a payout. Active within ${state.grind.rules.active_within_days} days, minimum ${Math.floor(state.grind.rules.min_seconds_played/60)} minutes and ${state.grind.rules.min_grind_actions} harvest/sale actions.`;
+    grind.append(note);
+  }
+
   if(state.revenue.available && state.revenue.by_source) {
     const sources=$('economy-sources'); sources.replaceChildren();
     const sourceHeading=document.createElement('p'); sourceHeading.className='eyebrow'; sourceHeading.textContent='RECOGNISED REVENUE BY SOURCE'; sources.append(sourceHeading);
@@ -81,6 +114,7 @@ function render(state:EconomySnapshot):void {
   addLink('Treasury directory', '/treasury');
   if(state.treasury.public_address) addLink('Inspect treasury on Solscan', `https://solscan.io/account/${encodeURIComponent(state.treasury.public_address)}${state.treasury.network === 'devnet' ? '?cluster=devnet' : ''}`);
   addLink('Inference desk', '/world/inference');
+  addLink('Grind league standings', '/api/economy/grind');
   addLink('Agent Markets research', '/market-research');
 }
 

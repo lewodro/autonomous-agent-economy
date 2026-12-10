@@ -60,6 +60,7 @@ import { publicEconomicFlags, readEconomicFlags } from './service/economy-flags.
 import { RevenueLedger } from './service/revenue-ledger.js';
 import { JUPITER_CAPABILITIES, previewJupiterSwap, previewPredictionMarket, readTradingConfig } from './service/trade-readiness.js';
 import { EconomyOperatorSettings, applyOperatorControls } from './service/economy-operator-settings.js';
+import { InferenceGrindExperiment } from './service/inference-grind-experiment.js';
 import { previewRevenueDistribution } from './service/revenue-distribution-preview.js';
 import { executionReadinessReport, JUPITER_VERIFIED_FACTS, assertExecutionAllowed, buildWalletChallenge, verifyWalletOwnership, validateJupiterOrderForWallet, confirmationPolicy, classifyConfirmation } from './service/non-custodial-execution.js';
 import { readForecastSignerPolicy, validateForecastCommitmentSpend, forecastPublicVerification } from './service/forecast-signer-policy.js';
@@ -203,6 +204,7 @@ const rewardTokenConfig=readRewardTokenConfig();
 const rewardBatches=new RewardDistributionBatchStore({store:worldStore});
 const rewardSnapshotRpcUrl=(()=>{const value=process.env.WORLD_REWARD_SNAPSHOT_RPC_URL;if(!value)return null;try{const url=new URL(value);if(url.protocol!=='https:'||url.username||url.password)return null;return url.href;}catch{return null;}})();
 const economySettings=new EconomyOperatorSettings({store:worldStore,base:{inference:baseInferenceCreditConfig,token:rewardTokenConfig}});
+const grindExperiment=new InferenceGrindExperiment({farm:worldFarm,gateway:inferenceCreditGateway,settings:economySettings});
 const forecastSignerPolicy=readForecastSignerPolicy(process.env);
 function currentEconomicFlags(){return applyOperatorControls(economicFlags,economySettings.settings.controls);}
 function effectiveRewardToken(){return economySettings.effectiveToken(rewardTokenConfig);}
@@ -438,6 +440,7 @@ const server = http.createServer(async (req, res) => {
           treasury:treasury.publicSnapshot(),
           rewards:{available:rewardBatches.available,snapshot_rpc_configured:Boolean(rewardSnapshotRpcUrl),batch_store_available:rewardBatches.available,execution_disabled:true,batches},
           inference:{enabled:Boolean(inferenceConfig.enabled),summary:promotion,grants,review_requests:review,note:'Promotional inference credits are spend-only and never payout-eligible.'},
+          grind:grindExperiment.leaderboard({limit:10}),
           readiness:executionReadinessReport(),
           forecast:{policy:forecastSignerPolicy,mainnet_signing_enabled:false},
           boundaries:{
@@ -526,6 +529,17 @@ const server = http.createServer(async (req, res) => {
         if(!inferenceConfig.enabled)return json(res,503,{error:'Inference-credit gateway is not configured',code:'INFERENCE_DISABLED'});
         await inferenceCreditGateway.resolveAmbiguous(inferenceReview[1],{actor,outcome:inferenceReview[2]==='refund'?'refund':'charge_max'});
         return json(res,200,{ok:true,status:inferenceReview[2]==='refund'?'REFUNDED':'CHARGED_REVIEWED'});
+      }
+      if(route==='/api/operator/economy/grind'){
+        if(req.method!=='GET')return json(res,405,{error:'Method not allowed'});
+        const runId=url.searchParams.get('run_id')||undefined;
+        return json(res,200,{leaderboard:grindExperiment.leaderboard({limit:url.searchParams.get('limit')}),plan:await grindExperiment.plan({runId})});
+      }
+      if(route==='/api/operator/economy/grind/award'){
+        if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
+        const data=await body(req,16_384);
+        const result=await grindExperiment.award({runId:data.run_id,actor,confirm:data.confirm===true});
+        return json(res,200,result);
       }
       if(route==='/api/operator/economy/revenue'){
         if(!revenueLedger.available)return json(res,503,{error:'Postgres-backed revenue accounting is not configured',code:'REVENUE_UNAVAILABLE'});
@@ -1011,6 +1025,13 @@ const server = http.createServer(async (req, res) => {
       if(req.method!=='GET')return json(res,405,{error:'Treasury transparency endpoint is read-only'});
       return json(res,200,treasury.publicSnapshot());
     }
+    if(route==='/api/economy/grind'){
+      if(req.method!=='GET')return json(res,405,{error:'Grind league endpoint is read-only'});
+      const leaderboard=grindExperiment.leaderboard({limit:url.searchParams.get('limit')||10});
+      const inferenceConfig=effectiveInferenceConfig();
+      const awardsActive=Boolean(leaderboard.enabled&&inferenceConfig.enabled&&(inferenceConfig.promoBudgetCredits||0)>0&&!currentEconomicFlags().emergency_paused);
+      return json(res,200,{...leaderboard,enabled:awardsActive,configured:leaderboard.enabled,note:'Spend-only promotional inference credits for signed-in players. Never a token, SOL payout or investment. Rankings use persisted play time, XP and farming actions; the league is an experiment and can be paused.'});
+    }
     if(route==='/api/economy/public'){
       if(req.method!=='GET')return json(res,405,{error:'Economy transparency endpoint is read-only'});
       let revenue=null,rewards=null;
@@ -1029,6 +1050,8 @@ const server = http.createServer(async (req, res) => {
           }))};
         }catch{rewards={available:true,execution_disabled:true,batches:[],counts:{}};}
       }else rewards={available:false,execution_disabled:true,reason:'Postgres-backed reward preview batches are not configured'};
+      const grind=grindExperiment.leaderboard({limit:10});
+      grind.enabled=Boolean(grind.enabled&&effectiveInference.enabled&&(effectiveInference.promoBudgetCredits||0)>0&&!effectiveFlags.emergency_paused);
       return json(res,200,{
         generated_at:new Date().toISOString(),
         labels:{live:'Live read-only data',recorded:'Recorded evidence',preview:'Dry run only',disabled:'Disabled functionality'},
@@ -1037,6 +1060,7 @@ const server = http.createServer(async (req, res) => {
         revenue,
         rewards,
         inference:{enabled:Boolean(effectiveInference.enabled)&&!effectiveFlags.emergency_paused,model:effectiveInference.enabled?effectiveInference.model:null,promo_budget_credits:effectiveInference.promoBudgetCredits||0,promo_per_account_cap:effectiveInference.promoPerAccountCap||0,note:'Internal credits, never tokens or payout entitlements.'},
+        grind:grindExperiment.leaderboard({limit:10}),
         jupiter:JUPITER_CAPABILITIES,
         payout_execution_enabled:Boolean(payoutConfig.enabled&&!payoutConfig.emergencyPause&&!effectiveFlags.emergency_paused),
       });
