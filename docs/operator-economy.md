@@ -19,6 +19,7 @@ validated settings and calls the existing services:
 | Treasury status | `service/treasury.js` |
 | Feature flags and emergency pause | `service/economy-flags.js` plus runtime overrides |
 | Persisted operator settings and audit | `service/economy-operator-settings.js` |
+| Developer-funded inference grind league | `service/inference-grind-experiment.js`, backed by the existing promotional gateway |
 
 ## Persisted settings
 
@@ -38,6 +39,9 @@ Editable groups:
 - `exclusions`: owner wallets, token accounts, treasury address and liquidity
   pool owners. These are merged with deployment-configured exclusions.
 - `controls`: emergency pause and independent per-product pauses.
+- `experiment`: developer-funded inference grind league. Enables awards, sets
+  the winner count, minimum play time, recency window, minimum harvest/sale
+  actions, top prize, rank decay and score weights.
 
 Validation rejects non-integer budgets, a per-account cap larger than the
 global budget, invalid Solana addresses, unsafe token counts and unknown
@@ -72,6 +76,8 @@ pause reports `emergency_paused`. Both force `preview_enabled` and
 | `/api/operator/economy/inference` | GET | Inference budgets, grants and review queue |
 | `/api/operator/economy/inference/promotions` | GET/POST | List or grant promotional credits |
 | `/api/operator/economy/inference/review/{id}/(refund\|charge-max)` | POST | Resolve an ambiguous request through the existing gateway |
+| `/api/operator/economy/grind` | GET | Grind leaderboard plus a dry-run award plan with blockers |
+| `/api/operator/economy/grind/award` | POST | Confirm a deterministic, idempotent award run through the promotional gateway |
 | `/api/operator/economy/revenue` | GET/POST | Revenue summary/events or record an event |
 | `/api/operator/economy/revenue/{id}/verify` | POST | Read-only on-chain receipt verification |
 | `/api/operator/economy/audit` | GET | Settings and reward audit history |
@@ -89,6 +95,31 @@ pause reports `emergency_paused`. Both force `preview_enabled` and
 
 There is no price oracle in this build. Rounding is down to whole lamports. The
 preview never creates a payout, signs, sends or spends treasury funds.
+
+## Developer-funded inference grind league
+
+This is an experiment, not a payout product. `service/inference-grind-experiment.js`
+ranks signed-in (`clerk:`) accounts from persisted world-farm data:
+
+- `seconds_played`, `xp`, `stats.harvested`, `stats.sold` and
+  `stats.credits_from_sales` are combined with operator-editable integer weights.
+- Eligibility also requires `last_seen` inside the active window, minimum play
+  time and a minimum number of harvest plus sale actions.
+- The top N receive a descending prize ladder of promotional inference credits.
+  The top prize is `reward_credits`; each next rank decays by `rank_decay_bps`.
+
+Preview shows the budget, per-account cap, pending credits and explicit blockers
+(`EXPERIMENT_DISABLED`, `INFERENCE_DISABLED`, `PROMOTION_NOT_FUNDED`,
+`NO_ELIGIBLE_PLAYERS`, `INSUFFICIENT_PROMO_BUDGET`, `PER_ACCOUNT_CAP`). Awards
+require `confirm: true`. The run id is deterministic and each grant uses
+`grind-{run_id}-{rank}` as its gateway request id, so retries reuse the existing
+grant instead of double-paying.
+
+Rewards are spend-only promotional inference credits. They are stored separately
+from economic credits and can never become payout-eligible. The experiment reads
+lifetime counters plus a recency gate; the world does not persist a per-day
+play-time ledger. Operators should treat the league as a bounded promotion and
+pause it if activity looks scripted.
 
 ## Boundaries
 

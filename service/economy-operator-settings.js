@@ -16,6 +16,7 @@
  */
 
 import { validPublicKey } from './solana-transaction.js';
+import { defaultExperimentSettings, normalizeExperimentSettings } from './inference-grind-experiment.js';
 
 export const SETTINGS_VERSION = 1;
 export const PRODUCT_IDS = Object.freeze([
@@ -123,6 +124,7 @@ export function defaultSettings({inference, token} = {}) {
     revenue: {reserve_micro_usd: 0},
     exclusions: defaultExclusions(token),
     controls: defaultControls(),
+    experiment: defaultExperimentSettings(),
   };
 }
 
@@ -192,6 +194,7 @@ export function normalizeSettings(input, base = {}) {
     revenue: normalizeRevenue(input.revenue, defaults.revenue),
     exclusions: normalizeExclusions(input.exclusions, defaults.exclusions),
     controls: normalizeControls(input.controls, defaults.controls),
+    experiment: normalizeExperimentSettings(input.experiment, defaults.experiment),
   };
 }
 
@@ -293,7 +296,7 @@ export class EconomyOperatorSettings {
   async update(patch, {actor} = {}) {
     if (typeof actor !== 'string' || !actor) throw Object.assign(new Error('An operator actor is required'), {code: 'INVALID_ACTOR', status: 403});
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw Object.assign(new Error('Settings must be an object'), {code: 'INVALID_ECONOMY_SETTING', status: 400});
-    const allowed = new Set(['inference', 'token', 'revenue', 'exclusions', 'controls']);
+    const allowed = new Set(['inference', 'token', 'revenue', 'exclusions', 'controls', 'experiment']);
     for (const key of Object.keys(patch)) if (!allowed.has(key)) throw Object.assign(new Error(`Unknown settings group: ${key}`), {code: 'INVALID_ECONOMY_SETTING', status: 400});
     const next = normalizeSettings({
       inference: {...this.settings.inference, ...(patch.inference || {})},
@@ -301,6 +304,7 @@ export class EconomyOperatorSettings {
       revenue: {...this.settings.revenue, ...(patch.revenue || {})},
       exclusions: {...this.settings.exclusions, ...(patch.exclusions || {})},
       controls: {...this.settings.controls, ...(patch.controls || {}), paused: {...this.settings.controls.paused, ...(patch.controls?.paused || {})}},
+      experiment: {...this.settings.experiment, ...(patch.experiment || {}), weights: {...this.settings.experiment.weights, ...(patch.experiment?.weights || {})}},
     }, this.base);
     if (this.available) {
       await this.store.pool.query(`insert into world_economy_operator_settings(id,settings,updated_by,updated_at)
@@ -308,7 +312,7 @@ export class EconomyOperatorSettings {
         on conflict(id) do update set settings=excluded.settings,updated_by=excluded.updated_by,updated_at=now()`,
       [JSON.stringify(next), actor]);
       await this.store.pool.query("insert into world_economy_operator_audit(actor,action,details) values($1,'settings_updated',$2::jsonb)",
-        [actor, JSON.stringify({changed: Object.keys(patch), controls: next.controls, revenue: next.revenue, token: {mint: next.token.mint, max_accounts: next.token.max_accounts}})]);
+        [actor, JSON.stringify({changed: Object.keys(patch), controls: next.controls, revenue: next.revenue, token: {mint: next.token.mint, max_accounts: next.token.max_accounts}, experiment: next.experiment})]);
     }
     this.settings = next;
     return this.snapshot();
