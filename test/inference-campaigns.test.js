@@ -65,8 +65,8 @@ class FakeGateway {
   }
 }
 
-function runner({config = campaign(), accounts = [account('clerk:one')], gateway = new FakeGateway()} = {}) {
-  return new InferenceCampaign({progress: progress(accounts), gateway, settings: settings(config), now: () => NOW});
+function runner({config = campaign(), accounts = [account('clerk:one')], gateway = new FakeGateway(), paused = () => false} = {}) {
+  return new InferenceCampaign({progress: progress(accounts), gateway, settings: settings(config), now: () => NOW, paused});
 }
 
 test('campaign defaults are off and validation is bounded', () => {
@@ -136,6 +136,15 @@ test('a disabled campaign or missing inference blocks before any grant', async (
   gateway.config = {enabled: false};
   const inferenceOff = runner({gateway});
   assert.ok((await inferenceOff.plan()).blockers.some(blocker => blocker.code === 'INFERENCE_DISABLED'));
+});
+
+test('an emergency or operator pause blocks campaign grants', async () => {
+  const service = runner({paused: () => true});
+  const plan = await service.plan();
+  assert.ok(plan.blockers.some(blocker => blocker.code === 'EMERGENCY_PAUSED'));
+  assert.equal(plan.executable, false);
+  await assert.rejects(service.award({actor: 'clerk:operator', confirm: true}), error => error.code === 'EMERGENCY_PAUSED');
+  assert.equal((await service.publicStatus()).active, false);
 });
 
 test('awarding is idempotent, budget-aware and never payout-eligible', async () => {

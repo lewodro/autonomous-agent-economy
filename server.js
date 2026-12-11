@@ -213,7 +213,8 @@ const rewardBatches=new RewardDistributionBatchStore({store:worldStore});
 const rewardSnapshotRpcUrl=(()=>{const value=process.env.WORLD_REWARD_SNAPSHOT_RPC_URL;if(!value)return null;try{const url=new URL(value);if(url.protocol!=='https:'||url.username||url.password)return null;return url.href;}catch{return null;}})();
 const economySettings=new EconomyOperatorSettings({store:worldStore,base:{inference:baseInferenceCreditConfig,token:rewardTokenConfig}});
 const grindExperiment=new InferenceGrindExperiment({farm:worldFarm,gateway:inferenceCreditGateway,settings:economySettings});
-const inferenceCampaign=new InferenceCampaign({progress:gameplayProgress,gateway:inferenceCreditGateway,settings:economySettings});
+const inferenceCampaign=new InferenceCampaign({progress:gameplayProgress,gateway:inferenceCreditGateway,settings:economySettings,
+  paused:()=>{const flags=currentEconomicFlags();return Boolean(flags.emergency_paused||flags.products.find(product=>product.id==='hosted_inference')?.status==='operator_paused');}});
 const forecastSignerPolicy=readForecastSignerPolicy(process.env);
 function currentEconomicFlags(){return applyOperatorControls(economicFlags,economySettings.settings.controls);}
 function effectiveRewardToken(){return economySettings.effectiveToken(rewardTokenConfig);}
