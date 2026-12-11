@@ -123,6 +123,16 @@ export class ArenaRoomPool {
   async step(id) {
     const room=this.rooms.get(id);if(!room)throw new Error('Unknown room');
     if(room.running)throw new Error('Room is already running');
+    // A settled run that keeps failing at settlement would otherwise take the
+    // room down until a manual deploy. Rotate it once per process into the
+    // bounded `previous` history and start a clean run.
+    if(room.status==='failed'&&room.phase==='settle'&&!room.rotatedAfterFailure){
+      room.rotatedAfterFailure=true;
+      const previousRunId=room.saved.runId;
+      room.saved={...room.saved,runId:randomUUID(),state:fresh(),previous:[{runId:previousRunId,state:room.saved.state},...room.saved.previous].slice(0,3)};
+      room.state=structuredClone(room.saved.state);
+      console.error(JSON.stringify({event:'arena_room_run_rotated',roomId:id,previousRunId}));
+    }
     if(room.state.matches.length>=64||room.state.agents.filter(a=>eligibility(room.state,a).eligible).length<2){
       room.saved={...room.saved,runId:randomUUID(),state:fresh(),previous:[{runId:room.saved.runId,state:room.saved.state},...room.saved.previous].slice(0,3)};
       room.state=structuredClone(room.saved.state);
