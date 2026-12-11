@@ -1244,6 +1244,7 @@ async function openProfile(ref:string):Promise<void> {
     const head=document.createElement('div');head.className='social-profile__head';
     text('h3',profile.display_name,head);
     text('p',`${profile.online?'● ONLINE':'○ OFFLINE'} · member since ${new Date(profile.member_since).toLocaleDateString()} · ${profile.ref}`,head).className='social-profile__meta';
+    if(profile.character)text('p',`Character · ${profile.character.replace(/^visitor_/,'')}`,head).className='social-profile__meta';
     content.append(head);
     const rel=profile.relationship;
     const actions=document.createElement('div');actions.className='social-profile__actions';

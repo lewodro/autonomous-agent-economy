@@ -315,6 +315,7 @@ async function buildSocialProfile(viewerKey,ref){
   const target=socialWorld.resolveRef(ref);
   const progress=gameplayProgress.publicPlayer(target.key);
   const gameplay=gameplayProfile.profile(target.key);
+  const farmAccount=worldFarm.state?.accounts?.[target.key]||null;
   const names=new Map(arenaRooms.profiles().map(profile=>[profile.id,profile.name]));
   const rivalries=Object.entries(gameplay.rivalries||{})
     .map(([agentId,record])=>({agent_id:agentId,name:names.get(agentId)||agentId,matches:record.matches,wins:record.wins,losses:record.losses,best_streak:record.bestStreak}))
@@ -325,6 +326,7 @@ async function buildSocialProfile(viewerKey,ref){
     display_name:base.display_name,
     member_since:base.member_since,
     online:base.online,
+    character:farmAccount?.profile?.avatar||null,
     relationship:base.relationship,
     season:progress.season,
     achievements:{unlocked:progress.achievements.unlocked,total:progress.achievements.total,earned:progress.achievements.items.filter(item=>item.unlocked).map(item=>({id:item.id,name:item.name,description:item.description,at:item.unlocked_at}))},
