@@ -22,6 +22,7 @@ import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { WorldStore } from '../service/world-store.js';
 import { EconomyOperatorSettings } from '../service/economy-operator-settings.js';
+import { accountCookie } from '../service/world-identity.js';
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error('DATABASE_URL is required for the production-equivalent check');
@@ -219,6 +220,34 @@ try {
   const revoke = await fetch(`${base}/api/external-agents/${owned.agents[0].id}/credentials/${playCredential.id}`, {method: 'DELETE', headers: ownerAuth});
   assert.equal(revoke.status, 200);
   assert.equal((await fetch(`${base}/api/external-agents/competitions`, {headers: agentAuth})).status, 401, 'a revoked credential is rejected');
+
+  // Database connection interruption and recovery: every server backend is
+  // terminated, then a signed-in write and the Arena must recover.
+  const admin = new Pool({connectionString: database.url, max: 1});
+  const killed = await admin.query('select pg_terminate_backend(pid) from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid()');
+  await admin.end();
+  assert.ok(killed.rowCount > 0, 'the interruption really terminated server connections');
+  const secret = 'production-equivalent-check-session-secret';
+  const cookie = accountCookie('clerk:prodlike-check', {NODE_ENV: 'production', HOST_SESSION_SECRET: secret}, Date.now()).split(';')[0];
+  let chatStatus = 0;
+  for (let attempt = 0; attempt < 20 && chatStatus !== 200; attempt += 1) {
+    const response = await fetch(`${base}/api/world/chat`, {
+      method: 'POST', headers: {'Content-Type': 'application/json', Cookie: cookie},
+      body: JSON.stringify({channel: 'global', text: 'recovery check'}),
+    });
+    chatStatus = response.status;
+    if (chatStatus !== 200) await new Promise(resolve => setTimeout(resolve, 500));
+  }
+  assert.equal(chatStatus, 200, 'a signed-in chat write succeeds after every database connection is terminated');
+  let arenaState = 'degraded';
+  for (let attempt = 0; attempt < 60 && arenaState !== 'operational'; attempt += 1) {
+    await new Promise(resolve => setTimeout(resolve, 1_000));
+    const current = await getJson(`${base}/api/status`);
+    arenaState = current.body.components.find(item => item.id === 'arena')?.state || 'degraded';
+  }
+  assert.equal(arenaState, 'operational', 'Arena rooms recover after the connection interruption');
+  const recovered = await getJson(`${base}/api/status`);
+  assert.equal(recovered.body.database.pool.waiting, 0, 'the shared pool drains its waiters');
 
   child.kill('SIGTERM');
   const [code] = await once(child, 'exit');
