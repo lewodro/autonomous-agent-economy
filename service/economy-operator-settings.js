@@ -17,6 +17,7 @@
 
 import { validPublicKey } from './solana-transaction.js';
 import { defaultExperimentSettings, normalizeExperimentSettings } from './inference-grind-experiment.js';
+import { defaultCampaignSettings, normalizeCampaignSettings } from './inference-campaigns.js';
 
 export const SETTINGS_VERSION = 1;
 export const PRODUCT_IDS = Object.freeze([
@@ -125,6 +126,7 @@ export function defaultSettings({inference, token} = {}) {
     exclusions: defaultExclusions(token),
     controls: defaultControls(),
     experiment: defaultExperimentSettings(),
+    campaign: defaultCampaignSettings(),
   };
 }
 
@@ -195,6 +197,7 @@ export function normalizeSettings(input, base = {}) {
     exclusions: normalizeExclusions(input.exclusions, defaults.exclusions),
     controls: normalizeControls(input.controls, defaults.controls),
     experiment: normalizeExperimentSettings(input.experiment, defaults.experiment),
+    campaign: normalizeCampaignSettings(input.campaign, defaults.campaign),
   };
 }
 
@@ -296,7 +299,7 @@ export class EconomyOperatorSettings {
   async update(patch, {actor} = {}) {
     if (typeof actor !== 'string' || !actor) throw Object.assign(new Error('An operator actor is required'), {code: 'INVALID_ACTOR', status: 403});
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw Object.assign(new Error('Settings must be an object'), {code: 'INVALID_ECONOMY_SETTING', status: 400});
-    const allowed = new Set(['inference', 'token', 'revenue', 'exclusions', 'controls', 'experiment']);
+    const allowed = new Set(['inference', 'token', 'revenue', 'exclusions', 'controls', 'experiment', 'campaign']);
     for (const key of Object.keys(patch)) if (!allowed.has(key)) throw Object.assign(new Error(`Unknown settings group: ${key}`), {code: 'INVALID_ECONOMY_SETTING', status: 400});
     const next = normalizeSettings({
       inference: {...this.settings.inference, ...(patch.inference || {})},
@@ -305,6 +308,7 @@ export class EconomyOperatorSettings {
       exclusions: {...this.settings.exclusions, ...(patch.exclusions || {})},
       controls: {...this.settings.controls, ...(patch.controls || {}), paused: {...this.settings.controls.paused, ...(patch.controls?.paused || {})}},
       experiment: {...this.settings.experiment, ...(patch.experiment || {}), weights: {...this.settings.experiment.weights, ...(patch.experiment?.weights || {})}},
+      campaign: {...this.settings.campaign, ...(patch.campaign || {}), daily: {...this.settings.campaign.daily, ...(patch.campaign?.daily || {})}, weekly: {...this.settings.campaign.weekly, ...(patch.campaign?.weekly || {})}, achievement: {...this.settings.campaign.achievement, ...(patch.campaign?.achievement || {})}},
     }, this.base);
     if (this.available) {
       await this.store.pool.query(`insert into world_economy_operator_settings(id,settings,updated_by,updated_at)

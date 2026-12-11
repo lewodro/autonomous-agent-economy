@@ -345,3 +345,41 @@ test('a discovery failure falls back to live monitored markets instead of discar
   assert.equal(snapshot.recentDecisions.length, 4);
   assert.match(snapshot.rounds[0].degraded, /market data is unavailable/);
 });
+
+test('a competing writer stops background market research instead of crashing the process', async () => {
+  const warnings = [];
+  const service = new MarketResearchService({
+    store: new MemoryStore(), marketData: marketData(market()),
+    modelConfig: {configured: false, enabled: false, reason: 'test', provider: null, model: null},
+    evidenceCollector: evidenceCollector(evidenceFixture()), newsCollector: newsCollector(), clock: NOW,
+    quoteMonitorMs: 1_000, autoMs: 1_000, logger: {warn: line => warnings.push(line)},
+  });
+  await service.open();
+  service.start();
+  assert.ok(service.quoteTimer && service.timer, 'both background loops are running');
+  service._runBackground('quote_monitor', async () => {
+    throw Object.assign(new Error('competing revision'), {code: 'STALE_WORLD_STATE'});
+  });
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(service.quoteTimer, null, 'the monitor stops writing when another instance owns the row');
+  assert.equal(service.timer, null);
+  assert.equal(service.state.scheduler.lastError.code, 'STALE_WORLD_STATE');
+  assert.match(warnings.join('\n'), /market_research_background_failed/);
+});
+
+test('an ordinary background failure is logged and keeps the loops running', async () => {
+  const warnings = [];
+  const service = new MarketResearchService({
+    store: new MemoryStore(), marketData: marketData(market()),
+    modelConfig: {configured: false, enabled: false, reason: 'test', provider: null, model: null},
+    evidenceCollector: evidenceCollector(evidenceFixture()), newsCollector: newsCollector(), clock: NOW,
+    quoteMonitorMs: 1_000, autoMs: 1_000, logger: {warn: line => warnings.push(line)},
+  });
+  await service.open();
+  service.start();
+  service._runBackground('scheduler', async () => { throw Object.assign(new Error('network hiccup'), {code: 'ETIMEDOUT'}); });
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.ok(service.quoteTimer && service.timer, 'a transient failure does not disable the loops');
+  assert.match(warnings.join('\n'), /ETIMEDOUT/);
+  service.stop();
+});

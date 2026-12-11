@@ -1,5 +1,12 @@
 # Production PostgreSQL cutover and release preflight
 
+> **Status update 2026-12-11:** the cutover has since happened. The live
+> `/api/health` reports `production_storage.mode=postgres`,
+> `world_farm.storage=postgres`, `treasury.storage=postgres` and durable Arena
+> history. The 2026-12-05 evidence below is kept as the historical record of why
+> the cutover required a backup and rehearsal. For outage handling see the
+> [production recovery runbook](production-recovery.md).
+
 ## Current evidence and stop condition
 
 On 2026-12-05 the live `/api/health` response still reported `production_storage.mode=file`, `world_farm.storage=json`, zero registered accounts, and zero treasury events. The Render service's Environment page has **no `DATABASE_URL` key**. Its linked `lastseat-demo` Blueprint has only one resource (the web service), and its sole sync is commit `48e4293` from the original free-demo setup. That version of `render.yaml` has no database and sets `DEPLOYMENT_MODE=EPHEMERAL_DEMO`. Later code deploys did not sync the newer Blueprint definition. This is why the committed current `render.yaml`, which specifies `DATABASE_URL` from `lastseat-db`, differs from the live service. `server.js` passes `process.env.DATABASE_URL || null` to every durable store; absent that variable, `ensureProductionStorage` and `WorldStore` select file/JSON storage.

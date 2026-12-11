@@ -184,6 +184,23 @@ export class InferenceCreditGateway{
     return result.rows.map(row=>({...row,credits:Number(row.credits)}));
   }
 
+  /**
+   * Promotional grants whose request id starts with a campaign prefix. Used to
+   * enforce a per-campaign budget and per-account cap without a second ledger.
+   */
+  async promotionGrantsByPrefix(prefix, {limit = 5_000} = {}) {
+    if (!this.config.enabled) return [];
+    if (typeof prefix !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9:_-]{2,80}$/.test(prefix)) {
+      throw Object.assign(new Error('A valid grant request-id prefix is required'), {code: 'INVALID_REQUEST_PREFIX', status: 400});
+    }
+    const bounded = Math.max(1, Math.min(5_000, Number(limit) || 5_000));
+    const result = await this.store.pool.query(
+      'select id,account_key,credits,reason,actor,request_id,created_at from world_inference_promo_grants where request_id like $1 order by created_at desc limit $2',
+      [`${prefix}%`, bounded],
+    );
+    return result.rows.map(row => ({...row, credits: Number(row.credits)}));
+  }
+
   /** Total promotional credits already granted per account, keyed by account key. */
   async promotionAccountTotals(accountKeys=[]){
     const keys=[...new Set((Array.isArray(accountKeys)?accountKeys:[]).filter(key=>typeof key==='string'&&key.startsWith('clerk:')))].slice(0,50);

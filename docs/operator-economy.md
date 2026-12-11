@@ -129,6 +129,29 @@ lifetime counters plus a recency gate; the world does not persist a per-day
 play-time ledger. Operators should treat the league as a bounded promotion and
 pause it if activity looks scripted.
 
+## Developer-sponsored inference campaign
+
+`service/inference-campaigns.js` is the end-to-end sponsorship workflow. It
+reuses the season record (`GameplayProgress`: verified active seconds, daily and
+weekly objectives, achievements) and the promotional ledger
+(`InferenceCreditGateway`). It keeps no second ledger.
+
+- Daily, weekly and achievement awards are deterministic per campaign, UTC
+  window and account, so retries and automatic runs cannot double-pay.
+- `budget_credits` caps the campaign (summed from `campaign-<id>-` grants),
+  `per_account_cap_credits` caps each account, and the gateway's global budget
+  and per-account cap still apply.
+- `mode: approval` requires preview plus confirmation; `mode: auto` runs at most
+  every ten minutes while enabled, bounded by `max_grants_per_run`.
+- Enable it in the campaign section of `/operator/economy`. The seeded public
+  beta is 500 credits total, 50 per account, 5 daily / 20 weekly / 10
+  achievement, and it stays off until the operator ticks **Enable campaign**.
+- Public rules and aggregate progress are at `GET /api/economy/campaign`.
+  Account keys and per-account balances are not returned.
+
+See [inference campaigns](inference-campaigns.md) for the full rules and
+activation steps.
+
 ## Boundaries
 
 - Promotional inference credits are spend-only and never payout-eligible.
