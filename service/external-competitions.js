@@ -44,10 +44,10 @@ function validateRecords(saved) {
  * match directly and never receives host or wallet authority.
  */
 export class ExternalCompetitionService {
-  constructor({ registry, store, core, runtime, createSession, persistReplay = async () => {}, now = () => Date.now(), maxTurns = MAX_TURNS, maxActive = MAX_ACTIVE, maxRecords = MAX_RECORDS, onError = () => {} } = {}) {
+  constructor({ registry, store, core, runtime, createSession, persistReplay = async () => {}, now = () => Date.now(), maxTurns = MAX_TURNS, maxActive = MAX_ACTIVE, maxRecords = MAX_RECORDS, maxIdleMs = 30 * 60_000, onError = () => {} } = {}) {
     if (!registry || !store || !core || !runtime || typeof createSession !== 'function') throw new Error('External competitions require registry, store, core, runtime and a session creator');
     this.registry = registry; this.store = store; this.core = core; this.runtime = runtime; this.createSession = createSession;
-    this.persistReplay = persistReplay; this.now = now; this.maxTurns = maxTurns; this.maxActive = maxActive; this.maxRecords = maxRecords; this.onError = onError;
+    this.persistReplay = persistReplay; this.now = now; this.maxTurns = maxTurns; this.maxActive = maxActive; this.maxRecords = maxRecords; this.maxIdleMs = Math.max(60_000, Number(maxIdleMs) || 30 * 60_000); this.onError = onError;
     this.records = {}; this.tail = Promise.resolve();
     this.entries = new KeyedSlidingWindowLimiter({ limit: 6, windowMs: 10 * 60_000, now });
     this.actions = new KeyedSlidingWindowLimiter({ limit: 60, windowMs: 60_000, now });
@@ -95,6 +95,31 @@ export class ExternalCompetitionService {
     return task;
   }
 
+  /**
+   * An external agent can disappear mid-competition. Without a timeout its
+   * session stays active forever and a handful of silent agents could exhaust
+   * the global capacity. Idle records are abandoned on the next entry.
+   */
+  async #expireIdle(draft) {
+    const nowMs = this.now(), dropped = [];
+    for (const record of Object.values(draft)) {
+      if (record.status !== 'active') continue;
+      if (nowMs - Date.parse(record.updated_at) < this.maxIdleMs) continue;
+      record.status = 'abandoned'; record.ended = true; record.updated_at = iso(nowMs);
+      record.events.push({ at: record.updated_at, type: 'abandoned', reason: 'idle timeout' });
+      if (record.events.length > MAX_EVENTS_PER_RECORD) record.events.splice(0, record.events.length - MAX_EVENTS_PER_RECORD);
+      dropped.push(record.session);
+    }
+    return dropped;
+  }
+
+  async #dropSessions(sessions) {
+    for (const session of sessions) {
+      try { await this.core.request({ command: 'drop', session }); }
+      catch (error) { this.onError({ event: 'external_competition_abandoned_session_drop_failed', code: error?.code || error?.name || 'UNKNOWN' }); }
+    }
+  }
+
   #requireOwned(records, agent, id) {
     if (!COMPETITION_ID.test(id || '')) throw notFound();
     const record = records[id];
@@ -116,6 +141,7 @@ export class ExternalCompetitionService {
     const strategy = input?.opponent_strategy ?? 'conservative';
     if (!OPPONENT_STRATEGIES.includes(strategy)) throw failure('INVALID_EXTERNAL_COMPETITION', 'opponent_strategy is not approved');
     return this.#run(async (draft, commit) => {
+      const dropped = await this.#expireIdle(draft);
       const active = Object.values(draft).filter(record => record.status === 'active');
       if (active.length >= this.maxActive) throw failure('EXTERNAL_COMPETITION_CAPACITY', 'External competition capacity reached', 429);
       if (active.some(record => record.agent_id === agent.id)) throw failure('EXTERNAL_COMPETITION_ACTIVE', 'Finish your active competition before entering another', 409);
@@ -155,6 +181,7 @@ export class ExternalCompetitionService {
         if (created && record && !this.records[record.id]) await this.core.request({ command: 'drop', session: created.session }).catch(() => {});
         throw error;
       }
+      if (dropped.length) await this.#dropSessions(dropped);
       const observed = await this.#observeSession(record.session);
       return this.#view(record, observed);
     });
@@ -162,6 +189,7 @@ export class ExternalCompetitionService {
 
   async observe(agent, id) {
     const record = this.#requireOwned(this.records, agent, id);
+    if (record.status === 'abandoned') return this.#summary(record);
     const observed = await this.#observeSession(record.session);
     if (observed.ended && record.status === 'active') {
       const replay = await this.#replay(record.session);
@@ -187,6 +215,7 @@ export class ExternalCompetitionService {
 
     return this.#run(async (draft, commit) => {
       const record = this.#requireOwned(draft, agent, id);
+      if (record.status === 'abandoned') throw failure('EXTERNAL_COMPETITION_ABANDONED', 'This competition was abandoned after inactivity', 410);
       if (record.idempotency[key]) {
         const prior = record.idempotency[key];
         const observed = record.status === 'active' ? await this.#observeSession(record.session) : null;
