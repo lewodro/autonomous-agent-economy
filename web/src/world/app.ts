@@ -2319,7 +2319,7 @@ async function showResearch():Promise<void> {
   }catch{if(dialog.open&&version===interactionVersion){content.replaceChildren();text('p','Arena statistics are temporarily unavailable. Close this panel and try again.');}}
 }
 function portal(target?:Interactable):void {
-  const id=target?.id??'arena-door',pos=target?.position??{x:928,y:674};
+  const id=target?.id??'arena-door',pos=target?.position??{x:780,y:-540};
   enterVenue(id,pos,'/world?return=arena',{avoidRadius:0});resetInput();void leavePresence();emit({type:'world:entered-arena',actorId:player.id});document.body.classList.add('leaving');
   setTimeout(()=>location.assign('/arena'),matchMedia('(prefers-reduced-motion: reduce)').matches?0:220);
 }
@@ -2399,7 +2399,7 @@ async function interact(target:Interactable|undefined=nearby):Promise<void> {
     if(target.id==='plaza-fountain'){
       show('The Last Seat fountain');      text('p','Three stone tiers step down into a wide basin. Water sheets from the upper bowls, breaks into slow rings below, and catches the warm lamplight.');
       text('p','Moss gathers on the shaded rim and gold inlay traces the carved base. The whole plaza was laid out around this spot.');
-      text('p',tourDone?'The Arena door waits to the east; the Bazaar road runs south.':'First steps: walk to the Arena door to the east, then follow the southern road to the Bazaar.');
+      text('p',tourDone?'The Arena waits north-west along the Frostgate road; the Bazaar road runs south.':'First steps: follow the northern road to the Arena, then take the southern road to the Bazaar.');
       return;
     }
     if(target.id==='colosseum'){showColosseum();return;}
