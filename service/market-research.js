@@ -1464,16 +1464,38 @@ export class MarketResearchService {
 
   start() {
     if (this.quoteMonitorMs && !this.quoteTimer) {
-      this.quoteTimer = setInterval(() => { void this.monitorQuotes(); }, this.quoteMonitorMs);
+      this.quoteTimer = setInterval(() => { this._runBackground('quote_monitor', () => this.monitorQuotes()); }, this.quoteMonitorMs);
       this.quoteTimer.unref?.();
     }
     if (!this.autoMs || this.timer) return;
-    this.timer = setInterval(() => { void this.schedulerTick(); }, this.autoMs);
+    this.timer = setInterval(() => { this._runBackground('scheduler', () => this.schedulerTick()); }, this.autoMs);
     if (typeof this.timer.unref === 'function') this.timer.unref();
     // Persist the schedule so a restarted process can report when it last ran.
     this.state.scheduler.startedAt = nowIso(this.clock);
     this.state.scheduler.autoRefreshMs = this.autoMs;
-    this.save().catch(() => {});
+    this.save().catch(error => this.logger?.warn?.(JSON.stringify({event: 'market_research_scheduler_save_failed', code: error?.code || error?.name || 'UNKNOWN'})));
+  }
+
+  /**
+   * Timer callbacks must never produce an unhandled rejection: on Node that
+   * terminates the process, turning a competing deployment's write into a 502.
+   * A stale world revision means another instance owns the row, so this
+   * instance stops its background writers and keeps serving reads until the
+   * platform drains it.
+   */
+  _runBackground(job, task) {
+    Promise.resolve().then(task).catch(error => {
+      const code = error?.code || error?.name || 'UNKNOWN';
+      this.logger?.warn?.(JSON.stringify({event: 'market_research_background_failed', job, code}));
+      if (code === 'STALE_WORLD_STATE') {
+        this.state.scheduler.lastError = {
+          code,
+          message: 'World state changed in another process; this instance stopped background market research.',
+          at: nowIso(this.clock),
+        };
+        this.stop();
+      }
+    });
   }
 
   async schedulerTick() {

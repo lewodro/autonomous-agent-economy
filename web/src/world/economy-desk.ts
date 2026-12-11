@@ -9,8 +9,23 @@ interface GrindSnapshot {
   rules:{ top_n:number; min_seconds_played:number; active_within_days:number; min_grind_actions:number; reward_credits:number; rank_decay_bps:number; credits:string };
   generated_at:string;
 }
-interface EconomySnapshot {
-  generated_at:string;
+interface CampaignWindow { min_active_seconds:number; min_objectives:number; reward_credits:number }
+interface CampaignRules {
+  enabled:boolean;
+  id:string;
+  title:string;
+  starts_at:string|null;
+  ends_at:string|null;
+  mode:'approval'|'auto';
+  budget_credits:number;
+  per_account_cap_credits:number;
+  daily:CampaignWindow;
+  weekly:CampaignWindow;
+  achievement:{ min_unlocked:number; reward_credits:number };
+  credits_note:string;
+  summary:{ granted_credits:number; remaining_credits:number; grants:number; active:boolean };
+}
+interface EconomySnapshot {  generated_at:string;
   labels:{live:string;recorded:string;preview:string;disabled:string};
   flags:{ emergency_paused:boolean; real_trading_implemented:boolean; reward_execution_implemented:boolean; products:EconomyProduct[] };
   treasury:{ status:string; network:string; public_address:string|null; payouts_enabled:boolean; reserves:number|null; reward_allocation:number; outstanding_payouts:number; available_reward_budget:number; paid_lifetime:number };
@@ -118,7 +133,22 @@ function render(state:EconomySnapshot):void {
   addLink('Agent Markets research', '/market-research');
 }
 
+function renderCampaign(campaign:CampaignRules):void {
+  const node=document.getElementById('economy-campaign');
+  if(!node) return;
+  node.replaceChildren();
+  const heading=document.createElement('p'); heading.className='eyebrow'; heading.textContent='INFERENCE CAMPAIGN · DEVELOPER SPONSORED'; node.append(heading);
+  node.append(chip(campaign.enabled ? (campaign.summary.active ? 'CAMPAIGN ACTIVE' : 'CAMPAIGN SCHEDULED') : 'CAMPAIGN OFF', campaign.enabled ? 'preview' : 'disabled'));
+  const line=document.createElement('p');
+  line.textContent=`${campaign.title} · ${campaign.summary.granted_credits} of ${campaign.budget_credits} credits granted · per-account cap ${campaign.per_account_cap_credits}. Daily ${campaign.daily.reward_credits} credits for ${campaign.daily.min_active_seconds}s verified active and ${campaign.daily.min_objectives} objectives; weekly ${campaign.weekly.reward_credits} for ${campaign.weekly.min_active_seconds}s and ${campaign.weekly.min_objectives} objectives; achievement bonus ${campaign.achievement.reward_credits} after ${campaign.achievement.min_unlocked} unlocked.`;
+  node.append(line);
+  const note=document.createElement('p'); note.className='grind-note'; note.textContent=campaign.credits_note; node.append(note);
+}
+
 async function load():Promise<void> {
+  const campaignRequest=fetch('/api/economy/campaign',{signal:AbortSignal.timeout(8000)})
+    .then(response=>response.ok ? response.json() as Promise<CampaignRules> : null)
+    .catch(()=>null);
   try {
     const response=await fetch('/api/economy/public',{signal:AbortSignal.timeout(8000)});
     if(!response.ok) throw new Error('Economy endpoint unavailable');
@@ -129,6 +159,8 @@ async function load():Promise<void> {
     const note=document.createElement('p'); note.textContent=error instanceof Error ? error.message : 'Economy data unavailable';
     summary.append(note);
   }
+  const campaign=await campaignRequest;
+  if(campaign) renderCampaign(campaign);
 }
 
 void load();

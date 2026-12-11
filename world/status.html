@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#22332f">
+  <meta name="description" content="Public operational status for Last Seat: live component availability, with simulated games and disabled real-value trading and payouts clearly labelled.">
+  <title>Status · Last Seat</title>
+  <link rel="stylesheet" href="/world/styles.css">
+</head>
+<body class="world-page blockchain-page">
+  <header class="world-header">
+    <a class="brand" href="/world" aria-label="Last Seat · Agent World">▦ AGENT WORLD</a>
+    <span class="mode">SERVICE STATUS</span>
+    <nav aria-label="Status navigation"><a href="/world">← Return to world</a></nav>
+  </header>
+  <main class="blockchain-shell">
+    <section class="blockchain-heading">
+      <p class="eyebrow">PUBLIC OPERATIONAL STATUS</p>
+      <h1>LAST SEAT STATUS</h1>
+      <p>Live component availability, read from this origin. Games and paper markets are simulated; real-value trading, treasury transfers and payouts are disabled.</p>
+    </section>
+    <section class="blockchain-panel" aria-live="polite">
+      <div id="status-summary" class="economy-summary">Reading status…</div>
+      <div id="status-components" class="economy-products"></div>
+      <p class="blockchain-note">If this page cannot load at all, the origin itself is unavailable. The JSON source is <a href="/api/status">/api/status</a>; the detailed health probe is <a href="/api/health">/api/health</a>.</p>
+    </section>
+  </main>
+  <script type="module">
+    const chip = (text, kind) => {
+      const span = document.createElement('span');
+      span.className = `economy-chip economy-chip--${kind}`;
+      span.textContent = text;
+      return span;
+    };
+    const kindFor = state => state === 'operational' || state === 'enabled' ? 'live' : state === 'disabled' ? 'disabled' : 'preview';
+    async function load() {
+      const summary = document.getElementById('status-summary');
+      const list = document.getElementById('status-components');
+      try {
+        const response = await fetch('/api/status', {signal: AbortSignal.timeout(8000)});
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const data = await response.json();
+        summary.replaceChildren(chip(String(data.status || 'unknown').toUpperCase(), data.status === 'operational' ? 'live' : 'preview'));
+        list.replaceChildren();
+        for (const component of data.components || []) {
+          const row = document.createElement('div');
+          row.className = 'economy-product';
+          const title = document.createElement('strong');
+          title.textContent = component.label;
+          row.append(title, chip(String(component.state).toUpperCase(), kindFor(component.state)));
+          list.append(row);
+        }
+        if (data.note) {
+          const note = document.createElement('p');
+          note.className = 'grind-note';
+          note.textContent = data.note;
+          list.append(note);
+        }
+      } catch (error) {
+        summary.replaceChildren(chip('STATUS UNAVAILABLE', 'disabled'));
+        const note = document.createElement('p');
+        note.textContent = error instanceof Error ? error.message : 'Status unavailable';
+        summary.append(note);
+      }
+    }
+    void load();
+    setInterval(() => { void load(); }, 30000);
+  </script>
+</body>
+</html>

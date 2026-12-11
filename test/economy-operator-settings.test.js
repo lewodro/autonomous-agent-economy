@@ -26,6 +26,8 @@ test('default settings derive from the existing service configuration', () => {
   assert.equal(settings.experiment.enabled, false);
   assert.equal(settings.experiment.top_n, 10);
   assert.equal(settings.experiment.weights.xp, 3);
+  assert.equal(settings.campaign.enabled, false);
+  assert.equal(settings.campaign.id, 'beta-inference-1');
 });
 
 test('validation rejects an impossible promotional cap and invalid addresses', () => {
@@ -36,6 +38,8 @@ test('validation rejects an impossible promotional cap and invalid addresses', (
   assert.throws(() => normalizeSettings({inference: {daily_request_limit: 0}}, base()), /daily_request_limit/);
   assert.throws(() => normalizeSettings({experiment: {top_n: 0}}, base()), /experiment.top_n/);
   assert.throws(() => normalizeSettings({experiment: {weights: {xp: -1}}}, base()), /experiment.weights.xp/);
+  assert.throws(() => normalizeSettings({campaign: {mode: 'always'}}, base()), /campaign.mode/);
+  assert.throws(() => normalizeSettings({campaign: {budget_credits: 10, per_account_cap_credits: 11}}, base()), /must not exceed/);
 });
 
 test('in-memory updates persist for the process and apply to the existing services', async () => {
@@ -50,6 +54,7 @@ test('in-memory updates persist for the process and apply to the existing servic
     exclusions: {owners: [OWNER]},
     controls: {paused: {jupiter_swap: true}},
     experiment: {enabled: true, top_n: 3, reward_credits: 25, weights: {xp: 7}},
+    campaign: {enabled: true, budget_credits: 100, per_account_cap_credits: 25, daily: {reward_credits: 3}},
   }, {actor: 'clerk:operator'});
   assert.equal(saved.inference.promo_budget_credits, 250);
   assert.equal(saved.inference.promo_per_account_cap, 25);
@@ -61,6 +66,11 @@ test('in-memory updates persist for the process and apply to the existing servic
   assert.equal(saved.experiment.top_n, 3);
   assert.equal(saved.experiment.weights.xp, 7);
   assert.equal(saved.experiment.weights.harvested, 60);
+  assert.equal(saved.campaign.enabled, true);
+  assert.equal(saved.campaign.budget_credits, 100);
+  assert.equal(saved.campaign.per_account_cap_credits, 25);
+  assert.equal(saved.campaign.daily.reward_credits, 3);
+  assert.equal(saved.campaign.weekly.reward_credits, 20, 'unspecified campaign fields keep their defaults');
 
   const effective = settings.effectiveInference(base().inference);
   assert.equal(effective.promoBudgetCredits, 250);

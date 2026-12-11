@@ -63,6 +63,7 @@ import { RevenueLedger } from './service/revenue-ledger.js';
 import { JUPITER_CAPABILITIES, previewJupiterSwap, previewPredictionMarket, readTradingConfig } from './service/trade-readiness.js';
 import { EconomyOperatorSettings, applyOperatorControls } from './service/economy-operator-settings.js';
 import { InferenceGrindExperiment, evaluateGrindAccounts } from './service/inference-grind-experiment.js';
+import { InferenceCampaign } from './service/inference-campaigns.js';
 import { previewRevenueDistribution } from './service/revenue-distribution-preview.js';
 import { executionReadinessReport, JUPITER_VERIFIED_FACTS, assertExecutionAllowed, buildWalletChallenge, verifyWalletOwnership, validateJupiterOrderForWallet, confirmationPolicy, classifyConfirmation } from './service/non-custodial-execution.js';
 import { readForecastSignerPolicy, validateForecastCommitmentSpend, forecastPublicVerification } from './service/forecast-signer-policy.js';
@@ -212,6 +213,8 @@ const rewardBatches=new RewardDistributionBatchStore({store:worldStore});
 const rewardSnapshotRpcUrl=(()=>{const value=process.env.WORLD_REWARD_SNAPSHOT_RPC_URL;if(!value)return null;try{const url=new URL(value);if(url.protocol!=='https:'||url.username||url.password)return null;return url.href;}catch{return null;}})();
 const economySettings=new EconomyOperatorSettings({store:worldStore,base:{inference:baseInferenceCreditConfig,token:rewardTokenConfig}});
 const grindExperiment=new InferenceGrindExperiment({farm:worldFarm,gateway:inferenceCreditGateway,settings:economySettings});
+const inferenceCampaign=new InferenceCampaign({progress:gameplayProgress,gateway:inferenceCreditGateway,settings:economySettings,
+  paused:()=>{const flags=currentEconomicFlags();return Boolean(flags.emergency_paused||flags.products.find(product=>product.id==='hosted_inference')?.status==='operator_paused');}});
 const forecastSignerPolicy=readForecastSignerPolicy(process.env);
 function currentEconomicFlags(){return applyOperatorControls(economicFlags,economySettings.settings.controls);}
 function effectiveRewardToken(){return economySettings.effectiveToken(rewardTokenConfig);}
@@ -619,6 +622,15 @@ const server = http.createServer(async (req, res) => {
         if(req.method!=='GET')return json(res,405,{error:'Method not allowed'});
         const runId=url.searchParams.get('run_id')||undefined;
         return json(res,200,{leaderboard:grindExperiment.leaderboard({limit:url.searchParams.get('limit')}),plan:await grindExperiment.plan({runId})});
+      }
+      if(route==='/api/operator/economy/campaign'){
+        if(req.method!=='GET')return json(res,405,{error:'Method not allowed'});
+        return json(res,200,{plan:await inferenceCampaign.plan(),rules:inferenceCampaign.publicRules(),summary:await inferenceCampaign.publicStatus()});
+      }
+      if(route==='/api/operator/economy/campaign/award'){
+        if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
+        const data=await body(req,16_384);
+        return json(res,200,await inferenceCampaign.award({actor,confirm:data.confirm===true}));
       }
       if(route==='/api/operator/economy/grind/award'){
         if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
@@ -1179,6 +1191,27 @@ const server = http.createServer(async (req, res) => {
       const awardsActive=Boolean(leaderboard.enabled&&inferenceConfig.enabled&&(inferenceConfig.promoBudgetCredits||0)>0&&!currentEconomicFlags().emergency_paused);
       return json(res,200,{...leaderboard,enabled:awardsActive,configured:leaderboard.enabled,note:'Spend-only promotional inference credits for signed-in players. Never a token, SOL payout or investment. Rankings use persisted play time, XP and farming actions; the league is an experiment and can be paused.'});
     }
+    if(route==='/api/status'&&req.method==='GET'){
+      const at=new Date().toISOString();
+      const map=value=>value==='ok'||value==='ready'?'operational':value==='starting'?'starting':'degraded';
+      const presence=worldPresence.health(), arena=arenaRooms.health(), compound=compoundGame.health(), market=marketResearch.health();
+      const components=[
+        {id:'world',label:'Shared world',state:map(presence.status)},
+        {id:'arena',label:'Arena rooms',state:map(arena.status)},
+        {id:'compound',label:'Compound Run',state:map(compound.status)},
+        {id:'agent_markets',label:'Agent Markets research',state:map(market.status)},
+        {id:'perp_paper',label:'Perpetual paper ledger',state:perpPaper.enabled?'enabled':'disabled'},
+        {id:'inference',label:'Hosted inference',state:effectiveInferenceConfig().enabled?'enabled':'disabled'},
+        {id:'payouts',label:'SOL payouts',state:'disabled'},
+      ];
+      const degraded=components.some(component=>component.state==='degraded');
+      return json(res,200,{ok:!degraded,status:degraded?'degraded':'operational',at,application:'Last Seat',started_at:new Date(Date.now()-Math.round(process.uptime()*1000)).toISOString(),uptime_seconds:Math.round(process.uptime()),components,
+        note:'Games and paper markets are simulated. Real-value trading, treasury transfers and payouts are disabled.'});
+    }
+    if(route==='/api/economy/campaign'){
+      if(req.method!=='GET')return json(res,405,{error:'Campaign rules are read-only'});
+      return json(res,200,{...inferenceCampaign.publicRules(),summary:await inferenceCampaign.publicStatus()});
+    }
     if(route==='/api/economy/public'){
       if(req.method!=='GET')return json(res,405,{error:'Economy transparency endpoint is read-only'});
       let revenue=null,rewards=null;
@@ -1433,9 +1466,9 @@ const server = http.createServer(async (req, res) => {
     }
     if (route.startsWith('/api/')) return json(res, 404, { error: 'Route or local session not found' });
     if (req.method !== 'GET') return json(res, 405, { error: 'Method not allowed' });
-    const pathname = decodeURIComponent(route), page = pathname === '/' ? '/world/index.html' : ['/home','/home/','/landing','/landing/'].includes(pathname) ? '/index.html' : ['/world','/world/','/labs/world'].includes(pathname) ? '/world/index.html' : ['/treasury','/treasury/'].includes(pathname) ? '/world/treasury.html' : ['/blockchain-house','/blockchain-house/'].includes(pathname) ? '/world/blockchain-house.html' : ['/blockchain-house/research','/blockchain-house/research/'].includes(pathname) ? '/world/blockchain-house-research.html' : ['/market-research','/market-research/'].includes(pathname) ? '/world/market-research.html' : ['/compound','/compound/'].includes(pathname) ? '/world/compound.html' : ['/arena','/arena/','/arena/survival/survival-main'].includes(pathname) ? '/world/arena.html' : ['/private-arena','/private-arena/'].includes(pathname) ? '/world/private-arena.html' : pathname === '/cave' ? '/world/cave.html' : pathname === '/snow' ? '/world/snow.html' : /^\/duel\/duel-[a-f0-9-]{36}$/.test(pathname) ? '/world/duel.html' : pathname === '/rps' || /^\/arena\/(rps\/rps-[12]|tictactoe\/ttt-[12])$/.test(pathname) ? '/legacy/index.html' : ['/post', '/post/'].includes(pathname) ? '/post/index.html' : pathname;
+    const pathname = decodeURIComponent(route), page = pathname === '/' ? '/world/index.html' : ['/home','/home/','/landing','/landing/'].includes(pathname) ? '/index.html' : ['/world','/world/','/labs/world'].includes(pathname) ? '/world/index.html' : ['/status','/status/'].includes(pathname) ? '/world/status.html' : ['/treasury','/treasury/'].includes(pathname) ? '/world/treasury.html' : ['/blockchain-house','/blockchain-house/'].includes(pathname) ? '/world/blockchain-house.html' : ['/blockchain-house/research','/blockchain-house/research/'].includes(pathname) ? '/world/blockchain-house-research.html' : ['/market-research','/market-research/'].includes(pathname) ? '/world/market-research.html' : ['/compound','/compound/'].includes(pathname) ? '/world/compound.html' : ['/arena','/arena/','/arena/survival/survival-main'].includes(pathname) ? '/world/arena.html' : ['/private-arena','/private-arena/'].includes(pathname) ? '/world/private-arena.html' : pathname === '/cave' ? '/world/cave.html' : pathname === '/snow' ? '/world/snow.html' : /^\/duel\/duel-[a-f0-9-]{36}$/.test(pathname) ? '/world/duel.html' : pathname === '/rps' || /^\/arena\/(rps\/rps-[12]|tictactoe\/ttt-[12])$/.test(pathname) ? '/legacy/index.html' : ['/post', '/post/'].includes(pathname) ? '/post/index.html' : pathname;
     const target = path.resolve(root, `.${page}`), relative = path.relative(root, target);
-    if (relative.startsWith('..') || !/^(index\.html|operator-payouts\.html|operator-rewards\.html|styles\.css|(entry|motion)\.(css|js)|legacy\/(index\.html|styles.css|script\.js)|post\/(index\.html|styles.css|devlog.js|devlog.json)|world\/(index\.html|arena.html|private-arena.html|compound.html|treasury.html|inference.html|blockchain-house.html|blockchain-house-research.html|market-research.html|duel.html|cave.html|snow.html|styles.css)|src\/[\w-]+\.js|web\/dist\/(world\/)?[\w-]+\.js|assets\/(agents|sprites-agent)\/[\w-]+\.png|assets\/aae_avatar_kit\/(avatar-manifest\.json|layers\/(body|hair|outfits|accessories)\/[\w-]+\.png)|assets\/avatars\/(index\.json|clean\/(starter|ember|atlas|nova|echo)(_preview)?\.png))$/.test(relative)) { res.writeHead(404).end('Not found'); return; }
+    if (relative.startsWith('..') || !/^(index\.html|operator-payouts\.html|operator-rewards\.html|styles\.css|(entry|motion)\.(css|js)|legacy\/(index\.html|styles.css|script\.js)|post\/(index\.html|styles.css|devlog.js|devlog.json)|world\/(index\.html|arena.html|private-arena.html|compound.html|treasury.html|inference.html|blockchain-house.html|blockchain-house-research.html|market-research.html|duel.html|cave.html|snow.html|status.html|styles.css)|src\/[\w-]+\.js|web\/dist\/(world\/)?[\w-]+\.js|assets\/(agents|sprites-agent)\/[\w-]+\.png|assets\/aae_avatar_kit\/(avatar-manifest\.json|layers\/(body|hair|outfits|accessories)\/[\w-]+\.png)|assets\/avatars\/(index\.json|clean\/(starter|ember|atlas|nova|echo)(_preview)?\.png))$/.test(relative)) { res.writeHead(404).end('Not found'); return; }
     const bytes = await readFile(target);res.writeHead(200, { 'Content-Type': types[path.extname(target)] || 'application/octet-stream', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' }).end(bytes);
   } catch (error) {
     const {status,code,error:safeMessage}=publicRequestError(error,{production});
@@ -1501,10 +1534,20 @@ server.listen(port, host, () => {
   const actualPort=server.address().port;
   console.log(production?JSON.stringify({event:'server_started',host,port:actualPort,environment:'production'}):`Last Seat · Rust core · http://localhost:${actualPort}`);
 });
+// Bounded automatic campaign grants. The service re-reads settings each tick
+// and does nothing unless a campaign is enabled in auto mode. Request ids are
+// deterministic per window and account, so this can never double-pay.
+const campaignTimer=setInterval(()=>{
+  inferenceCampaign.autoTick().then(result=>{
+    if(result?.awarded?.length)console.log(JSON.stringify({event:'inference_campaign_auto_awarded',credits:result.awarded_credits,grants:result.awarded.length}));
+  }).catch(error=>console.error(JSON.stringify({event:'inference_campaign_auto_failed',code:error?.code||error?.name||'UNKNOWN'})));
+},10*60_000);
+campaignTimer.unref();
 let shutdownTask;
 async function shutdown(signal){
   if(shutdownTask)return shutdownTask;
   shuttingDown=true;
+  clearInterval(campaignTimer);
   shutdownTask=(async()=>{
     console.log(JSON.stringify({event:'server_shutdown_started',signal}));
     await payoutService?.stop();
