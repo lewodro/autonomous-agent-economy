@@ -56,6 +56,7 @@ export class InferenceCreditGateway{
       id text primary key,account_key text not null,credits bigint not null check(credits>0),reason text not null,actor text not null,
       request_id text not null,created_at timestamptz not null default now(),unique(account_key,request_id))`);
     await this.store.pool.query('create index if not exists world_inference_promo_account on world_inference_promo_grants(account_key,created_at desc)');
+    await this.store.pool.query('create index if not exists world_inference_promo_request on world_inference_promo_grants(request_id text_pattern_ops)');
     await this.store.pool.query("update world_inference_credit_requests set status='REQUIRES_REVIEW',error_code='SERVER_RESTART_DURING_PROVIDER_CALL',updated_at=now() where status='PROCESSING'");
   }
   async usage(identity){
@@ -182,6 +183,23 @@ export class InferenceCreditGateway{
     const bounded=Math.max(1,Math.min(2_000,Number(limit)||2_000));
     const result=await this.store.pool.query('select id,account_key,credits,reason,actor,request_id,created_at from world_inference_promo_grants where created_at >= $1 order by created_at desc limit $2',[new Date(at).toISOString(),bounded]);
     return result.rows.map(row=>({...row,credits:Number(row.credits)}));
+  }
+
+  /**
+   * Promotional grants whose request id starts with a campaign prefix. Used to
+   * enforce a per-campaign budget and per-account cap without a second ledger.
+   */
+  async promotionGrantsByPrefix(prefix, {limit = 5_000} = {}) {
+    if (!this.config.enabled) return [];
+    if (typeof prefix !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9:_-]{2,80}$/.test(prefix)) {
+      throw Object.assign(new Error('A valid grant request-id prefix is required'), {code: 'INVALID_REQUEST_PREFIX', status: 400});
+    }
+    const bounded = Math.max(1, Math.min(5_000, Number(limit) || 5_000));
+    const result = await this.store.pool.query(
+      'select id,account_key,credits,reason,actor,request_id,created_at from world_inference_promo_grants where request_id like $1 order by created_at desc limit $2',
+      [`${prefix}%`, bounded],
+    );
+    return result.rows.map(row => ({...row, credits: Number(row.credits)}));
   }
 
   /** Total promotional credits already granted per account, keyed by account key. */

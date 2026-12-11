@@ -86,6 +86,10 @@ test('promotional allocations are operator-funded, capped, audited and idempoten
   await assert.rejects(gateway.grantPromotion(identity.key,{credits:51,reason:'Too much',actor:'clerk:operator',requestId:'promo-grant-002'}),error=>error.code==='PROMO_ACCOUNT_CAP');
   await gateway.grantPromotion('clerk:promo-2',{credits:60,reason:'Launch',actor:'clerk:operator',requestId:'promo-grant-003'});
   await gateway.grantPromotion('clerk:promo-3',{credits:30,reason:'Launch',actor:'clerk:operator',requestId:'promo-grant-004'});
+  const prefixed=await gateway.promotionGrantsByPrefix('promo-grant-',{limit:10});
+  assert.deepEqual(prefixed.map(row=>row.request_id).sort(),['promo-grant-001','promo-grant-003','promo-grant-004']);
+  assert.equal(prefixed.reduce((sum,row)=>sum+row.credits,0),100);
+  await assert.rejects(gateway.promotionGrantsByPrefix('not a prefix!'),error=>error.code==='INVALID_REQUEST_PREFIX');
   await assert.rejects(gateway.grantPromotion('clerk:promo-3',{credits:1,reason:'Over budget',actor:'clerk:operator',requestId:'promo-grant-005'}),error=>error.code==='PROMO_BUDGET_EXHAUSTED');
   const summary=await gateway.promotionSummary();assert.equal(summary.granted_credits,100);assert.equal(summary.budget_credits,100);
  }finally{if(store)await store.close();if(prior===undefined)delete process.env.AAE_TEST_MODEL_KEY;else process.env.AAE_TEST_MODEL_KEY=prior;await rm(directory,{recursive:true,force:true});await database.close();}

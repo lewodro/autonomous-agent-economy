@@ -86,6 +86,35 @@ body{margin:0;background:#0e1915;color:#e6efe9;font:15px system-ui,sans-serif}ma
 </section>
 
 <section>
+  <h2>Developer-sponsored inference campaign</h2>
+  <p class="muted">Sponsors verified participation with spend-only promotional inference credits. Eligibility comes from the server-side season record: verified active seconds (input required, capped per day and week), completed daily/weekly objectives and unlocked achievements. Windows are UTC and each award is idempotent per campaign, window and account. No token, SOL, wallet signature or payout is involved.</p>
+  <div class="grid">
+    <label><input type="checkbox" id="campaign-enabled"> Enable campaign</label>
+    <label>Campaign id<input id="campaign-id"></label>
+    <label>Title<input id="campaign-title"></label>
+    <label>Mode<select id="campaign-mode"><option value="approval">Operator approved</option><option value="auto">Automatic (bounded)</option></select></label>
+    <label>Starts at (ISO, optional)<input id="campaign-starts" placeholder="2026-12-12T00:00:00.000Z"></label>
+    <label>Ends at (ISO, optional)<input id="campaign-ends" placeholder="2027-01-12T00:00:00.000Z"></label>
+    <label>Campaign budget (credits)<input id="campaign-budget" inputmode="numeric"></label>
+    <label>Per-account cap (credits)<input id="campaign-cap" inputmode="numeric"></label>
+    <label>Max grants per run<input id="campaign-max-grants" inputmode="numeric"></label>
+  </div>
+  <div class="grid">
+    <label>Daily · min verified active seconds<input id="campaign-day-seconds" inputmode="numeric"></label>
+    <label>Daily · min objectives completed<input id="campaign-day-objectives" inputmode="numeric"></label>
+    <label>Daily · reward credits<input id="campaign-day-reward" inputmode="numeric"></label>
+    <label>Weekly · min verified active seconds<input id="campaign-week-seconds" inputmode="numeric"></label>
+    <label>Weekly · min objectives completed<input id="campaign-week-objectives" inputmode="numeric"></label>
+    <label>Weekly · reward credits<input id="campaign-week-reward" inputmode="numeric"></label>
+    <label>Achievement · min unlocked<input id="campaign-ach-min" inputmode="numeric"></label>
+    <label>Achievement · reward credits<input id="campaign-ach-reward" inputmode="numeric"></label>
+  </div>
+  <div class="actions"><button id="save-campaign">SAVE CAMPAIGN</button><span id="campaign-settings-result" class="muted"></span></div>
+  <div class="actions"><button id="preview-campaign" class="secondary">PREVIEW CAMPAIGN</button><button id="award-campaign">CONFIRM AND AWARD CAMPAIGN</button><a href="/api/economy/campaign" target="_blank" rel="noopener">Public campaign rules JSON</a><span id="campaign-result" class="muted"></span></div>
+  <div id="campaign-output"></div>
+</section>
+
+<section>
   <h2>Holder snapshot and SOL reward preview</h2>
   <p class="muted">Snapshots are read-only RPC scans. A token account is never a recipient; only its owner wallet is eligible. Every batch is stored as PREVIEW_ONLY or CANCELLED.</p>
   <div class="grid">
@@ -335,6 +364,81 @@ async function loadGrind(){
   try{renderGrind(await api('/api/operator/economy/grind'));}catch(error){$('#grind-output').textContent=error.message;}
 }
 
+function fillCampaign(campaign){
+  if(!campaign)return;
+  $('#campaign-enabled').checked=Boolean(campaign.enabled);
+  $('#campaign-id').value=campaign.id||'';
+  $('#campaign-title').value=campaign.title||'';
+  $('#campaign-mode').value=campaign.mode||'approval';
+  $('#campaign-starts').value=campaign.starts_at||'';
+  $('#campaign-ends').value=campaign.ends_at||'';
+  $('#campaign-budget').value=campaign.budget_credits??0;
+  $('#campaign-cap').value=campaign.per_account_cap_credits??0;
+  $('#campaign-max-grants').value=campaign.max_grants_per_run??10;
+  $('#campaign-day-seconds').value=campaign.daily?.min_active_seconds??0;
+  $('#campaign-day-objectives').value=campaign.daily?.min_objectives??0;
+  $('#campaign-day-reward').value=campaign.daily?.reward_credits??0;
+  $('#campaign-week-seconds').value=campaign.weekly?.min_active_seconds??0;
+  $('#campaign-week-objectives').value=campaign.weekly?.min_objectives??0;
+  $('#campaign-week-reward').value=campaign.weekly?.reward_credits??0;
+  $('#campaign-ach-min').value=campaign.achievement?.min_unlocked??0;
+  $('#campaign-ach-reward').value=campaign.achievement?.reward_credits??0;
+}
+function campaignPatch(){
+  return {campaign:{
+    enabled:Boolean($('#campaign-enabled').checked),
+    id:$('#campaign-id').value.trim(),
+    title:$('#campaign-title').value.trim(),
+    mode:$('#campaign-mode').value,
+    starts_at:$('#campaign-starts').value.trim()||null,
+    ends_at:$('#campaign-ends').value.trim()||null,
+    budget_credits:Number($('#campaign-budget').value||0),
+    per_account_cap_credits:Number($('#campaign-cap').value||0),
+    max_grants_per_run:Number($('#campaign-max-grants').value||1),
+    daily:{
+      min_active_seconds:Number($('#campaign-day-seconds').value||0),
+      min_objectives:Number($('#campaign-day-objectives').value||0),
+      reward_credits:Number($('#campaign-day-reward').value||0),
+    },
+    weekly:{
+      min_active_seconds:Number($('#campaign-week-seconds').value||0),
+      min_objectives:Number($('#campaign-week-objectives').value||0),
+      reward_credits:Number($('#campaign-week-reward').value||0),
+    },
+    achievement:{
+      min_unlocked:Number($('#campaign-ach-min').value||0),
+      reward_credits:Number($('#campaign-ach-reward').value||0),
+    },
+  }};
+}
+function campaignAwardStatus(award){
+  if(award.existing_grant)return 'already awarded';
+  if(award.cap_blocked)return 'per-account cap';
+  return award.eligible?'pending':'criteria not met';
+}
+function renderCampaign(data){
+  const output=$('#campaign-output');output.replaceChildren();
+  const plan=data.plan||data;
+  const campaign=plan.campaign||{};
+  output.append(el('p',`${campaign.title||'Campaign'} · ${campaign.id||''} · ${campaign.mode||''} · ${campaign.enabled?'ENABLED':'DISABLED'} · budget ${campaign.budget_credits??0} · per-account ${campaign.per_account_cap_credits??0}`));
+  if(plan.window)output.append(el('p',`UTC day ${plan.window.day} · week ${plan.window.week} · granted ${plan.campaign_ledger?.granted_credits??0} · remaining ${plan.campaign_ledger?.remaining_credits??0} · pending ${plan.pending_credits??0}`));
+  if(plan.promotion)output.append(el('p',`Global promotional ledger: ${plan.promotion.granted_credits} of ${plan.promotion.budget_credits} credits · per-account cap ${plan.promotion.per_account_cap}`));
+  if(plan.blockers?.length)for(const blocker of plan.blockers){const item=el('p',`BLOCKED · ${blocker.code}: ${blocker.message}`);item.className='warn';output.append(item);}
+  if(plan.executable!==undefined)output.append(el('p',plan.executable?'READY to award':'NOT READY'));
+  if(data.awarded||data.duplicates)output.append(el('p',`Awarded ${data.awarded?.length??0} (${data.awarded_credits??0} credits) · duplicates ${data.duplicates?.length??0} · skipped ${data.skipped?.length??0} · failed ${data.failed?.length??0}`));
+  for(const player of plan.players||[]){
+    if(!player.awards?.length)continue;
+    const item=document.createElement('div');item.className='row';
+    item.append(el('strong',`${player.display_name} · level ${player.level} · ${player.campaign_granted_credits} campaign credits`));
+    item.append(el('div',`Day ${player.day.active_seconds}s active / ${player.day.objectives} objectives · week ${player.week.active_seconds}s / ${player.week.objectives} objectives · ${player.achievement.unlocked} achievements`));
+    item.append(el('code',player.awards.map(award=>`${award.kind}: ${award.reward_credits} credits · ${campaignAwardStatus(award)}`).join(' · ')));
+    output.append(item);
+  }
+}
+async function loadCampaign(){
+  try{renderCampaign(await api('/api/operator/economy/campaign'));}catch(error){$('#campaign-output').textContent=error.message;}
+}
+
 function renderInference(data){
   const summary=$('#inference-summary');summary.replaceChildren();
   if(!data.enabled){summary.append(el('p','Inference credits are disabled by deployment configuration.'));$('#promo-grants').replaceChildren();$('#review-queue').replaceChildren();return;}
@@ -417,10 +521,10 @@ function renderReadiness(data){
 
 async function load(){
   current=await api('/api/operator/economy');
-  renderStatus(current);fillSettings(current.settings);fillGrind(current.settings.experiment);renderControls(current.settings,current.effective.flags);
+  renderStatus(current);fillSettings(current.settings);fillGrind(current.settings.experiment);fillCampaign(current.settings.campaign);renderControls(current.settings,current.effective.flags);
   renderInference({enabled:current.inference.enabled,model:current.effective.inference.model,budgets:current.effective.inference,summary:current.inference.summary||{},grants:current.inference.grants||[],review_requests:current.inference.review_requests||[]});
   renderBatches(current.rewards.batches||[]);renderRevenue(current.revenue);renderReadiness(current);
-  await Promise.all([loadAudit(),loadInference(),loadGrind()]);
+  await Promise.all([loadAudit(),loadInference(),loadGrind(),loadCampaign()]);
 }
 async function loadInference(){
   try{const data=await api('/api/operator/economy/inference');renderInference(data);}catch(error){$('#inference-summary').textContent=error.message;}
@@ -434,7 +538,10 @@ $('#save-settings').onclick=async()=>{const button=$('#save-settings');button.di
 $('#save-grind').onclick=async()=>{const button=$('#save-grind');button.disabled=true;try{await api('/api/operator/economy/settings',grindPatch());$('#grind-settings-result').textContent='Grind settings saved. Preview the run before awarding.';await load();}catch(error){$('#grind-settings-result').textContent=error.message;}finally{button.disabled=false;}};
 $('#preview-grind').onclick=async()=>{const button=$('#preview-grind');button.disabled=true;try{const runId=$('#grind-run').value.trim();renderGrind(await api(`/api/operator/economy/grind${runId?`?run_id=${encodeURIComponent(runId)}`:''}`));$('#grind-result').textContent='Preview only. No credits granted.';}catch(error){$('#grind-result').textContent=error.message;}finally{button.disabled=false;}};
 $('#award-grind').onclick=async()=>{const runId=$('#grind-run').value.trim();if(!runId)return $('#grind-result').textContent='A run id is required.';if(!confirm(`Award promotional inference credits for ${runId}? This is idempotent per player and run.`))return;const button=$('#award-grind');button.disabled=true;try{const result=await api('/api/operator/economy/grind/award',{run_id:runId,confirm:true});$('#grind-result').textContent=`Awarded ${result.awarded.length} players (${result.awarded_credits} credits), ${result.duplicates.length} already done, ${result.failed.length} failed.`;renderGrind(result);await load();}catch(error){$('#grind-result').textContent=error.message;}finally{button.disabled=false;}};
-$('#refresh-inference').onclick=()=>loadInference().catch(error=>{$('#inference-summary').textContent=error.message;});
+
+$('#save-campaign').onclick=async()=>{const button=$('#save-campaign');button.disabled=true;try{await api('/api/operator/economy/settings',campaignPatch());$('#campaign-settings-result').textContent='Campaign settings saved. Preview before awarding.';await load();}catch(error){$('#campaign-settings-result').textContent=error.message;}finally{button.disabled=false;}};
+$('#preview-campaign').onclick=async()=>{const button=$('#preview-campaign');button.disabled=true;try{await loadCampaign();$('#campaign-result').textContent='Preview only. No credits granted.';}catch(error){$('#campaign-result').textContent=error.message;}finally{button.disabled=false;}};
+$('#award-campaign').onclick=async()=>{if(!confirm('Award the pending campaign credits? Each award is idempotent per campaign, window and player.'))return;const button=$('#award-campaign');button.disabled=true;try{const result=await api('/api/operator/economy/campaign/award',{confirm:true});$('#campaign-result').textContent=`Awarded ${result.awarded.length} (${result.awarded_credits} credits), ${result.duplicates.length} already done, ${result.skipped.length} skipped, ${result.failed.length} failed.`;renderCampaign(result);await load();}catch(error){$('#campaign-result').textContent=error.message;}finally{button.disabled=false;}};$('#refresh-inference').onclick=()=>loadInference().catch(error=>{$('#inference-summary').textContent=error.message;});
 $('#grant-promo').onclick=async()=>{const button=$('#grant-promo');button.disabled=true;try{const body={account_key:$('#promo-account').value.trim(),credits:Number($('#promo-credits').value||0),reason:$('#promo-reason').value.trim()};const requestId=$('#promo-request').value.trim();if(requestId)body.request_id=requestId;const result=await api('/api/operator/economy/inference/promotions',body);$('#promo-result').textContent=`Granted ${result.grant.credits} credits${result.duplicate?' (duplicate reused)':''}.`;await loadInference();}catch(error){$('#promo-result').textContent=error.message;}finally{button.disabled=false;}};
 $('#collect-snapshot').onclick=async()=>{const button=$('#collect-snapshot');button.disabled=true;try{const mint=$('#snapshot-mint').value.trim();const result=await api(`/api/operator/economy/rewards/snapshot${mint?`?mint=${encodeURIComponent(mint)}`:''}`);$('#snapshot-json').value=JSON.stringify(result.snapshot);$('#snapshot-result').textContent=`Snapshot: ${result.snapshot.ownerCount??result.snapshot.owners?.length??0} owners, slot ${result.snapshot.slot}.`;}catch(error){$('#snapshot-result').textContent=error.message;}finally{button.disabled=false;}};
 function rewardConfig(){
