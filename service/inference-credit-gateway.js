@@ -56,6 +56,7 @@ export class InferenceCreditGateway{
       id text primary key,account_key text not null,credits bigint not null check(credits>0),reason text not null,actor text not null,
       request_id text not null,created_at timestamptz not null default now(),unique(account_key,request_id))`);
     await this.store.pool.query('create index if not exists world_inference_promo_account on world_inference_promo_grants(account_key,created_at desc)');
+    await this.store.pool.query('create index if not exists world_inference_promo_request on world_inference_promo_grants(request_id text_pattern_ops)');
     await this.store.pool.query("update world_inference_credit_requests set status='REQUIRES_REVIEW',error_code='SERVER_RESTART_DURING_PROVIDER_CALL',updated_at=now() where status='PROCESSING'");
   }
   async usage(identity){
