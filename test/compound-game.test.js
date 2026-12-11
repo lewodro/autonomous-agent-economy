@@ -417,3 +417,19 @@ test('hungry agents leave their routine to seek food during meal service',async(
 test('knockout recovery returns humans to play instead of ending their round',async()=>{
   const game=new CompoundGame(await mkdtemp(path.join(os.tmpdir(),'compound-recovery-')),{now:()=>20_000});game.join('owner',{name:'Recovering Human'});game.startRound('owner');const human=game.participant('owner');human.status='recovering';human.hp=80;human.stamina=20;game.updateNeeds(human,2);assert.equal(human.status,'active');assert.equal(human.hp,100);assert.ok(human.stamina>20);await game.close();
 });
+
+test('a failed compound save in the background is logged instead of crashing the process', async () => {
+  const game = new CompoundGame(await mkdtemp(path.join(os.tmpdir(), 'compound-')), { now: () => 1_000 });
+  await game.restore();
+  const logged = [];
+  const original = console.error;
+  console.error = line => logged.push(String(line));
+  try {
+    game.save = async () => { throw Object.assign(new Error('disk full'), {code: 'ENOSPC'}); };
+    game.bump();
+    await new Promise(resolve => setTimeout(resolve, 20));
+  } finally { console.error = original; }
+  assert.match(logged.join('\n'), /compound_save_failed/);
+  assert.match(logged.join('\n'), /ENOSPC/);
+  await game.close().catch(() => {});
+});
