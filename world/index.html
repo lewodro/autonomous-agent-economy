@@ -58,6 +58,29 @@
           <button id="quick-chat-cancel" class="quick-chat__cancel" type="button">Cancel · Esc</button>
         </div>
       </div>
+      <section id="world-chat" class="world-chat" data-open="false" aria-label="World chat">
+        <div class="world-chat__bar">
+          <button id="chat-toggle" type="button" aria-expanded="false" aria-controls="chat-panel">CHAT <span id="chat-unread" class="world-chat__unread" hidden>0</span></button>
+          <span id="chat-online" class="world-chat__online">0 ONLINE</span>
+          <span id="chat-stream" class="world-chat__stream" data-state="connecting" title="Live chat connection">●</span>
+        </div>
+        <div id="chat-panel" class="world-chat__panel" hidden>
+          <div class="world-chat__tabs" role="tablist" aria-label="Chat views">
+            <button type="button" role="tab" data-chat-tab="global" aria-selected="true">GLOBAL</button>
+            <button type="button" role="tab" data-chat-tab="nearby" aria-selected="false">NEARBY</button>
+            <button type="button" role="tab" data-chat-tab="friends" aria-selected="false">FRIENDS</button>
+          </div>
+          <ol id="chat-log" class="world-chat__log" aria-live="polite" aria-relevant="additions"></ol>
+          <div id="chat-friends" class="world-chat__friends" hidden></div>
+          <p id="chat-status" class="world-chat__status" role="status" aria-live="polite"></p>
+          <form id="chat-form" class="world-chat__form" autocomplete="off">
+            <label class="sr-only" for="chat-input">Message</label>
+            <input id="chat-input" maxlength="240" placeholder="Sign in to send…" enterkeyhint="send">
+            <button id="chat-send" type="submit">SEND</button>
+          </form>
+          <p class="world-chat__hint">T · chat · Esc · close · messages are public</p>
+        </div>
+      </section>
       <div id="item-hud" class="item-hud" hidden aria-label="Inventory and equipment">
         <div id="item-hud-resources" class="item-hud__resources" aria-label="Resources"></div>
         <div id="hotbar" class="hotbar" aria-label="Equipment hotbar"></div>

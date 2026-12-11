@@ -47,7 +47,18 @@ export class WorldPresenceService {
     const world=this.world(worldId);this.prune(worldId);const id=this.presenceId(worldId,visitorId),existing=world.get(id);
     if(!existing&&world.size>=this.maxPlayers)throw fail('WORLD_FULL','This world is full',429);
     const position=existing?existing.position:this.sanitizePosition(input.position||{x:160,y:180}),now=this.now();
-    const player={player_id:id,visitorId,display_name:existing?.display_name||this.displayName(id),avatar:input.avatar===undefined&&existing?existing.avatar:this.sanitizeAvatar(input.avatar),appearance:input.appearance===undefined?existing?.appearance??null:this.sanitizeAppearance(input.appearance),position,direction:DIRECTIONS.has(input.direction)?input.direction:existing?.direction||'down',animation_state:'idle',activity:typeof input.activity==='string'?input.activity.slice(0,80):existing?.activity||'Exploring',updated_at:new Date(now).toISOString(),lastUpdateAt:now,lastMoveAt:existing?.lastMoveAt??existing?.lastUpdateAt??now,lastHeartbeatAt:existing?.lastHeartbeatAt??now-this.minHeartbeatMs,movementCredit:existing?.movementCredit??this.movementCreditCap};
+    // A signed-in session may attach its public identity. The route derives this
+    // from the account session; guests can never supply a profile reference.
+    let profileRef=existing?.profile_ref??null,displayName=existing?.display_name||this.displayName(id);
+    if(input.social!==undefined){
+      const social=input.social;
+      if(!social||typeof social!=='object'||Array.isArray(social))throw fail('INVALID_SOCIAL_IDENTITY','Social identity is invalid');
+      if(social.ref!==null&&(typeof social.ref!=='string'||!/^player_[a-f0-9]{16}$/.test(social.ref)))throw fail('INVALID_SOCIAL_IDENTITY','Social identity is invalid');
+      const name=typeof social.display_name==='string'?social.display_name.replace(/[\u0000-\u001f\u007f]/g,'').replace(/\s+/g,' ').trim().slice(0,40):'';
+      if(!name)throw fail('INVALID_SOCIAL_IDENTITY','Social identity is invalid');
+      profileRef=social.ref;displayName=name;
+    }
+    const player={player_id:id,visitorId,display_name:displayName,profile_ref:profileRef,avatar:input.avatar===undefined&&existing?existing.avatar:this.sanitizeAvatar(input.avatar),appearance:input.appearance===undefined?existing?.appearance??null:this.sanitizeAppearance(input.appearance),position,direction:DIRECTIONS.has(input.direction)?input.direction:existing?.direction||'down',animation_state:'idle',activity:typeof input.activity==='string'?input.activity.slice(0,80):existing?.activity||'Exploring',updated_at:new Date(now).toISOString(),lastUpdateAt:now,lastMoveAt:existing?.lastMoveAt??existing?.lastUpdateAt??now,lastHeartbeatAt:existing?.lastHeartbeatAt??now-this.minHeartbeatMs,movementCredit:existing?.movementCredit??this.movementCreditCap};
     world.set(id,player);this.emit(worldId,existing?'PlayerUpdated':'PlayerJoined',{player:this.publicPlayer(player)});
     return{...this.snapshot(worldId),player:this.publicPlayer(player),presence_id:id};
   }
