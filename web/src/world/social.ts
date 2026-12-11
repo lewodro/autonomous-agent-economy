@@ -26,7 +26,7 @@ export interface SocialMe {
   timeout: { until: string; reason: string } | null;
 }
 export interface SocialProfile {
-  ref: string; display_name: string; member_since: string; online: boolean;
+  ref: string; display_name: string; member_since: string; online: boolean; character: string | null;
   relationship: { friend: boolean; incoming_request: boolean; outgoing_request: boolean; blocked: boolean; muted: boolean; you: boolean };
   season: { id: string; title: string; points: number; level: number; level_progress: number; points_next: number };
   achievements: { unlocked: number; total: number; earned: Array<{ id: string; name: string; description: string; at: string }> };
