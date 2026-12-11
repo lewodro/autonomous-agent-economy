@@ -68,6 +68,7 @@ export function defaultCampaignSettings() {
     daily: defaultWindow(5, 300, 1),
     weekly: defaultWindow(20, 1_800, 4),
     achievement: {min_unlocked: 3, reward_credits: 10},
+    event: {min_points: 10, reward_credits: 15},
   };
 }
 
@@ -76,6 +77,7 @@ export function normalizeCampaignSettings(input, current = defaultCampaignSettin
   const daily = {...current.daily, ...(input?.daily || {})};
   const weekly = {...current.weekly, ...(input?.weekly || {})};
   const achievement = {...current.achievement, ...(input?.achievement || {})};
+  const event = {...current.event, ...(input?.event || {})};
   const startsAt = timestamp(merged.starts_at, 'campaign.starts_at');
   const endsAt = timestamp(merged.ends_at, 'campaign.ends_at');
   if (startsAt && endsAt && Date.parse(endsAt) <= Date.parse(startsAt)) fail('campaign.ends_at must be after campaign.starts_at');
@@ -107,12 +109,16 @@ export function normalizeCampaignSettings(input, current = defaultCampaignSettin
       min_unlocked: integer(achievement.min_unlocked, 'campaign.achievement.min_unlocked', {min: 0, max: 100}),
       reward_credits: integer(achievement.reward_credits, 'campaign.achievement.reward_credits', {min: 0, max: 1_000_000}),
     },
+    event: {
+      min_points: integer(event.min_points, 'campaign.event.min_points', {min: 0, max: 1_000_000}),
+      reward_credits: integer(event.reward_credits, 'campaign.event.reward_credits', {min: 0, max: 1_000_000}),
+    },
   };
   if (!CAMPAIGN_ID.test(normalized.id)) fail('campaign.id must be 3-41 lowercase letters, numbers or dashes');
   if (normalized.enabled) {
     if (budget === 0) fail('campaign.budget_credits must be positive before the campaign can be enabled');
     if (perAccount === 0) fail('campaign.per_account_cap_credits must be positive before the campaign can be enabled');
-    if (!normalized.daily.reward_credits && !normalized.weekly.reward_credits && !normalized.achievement.reward_credits) {
+    if (!normalized.daily.reward_credits && !normalized.weekly.reward_credits && !normalized.achievement.reward_credits && !normalized.event.reward_credits) {
       fail('At least one campaign reward must be positive before the campaign can be enabled');
     }
     if (normalized.mode === 'auto' && normalized.max_grants_per_run > 25) fail('Automatic campaigns are limited to 25 grants per run');
@@ -158,7 +164,7 @@ function publicWindow(window, definition, kind, windowId) {
  * existing promotional gateway so there is exactly one promo ledger and cap.
  */
 export class InferenceCampaign {
-  constructor({progress, gateway, settings, now = () => Date.now(), logger = console, paused = () => false}) {
+  constructor({progress, gateway, settings, events = null, now = () => Date.now(), logger = console, paused = () => false}) {
     if (!progress || typeof progress.rewardAccounts !== 'function') throw new Error('InferenceCampaign requires GameplayProgress');
     if (!gateway) throw new Error('InferenceCampaign requires an InferenceCreditGateway');
     if (!settings?.snapshot) throw new Error('InferenceCampaign requires EconomyOperatorSettings');
@@ -168,6 +174,7 @@ export class InferenceCampaign {
     this.now = now;
     this.logger = logger;
     this.paused = paused;
+    this.events = events && (typeof events.rewardAccounts === 'function' || typeof events.eligibility === 'function') ? events : null;
   }
 
   get config() {
@@ -188,6 +195,7 @@ export class InferenceCampaign {
       daily: {...config.daily},
       weekly: {...config.weekly},
       achievement: {...config.achievement},
+      event: {...config.event, source: 'completed World Events results (Survival scouting championship)'},
       credits_note: 'Spend-only promotional inference credits for hosted conversations. Never transferable, token, SOL or payout-eligible.',
       verification: {
         activity: 'server-verified active seconds with input required, daily 2h and weekly 10h caps',
@@ -253,6 +261,13 @@ export class InferenceCampaign {
     }
     const remaining = Math.max(0, config.budget_credits - ledger.total);
     const accounts = this.progress.rewardAccounts(nowMs);
+    // Read the event ledger once per plan; eligibility() is the fallback for
+    // older event services.
+    const eventByAccount = this.events
+      ? (typeof this.events.rewardAccounts === 'function'
+        ? this.events.rewardAccounts()
+        : new Map(accounts.map(account => [account.key, this.events.eligibility(account.key)])))
+      : new Map();
     const players = [];
     const awards = [];
     for (const account of accounts) {
@@ -264,10 +279,20 @@ export class InferenceCampaign {
         reward_credits: config.achievement.reward_credits,
         eligible: account.achievements_unlocked >= config.achievement.min_unlocked && config.achievement.reward_credits > 0,
       };
+      // World Events expose completed, server-verified results as evidence.
+      // The campaign only reads them; the event service never grants credits.
+      const eventResults = eventByAccount.get(account.key) || [];
       const rows = [];
       if (config.daily.reward_credits > 0) rows.push({kind: 'day', window_id: dayAward.id, ...dayAward});
       if (config.weekly.reward_credits > 0) rows.push({kind: 'week', window_id: weekAward.id, ...weekAward});
       if (config.achievement.reward_credits > 0) rows.push({kind: 'achievement', window_id: 'all', ...achievement});
+      if (config.event.reward_credits > 0) {
+        for (const result of eventResults) {
+          if (!result.event_id || !(result.matches > 0) || result.points < config.event.min_points) continue;
+          rows.push({kind: 'event', window_id: result.event_id, event_title: result.title, event_rank: result.rank,
+            event_points: result.points, reward_credits: config.event.reward_credits, eligible: true});
+        }
+      }
       const player = {
         account_ref: campaignAccountRef(account.key),
         display_name: account.display_name,
@@ -277,6 +302,7 @@ export class InferenceCampaign {
         day: dayAward,
         week: weekAward,
         achievement,
+        event: {results: eventResults.map(result => ({event_id: result.event_id, title: result.title, rank: result.rank, points: result.points, matches: result.matches}))},
         awards: [],
       };
       // Awards for one account are evaluated richest-first and consume the

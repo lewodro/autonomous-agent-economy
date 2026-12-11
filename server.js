@@ -73,6 +73,8 @@ const root = fileURLToPath(new URL('.', import.meta.url));
 const avatarManifest = JSON.parse(await readFile(path.join(root, 'assets/avatars/index.json'), 'utf8'));
 const approvedAvatarIds = avatarManifest.avatars?.filter(avatar => avatar.approved === true).map(avatar => avatar.id) || [];
 const deployment = validateDeploymentConfig();
+// Render injects the deployed revision; a local run has no commit unless GIT_COMMIT is set.
+const releaseCommit = process.env.RENDER_GIT_COMMIT || process.env.GIT_COMMIT || null;
 const payoutConfig=readPayoutConfig();
 const payoutAdminClerkIds=new Set(String(process.env.WORLD_PAYOUT_ADMIN_CLERK_IDS||'').split(',').map(value=>value.trim()).filter(Boolean));
 const payoutExecutorClerkIds=new Set(String(process.env.WORLD_PAYOUT_EXECUTOR_CLERK_IDS||'').split(',').map(value=>value.trim()).filter(Boolean));
@@ -219,7 +221,7 @@ const rewardBatches=new RewardDistributionBatchStore({store:worldStore});
 const rewardSnapshotRpcUrl=(()=>{const value=process.env.WORLD_REWARD_SNAPSHOT_RPC_URL;if(!value)return null;try{const url=new URL(value);if(url.protocol!=='https:'||url.username||url.password)return null;return url.href;}catch{return null;}})();
 const economySettings=new EconomyOperatorSettings({store:worldStore,base:{inference:baseInferenceCreditConfig,token:rewardTokenConfig}});
 const grindExperiment=new InferenceGrindExperiment({farm:worldFarm,gateway:inferenceCreditGateway,settings:economySettings});
-const inferenceCampaign=new InferenceCampaign({progress:gameplayProgress,gateway:inferenceCreditGateway,settings:economySettings,
+const inferenceCampaign=new InferenceCampaign({progress:gameplayProgress,events:worldEvents,gateway:inferenceCreditGateway,settings:economySettings,
   paused:()=>{const flags=currentEconomicFlags();return Boolean(flags.emergency_paused||flags.products.find(product=>product.id==='hosted_inference')?.status==='operator_paused');}});
 const forecastSignerPolicy=readForecastSignerPolicy(process.env);
 function currentEconomicFlags(){return applyOperatorControls(economicFlags,economySettings.settings.controls);}
@@ -1478,17 +1480,33 @@ const server = http.createServer(async (req, res) => {
       const at=new Date().toISOString();
       const map=value=>value==='ok'||value==='ready'?'operational':value==='starting'?'starting':'degraded';
       const presence=worldPresence.health(), arena=arenaRooms.health(), compound=compoundGame.health(), market=marketResearch.health();
+      const marketDiag=marketResearch.diagnostics();
+      const campaign=await inferenceCampaign.publicStatus();
+      const campaignConfig=inferenceCampaign.config;
       const components=[
         {id:'world',label:'Shared world',state:map(presence.status)},
+        {id:'social',label:'Social World',state:map(socialWorld.health().status)},
+        {id:'world_events',label:'World Events',state:map(worldEvents.health().status)},
         {id:'arena',label:'Arena rooms',state:map(arena.status)},
         {id:'compound',label:'Compound Run',state:map(compound.status)},
         {id:'agent_markets',label:'Agent Markets research',state:map(market.status)},
         {id:'perp_paper',label:'Perpetual paper ledger',state:perpPaper.enabled?'enabled':'disabled'},
         {id:'inference',label:'Hosted inference',state:effectiveInferenceConfig().enabled?'enabled':'disabled'},
+        {id:'campaign',label:'Inference campaign',state:campaignConfig.enabled?(campaign.active?'enabled':'paused'):'disabled'},
         {id:'payouts',label:'SOL payouts',state:'disabled'},
       ];
       const degraded=components.some(component=>component.state==='degraded');
-      return json(res,200,{ok:!degraded,status:degraded?'degraded':'operational',at,application:'Last Seat',started_at:new Date(Date.now()-Math.round(process.uptime()*1000)).toISOString(),uptime_seconds:Math.round(process.uptime()),components,
+      return json(res,200,{
+        ok:!degraded,status:degraded?'degraded':'operational',at,application:'Last Seat',
+        // RENDER_GIT_COMMIT is injected by Render, so this identifies the
+        // actually deployed revision instead of a hand-maintained version.
+        commit:releaseCommit,startup_phase:startupPhase,
+        started_at:new Date(Date.now()-Math.round(process.uptime()*1000)).toISOString(),uptime_seconds:Math.round(process.uptime()),
+        components,
+        database:{mode:worldStore.mode,row_id:worldStore.rowId,revision:worldStore.revision,last_writer_conflict:worldStoreConflict},
+        market_research:marketDiag,
+        spending:{research:marketDiag.spend,campaign:{enabled:campaignConfig.enabled,granted_credits:campaign.granted_credits,remaining_credits:campaign.remaining_credits,budget_credits:campaignConfig.budget_credits}},
+        recovery:'See docs/operations/production-recovery.md. Do not reset production data.',
         note:'Games and paper markets are simulated. Real-value trading, treasury transfers and payouts are disabled.'});
     }
     if(route==='/api/economy/campaign'){
@@ -1831,6 +1849,7 @@ try{
   setInterval(()=>void announceEventPhases(),60_000).unref();
   void announceEventPhases();
 }catch(error){console.error(`Session recovery failed during ${startupPhase}: ${error.message}`);core.stop();process.exit(1);}
+startupPhase='ready';
 const {host,port}=deployment;
 server.listen(port, host, () => {
   const actualPort=server.address().port;
@@ -1869,9 +1888,11 @@ async function shutdown(signal){
   })();
   return shutdownTask;
 }
+let worldStoreConflict=null;
 function scheduleWorldStoreRestart(error){
   if(!production||shuttingDown||worldStoreRestartScheduled)return;
   worldStoreRestartScheduled=true;
+  worldStoreConflict={at:new Date().toISOString(),code:error?.code||error?.name||'UNKNOWN',rowId:error?.rowId||'main',expectedRevision:error?.expectedRevision??null,observedRevision:error?.observedRevision??null};
   console.error(JSON.stringify({event:'world_store_restart_required',code:error?.code||error?.name||'UNKNOWN',rowId:error?.rowId||'main',expectedRevision:error?.expectedRevision??null,observedRevision:error?.observedRevision??null}));
   // A failed compare-and-swap leaves local state unsafe to write. Restarting
   // reloads the newer PostgreSQL revision without replacing it.

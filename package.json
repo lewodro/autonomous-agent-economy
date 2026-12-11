@@ -23,6 +23,7 @@
     "test:browser:world:ci": "node scripts/world-browser-ci.js",
     "test:browser:rivalry": "node scripts/rivalry-browser-smoke.js",
     "test:browser:progression": "node scripts/world-progression-browser-smoke.js",
+    "smoke:production-equivalent": "node scripts/production-equivalent-smoke.js",
     "test:browser:wallet:ci": "node scripts/world-browser-ci.js --wallet-only",
     "dev": "node scripts/dev.js",
     "build": "cargo build --manifest-path rust/Cargo.toml --locked && tsc -p web/tsconfig.json && node scripts/build-devlog.js",

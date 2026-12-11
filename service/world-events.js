@@ -349,6 +349,26 @@ export class WorldEvents {
       });
   }
 
+  /**
+   * Completed-event results for every participant, grouped by account key.
+   * Rankings are computed once per event instead of once per account, which
+   * keeps the campaign's read of the event ledger bounded. Server-side only:
+   * keys never leave this map.
+   */
+  rewardAccounts() {
+    const nowMs = this.now(), byAccount = new Map();
+    for (const event of this.state.events) {
+      if (eventStatus(event, nowMs) !== 'completed') continue;
+      for (const entry of this.rankings(event)) {
+        const list = byAccount.get(entry.account_key) || [];
+        list.push({event_id: event.id, title: event.title, rank: entry.rank, points: entry.points,
+          matches: entry.matches, winners: entry.winners, top3: entry.top3});
+        byAccount.set(entry.account_key, list);
+      }
+    }
+    return byAccount;
+  }
+
   /** Lifetime event record for a public profile. */
   profileSummary(accountKey) {
     if (typeof accountKey !== 'string' || !SAFE_ACCOUNT.test(accountKey)) return { events: 0, best_rank: null, points: 0 };
