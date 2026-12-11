@@ -48,6 +48,7 @@ import { SolanaPayoutService } from './service/solana-payout-service.js';
 import { JupiterMarketDataClient } from './service/market-data.js';
 import { MarketResearchService } from './service/market-research.js';
 import { fetchJupiterPerpReferencePrices, openPaperPerp, evaluatePaperPerp, PERP_PAPER_LIMITS } from './service/perp-paper.js';
+import { PerpPaperLedger } from './service/perp-paper-ledger.js';
 import { verifyForecastProof, DevnetRpc } from './service/forecast-commitment.js';
 import { WORLD_QUESTS, questById, verifyQuestEvidence } from './service/world-quests.js';
 import { isPayoutAdmin, mayExecutePayout } from './service/payout-admin-auth.js';
@@ -135,6 +136,8 @@ const treasury=new TreasuryLedger(treasuryStore,{
 });
 const marketResearchStore=new WorldStore({directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'market-research',fileName:'market-research.json'});
 const marketSpendStore=new WorldStore({directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'market-inference-spend',fileName:'market-inference-spend.json'});
+const perpPaperStore=new WorldStore({directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'perp-paper',fileName:'perp-paper.json'});
+const perpPaper=new PerpPaperLedger({store:perpPaperStore,enabled:process.env.MARKET_PERP_PAPER_ENABLED==='1'});
 const marketDataClient=new JupiterMarketDataClient({apiKey:process.env.JUPITER_PREDICTION_API_KEY||''});
 const marketResearch=new MarketResearchService({
   store:marketResearchStore,
@@ -148,6 +151,7 @@ const marketResearch=new MarketResearchService({
   autoMs:Number(process.env.MARKET_RESEARCH_AUTO_MS||0),
   autoRounds:process.env.MARKET_RESEARCH_AUTO_ROUNDS==='1',
   quoteMonitorMs:Number(process.env.MARKET_QUOTE_REFRESH_MS||0),
+  discoveryMs:Number(process.env.MARKET_DISCOVERY_MS||600000),
 });
 const marketRefreshes=new SlidingWindowLimiter({limit:6,windowMs:60_000});
 const marketRounds=new SlidingWindowLimiter({limit:2,windowMs:60_000});
@@ -952,6 +956,11 @@ const server = http.createServer(async (req, res) => {
     if(route==='/api/market-research/perps'){
       if(req.method!=='GET')return json(res,405,{error:'Perpetuals research reads are read-only'});
       const paperBase={kind:'perpetual-paper',realMoney:false,predictionMarketsSeparate:true,paperOnly:true,venue:'jupiter-perps',product:'Jupiter/Solana perpetuals',paperLimits:PERP_PAPER_LIMITS};
+      if(perpPaper.enabled){
+        const snapshot=perpPaper.snapshot();
+        return json(res,200,{...paperBase,...snapshot,status:snapshot.markets.some(market=>market.source?.kind==='live')?'live':'stale_or_unavailable',
+          claims:{perpVenuePrice:true,fundingRate:false,openInterest:false,executableQuote:false,realMoney:false}});
+      }
       let reference;
       try{reference=await fetchJupiterPerpReferencePrices();}
       catch(error){return json(res,200,{...paperBase,status:'unavailable',message:`Jupiter price data unavailable: ${error.message||'error'}`,markets:[],paperPreviews:[]});}
@@ -1310,6 +1319,8 @@ try{
   applyRuntimeInferenceConfig();
   try{await marketResearch.open();marketResearch.start();}
   catch(error){console.error(JSON.stringify({event:'market_research_start_failed',code:error?.code||error?.name||'UNKNOWN'}));}
+  try{await perpPaper.open();perpPaper.start();}
+  catch(error){console.error(JSON.stringify({event:'perp_paper_start_failed',code:error?.code||error?.name||'UNKNOWN'}));}
   await inferenceCreditGateway.open();
   await inferenceConversations.open();
   await rewardBatches.open();
@@ -1361,7 +1372,7 @@ async function shutdown(signal){
     const httpDrained=new Promise(resolve=>server.close(resolve));
     server.closeIdleConnections?.();
     let timeout;
-    const drained=Promise.allSettled([httpDrained,worldPresence.close(),roomSpectators.close(),arenaRooms.close(),arenaSurvival.close(),privateArena.close(),compoundGame.close(),worldEconomy.close(),worldFarm.close(),marketResearch.close(),treasury.close(),funded.close()]).then(async()=>{await arenaCumulativeStore.close();await gameplayStore.close();await durableDatabase.close();return true;});
+    const drained=Promise.allSettled([httpDrained,worldPresence.close(),roomSpectators.close(),arenaRooms.close(),arenaSurvival.close(),privateArena.close(),compoundGame.close(),worldEconomy.close(),worldFarm.close(),marketResearch.close(),perpPaper.close(),treasury.close(),funded.close()]).then(async()=>{await arenaCumulativeStore.close();await gameplayStore.close();await durableDatabase.close();return true;});
     const completed=await Promise.race([drained,new Promise(resolve=>{timeout=setTimeout(()=>resolve(false),10_000);})]);
     clearTimeout(timeout);
     if(!completed){

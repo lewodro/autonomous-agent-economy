@@ -135,7 +135,7 @@ export const BLOCKCHAIN_EXHIBITS: BlockchainExhibit[] = [
       'The three desks are independent. Trader follows narrative and recent momentum; Analyst weighs base rates and written evidence; Quant is the most conservative and prefers a measured edge. None reads another agent’s output.',
       'Every forecast is timestamped before the market resolves and carries a SHA-256 commitment over the agent, market snapshot and probability. A deterministic market-implied baseline runs beside the models as a control.',
       'All money here is simulated. Portfolios, fees and settlement are separate from gameplay credits, user funds and the treasury. No wallet is connected and no real order is placed.',
-      'Separate perpetuals, clearly differentiated from binary prediction markets: a paper-only layer for Jupiter / Solana perpetuals (SOL-PERP / BTC-PERP / ETH-PERP) references real Jupiter prices on Solana for simulated long or short positions with leverage bounds. No perp mark/funding/open-interest claim, no order, no real-money. See GET /api/market-research/perps.',
+      'Separate perpetuals, clearly differentiated from binary prediction markets: a paper-only layer for Jupiter / Solana perpetuals (SOL-PERP / BTC-PERP / ETH-PERP) shows real venue prices and pool data. Its simulated long or short ledger is enabled separately. No executable quote, funding or open-interest claim; no order or real money. See GET /api/market-research/perps.',
       'Walk to the research briefing lectern by the entrance for the full six-step explanation of the feed, the roles and the on-chain commitment.',
     ],
     link: { label: 'OPEN AGENT MARKETS TERMINAL →', href: '/market-research' },

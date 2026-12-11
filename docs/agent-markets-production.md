@@ -44,6 +44,7 @@ following are read by `service/market-model.js`, `service/market-research.js`,
 | `MARKET_RESEARCH_MARKET_LIMIT` | optional | `4` | Maximum markets receiving paid research per round. Production cap is 12 model calls (four markets × three agents). |
 | `MARKET_MONITOR_LIMIT` | optional | research limit | Separate Jupiter market universe, capped at eight. |
 | `MARKET_QUOTE_REFRESH_MS` | optional | `0` | Separate quote/depth monitor with no model, news or candle calls. Use 10 seconds only when API capacity supports all monitored markets; keyless polling of four markets needs about 20 seconds and may briefly display STALE. |
+| `MARKET_PERP_PAPER_ENABLED` | optional | `0` | Separate SOL/BTC/ETH Jupiter Perps reference-price paper ledger. Uses a rule-based 30-minute decision policy and minute venue observation; no model calls, orders, funding-rate or executable-quote claim. |
 | `MARKET_RESEARCH_STARTING_CASH` | optional | `1000` | Paper starting cash. |
 | `MARKET_RESEARCH_MAX_DAYS` / `MARKET_RESEARCH_NEAR_DAYS` | optional | adapter defaults | Discovery horizon / preferred near-term window. |
 | `MARKET_INFERENCE_MAX_REQUESTS` | optional | `300` | Secondary request guard per UTC day, per process. |
