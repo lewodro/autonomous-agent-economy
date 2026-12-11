@@ -1,81 +1,143 @@
 # Public beta launch readiness
 
-Prepared 2026-12-11 against `main` `4fbbbe0`. The live origin is
-`https://lastseat.ing`.
+Updated 2026-12-11 during the Social World release (PR #164, integrating
+#163 on top of #162). The live origin is `https://lastseat.ing`.
 
-## What is verified
+## Release state
+
+- Social World (#163) is integrated into the release branch. The only merge
+  conflict was the generated `post/devlog.json`, rebuilt from the source
+  devlogs.
+- Runtime stability fixes are included: market, Compound and Survival background
+  work can no longer crash the process through an unhandled rejection, and a
+  competing PostgreSQL writer stops the affected loop instead of corrupting
+  state.
+- The deployed origin is **behind this release**. It lacks `/api/status`,
+  `/api/economy/campaign` and the grind/gameplay-progress fields. A deploy is
+  required.
+
+## Origin availability
+
+The origin is **intermittent**, and at the time of writing it returned 502 on
+every checked path for several minutes.
+
+| Time (UTC, 2026-12-11) | Observation |
+|---|---|
+| 07:20 | 200; process started 07:17 |
+| 08:30 | Two 502s, then 200 within 30 s |
+| 08:39-08:44 | 200; process started 08:39 |
+| 09:01 | Process started again |
+| 09:15 | 200 |
+| later | Sustained 502 on `/`, `/world`, `/api/health`, `/api/economy/public`, `/api/market-research/*`, `/blockchain-house/*` |
+
+Fast ~0.16 s 502 responses come from Render's edge, not the application. The
+process start time changing repeatedly proves restarts. Without Render logs we
+cannot distinguish free-plan sleep/wake, a crash loop, resource exhaustion or a
+deploy in progress. The deployed build still contains crash paths fixed by this
+release (Compound save errors, market monitor rejections), so a crash loop is
+plausible. See [production recovery](operations/production-recovery.md).
+
+## What was verified while the origin was up
 
 | Area | Evidence | Status |
 |---|---|---|
-| Origin reachable | `/`, `/world`, `/api/health` returned 200, but intermittent 502 bursts were observed: two 502s then 200 within 30 seconds | Flapping |
-| Storage | `/api/health`: `production_storage.mode=postgres`, world farm and treasury `postgres` | OK |
+| Storage | `/api/health`: `production_storage.mode=postgres`; world farm and treasury `postgres` | OK |
 | Agent Markets data | 4 live Jupiter markets, fresh quotes, orderbook depth | OK |
 | Autonomous research | latest saved round: 4 markets, 12 model decisions, 7 paper fills, 0 errors | OK |
-| Research spend | `$0.755866` total, `$0.018414` today, limits `$2/day` and `$20` total | OK |
+| Research spend | `$0.774876` total, `$0.037424` today, limits `$2/day` and `$20` total | OK |
 | Perp reference prices | SOL/BTC/ETH live from Jupiter Perps | OK |
-| Paper perp ledger | `MARKET_PERP_PAPER_ENABLED` not enabled on the deployed build | Operator action |
+| Paper perp ledger | not enabled on the deployed build | Operator action |
 | Hosted inference | disabled by deployment configuration | Gated |
 | Payouts and real trading | `real_trading_implemented=false`, `reward_execution_implemented=false`, payouts disabled | Gated |
-| Deployed build | The origin lacks the grind, campaign and gameplay-progress fields that are on `main`, so it runs an older build | **Deploy required** |
+| Secrets | no tracked `.env`, keypair, PEM or provider key; `.env.example` only | OK |
 
-The 502 is intermittent, not permanent: on 2026-12-11 the origin alternated
-between 502 and 200 within the same minute, with fast 0.16 s 502 responses. The
-market snapshot's `scheduler.startedAt` changed between checks (07:17, 08:39),
-which means the process restarted. That is consistent with Render free-plan
-sleep/wake or an instance restart. Render logs and events are required to
-confirm which; see [production recovery](operations/production-recovery.md).
-For a public launch, a paid always-on instance or an external uptime check is
-recommended.
+## The authenticated beta journey
 
-## Launch checklist
+The full chain is covered by `scripts/beta-journey-ci.js` against real
+PostgreSQL (part of `npm run test:postgres`): two signed-in accounts chat, become
+friends, complete verified harvest/sale objectives, earn bounded active seconds,
+finish a shared table match, unlock achievements, pass the campaign criteria,
+receive an operator-approved promotional grant, repeat the approval without
+double-payment, and spend the grant on a hosted model request. Promotional
+credits never become payout-eligible.
 
-### 1. Deploy the merged commit (operator, Render access)
-- [ ] Confirm the `lastseat` service is at one instance and the deploy is the merged `main` commit.
-- [ ] Redeploy/restart and wait for the health check.
+What still requires a real browser and Clerk session (operator):
+
+1. Create an account at the live site.
+2. Enter the world.
+3. Chat with another signed-in player.
+4. Add a friend.
+5. Play games and complete objectives.
+6. See campaign eligibility in the rewards panel.
+7. Receive an approved allocation from `/operator/economy`.
+8. Spend it in the Inference Desk on hosted DeepSeek.
+
+## Launch gates
+
+| Gate | Status |
+|---|---|
+| Healthy production deployment | **Not met** - origin returning 502 |
+| Working social features | Code integrated and CI-tested; not verified in production |
+| Verified account persistence | Postgres-backed production accounts and a Postgres journey test; recheck after deploy |
+| Functional sponsored inference | Campaign and gateway verified in tests; hosted inference disabled in production |
+| Clear public campaign rules | `/api/economy/campaign` implemented; not deployed |
+| Working mobile experience | Browser CI covers mobile emulation; production unavailable |
+| Moderation controls | Reports, blocks, mutes, timeouts, message deletion, operator gated |
+| No exposed secrets | Repository scan clean |
+| Confirmed spending limits | `$2/day`, `$20` total, visible on the origin when up |
+| Real-money trading, mainnet payouts, holder distributions | Disabled |
+
+## Operator checklist
+
+### 1. Recover and deploy (Render access)
+- [ ] Open Render → `lastseat` → Logs/Events and record the restart reason.
+- [ ] If it is a crash loop, deploy the latest release (it contains the crash
+      fixes) or roll back to the previous healthy deploy.
+- [ ] Keep one instance; do not scale horizontally.
+- [ ] Confirm the deploy is the merged release commit.
 - [ ] `GET /api/health` → `ok:true`, `production_storage.mode=postgres`.
-- [ ] `GET /api/status` → `operational` (or an explained `degraded`).
-- [ ] `GET /api/market-research/snapshot` → expected scheduler, limits and spend.
-- [ ] `GET /api/market-research/perps` → live venue prices.
-- [ ] `GET /api/economy/public` and `GET /api/economy/campaign` → 200.
-- [ ] Sign in with a test Clerk account; read balance, progress, rewards and inference desk; confirm no trade or payout is possible.
+- [ ] `GET /api/status` → `operational`, and note `started_at`.
+- [ ] Recheck `started_at` after 30 minutes; it must not change without a deploy.
+- [ ] Decide on a paid always-on instance (or external uptime monitor) if
+      free-plan sleep is the cause. The free plan cannot guarantee continuous
+      autonomous agents.
 
-### 2. Agent Markets (operator)
-- [ ] Secrets present: `DEEPSEEK_API_KEY`, `JUPITER_PREDICTION_API_KEY`, `MARKET_MODEL_BASE_URL`, `MARKET_MODEL_NAME`, `MARKET_MODEL_API_KEY_ENV`, `MARKET_RESEARCH_OPERATOR_TOKEN`.
-- [ ] Limits: `$2/day`, `$20` total, 4 researched markets, request/token guards.
+### 2. Reconcile environment values
+- [ ] `MARKET_MONITOR_LIMIT=6`, `MARKET_QUOTE_REFRESH_MS=12000` if the Jupiter keyed
+      tier supports it; the origin currently shows 4 markets / 20 s.
+- [ ] `MARKET_PERP_PAPER_ENABLED=1` for the separate paper perpetual ledger.
+- [ ] `MARKET_INFERENCE_MAX_REQUESTS` / `MARKET_INFERENCE_MAX_TOKENS` match the
+      blueprint (1,000 / 4,000,000) or an intentional choice.
+- [ ] Confirm `$2/day`, `$20` total, `deepseek-flash`, 4 researched markets.
+
+### 3. Agent Markets
 - [ ] Run `node scripts/market-supervised-round.js https://lastseat.ing`.
-- [ ] Watch one 30-minute scheduled round and confirm the quote monitor keeps markets fresh while it runs.
+- [ ] Watch one 30-minute round; confirm quote freshness during research.
+- [ ] Check `/market-research` and `/blockchain-house/research` against real
+      responses.
 
-### 3. Developer-sponsored inference campaign (operator)
-- [ ] Fund the global promo budget and per-account cap in `/operator/economy` (at least the campaign budget and cap).
-- [ ] Review the campaign settings: 500 total, 50 per account, 5 daily / 20 weekly / 10 achievement.
-- [ ] Keep `mode = approval`, tick **Enable campaign**, save and **Preview**.
-- [ ] Confirm every listed player meets the criteria from the season record.
-- [ ] **Confirm and award**, then inspect `/api/operator/economy/inference` grants and the public `/api/economy/campaign`.
-- [ ] Only switch to `auto` after repeated manual runs look correct.
-- [ ] Emergency stop: untick **Enable campaign**, or set `WORLD_ECONOMIC_EMERGENCY_PAUSE=1`.
+### 4. Sponsored inference
+- [ ] Set the provider key and enable hosted inference.
+- [ ] Fund the global promo budget and per-account cap.
+- [ ] `/operator/economy` → campaign: verify 500 total, 50 per account,
+      5 daily / 20 weekly / 10 achievement, `mode = approval`.
+- [ ] Tick **Enable campaign**, save, **Preview**, then **Confirm and award**.
+- [ ] Spend one granted credit in the Inference Desk against DeepSeek.
+- [ ] Emergency stop: untick the campaign or set
+      `WORLD_ECONOMIC_EMERGENCY_PAUSE=1`.
 
-### 4. Inference desk (operator)
-- [ ] Hosted inference stays disabled until a provider key is set and a bounded beta budget is approved.
-- [ ] Recommended starting bounds: 5,000 promo credits total, 250 per account, 20 requests per account per day.
-- [ ] Verify one signed-in conversation and its usage history before announcing availability.
-
-### 5. Final public checks
-- [ ] Mobile and desktop world, Arena, Compound and Blockchain House load.
-- [ ] Every Blockchain House station shows live data, recorded evidence, simulation or a disabled label.
-- [ ] Market terminal labels stale data honestly.
-- [ ] Payout, trading and distribution routes still return disabled.
-- [ ] No private key, seed phrase or API key appears in logs or pages.
+### 5. Public checks
+- [ ] Mobile and desktop world, Arena, Compound, Blockchain House.
+- [ ] Moderation page reachable by an allowlisted operator.
+- [ ] Payout, trading and distribution routes still disabled.
+- [ ] No secret in logs or pages.
 
 ## Remaining operator requirements
 
-- Render dashboard access to deploy, read logs and confirm environment values.
-- Provider-side Jupiter and DeepSeek keys (server-side only).
+- Render dashboard access (deploy, logs, events, metrics).
+- Server-side DeepSeek and Jupiter keys.
 - Clerk publishable key and operator allowlist.
-- Legal review of prediction-market content, leaderboards and promotional credits before public promotion.
-- A decision on Render plan capacity if the free plan's sleep cycle is not acceptable for 30-minute research.
-
-## Known non-blocking issues
-
-- The headless-Chrome progression journey is occasionally flaky; a rerun passed.
-- Production currently polls 4 markets every 20 s instead of the blueprint's 6 markets every 12 s, and the paper perp ledger is not enabled there. Both are environment values to reconcile at deploy time.
-- Old PRs #126 and #128 are superseded by code already on `main`; they should be closed rather than merged.
+- Legal review of prediction-market content, leaderboards, chat and
+  promotional credits.
+- A hosting decision for continuous operation.
+- Closing superseded PRs #126 and #128.
