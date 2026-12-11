@@ -6,18 +6,27 @@ origin is `https://lastseat.ing`.
 ## Release state
 
 - Social World (#163) is merged on `main` (`a3b0d6b`).
-- This release adds runtime stability fixes and the signed-in beta journey on
-  top of `main`: market, Compound and Survival background work can no longer
-  crash the process through an unhandled rejection, and a competing PostgreSQL
-  writer stops the affected loop instead of corrupting state.
+- World Events (#165) is integrated into this release.
+- This release adds runtime stability fixes, richer diagnostics and the
+  signed-in beta journey: market, Compound and Survival background work can no
+  longer crash the process through an unhandled rejection, a competing
+  PostgreSQL writer stops the affected loop instead of corrupting state, and
+  `/api/status` now reports the deployed commit, startup phase, uptime,
+  database revision and last writer conflict, market scheduler and quote
+  freshness, research spend and campaign progress.
+- `npm run smoke:production-equivalent` boots the real server in production
+  mode against PostgreSQL with paper markets, paper perpetuals, the research
+  scheduler, hosted inference and an enabled campaign, then verifies the public
+  endpoints and a clean shutdown.
 - The deployed origin is **behind this release**. It lacks `/api/status`,
   `/api/economy/campaign` and the grind/gameplay-progress fields. A deploy is
   required.
 
 ## Origin availability
 
-The origin is **intermittent**, and at the time of writing it returned 502 on
-every checked path for several minutes.
+The origin was **intermittent and then down for roughly nine hours** on
+2026-12-11. It returned 200 again at 18:47 UTC with a process started at 18:45,
+still running the old build - a platform/instance recovery, not a code deploy.
 
 | Time (UTC, 2026-12-11) | Observation |
 |---|---|
@@ -26,7 +35,8 @@ every checked path for several minutes.
 | 08:39-08:44 | 200; process started 08:39 |
 | 09:01 | Process started again |
 | 09:15 | 200 |
-| later | Sustained 502 on `/`, `/world`, `/api/health`, `/api/economy/public`, `/api/market-research/*`, `/blockchain-house/*` |
+| ~10:52-18:47 | Sustained 502 on `/`, `/world`, `/api/health`, `/api/economy/public`, `/api/market-research/*`, `/blockchain-house/*` |
+| 18:47 | 200; process started 18:45; still the old build (no `/api/status`) |
 
 Fast ~0.16 s 502 responses come from Render's edge, not the application. The
 process start time changing repeatedly proves restarts. Without Render logs we

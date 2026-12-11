@@ -1,7 +1,9 @@
 # Production recovery runbook
 
-Applies to the single Render web service `lastseat` (Docker, free plan) and its
-Render PostgreSQL database. Read this before restarting, redeploying, rolling
+Applies to the single Render web service `lastseat` (Docker) and its Render
+PostgreSQL database. The checked-in blueprint requests the free plan, but do
+not assume the live plan: read the current instance type, disk and instance
+count from the dashboard first. Read this before restarting, redeploying, rolling
 back or changing environment variables.
 
 ## Symptom: the origin returns 502
@@ -20,7 +22,11 @@ required to distinguish free-plan sleep/wake, a crash restart or a deploy gap;
 none were available from this checkout. By 11:10 UTC the origin had returned
 502 continuously for over an hour, with the Render edge header
 `x-render-routing: dynamic-paid-error`, so this was no longer a simple cold
-start.
+start. At 18:47 UTC the origin returned 200 again; the market snapshot showed a
+process started at 18:45, and the build was still the old one (no `/api/status`).
+The outage therefore ended without a code deploy - a platform/instance
+recovery - but its cause still requires the Render events log to confirm. It
+lasted roughly nine hours.
 
 ## Where to look
 
@@ -37,12 +43,52 @@ start.
      restarts.
    - `request_failed` with a repeated error code - a runtime fault, not startup.
 2. **Events** - did the instance restart, spin down, exhaust memory (OOM) or
-   fail a deploy? A free instance sleeps when idle and wakes on request.
+   fail a deploy? A free instance sleeps when idle and wakes on request; a paid
+   instance should not.
 3. **Metrics** - memory near the 512 MB free-plan limit, or sustained CPU.
 4. **Deploys** - which commit is live, and whether an older deploy is still
    draining during a rolling deploy.
 5. `https://lastseat.ing/api/health` - once it responds, this is the fastest
    way to see storage mode, background subsystems and their status.
+
+## Render dashboard procedure (when access is available)
+
+1. Open the `lastseat` web service. Read the header: plan, instance count,
+   region and last deploy time. Do not change anything yet.
+2. **Logs** → stream the last 15 minutes. Search for the markers above. Copy
+   the failing line and the timestamp.
+3. **Events** → read the last 24 hours in order. Note whether the last event was
+   a deploy, a restart, an OOM, a suspend or a manual restart.
+4. **Deploys** → identify the live deploy's commit and status. Compare it with
+   `git log -1 origin/main` locally. A 502 with a live old deploy means the
+   build is not the problem; a failed deploy means it is.
+5. **Environment** → compare keys with `render.yaml`. Never print secret values.
+   If a value is wrong, change it and save; Render redeploys.
+6. **Metrics** → check memory against the plan limit and sustained CPU.
+7. **Database** → `lastseat-db` → status and connections. Do not reset, delete
+   or restore the database to fix a web-service 502.
+8. Recover with the least destructive action:
+   - failed deploy → redeploy the same commit, or roll back to the last healthy deploy;
+   - crash loop → disable the optional services below, deploy, then read `startup_phase`;
+   - OOM → reduce services or upgrade the plan;
+   - suspended → resume;
+   - platform error → wait, then contact Render support with the `rndr-id` header.
+9. After recovery, verify the checks in "Post-recovery verification".
+
+## Local production-equivalent check
+
+With a local PostgreSQL:
+
+```sh
+DATABASE_URL=postgres://postgres@localhost:55432/postgres npm run smoke:production-equivalent
+```
+
+It boots the real server with `NODE_ENV=production`, isolated Postgres, paper
+markets, paper perpetuals, the research scheduler, hosted inference and an
+enabled campaign. It performs read-only Jupiter discovery, verifies
+`/api/health`, `/api/status`, `/api/economy/*`, `/api/market-research/*` and
+`/status`, then asserts a clean SIGTERM shutdown. It makes no paid model call
+(the model key is a placeholder and the first round is 30 minutes away).
 
 ## First response, in order
 
