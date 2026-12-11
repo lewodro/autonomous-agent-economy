@@ -135,7 +135,7 @@ export interface MapMarker {
 /** Major city destinations are public knowledge and always visible. */
 export const CITY_MAP_MARKERS: ReadonlyArray<MapMarker> = [
   { id: 'plaza', label: '', kind: 'city', position: { ...MAP.spawn } },
-  { id: 'arena-door', label: 'ARENA', kind: 'city', position: { x: 928, y: 674 }, labelOffset: [9, -2] },
+  { id: 'arena-door', label: 'ARENA', kind: 'city', position: { x: 780, y: -540 }, labelOffset: [9, -2] },
   { id: 'compound-entrance', label: 'CMPD', kind: 'city', position: { x: -220, y: 994 }, labelOffset: [-10, 1] },
   { id: 'south-market', label: 'MKT', kind: 'city', position: { x: 681, y: 1292 }, labelOffset: [7, 3] },
   // The FIELD GUIDE sign is public knowledge: label it so new visitors can see

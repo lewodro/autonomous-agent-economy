@@ -278,10 +278,10 @@ try{
  await wait('document.getElementById("character-dialog").open');
  await evaluate('document.getElementById("enter-world").click()');await wait('!document.getElementById("character-dialog").open');
  // The first-steps tour advances by walking, without gating movement.
- await evaluate('window.__worldTeleport({x:596,y:524})');
+ await evaluate('window.__worldTeleport({x:772,y:532})');
  await wait("document.getElementById('world-canvas').dataset.plazaTour.includes('Find the Arena door')");
  await screenshot('plaza-tour-fountain');
- await evaluate('window.__worldTeleport({x:928,y:660})');
+ await evaluate('window.__worldTeleport({x:780,y:-540})');
  await wait("document.getElementById('world-canvas').dataset.plazaTour.includes('Visit the Bazaar')");
  await evaluate('window.__worldTeleport({x:681,y:1292})');
  await wait("document.getElementById('world-canvas').dataset.plazaTour===''");
@@ -398,7 +398,7 @@ try{
  assert.ok(companionText.includes('terracotta orange')&&companionText.includes('no collar'),'the hidden companion keeps its original, non-transactional description');
  await evaluate('document.getElementById("interaction-close").click()');await wait('!document.getElementById("interaction-dialog").open');
  await evaluate("[...document.querySelectorAll('#world-lab button')].find(b=>b.textContent==='Teleport: Enter Arena').click()");
- await waitPosition(928,674);
+ await waitPosition(780,-540);
  await wait('!document.getElementById("interact").disabled');
  await evaluate('document.getElementById("interact").click()');
  await wait('location.pathname==="/arena"&&document.querySelectorAll(".room-card").length===4');await screenshot('desktop');await screenshot('lobby');
@@ -511,7 +511,7 @@ try{
  await send('Page.navigate',{url:base+'/arena'});
  await wait('location.pathname==="/arena"&&document.querySelectorAll(".room-card").length===4');
  assert.equal(await evaluate("document.querySelector('a[href=\"/world?return=arena\"]')?.getAttribute('href')"),'/world?return=arena');
- await evaluate("localStorage.setItem('agent-world-settings-v1',JSON.stringify({version:1,avatar:'visitor_ember',position:{x:928,y:674},muted:true}))");
+ await evaluate("localStorage.setItem('agent-world-settings-v1',JSON.stringify({version:1,avatar:'visitor_ember',position:{x:780,y:-540},muted:true}))");
  await send('Page.navigate',{url:base+'/world?return=arena'});await wait('location.pathname==="/world"&&document.getElementById("character-dialog")?.open===true');
  assert.ok(await evaluate("document.querySelector('#character-dialog h2')?.textContent.includes('Step into the live world')"),'a returning visitor still sees the intro');
  await evaluate('document.getElementById("enter-world").click()');await wait('!document.getElementById("character-dialog").open&&document.activeElement?.id==="world-canvas"');
@@ -522,7 +522,7 @@ try{
  await wait('document.querySelectorAll(".world-minimap__label").length===9');
  assert.deepEqual(await evaluate('[...document.querySelectorAll(".world-minimap__label")].map(node=>node.textContent)'),['ARENA','CMPD','MKT','GUIDE','LAB','AGY','VLT','BCH','COL'],'the compact map renders every public destination label');
  assert.ok(await evaluate('(()=>{const m=document.getElementById("world-minimap").getBoundingClientRect();return [...document.querySelectorAll(".world-minimap__label")].every(node=>{const r=node.getBoundingClientRect();return r.width>0&&r.left>=m.left-1&&r.right<=m.right+1&&r.top>=m.top-1&&r.bottom<=m.bottom+1&&getComputedStyle(node).fontSize!=="0px"})})()'),'destination labels stay inside the compact map with readable text');
- assert.deepEqual(await evaluate('JSON.parse(localStorage.getItem("agent-world-settings-v1")).position'),{x:928,y:674},'returning from Arena must restore the saved world position');
+ assert.deepEqual(await evaluate('JSON.parse(localStorage.getItem("agent-world-settings-v1")).position'),{x:780,y:-540},'returning from Arena must restore the saved world position');
  await wait("fetch('/api/arena/statistics').then(r=>r.json()).then(s=>s.totals.matches>0)");
  await send('Page.navigate',{url:base+'/labs/world'});await wait('location.pathname==="/labs/world"&&document.getElementById("world-lab")&&!document.getElementById("world-lab").hidden');
  await wait('document.getElementById("character-dialog").open');await evaluate('document.getElementById("enter-world").click()');await wait('!document.getElementById("character-dialog").open');

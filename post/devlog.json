@@ -633,6 +633,15 @@
     },
     {
       "date": "2026-12-11",
+      "title": "A classical Arena district and a centred plaza",
+      "summary": "The Arena became a detailed classical hall on the northern Frostgate road, the fountain moved to the plaza centre, Marlow stayed put, and the FIELD GUIDE gained a proper stone setting.",
+      "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/b8e5a1a",
+      "pr": null,
+      "detail": "## Why\nThe Arena was the least detailed major building and it consumed a large part of the plaza. Earlier work had not landed: PR #141 centred the plaza floor and added trophy decor, while the follow-up layout PR remained unmerged and conflicting. This change starts from current main and finishes the composition without moving Marlow, the bazaar or Frostgate.\n\n## Arena\nThe Arena is now a classical competitive hall painted at its collision footprint: a stepped stone stylobate, six fluted columns with capitals and gold abaci, a triglyph entablature, a stepped pediment with a carved laurel and title, terracotta raking roof tiles with antefixes, a recessed bronze arch with a portcullis rhythm, crimson banners, flanking braziers, topiary cypresses and warm interior light. It reads as a venue rather than an oversized box.\n\n## Northern district\nThe building moved from the central plaza to the east side of the Frostgate road's northern stretch, with a paved forecourt, a branch that meets the road without blocking it, framing woodland and a clear entrance approach. The door landmark, first-steps tour, minimap marker, directions, tutorial copy and browser probes all follow the new district.\n\n## Plaza\nThe fountain sits at the exact centre of the plaza floor. Marlow keeps his established post north of it. Trophy plinths, the compass and NPC spawn points were re-spaced around the square, and the visitor spawn sits just north of the fountain for a clean first impression. The southern markets, Blockchain House, Frostgate and their paths are untouched.\n\n## FIELD GUIDE\nIt keeps its location and all tutorial and event functionality, with a stepped stone plinth, iron brackets and laurel planters so it reads as built world furniture instead of a board on the grass.\n\n## Tests\nFull suite: 785 tests, 781 pass, 4 skipped. `npm run check`, `npm run typecheck` and `npm run docs:check` pass. The Chrome journeys for wallet, world, progression and social pass on desktop and mobile. Before and after captures are saved in `~/Desktop/LastSeat-Media/Plaza-Redesign`.",
+      "source": "2026-12-11-plaza-arena-redesign.md"
+    },
+    {
+      "date": "2026-12-11",
       "title": "Runtime stability and the signed-in beta journey",
       "summary": "Background game loops can no longer crash the service on a persistence error, and the full signed-in reward journey now runs against PostgreSQL in CI.",
       "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/b67fbdf",
