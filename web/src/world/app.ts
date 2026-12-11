@@ -39,6 +39,7 @@ import {
 import { publishGameplay, syncGameplayProfile } from './gameplay-profile.js';
 import { loadProgress, loadProgressLeaderboards, loadRewards, reportActive, type AchievementView, type LeaderboardView, type RewardCampaign, type RewardsView, type SeasonObjective, type WorldProgress } from './progress.js';
 import { friendAction, inviteFriend, loadChatHistory, loadSocialMe, loadSocialProfile, markChatRead, relationAction, reportPlayer, sendChat, updateSocialSettings, type ChatChannel, type ChatMessage, type SocialMe, type SocialProfile } from './social.js';
+import { countdownLabel, loadEventBoard, registerForEvent, type WorldEventView } from './events.js';
 const $=<T extends HTMLElement>(id:string)=>document.getElementById(id) as T;
 const canvas=$<HTMLCanvasElement>('world-canvas'),dialog=$<HTMLDialogElement>('interaction-dialog'),character=$<HTMLDialogElement>('character-dialog');
 const content=$('interaction-content'),hint=$('world-hint'),connection=$('connection'),liveNotice=$<HTMLDivElement>('world-live');
@@ -577,6 +578,11 @@ function renderRewardsPanel(panel:HTMLElement,rewards:RewardsView):void{
     panel.append(list);
   }
   if(rewards.claims.pending.length)text('p',`${rewards.claims.pending.length} claim${rewards.claims.pending.length===1?'':'s'} pending review.`,panel).className='diary-note';
+  if(rewards.events?.eligible_results.length){
+    text('h4','EVENT RESULTS',panel);
+    for(const event of rewards.events.eligible_results)text('p',`${event.title} · rank #${event.rank??'–'} · ${event.points} points`,panel).className='diary-entry is-found';
+    text('p',rewards.events.note,panel).className='diary-note';
+  }
   text('p','Only the server decides eligibility and grants. Nothing here is SOL, a token balance or a payout. Last Seat stays fully playable without claiming anything.',panel).className='diary-note';
 }
 function rewardsSection(parent:HTMLElement):void{
@@ -603,6 +609,111 @@ async function showSeason():Promise<void>{
   content.replaceChildren();
   seasonSection(content,true);
   rewardsSection(content);
+}
+/* ------------------------------ World events ------------------------------ */
+let eventCountdownTimer=0;
+function stopEventCountdown():void {if(eventCountdownTimer){window.clearInterval(eventCountdownTimer);eventCountdownTimer=0;}}
+function startEventCountdown(version:number):void {
+  stopEventCountdown();
+  const paint=():void=>{
+    if(!dialog.open||version!==interactionVersion){stopEventCountdown();return;}
+    for(const node of content.querySelectorAll<HTMLElement>('[data-countdown-until]')){
+      const until=Date.parse(node.dataset.countdownUntil||'');
+      if(Number.isFinite(until))node.textContent=countdownLabel(until-Date.now());
+    }
+  };
+  paint();eventCountdownTimer=window.setInterval(paint,1_000);
+}
+function eventShareText(event:WorldEventView):string {
+  const you=event.you;
+  return you
+    ?`I ranked #${you.rank} in ${event.title} at Last Seat with ${you.points} points from scouting autonomous Arena agents.`
+    :`${event.title} at Last Seat: ${event.participants} players scouted the autonomous Arena agents.`;
+}
+function eventShareCard(event:WorldEventView):HTMLElement {
+  const card=document.createElement('div');card.className='event-share-card';
+  text('p','EVENT RESULT CARD',card).className='event-share-card__eyebrow';
+  text('h4',event.title,card);
+  const you=event.you;
+  text('p',you?`RANK #${you.rank} · ${you.points} PTS · ${you.winners} WINNER${you.winners===1?'':'S'} CALLED`:`${event.participants} PARTICIPANTS · ${event.scored_players} SCORED`,card).className='event-share-card__line';
+  const leader=event.entries[0];
+  text('p',`${leader?`Leader: ${leader.name} · ${leader.points} pts`:'No scored reports'} · ${new Date(event.ends_at).toLocaleDateString()}`,card).className='event-share-card__meta';
+  const actions=document.createElement('div');actions.className='event-share-card__actions';
+  const shareText=eventShareText(event);
+  const copy=document.createElement('button');copy.type='button';copy.textContent='COPY RESULT';
+  copy.onclick=()=>{void navigator.clipboard?.writeText(shareText).then(()=>{copy.textContent='COPIED ✓';window.setTimeout(()=>{copy.textContent='COPY RESULT';},1_600);}).catch(()=>{copy.textContent='COPY FAILED';});};
+  const x=document.createElement('a');x.className='button';x.target='_blank';x.rel='noopener noreferrer';
+  x.href=`https://twitter.com/intent/tweet?text=${encodeURIComponent(shareText)}&url=${encodeURIComponent(location.origin+'/world')}`;
+  x.textContent='SHARE ON X';
+  actions.append(copy,x);card.append(actions);
+  return card;
+}
+function eventStandings(event:WorldEventView):HTMLElement {
+  const section=document.createElement('div');section.className='event-standings';
+  const head=document.createElement('div');head.className='event-standings__head';
+  for(const label of ['RANK','PLAYER','PTS','W','T3'])text('span',label,head);
+  section.append(head);
+  const rows=event.entries.slice(0,8);
+  if(event.you&&event.you.rank>8)rows.push(event.you);
+  for(const entry of rows){
+    const row=document.createElement('div');row.className='event-standings__row';if(event.you&&entry.ref===event.you.ref)row.classList.add('is-you');
+    text('span',`#${entry.rank}`,row);text('span',entry.name,row);text('span',String(entry.points),row);text('span',String(entry.winners),row);text('span',String(entry.top3),row);
+    section.append(row);
+  }
+  if(!event.entries.length)text('p','No scored reports yet. Registered players appear after their first settled scouting report.',section).className='diary-note';
+  return section;
+}
+function eventCard(event:WorldEventView,signedIn:boolean):HTMLElement {
+  const section=document.createElement('section');section.className='diary-section event-card';
+  section.dataset.eventId=event.id;section.dataset.status=event.status;
+  const title=text('h3',event.title,section);
+  const badge=text('span',event.status==='active'?'LIVE':event.status==='upcoming'?'UPCOMING':'COMPLETED',title);
+  badge.className='event-card__status';
+  text('p',event.description,section).className='event-card__description';
+  const timing=document.createElement('p');timing.className='event-card__timing';
+  timing.append(document.createTextNode(event.status==='active'?'ENDS IN ':event.status==='upcoming'?'STARTS IN ':'FINISHED '));
+  if(event.status==='completed')timing.append(new Date(event.ends_at).toLocaleString());
+  else{
+    const span=document.createElement('span');span.dataset.countdownUntil=event.status==='active'?event.ends_at:event.starts_at;
+    span.textContent=countdownLabel(Date.parse(span.dataset.countdownUntil)-Date.now());timing.append(span);
+  }
+  section.append(timing);
+  text('p',`${event.participants} registered · ${event.scored_players} scored · no entry fee`,section).className='event-card__meta';
+  const rules=document.createElement('details');rules.className='event-rules';text('summary','Rules',rules);
+  for(const rule of event.rules)text('p',`· ${rule}`,rules);
+  section.append(rules);
+  if(event.status!=='completed'){
+    if(!signedIn)text('p','Sign in to register and have your scouting reports count.',section).className='diary-note';
+    else if(event.registered)text('p','✓ Registered. Your settled scouting reports now score for this event.',section).className='event-card__registered';
+    else{
+      const register=document.createElement('button');register.type='button';register.className='primary';register.textContent='REGISTER FOR THIS EVENT';
+      register.onclick=()=>{register.disabled=true;void registerForEvent(event.id).then(()=>showEvents()).catch(error=>{register.disabled=false;text('p',error instanceof Error?error.message:'Registration failed',section).className='diary-note';});};
+      section.append(register);
+    }
+  }
+  section.append(eventStandings(event));
+  if(event.status==='completed')section.append(eventShareCard(event));
+  return section;
+}
+async function showEvents():Promise<void> {
+  const version=show('WORLD EVENTS');
+  text('p','Loading the event board…');
+  try{
+    const {signed_in,board,rewards}=await loadEventBoard();
+    if(!dialog.open||version!==interactionVersion)return;
+    content.replaceChildren();
+    text('p','Recurring community competitions on the plaza board. Standings come only from server-verified activity; there is no betting or cash prize.',content).className='diary-summary';
+    if(board.active)content.append(eventCard(board.active,signed_in));
+    if(board.upcoming)content.append(eventCard(board.upcoming,signed_in));
+    if(board.completed.length){
+      text('h3','COMPLETED EVENTS',content);
+      for(const event of board.completed)content.append(eventCard(event,signed_in));
+    }
+    text('p',rewards.note,content).className='diary-note';
+    startEventCountdown(version);
+  }catch(error){
+    if(dialog.open&&version===interactionVersion)text('p',error instanceof Error?error.message:'The event board is unavailable');
+  }
 }
 function showDiary():void {
   bestiaryKinds=new Set(loadBestiary());
@@ -689,6 +800,9 @@ function showTutorialSign():void{
   content.append(stage);
   const caption=document.createElement('div');caption.className='tutorial-caption';caption.setAttribute('aria-live','polite');content.append(caption);
   text('p','You are reading the gold FIELD GUIDE sign on the south road out of the plaza. This is the full tutorial; Marlow by the fountain only hands out quests.').className='world-discovery-note';
+  const eventsButton=document.createElement('button');eventsButton.type='button';eventsButton.className='tutorial-events';eventsButton.textContent='OPEN EVENT BOARD';
+  eventsButton.onclick=()=>{dialog.close();void showEvents();};
+  content.append(eventsButton);
   const renderCaption=():void=>{
     const slide=TUTORIAL_SLIDES[index]!;
     caption.replaceChildren();
@@ -1196,7 +1310,8 @@ function renderFriends():void {
   };
   section('FRIENDS',chatMe.friends,person=>[
     ['CHALLENGE',()=>void challengeFriend(person.ref)],
-    ['INVITE',()=>void inviteFriendToArena(person.ref)],
+    ['INVITE ARENA',()=>void inviteFriendToArena(person.ref)],
+    ['INVITE EVENT',()=>void inviteFriendToArena(person.ref,'event')],
     ['REMOVE',()=>void friendAction('remove',person.ref).then(refreshAfterSocial)],
   ]);
   section('REQUESTS',chatMe.incoming,person=>[
@@ -1227,8 +1342,8 @@ async function challengeFriend(ref:string):Promise<void> {
   try{await presenceClient.sendQuickChat('tictactoe',entry[0].slice('presence:'.length));setChatStatus('Challenge sent.');}
   catch(error){setChatStatus(error instanceof Error?error.message:'Challenge failed');}
 }
-async function inviteFriendToArena(ref:string):Promise<void> {
-  try{const result=await inviteFriend(ref);setChatStatus(result.sent?'Arena invite sent.':'They are offline right now.');}
+async function inviteFriendToArena(ref:string,kind:'arena'|'event'='arena'):Promise<void> {
+  try{const result=await inviteFriend(ref,kind);setChatStatus(result.sent?`${kind==='arena'?'Arena':'Event'} invite sent.`:'They are offline right now.');}
   catch(error){setChatStatus(error instanceof Error?error.message:'Invite failed');}
 }
 function profileAction(label:string,handler:()=>void,kind=''):HTMLButtonElement {
@@ -1293,6 +1408,7 @@ async function openProfile(ref:string):Promise<void> {
     const scouting=document.createElement('section');scouting.className='diary-section';
     text('h3','SURVIVAL SCOUTING',scouting);
     text('p',`${profile.scouting.matches} settled reports · ${profile.scouting.winners} winners called · ${profile.scouting.top3} top-3 · best score ${profile.scouting.best}`,scouting).className='diary-entry is-found';
+    if(profile.events.events)text('p',`World events · ${profile.events.events} played · ${profile.events.points} points${profile.events.best_rank?` · best rank #${profile.events.best_rank}`:''}`,scouting).className='diary-entry is-found';
     if(profile.verified_play)text('p',`Verified active play · ${Math.round((profile.verified_play.active_seconds.today||0)/60)}m today · ${Math.round((profile.verified_play.active_seconds.total||0)/60)}m total · bounded heartbeat`,scouting).className='diary-note';
     if(profile.current_activity)text('p',`Doing now · ${profile.current_activity}`,scouting).className='diary-note';
     text('p','Public profile only: no balances, wallets, payouts or contact details are shared.',scouting).className='diary-note';
@@ -1327,8 +1443,8 @@ function receiveSocialEvent(event:PresenceSocialEvent):void {
     return;
   }
   setChatStatus(`${event.from.name} invited you to ${event.kind}.`);
-  const link=document.createElement('a');link.href=event.url;link.textContent=' OPEN ARENA';chatStatus.append(link);
-  farmHud.notice(`${event.from.name} invited you to the Arena`,'info');
+  const link=document.createElement('a');link.href=event.url;link.textContent=event.kind==='arena'?' OPEN ARENA':' OPEN WORLD';chatStatus.append(link);
+  farmHud.notice(`${event.from.name} invited you to ${event.kind==='arena'?'the Arena':'a world event'}`,'info');
 }
 async function sendChatFromInput():Promise<void> {
   const value=chatInput.value.trim();
@@ -2544,6 +2660,7 @@ if(worldMenu){
       if(action==='directions'){if(legend)legend.open=true;}
       else if(action==='diary'||action==='discoveries')showDiary();
       else if(action==='season')void showSeason();
+      else if(action==='events')void showEvents();
       else if(action==='help')revealFooterPanel('world-help');
       else if(action==='directory')revealFooterPanel('world-directory');
       else if(action==='account')void showAccount();

@@ -32,6 +32,7 @@ export interface SocialProfile {
   achievements: { unlocked: number; total: number; earned: Array<{ id: string; name: string; description: string; at: string }> };
   rivalry: Array<{ agent_id: string; name: string; matches: number; wins: number; losses: number; best_streak: number }>;
   scouting: { matches: number; picks: number; winners: number; top3: number; score: number; best: number };
+  events: { events: number; best_rank: number | null; points: number };
   verified_play: { active_seconds: Record<string, number>; trust: Record<string, string>; last_event_at: string | null } | null;
   current_activity: string | null;
   privacy: { shares_activity: boolean; shows_online: boolean };
@@ -109,6 +110,6 @@ export async function loadSocialProfile(ref: string): Promise<{ signed_in: boole
   return read(await fetch(`/api/world/social/profile/${encodeURIComponent(ref)}`, { signal: AbortSignal.timeout(6_000) }));
 }
 
-export async function inviteFriend(ref: string): Promise<{ sent: boolean; reason: string | null }> {
-  return read(await fetch('/api/world/social/invite', jsonInit('POST', { ref, kind: 'arena' })));
+export async function inviteFriend(ref: string, kind: 'arena'|'event' = 'arena'): Promise<{ sent: boolean; reason: string | null }> {
+  return read(await fetch('/api/world/social/invite', jsonInit('POST', { ref, kind })));
 }
