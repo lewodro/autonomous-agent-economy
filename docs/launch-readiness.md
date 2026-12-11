@@ -6,10 +6,18 @@ origin is `https://lastseat.ing`.
 ## Release state
 
 - Social World (#163) is merged on `main` (`a3b0d6b`).
-- This release adds runtime stability fixes and the signed-in beta journey on
-  top of `main`: market, Compound and Survival background work can no longer
-  crash the process through an unhandled rejection, and a competing PostgreSQL
-  writer stops the affected loop instead of corrupting state.
+- World Events (#165) is integrated into this release.
+- This release adds runtime stability fixes, richer diagnostics and the
+  signed-in beta journey: market, Compound and Survival background work can no
+  longer crash the process through an unhandled rejection, a competing
+  PostgreSQL writer stops the affected loop instead of corrupting state, and
+  `/api/status` now reports the deployed commit, startup phase, uptime,
+  database revision and last writer conflict, market scheduler and quote
+  freshness, research spend and campaign progress.
+- `npm run smoke:production-equivalent` boots the real server in production
+  mode against PostgreSQL with paper markets, paper perpetuals, the research
+  scheduler, hosted inference and an enabled campaign, then verifies the public
+  endpoints and a clean shutdown.
 - The deployed origin is **behind this release**. It lacks `/api/status`,
   `/api/economy/campaign` and the grind/gameplay-progress fields. A deploy is
   required.
