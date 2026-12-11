@@ -57,6 +57,15 @@ test('public economy status is honest by default and previews stay disabled', { 
     assert.equal(campaign.body.summary.active, false);
     assert.match(campaign.body.credits_note, /Never transferable/);
     assert.equal(JSON.stringify(campaign.body).includes('clerk:'), false);
+    const status = await getJson(`${server.base}/api/status`);
+    assert.equal(status.status, 200);
+    assert.ok(['operational', 'degraded'].includes(status.body.status));
+    assert.ok(status.body.components.some(component => component.id === 'agent_markets'));
+    assert.ok(status.body.components.some(component => component.id === 'payouts' && component.state === 'disabled'));
+    assert.match(status.body.note, /simulated/);
+    const statusPage = await fetch(`${server.base}/status`);
+    assert.equal(statusPage.status, 200);
+    assert.match(await statusPage.text(), /LAST SEAT STATUS/);
     const products = Object.fromEntries(economy.body.flags.products.map(product => [product.id, product]));
     assert.equal(products.jupiter_swap.status, 'disabled');
     assert.equal(products.prediction_trading.status, 'disabled');
