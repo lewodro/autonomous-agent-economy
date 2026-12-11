@@ -1,17 +1,15 @@
 # Public beta launch readiness
 
-Updated 2026-12-11 during the Social World release (PR #164, integrating
-#163 on top of #162). The live origin is `https://lastseat.ing`.
+Updated 2026-12-11 for the consolidated public beta release (PR #164). The live
+origin is `https://lastseat.ing`.
 
 ## Release state
 
-- Social World (#163) is integrated into the release branch. The only merge
-  conflict was the generated `post/devlog.json`, rebuilt from the source
-  devlogs.
-- Runtime stability fixes are included: market, Compound and Survival background
-  work can no longer crash the process through an unhandled rejection, and a
-  competing PostgreSQL writer stops the affected loop instead of corrupting
-  state.
+- Social World (#163) is merged on `main` (`a3b0d6b`).
+- This release adds runtime stability fixes and the signed-in beta journey on
+  top of `main`: market, Compound and Survival background work can no longer
+  crash the process through an unhandled rejection, and a competing PostgreSQL
+  writer stops the affected loop instead of corrupting state.
 - The deployed origin is **behind this release**. It lacks `/api/status`,
   `/api/economy/campaign` and the grind/gameplay-progress fields. A deploy is
   required.
