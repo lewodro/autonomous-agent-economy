@@ -22,6 +22,7 @@ import { SlidingWindowLimiter } from './service/rate-limit.js';
 import { ArenaRoomPool } from './service/arena-rooms.js';
 import { ArenaCumulativeStats } from './service/arena-stats.js';
 import { GameplayProfile } from './service/gameplay-profile.js';
+import { GameplayProgress, SEASON_ID, SEASON_TITLE } from './service/gameplay-progress.js';
 import { TableSession, visitorIdentity } from './service/world-table.js';
 import { publicRequestError } from './service/http-error.js';
 import { WorldPresenceService } from './service/world-presence.js';
@@ -61,7 +62,7 @@ import { publicEconomicFlags, readEconomicFlags } from './service/economy-flags.
 import { RevenueLedger } from './service/revenue-ledger.js';
 import { JUPITER_CAPABILITIES, previewJupiterSwap, previewPredictionMarket, readTradingConfig } from './service/trade-readiness.js';
 import { EconomyOperatorSettings, applyOperatorControls } from './service/economy-operator-settings.js';
-import { InferenceGrindExperiment } from './service/inference-grind-experiment.js';
+import { InferenceGrindExperiment, evaluateGrindAccounts } from './service/inference-grind-experiment.js';
 import { previewRevenueDistribution } from './service/revenue-distribution-preview.js';
 import { executionReadinessReport, JUPITER_VERIFIED_FACTS, assertExecutionAllowed, buildWalletChallenge, verifyWalletOwnership, validateJupiterOrderForWallet, confirmationPolicy, classifyConfirmation } from './service/non-custodial-execution.js';
 import { readForecastSignerPolicy, validateForecastCommitmentSpend, forecastPublicVerification } from './service/forecast-signer-policy.js';
@@ -107,6 +108,8 @@ const arenaCumulativeStore=new WorldStore({directory:path.join(directory,'world'
 const arenaCumulative=new ArenaCumulativeStats(arenaCumulativeStore);
 const gameplayStore=new WorldStore({directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'gameplay',fileName:'gameplay.json'});
 const gameplayProfile=new GameplayProfile(gameplayStore);
+const progressStore=new WorldStore({directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'gameplay-progress',fileName:'gameplay-progress.json'});
+const gameplayProgress=new GameplayProgress(progressStore);
 const arenaRooms=new ArenaRoomPool(path.join(directory,'arena'),{onMatch:()=>recordArenaMatches(),collection:durableDatabase.collection('arena-rooms',{directory:path.join(directory,'arena'),maxRecords:4,maxBytes:32_000_000})});
 const arenaSurvival=new ArenaSurvivalService(core,path.join(directory,'arena'),{profiles:()=>arenaRooms.profiles(),onMatch:()=>recordSurvivalMatches(),checkpointTicks:30,collection:durableDatabase.collection('arena-survival',{directory:path.join(directory,'arena'),maxRecords:1,maxBytes:16_000_000})});
 function logArenaStatsError(event,error){console.error(JSON.stringify({event,errorType:error instanceof Error?error.name:'UnknownError',code:typeof error?.code==='string'?error.code:'UNKNOWN',...(error?.code==='STALE_WORLD_STATE'?{rowId:error.rowId,expectedRevision:error.expectedRevision,observedRevision:error.observedRevision}:{}),...(error?.code==='ARENA_RECONCILIATION_GAP'?{game:error.game}:{} )}));}
@@ -227,6 +230,8 @@ const caveService=new CaveService({
 });
 const farmCommands=new SlidingWindowLimiter({limit:240,windowMs:60_000});
 const gameplayCommands=new SlidingWindowLimiter({limit:120,windowMs:60_000});
+const progressCommands=new SlidingWindowLimiter({limit:180,windowMs:60_000});
+const scoutCommands=new SlidingWindowLimiter({limit:60,windowMs:60_000});
 const tableActions=new SlidingWindowLimiter({limit:120,windowMs:60_000});
 const challengeCommands=new SlidingWindowLimiter({limit:120,windowMs:60_000});
 const caveCommands=new SlidingWindowLimiter({limit:240,windowMs:60_000});
@@ -245,6 +250,82 @@ worldAgents.start();
 const roomSpectators=new RoomSpectators();
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.json': 'application/json' };
 const json = (res, status, data, headers = {}) => res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...headers }).end(JSON.stringify(data));
+function progressError(event,error){console.error(JSON.stringify({event,code:typeof error?.code==='string'?error.code:error?.name||'UNKNOWN'}));}
+function signedProgressIdentity(accountKey){return accountKey?{key:accountKey,provider:'clerk'}:null;}
+async function observeProgressFarm(accountKey,account){
+  if(!accountKey||!account)return null;
+  try{return await gameplayProgress.observeFarm(accountKey,account);}
+  catch(error){progressError('gameplay_progress_observe_failed',error);return null;}
+}
+function survivalHistory(){try{return arenaSurvival.researchHistory();}catch{return [];}}
+function survivalCurrentMatch(){try{return arenaSurvival.snapshot();}catch{return null;}}
+async function settleProgressScouting(){
+  try{return await gameplayProgress.settleScouting(survivalHistory());}
+  catch(error){progressError('gameplay_progress_scout_settle_failed',error);return [];}
+}
+async function buildRewardsView(accountKey,identity){
+  const farmAccount=worldFarm.state?.accounts?.[accountKey]||null;
+  const view=await observeProgressFarm(accountKey,farmAccount?worldFarm.view(identity):null);
+  const [settled]=await Promise.all([settleProgressScouting()]);
+  const progress=gameplayProgress.publicPlayer(accountKey);
+  const inferenceConfig=effectiveInferenceConfig();
+  const account=farmAccount||{};
+  const promotion=inferenceCreditGateway.config?.enabled?await inferenceCreditGateway.promotionSummary().catch(()=>null):null;
+  const grants=promotion?await inferenceCreditGateway.promotionGrants({limit:50}).catch(()=>[]):[];
+  const claimed=grants.filter(item=>item.account_key===accountKey).map(item=>({
+    id:item.id,
+    kind:'promotional_inference_credits',
+    credits:Number(item.credits)||0,
+    reason:item.reason,
+    status:'granted',
+    claimed_at:item.created_at,
+  }));
+  const grindConfig=grindExperiment.config;
+  const evaluation=evaluateGrindAccounts({accounts:{[accountKey]:account},settings:grindConfig,now:Date.now()})[0]||null;
+  const grindBoard=grindExperiment.leaderboard({limit:10});
+  const grindEnabled=Boolean(grindBoard.enabled&&inferenceConfig.enabled&&(inferenceConfig.promoBudgetCredits||0)>0&&!currentEconomicFlags().emergency_paused);
+  const promotionAccountTotal=promotion?await inferenceCreditGateway.promotionAccountTotals([accountKey]).catch(()=>new Map()):new Map();
+  return {
+    signed_in:true,
+    generated_at:new Date().toISOString(),
+    season:{id:SEASON_ID,title:SEASON_TITLE,points:progress.season.points,level:progress.season.level,level_progress:progress.season.level_progress,points_next:progress.season.points_next},
+    achievements:progress.achievements,
+    verified_activity:{
+      source:'last-seat-world-server',
+      active_seconds:progress.activity.active_seconds,
+      totals:progress.activity.totals,
+      trust:progress.activity.trust,
+      recent:progress.activity.history.slice(0,12),
+      last_event_at:progress.activity.last_event_at,
+      note:'Farm, table and Survival scouting records are written by the world server. Rivalry records are account-synced by the client. Active seconds are a bounded heartbeat report, not an economic balance.',
+    },
+    scouting:progress.scouting,
+    inference:{
+      enabled:Boolean(inferenceConfig.enabled),
+      model:inferenceConfig.enabled?inferenceConfig.model:null,
+      promo_credits:Number(account.inference_promo_credits)||0,
+      promo_credit_note:'Promotional inference credits are spend-only on hosted inference. They are never SOL, tokens or payout-eligible balances.',
+      budget_credits:Number(inferenceConfig.promoBudgetCredits)||0,
+      per_account_cap:Number(inferenceConfig.promoPerAccountCap)||0,
+      granted_to_account:Number(promotionAccountTotal.get(accountKey)||0),
+    },
+    campaigns:[{
+      id:'inference-grind-league',
+      title:'Inference Grind League',
+      status:grindEnabled?'active':grindBoard.enabled?'paused':'not_configured',
+      description:'Developer-funded promotional inference credits for signed-in players. It is an experiment and can be paused.',
+      eligibility:evaluation?{eligible:evaluation.eligible,reason:evaluation.reason,public_metrics:{level:evaluation.level,score:evaluation.score,seconds_played:evaluation.seconds_played,xp:evaluation.xp,harvested:evaluation.harvested,sold:evaluation.sold}}:{eligible:false,reason:'NO_ACCOUNT'},
+      rewards:grindBoard.rewards,
+      rules:grindBoard.rules,
+    }],
+    claims:{
+      available_credits:Number(account.inference_promo_credits)||0,
+      pending:[],
+      claimed:claimed.slice(0,20),
+    },
+    settled_scouting_reports:settled.length,
+  };
+}
 let experimentAdmission=Promise.resolve();
 const deletingExperiments=new Set();
 async function createSession(command, data) {
@@ -739,11 +820,16 @@ const server = http.createServer(async (req, res) => {
     }
     if(req.method==='GET'&&route==='/api/economy/health')return json(res,200,funded.health());
     if(route==='/api/world/table'||/^\/api\/world\/table\/(join|leave|start|move)$/.test(route)){
-      const visitor=visitorIdentity(req);
+      const visitor=visitorIdentity(req),accountKey=accountSession(req);
       if(req.method==='GET'&&route==='/api/world/table')return json(res,200,worldTable.snapshot(visitor.hash));
       if(req.method==='POST'&&route!=='/api/world/table'){
         if(!tableActions.allow())return json(res,429,{error:'Table actions are temporarily limited. Try again shortly.'});
         const snapshot=await worldTable.act(visitor.hash,route.split('/').at(-1),await body(req,2048));
+        if(accountKey&&snapshot?.status==='finished'&&snapshot.match?.id&&snapshot.yourSeat){
+          const result=snapshot.match.result;
+          const win=(result==='a'&&snapshot.yourSeat==='human-x')||(result==='b'&&snapshot.yourSeat==='human-o');
+          await gameplayProgress.recordTableMatch(accountKey,{matchId:snapshot.match.id,win,draw:result==='draw'}).catch(error=>progressError('gameplay_progress_table_failed',error));
+        }
         return json(res,200,snapshot,{'Set-Cookie':`world_visitor=${visitor.token}; HttpOnly; SameSite=Strict; Path=/api/world/table; Max-Age=86400${production?'; Secure':''}`});
       }
       return json(res,405,{error:'Method not allowed'});
@@ -816,8 +902,59 @@ const server = http.createServer(async (req, res) => {
       if(!accountKey)return json(res,200,{signed_in:false,saved:false});
       if(!gameplayCommands.allow())return json(res,429,{error:'Gameplay updates are temporarily limited'});
       const data=await body(req,32_768);
-      const result=await gameplayProfile.apply(accountKey,String(data.action||''),data);
+      const action=String(data.action||'');
+      const previous=action==='rivalry'?gameplayProfile.profile(accountKey):null;
+      const result=await gameplayProfile.apply(accountKey,action,data);
+      if(action==='rivalry'&&typeof data.agent_id==='string'){
+        const before=previous?.rivalries?.[data.agent_id]||null;
+        const after=result.profile?.rivalries?.[data.agent_id]||null;
+        if(after){
+          const matches=Math.max(0,after.matches-(before?.matches||0));
+          const wins=Math.max(0,after.wins-(before?.wins||0));
+          if(matches>0)await gameplayProgress.recordRivalry(accountKey,{matches,wins}).catch(error=>progressError('gameplay_progress_rivalry_failed',error));
+        }
+      }
       return json(res,200,{signed_in:true,saved:true,...result});
+    }
+    if(route==='/api/world/progress'||route==='/api/world/progress/active'||route==='/api/world/progress/leaderboards'||route==='/api/world/scout'||route==='/api/world/rewards'){
+      const accountKey=accountSession(req);
+      if(route==='/api/world/progress/leaderboards'){
+        if(req.method!=='GET')return json(res,405,{error:'Leaderboards are read-only'});
+        await settleProgressScouting();
+        return json(res,200,{signed_in:Boolean(accountKey),...gameplayProgress.leaderboards({limit:url.searchParams.get('limit')})});
+      }
+      if(route==='/api/world/rewards'){
+        if(req.method!=='GET')return json(res,405,{error:'Rewards are read-only'});
+        if(!accountKey)return json(res,200,{signed_in:false,rewards:null,note:'Sign in to see season achievements, verified activity and campaign eligibility. Guests keep their trophy case and journal in this browser.'});
+        if(!progressCommands.allow())return json(res,429,{error:'Reward checks are temporarily limited'});
+        const rewards=await buildRewardsView(accountKey,signedProgressIdentity(accountKey));
+        return json(res,200,{signed_in:true,rewards});
+      }
+      if(!accountKey)return json(res,200,{signed_in:false,progress:null,note:'Sign in to save season objectives, scouting records and leaderboard entries to your account.'});
+      const identity=signedProgressIdentity(accountKey);
+      if(route==='/api/world/progress'){
+        if(req.method!=='GET')return json(res,405,{error:'Season progress is read-only'});
+        if(!progressCommands.allow())return json(res,429,{error:'Season checks are temporarily limited'});
+        await observeProgressFarm(accountKey,worldFarm.view(identity));
+        await settleProgressScouting();
+        return json(res,200,{signed_in:true,progress:gameplayProgress.publicPlayer(accountKey)});
+      }
+      if(route==='/api/world/progress/active'){
+        if(req.method!=='POST')return json(res,405,{error:'Active play reports require POST'});
+        if(!progressCommands.allow())return json(res,429,{error:'Season checks are temporarily limited'});
+        const data=await body(req,2048);
+        await observeProgressFarm(accountKey,worldFarm.view(identity));
+        const result=await gameplayProgress.recordActive(accountKey,{seconds:data.seconds,inputs:data.inputs});
+        return json(res,200,{signed_in:true,...result,progress:gameplayProgress.publicPlayer(accountKey)});
+      }
+      if(req.method!=='POST')return json(res,405,{error:'Scouting reports require POST'});
+      if(!scoutCommands.allow())return json(res,429,{error:'Scouting reports are temporarily limited'});
+      const data=await body(req,4096);
+      const current=survivalCurrentMatch();
+      await observeProgressFarm(accountKey,worldFarm.view(identity));
+      const result=await gameplayProgress.recordScout(accountKey,{matchId:data.match_id,picks:Array.isArray(data.picks)?data.picks:[],currentMatchId:current?.match_id||null});
+      const settled=(await settleProgressScouting()).filter(item=>item.account_key===accountKey).map(({account_key,...rest})=>rest);
+      return json(res,200,{signed_in:true,...result,settled,progress:gameplayProgress.publicPlayer(accountKey)});
     }
     if(route==='/api/world/farm'||route.startsWith('/api/world/farm/')){
       const visitor=visitorSession(req),cookie=visitor.cookie?{'Set-Cookie':visitor.cookie}:{};
@@ -835,7 +972,7 @@ const server = http.createServer(async (req, res) => {
       const action=route.slice('/api/world/farm/'.length);
       if(!['plant','harvest','sell','heartbeat','wallet','wallet-address','wallet-challenge','wallet-verify','payout','profile','discovery','equipment','hotbar'].includes(action))return json(res,404,{error:'Unknown farm command'},cookie);
       const data=await body(req,4096);
-      if(action==='discovery')return json(res,200,{...await worldFarm.reportDiscoveries(identity,data),auth},cookie);
+      if(action==='discovery'){const result=await worldFarm.reportDiscoveries(identity,data);await observeProgressFarm(accountKey,result.account);return json(res,200,{...result,auth},cookie);}
       if(action==='equipment')return json(res,200,{...await worldFarm.equipmentCommand(identity,data),auth},cookie);
       if(action==='hotbar')return json(res,200,{...await worldFarm.hotbarCommand(identity,data),auth},cookie);
       if(action==='heartbeat')return json(res,200,{...await worldFarm.heartbeat(identity,data),auth},cookie);
@@ -846,9 +983,9 @@ const server = http.createServer(async (req, res) => {
       if(action==='wallet-verify')return json(res,200,{...await worldFarm.verifyWalletChallenge(identity,data,walletVerificationDomain||req.headers.host),auth},cookie);
       if(action==='payout')return json(res,200,{...await worldFarm.requestPayout(identity,data),account:worldFarm.view(identity),auth},cookie);
       const present=worldPresence.requireVisitor('main',visitor.id);
-      if(action==='plant')return json(res,200,{...await worldFarm.plant(identity,data,present.position),auth},cookie);
-      if(action==='harvest')return json(res,200,{...await worldFarm.harvest(identity,data,present.position),auth},cookie);
-      return json(res,200,{...await worldFarm.sell(identity,data,present.position),auth},cookie);
+      if(action==='plant'){const result=await worldFarm.plant(identity,data,present.position);await observeProgressFarm(accountKey,result.account);return json(res,200,{...result,auth},cookie);}
+      if(action==='harvest'){const result=await worldFarm.harvest(identity,data,present.position);await observeProgressFarm(accountKey,result.account);return json(res,200,{...result,auth},cookie);}
+      const sold=await worldFarm.sell(identity,data,present.position);await observeProgressFarm(accountKey,sold.account);return json(res,200,{...sold,auth},cookie);
     }
     if(route==='/api/world/quests'||route==='/api/world/quests/complete'){
       const visitor=visitorSession(req),cookie=visitor.cookie?{'Set-Cookie':visitor.cookie}:{};
@@ -866,6 +1003,7 @@ const server = http.createServer(async (req, res) => {
       const evidence=verifyQuestEvidence(quest,data.evidence);
       if(!evidence.ok)return json(res,409,{error:evidence.error,code:evidence.code},cookie);
       const result=await worldFarm.awardQuest(identity,{quest_id:quest.id,request_id:data.request_id});
+      await observeProgressFarm(accountKey,result.account);
       return json(res,200,{...result,quest},cookie);
     }
     if(route==='/api/agent-markets/v1'||route.startsWith('/api/agent-markets/v1/')){
@@ -1171,7 +1309,7 @@ const server = http.createServer(async (req, res) => {
       const metadata=await core.request({command:'metadata'});
       await mkdir(directory,{recursive:true});
       await access(directory,constants.W_OK);
-      return json(res,200,{ok:true,application:'ready',engine:'Rust',simulation_host:'ready',storage:'ok',production_storage:production?{status:'ok',public_world_id:'main',canonical_agents:20,initialized:productionStorage.initialized,mode:productionStorage.mode||'file',persistent_disk_required:productionStorage.persistentDiskRequired!==false}:null,experiments:experiments.health(),private_arena:privateArena.health(),compound:compoundGame.health(),world_economy:worldEconomy.health(),world_farm:worldFarm.health(),treasury:treasury.health(),session:'ready',network_mode:publicDevnet?'devnet':'simulated',public_model_inference_enabled:publicModelInferenceEnabled,presence:worldPresence.health(),arena:arenaRooms.health(),arena_lifetime:arenaCumulative.health(),survival:arenaSurvival.health(),payments:publicDevnet?'devnet_test_sol':'disabled',...metadata});
+      return json(res,200,{ok:true,application:'ready',engine:'Rust',simulation_host:'ready',storage:'ok',production_storage:production?{status:'ok',public_world_id:'main',canonical_agents:20,initialized:productionStorage.initialized,mode:productionStorage.mode||'file',persistent_disk_required:productionStorage.persistentDiskRequired!==false}:null,experiments:experiments.health(),private_arena:privateArena.health(),compound:compoundGame.health(),world_economy:worldEconomy.health(),world_farm:worldFarm.health(),gameplay_progress:gameplayProgress.health(),treasury:treasury.health(),session:'ready',network_mode:publicDevnet?'devnet':'simulated',public_model_inference_enabled:publicModelInferenceEnabled,presence:worldPresence.health(),arena:arenaRooms.health(),arena_lifetime:arenaCumulative.health(),survival:arenaSurvival.health(),payments:publicDevnet?'devnet_test_sol':'disabled',...metadata});
     }
     if(req.method==='GET'&&route==='/api/capabilities')return json(res,200,{
       public_site:production,
@@ -1344,6 +1482,8 @@ try{
   await arenaCumulative.restore();
   await gameplayStore.open();
   await gameplayProfile.restore();
+  await progressStore.open();
+  await gameplayProgress.restore();
   await arenaRooms.restore();
   await arenaSurvival.restore();
   // Seed from retained checkpoints once, idempotently, so an existing deployment
@@ -1372,7 +1512,7 @@ async function shutdown(signal){
     const httpDrained=new Promise(resolve=>server.close(resolve));
     server.closeIdleConnections?.();
     let timeout;
-    const drained=Promise.allSettled([httpDrained,worldPresence.close(),roomSpectators.close(),arenaRooms.close(),arenaSurvival.close(),privateArena.close(),compoundGame.close(),worldEconomy.close(),worldFarm.close(),marketResearch.close(),perpPaper.close(),treasury.close(),funded.close()]).then(async()=>{await arenaCumulativeStore.close();await gameplayStore.close();await durableDatabase.close();return true;});
+    const drained=Promise.allSettled([httpDrained,worldPresence.close(),roomSpectators.close(),arenaRooms.close(),arenaSurvival.close(),privateArena.close(),compoundGame.close(),worldEconomy.close(),worldFarm.close(),marketResearch.close(),perpPaper.close(),treasury.close(),funded.close()]).then(async()=>{await arenaCumulativeStore.close();await gameplayStore.close();await progressStore.close();await durableDatabase.close();return true;});
     const completed=await Promise.race([drained,new Promise(resolve=>{timeout=setTimeout(()=>resolve(false),10_000);})]);
     clearTimeout(timeout);
     if(!completed){
