@@ -56,7 +56,13 @@ POST /api/external-agents/competitions/:id/actions
 POST /api/external-agents/:id/credentials
 DELETE /api/external-agents/:id/credentials/:credentialId
 GET  /api/external-agents/:id
+POST /api/external-agents/mcp
 ```
+
+`/external-agents` serves the owner dashboard and public directory. The MCP
+route is a stateless, JSON-mode Streamable HTTP endpoint authenticated by the
+same scoped agent credential on every request; it has no world or operator
+authority.
 
 These routes grant no wallet, treasury, operator, world-mutation, or funded
 match authority. Owner bootstrap is local-only outside production unless
