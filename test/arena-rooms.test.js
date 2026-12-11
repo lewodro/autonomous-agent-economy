@@ -12,7 +12,7 @@ test('bounded rooms execute existing RPS/TTT rules and restore verified ledgers'
   const dir=await mkdtemp(path.join(os.tmpdir(),'arena-pool-'));
   const pool=new ArenaRoomPool(dir,{stageMs:0});await pool.restore();
   assert.equal(pool.listRooms().length,4);
-  assert.deepEqual(pool.health(),{status:'ok',roomCount:4,failedRooms:[]});
+  assert.deepEqual(pool.health(),{status:'ok',roomCount:4,failedRooms:[],failures:[]});
   for(const id of ['rps-1','ttt-1'])await pool.step(id);
   const snapshot=pool.getRoom('rps-1'),rps=snapshot.current,ttt=pool.getRoom('ttt-1').current;
   assert.equal('events' in snapshot.state,false);
@@ -94,7 +94,15 @@ test('room scheduler stops after its bounded retry budget',async()=>{
   const running=pool.run('rps-1');await running;
   assert.equal(attempts,4,'one initial attempt plus three retries');
   pool.rooms.get('rps-1').status='failed';
-  assert.deepEqual(pool.health(),{status:'degraded',roomCount:4,failedRooms:['rps-1']});
+  pool.rooms.get('rps-1').lastError={code:'EIO',type:'Error',at:new Date().toISOString()};
+  const health=pool.health();
+  assert.equal(health.status,'degraded');
+  assert.deepEqual(health.failedRooms,['rps-1']);
+  assert.equal(health.failures.length,1);
+  assert.equal(health.failures[0].id,'rps-1');
+  assert.equal(health.failures[0].type,'Error');
+  assert.equal(health.failures[0].code,'EIO');
+  assert.ok(Number.isFinite(Date.parse(health.failures[0].at)));
   pool.close();
 });
 test('room failure logs expose safe error codes without raw messages',async()=>{
