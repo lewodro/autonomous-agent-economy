@@ -261,7 +261,12 @@ export class JupiterMarketDataClient {
     now = () => Date.now(),
     cacheTtlMs = 15_000,
     staleTtlMs = 10 * 60_000,
-    minRequestIntervalMs = apiKey ? 1_100 : 2_100,
+    // Jupiter documents 0.5 RPS keyless and 1 RPS on the free keyed tier. The
+    // default is deliberately conservative; a paid key can raise this through
+    // JUPITER_REQUEST_INTERVAL_MS after its plan limit is verified.
+    minRequestIntervalMs = Number(process.env.JUPITER_REQUEST_INTERVAL_MS) > 0
+      ? Number(process.env.JUPITER_REQUEST_INTERVAL_MS)
+      : (apiKey ? 1_100 : 2_100),
     timeoutMs = 12_000,
     logger = console,
   } = {}) {
@@ -473,7 +478,10 @@ export class JupiterMarketDataClient {
     const firstPerGroup = financialFocus ? ranked.filter((candidate, index) => ranked.findIndex(other => other.group === candidate.group) === index) : [];
     const rankedForSelection = financialFocus ? [...firstPerGroup, ...ranked.filter(candidate => !firstPerGroup.includes(candidate))] : ranked;
     for (const candidate of rankedForSelection) {
-      if (selected.length >= (financialFocus ? Math.max(6, limit * 3) : limit)) break;
+      // Monitor only the bounded set the caller asked for. Selecting extra
+      // candidates here multiplies orderbook calls and makes every market's
+      // quote older than the 15-second executable window.
+      if (selected.length >= limit) break;
       const eventKey = candidate.event?.eventId || candidate.market.eventId || candidate.market.marketId;
       const count = perEvent.get(eventKey) || 0;
       if (count >= maxPerEvent) continue;
