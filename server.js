@@ -1697,6 +1697,7 @@ const server = http.createServer(async (req, res) => {
     if(error?.code==='STALE_WORLD_STATE'&&error?.rowId==='main')scheduleWorldStoreRestart(error);
   }
 });
+let startupPhase='durable_database';
 try{
   await durableDatabase.open();
   await replayArchive.reconcile();
@@ -1705,17 +1706,21 @@ try{
   await funded.restore();
   // Durable stores open first so arena restores can roll completed matches into
   // the cumulative document before the live schedulers start.
+  startupPhase='world_store';
   await worldStore.open();
+  startupPhase='economy_settings';
   await economySettings.open();
   applyRuntimeInferenceConfig();
   try{await marketResearch.open();marketResearch.start();}
   catch(error){console.error(JSON.stringify({event:'market_research_start_failed',code:error?.code||error?.name||'UNKNOWN'}));}
   try{await perpPaper.open();perpPaper.start();}
   catch(error){console.error(JSON.stringify({event:'perp_paper_start_failed',code:error?.code||error?.name||'UNKNOWN'}));}
+  startupPhase='inference_gateway';
   await inferenceCreditGateway.open();
   await inferenceConversations.open();
   await rewardBatches.open();
   await revenueLedger.open();
+  startupPhase='world_farm';
   await worldFarm.restore();
   await payoutPreflight.open();
   if(payoutConfig.enabled){
@@ -1729,28 +1734,35 @@ try{
     payoutService.start();
   }
   await worldEconomyStore.open();
+  startupPhase='treasury';
   await treasuryStore.open();
   await treasury.restore();
+  startupPhase='arena_cumulative';
   await arenaCumulativeStore.open();
   await arenaCumulative.restore();
   await gameplayStore.open();
   await gameplayProfile.restore();
+  startupPhase='gameplay_progress';
   await progressStore.open();
   await gameplayProgress.restore();
+  startupPhase='social';
   await socialStore.open();
   await socialWorld.restore();
+  startupPhase='arena_rooms';
   await arenaRooms.restore();
   await arenaSurvival.restore();
   // Seed from retained checkpoints once, idempotently, so an existing deployment
   // does not lose its history when this feature ships.
   if(arenaCumulative.recordRooms(arenaRooms.runs()))await arenaCumulative.persist({reconcile:arenaSources});
   if(arenaCumulative.recordSurvival(arenaSurvival.researchHistory()))await arenaCumulative.persist({reconcile:arenaSources});
+  startupPhase='world_table';
   await worldTable.restore();
+  startupPhase='compound';
   await compoundGame.restore();
   await compoundGame.restoreHistory();
   await worldEconomy.restore();
   worldFarm.start();funded.start();arenaRooms.start();arenaSurvival.start();compoundGame.start();
-}catch(error){console.error(`Session recovery failed: ${error.message}`);core.stop();process.exit(1);}
+}catch(error){console.error(`Session recovery failed during ${startupPhase}: ${error.message}`);core.stop();process.exit(1);}
 const {host,port}=deployment;
 server.listen(port, host, () => {
   const actualPort=server.address().port;
