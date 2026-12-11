@@ -17,13 +17,18 @@ seconds). The market snapshot's `scheduler.startedAt` changed between checks
 (07:17 and 08:39), proving the process restarted. Fast 502 responses (about
 0.16 s) come from the platform router, not the app. Render logs and events are
 required to distinguish free-plan sleep/wake, a crash restart or a deploy gap;
-none were available from this checkout.
+none were available from this checkout. By 11:10 UTC the origin had returned
+502 continuously for over an hour, with the Render edge header
+`x-render-routing: dynamic-paid-error`, so this was no longer a simple cold
+start.
 
 ## Where to look
 
 1. Render dashboard → the `lastseat` web service → **Logs**. Filter for:
-   - `Session recovery failed:` - a store open or restore failed and the
-     process exited. The following startup services never ran.
+   - `Session recovery failed during <phase>:` - a store open or restore
+     failed and the process exited. The phase names the subsystem (for example
+     `social`, `treasury`, `gameplay_progress` or `compound`), so the operator
+     knows what to inspect before changing anything.
    - `world_store_restart_required` - a competing writer advanced the
      PostgreSQL revision; the instance deliberately exits to reload.
    - `market_research_start_failed`, `perp_paper_start_failed`,
