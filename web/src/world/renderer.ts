@@ -283,6 +283,9 @@ export class CanvasWorldRenderer implements WorldRenderer {
       // The Blockchain House is hand-painted at its authored footprint instead
       // of using the generic house vocabulary.
       if(b.custom==='blockchain-house'){paintBlockchainHouse(c);continue;}
+      // The Arena is a classical competitive hall, hand-painted like the
+      // Blockchain House rather than reusing the generic major-building box.
+      if(b.name==='ARENA'){this.paintArena(c,b);continue;}
       rect(b.x+8,b.y+9,b.width,b.height,'#172a25');
       if(b.kind==='stall'){
         rect(b.x,b.y+26,b.width,b.height-26,b.color);rect(b.x+7,b.y+34,7,b.height-34,'#4d4034');rect(b.x+b.width-14,b.y+34,7,b.height-34,'#4d4034');
@@ -339,7 +342,7 @@ export class CanvasWorldRenderer implements WorldRenderer {
       else{rect(x-18,y-12,14,22,'#655044');rect(x+2,y-12,14,22,'#705548');rect(x-20,y-9,18,3,'#9a795b');rect(x,y-9,18,3,'#9a795b');}
     }
     c.fillStyle='#e5dfab';c.font='bold 12px monospace';c.textAlign='center';c.fillText('ARENA STATISTICS',560,770);
-    c.fillText('FREE TABLE',224,655);c.fillText('PLAZA',558,415);
+    c.fillText('FREE TABLE',224,655);c.fillText('PLAZA',772,460);
     c.fillStyle='#b89a5a';c.fillRect(534,419,44,2);
     // Trees share trunk collision; varied crowns keep the garden organic.
     const treePalettes=[['#496345','#56734b'],['#3e6145','#638052'],['#4d6440','#71804c']];
@@ -543,11 +546,10 @@ export class CanvasWorldRenderer implements WorldRenderer {
       const mx=mcx+dx,my=mcy+dy;
       c.fillStyle='#4c6548';c.fillRect(mx,my,4,2);c.fillRect(mx+2,my-1,2,2);
     }
-    // A gently worn walking line drifts from the fountain towards the Arena
-    // door. It is lighter stone, not a new path: collision stays identical.
-    // The end point follows the real door so moving the fountain deeper into
-    // the plaza does not send the worn line off toward the Bazaar.
-    const wearFromX=mcx+52,wearFromY=mcy+40,wearToX=928,wearToY=674;
+    // A gently worn walking line drifts from the fountain towards the north
+    // road that leads to the Arena and Frostgate. It is lighter stone, not a
+    // new path: collision stays identical.
+    const wearFromX=mcx+52,wearFromY=mcy+40,wearToX=576,wearToY=304;
     for(let step=0;step<16;step++){
       const t=step/15,wx=Math.round(wearFromX+(wearToX-wearFromX)*t),wy=Math.round(wearFromY+(wearToY-wearFromY)*t);
       c.fillStyle=step%2===0?'#7b7160':'#746a5b';
@@ -595,6 +597,97 @@ export class CanvasWorldRenderer implements WorldRenderer {
     }
     c.fillStyle='#4c6548';c.fillRect(398,824,4,3);c.fillRect(1140,780,3,4);
     c.restore();
+  }
+  /**
+   * The Arena as a classical competitive hall: stepped stone stylobate,
+   * six-column portico, triglyph entablature, laurel pediment, terracotta
+   * raking roof, recessed bronze arch, hanging banners and flanking braziers.
+   * All coordinates are relative to the authored collision footprint so the
+   * art and the walkable building can never drift apart.
+   */
+  private paintArena(c:CanvasRenderingContext2D,b:{x:number;y:number;width:number;height:number}):void {
+    const {x,y,width:w,height:h}=b,cx=Math.round(w/2);
+    const rect=(dx:number,dy:number,dw:number,dh:number,color:string)=>{c.fillStyle=color;c.fillRect(x+dx,y+dy,dw,dh);};
+    const glow=(dx:number,dy:number,rx:number,ry:number,color:string)=>{c.fillStyle=color;c.beginPath();c.ellipse(x+dx,y+dy,rx,ry,0,0,Math.PI*2);c.fill();};
+    // Ground shadow and three-course stylobate.
+    rect(20,28,w,h,'#172a2533');
+    rect(-24,262,w+48,18,'#3f3a33');
+    rect(-16,250,w+32,16,'#575044');
+    rect(-8,240,w+16,14,'#6b6254');
+    rect(0,232,w,12,'#7d7361');
+    for(let jx=4;jx<w;jx+=26){rect(jx,264,1,14,'#302c27');rect(jx+8,252,1,12,'#453f37');rect(jx-2,242,1,10,'#575044');}
+    rect(10,266,30,4,'#4c6548');rect(w-52,268,26,3,'#4c6548');rect(28,252,14,2,'#55704b');
+    rect(70,250,2,12,'#4b453b');rect(250,244,2,10,'#4b453b');
+    // Low side wings with their own tiled roofs, warm windows and service doors.
+    for(const side of [0,1]){
+      const wx=side?w-40:0;
+      rect(wx,152,40,90,'#6f6657');
+      rect(wx-6,144,52,10,'#493d36');
+      for(let tile=wx-4;tile<wx+44;tile+=10)rect(tile,144,8,4,'#5d4a3f');
+      rect(wx+6,206,20,36,'#2a2320');rect(wx+9,210,14,32,'#3f3430');rect(wx+12,216,8,2,'#b89a5a');
+      rect(wx+8,176,18,14,'#2a2320');rect(wx+11,180,12,8,'#e0b562');
+      rect(wx+2,160,36,2,'#857a66');
+    }
+    // Cella wall with cut-stone courses.
+    rect(28,116,284,120,'#7d7361');
+    for(let cy=128;cy<230;cy+=12){rect(28,cy,284,2,'#6b6254');rect(28,cy+2,284,1,'#8a806d');}
+    // Recessed entrance wall behind the portico.
+    rect(92,132,156,110,'#4b453b');rect(96,136,148,106,'#3a3a35');
+    // Arch surround, dark throat, bronze doors and a warm threshold.
+    rect(cx-38,176,76,68,'#8a806d');
+    for(let row=0;row<9;row++)rect(cx-32+row*2,180-row*2,64-row*4,2,row===0?'#b89a5a':'#8a806d');
+    rect(cx-32,180,64,64,'#1d2724');
+    for(let row=0;row<8;row++)rect(cx-30+row*2,178-row*2,60-row*4,2,'#141b19');
+    rect(cx-26,196,52,48,'#6b4a2e');rect(cx-1,196,2,48,'#3f2a1c');
+    for(let sx=0;sx<5;sx++)for(let sy=0;sy<5;sy++)rect(cx-24+sx*10,200+sy*9,2,2,'#d8b865');
+    rect(cx-26,240,52,4,'#e0b562');
+    rect(cx-5,158,10,10,'#d8b865');rect(cx-3,160,6,6,'#8a6f3a');
+    // Six fluted columns with bases, capitals and gold abaci.
+    for(const px of [60,100,140,200,240,280]){
+      rect(px-7,228,14,6,'#948a75');rect(px-6,224,12,4,'#a99d83');
+      rect(px-5,128,10,96,'#948a75');rect(px-5,128,2,96,'#a99d83');rect(px+2,128,3,96,'#7d7361');
+      rect(px-7,120,14,8,'#a99d83');rect(px-8,118,16,3,'#b89a5a');
+    }
+    // Entablature with triglyphs and gold metopes.
+    rect(30,96,280,4,'#b89a5a');rect(34,100,272,18,'#857a66');rect(34,118,272,2,'#6b6254');
+    for(let tx=40;tx<300;tx+=16){rect(tx,104,6,10,'#6b6254');rect(tx+8,106,6,5,'#d8b865');}
+    // Pediment: stepped raking cornice, tympanum, carved laurel and title.
+    for(let row=0;row<22;row++){
+      const inset=row*6,top=96-row*2;
+      rect(34+inset,top,272-inset*2,2,row%2?'#948a75':'#a99d83');
+      rect(34+inset,top-2,8,3,'#8a5a44');rect(306-inset,top-2,8,3,'#8a5a44');
+      if(row%3===0){rect(34+inset,top-4,3,3,'#b89a5a');rect(303-inset,top-4,3,3,'#b89a5a');}
+    }
+    for(let row=0;row<16;row++)rect(50+row*6,92-row*2,240-row*12,2,'#857a66');
+    c.textAlign='center';c.font='bold 12px monospace';c.fillStyle='#f0cf75';c.fillText('ARENA',x+cx,y+84);
+    c.font='bold 6px monospace';c.fillStyle='#d8c79d';c.fillText('COMPETITIVE HALL',x+cx,y+92);
+    // Ridge ornament: a small winged victory in gold.
+    rect(cx-16,38,10,3,'#d8b865');rect(cx+6,38,10,3,'#d8b865');
+    rect(cx-3,34,6,12,'#b89a5a');rect(cx-1,32,2,5,'#f0cf75');
+    // Acroteria urns at the pediment feet.
+    for(const ax of [30,304]){rect(ax,86,10,6,'#857a66');rect(ax+2,80,6,7,'#b89a5a');rect(ax+4,77,2,4,'#f0cf75');}
+    // Banners hanging between the outer columns.
+    for(const bx of [70,250]){
+      rect(bx-2,120,24,3,'#8a6f3a');rect(bx,123,20,60,'#5c3a2e');rect(bx+3,127,14,52,'#a34a3f');
+      rect(bx+8,139,5,12,'#d8b865');rect(bx+6,153,9,3,'#d8b865');
+    }
+    // Entrance steps project beyond the stylobate.
+    rect(118,244,104,8,'#857a66');rect(110,252,120,8,'#746b5b');rect(102,260,136,8,'#6b6254');
+    // Braziers with a warm halo.
+    for(const bx of [78,262]){
+      glow(bx,238,26,10,'#e0b56222');
+      rect(bx-8,240,16,14,'#4b453b');rect(bx-10,236,20,6,'#6b6254');
+      rect(bx-5,226,10,10,'#d98336');rect(bx-3,220,6,8,'#e8b04a');rect(bx-1,214,3,7,'#f4dc8a');
+    }
+    // Topiary cypresses frame the front without adding collision.
+    for(const hx of [-12,w-6]){
+      rect(hx,226,18,54,'#2f4a36');rect(hx+3,222,12,8,'#3d6045');rect(hx+5,214,8,10,'#355940');
+      rect(hx+7,208,4,8,'#456a49');
+    }
+    // Gold laurel inlay on the forecourt.
+    c.fillStyle='#b89a5a66';
+    for(let ring=0;ring<14;ring++){const half=14-ring;c.fillRect(x+cx-half,y+296+ring,Math.max(1,half*2),1);}
+    c.fillStyle='#f0cf7566';c.fillRect(x+cx-2,y+299,4,8);
   }
   /**
    * A three-tier stone fountain inside the original 112x64 collision footprint.
@@ -793,12 +886,18 @@ export class CanvasWorldRenderer implements WorldRenderer {
    */
   private paintTutorialSign(c:CanvasRenderingContext2D,x:number,y:number):void {
     const rect=(dx:number,dy:number,w:number,h:number,color:string)=>{c.fillStyle=color;c.fillRect(x+dx,y+dy,w,h);};
-    // Ground shadow and a broad stone footing so the larger sign feels planted.
-    c.fillStyle='#172a2555';c.beginPath();c.ellipse(x,y+20,50,11,0,0,Math.PI*2);c.fill();
-    rect(-27,13,54,9,'#6f6657');rect(-27,13,54,2,'#8a806d');rect(-27,21,54,1,'#4f483e');
+    // Ground shadow and a stepped stone plinth so the guide reads as built
+    // furniture rather than a board dropped on the grass.
+    c.fillStyle='#172a2555';c.beginPath();c.ellipse(x,y+22,58,12,0,0,Math.PI*2);c.fill();
+    rect(-34,18,68,10,'#3f3a33');rect(-30,13,60,8,'#575044');
+    rect(-27,8,54,7,'#6b6254');rect(-27,8,54,2,'#8a806d');
+    for(const joint of [-24,-8,8,20])rect(joint,15,1,6,'#453f37');
+    rect(-30,20,10,3,'#4c6548');rect(22,21,8,2,'#4c6548');
     // Two posts bridge the board and the footing.
     rect(-22,-10,7,25,'#5b4938');rect(-21,-10,3,25,'#78604a');
     rect(15,-10,7,25,'#5b4938');rect(16,-10,3,25,'#78604a');
+    // Iron brackets brace the board against the posts.
+    rect(-25,2,12,3,'#3a403d');rect(14,2,12,3,'#3a403d');rect(-25,5,3,4,'#3a403d');rect(23,5,3,4,'#3a403d');
     // Dark outer frame, gold band and inner shadow keep the board readable.
     rect(-56,-76,112,72,'#14231f');
     rect(-54,-74,108,68,'#b89a5a');rect(-54,-74,108,3,'#d7b675');
@@ -826,6 +925,9 @@ export class CanvasWorldRenderer implements WorldRenderer {
     c.fillStyle='#b76a4f';c.beginPath();c.moveTo(x-54,y-76);c.lineTo(x-54,y-88);c.lineTo(x-42,y-82);c.closePath();c.fill();
     c.fillStyle='#5f6d9a';c.beginPath();c.moveTo(x+54,y-76);c.lineTo(x+54,y-88);c.lineTo(x+42,y-82);c.closePath();c.fill();
     rect(-55,-90,2,14,'#5b4938');rect(53,-90,2,14,'#5b4938');
+    // Laurel planters anchor the plinth on both sides.
+    rect(-46,12,14,10,'#6f5a3a');rect(-43,8,8,6,'#355940');rect(-41,5,4,5,'#4e744b');
+    rect(32,12,14,10,'#6f5a3a');rect(35,8,8,6,'#355940');rect(37,5,4,5,'#4e744b');
     // Moss at the base keeps the sign in the same weathered plaza language.
     rect(-24,20,5,2,'#4c6548');rect(19,21,4,2,'#55704b');
   }
