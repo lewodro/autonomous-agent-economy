@@ -88,6 +88,7 @@ export interface RewardsView {
   campaigns: RewardCampaign[];
   claims: { available_credits: number; pending: RewardClaim[]; claimed: RewardClaim[] };
   settled_scouting_reports: number;
+  events?: { eligible_results: Array<{ event_id: string; title: string; rank: number | null; points: number }>; note: string };
 }
 
 async function read<T>(response: Response): Promise<T> {

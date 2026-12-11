@@ -134,22 +134,49 @@ try {
   await second.evaluate("document.querySelector('[data-chat-tab=friends]').click()");
   await second.wait("[...document.querySelectorAll('#chat-friends button')].some(button=>button.textContent==='ACCEPT')");
   await second.evaluate("[...document.querySelectorAll('#chat-friends button')].find(button=>button.textContent==='ACCEPT').click()");
-  await second.wait("[...document.querySelectorAll('#chat-friends button')].some(button=>button.textContent==='INVITE')");
+  await second.wait("[...document.querySelectorAll('#chat-friends button')].some(button=>button.textContent==='INVITE ARENA')");
   await screenshot(second, 'friends');
   assert.equal(await second.evaluate("fetch('/api/world/social/me').then(r=>r.json()).then(v=>v.me.friends.length)"), 1, 'the friend list persists on the server');
 
   // A can invite the friend to the existing Arena session.
   await first.evaluate("document.querySelector('[data-chat-tab=friends]').click()");
-  await first.wait("[...document.querySelectorAll('#chat-friends button')].some(button=>button.textContent==='INVITE')");
-  await first.evaluate("[...document.querySelectorAll('#chat-friends button')].find(button=>button.textContent==='INVITE').click()");
+  await first.wait("[...document.querySelectorAll('#chat-friends button')].some(button=>button.textContent==='INVITE ARENA')");
+  await first.evaluate("[...document.querySelectorAll('#chat-friends button')].find(button=>button.textContent==='INVITE ARENA').click()");
   await second.wait("document.getElementById('chat-status').textContent.includes('invited you to arena')");
   assert.ok(await second.evaluate("document.querySelector('#chat-status a')?.getAttribute('href')==='/arena'"), 'the invite points at the existing Arena page');
+
+  // World event: register from the board, then invite the friend to the event.
+  await first.evaluate("document.querySelector('[data-world-menu=events]').click()");
+  await first.wait("document.getElementById('interaction-dialog').open && document.getElementById('interaction-title').textContent==='WORLD EVENTS'");
+  await first.wait("document.querySelector('.event-card') !== null");
+  await screenshot(first, 'events-board');
+  const eventText = await first.evaluate("document.getElementById('interaction-content').textContent");
+  assert.ok(eventText.includes("Scout's Table"), 'the event board names the scouting championship');
+  assert.ok(eventText.includes('no entry fee'), 'the board states there is no entry fee');
+  assert.ok(await first.evaluate("document.querySelector('[data-countdown-until]')?.textContent.length>0"), 'the board shows a live countdown');
+  await first.wait("[...document.querySelectorAll('.event-card button')].some(button=>button.textContent==='REGISTER FOR THIS EVENT')");
+  await first.evaluate("[...document.querySelectorAll('.event-card button')].find(button=>button.textContent==='REGISTER FOR THIS EVENT').click()");
+  await first.wait("document.getElementById('interaction-content').textContent.includes('Registered')", 20_000);
+  await screenshot(first, 'events-registered');
+  assert.ok(await first.evaluate("document.querySelectorAll('.event-share-card').length>0"), 'completed events expose a share card');
+  assert.ok(await first.evaluate("[...document.querySelectorAll('.event-share-card a')].some(link=>link.href.startsWith('https://twitter.com/intent/tweet'))"), 'the result card links to an X share intent');
+  await first.evaluate('document.getElementById("interaction-close").click()');
+
+  await first.evaluate("document.querySelector('[data-chat-tab=friends]').click()");
+  await first.wait("[...document.querySelectorAll('#chat-friends button')].some(button=>button.textContent==='INVITE EVENT')");
+  await first.evaluate("[...document.querySelectorAll('#chat-friends button')].find(button=>button.textContent==='INVITE EVENT').click()");
+  await second.wait("document.getElementById('chat-status').textContent.includes('invited you to event')");
+  assert.ok(await second.evaluate("document.querySelector('#chat-status a')?.getAttribute('href')==='/world'"), 'the event invite points at the world');
 
   // Reconnect: reload B and confirm the retained history returns without loss.
   await second.navigate(base + '/world');
   await enterWorld(second);
   await openChat(second);
   await second.wait(`document.getElementById('chat-log').textContent.includes(${JSON.stringify(firstMessage)})`, 25_000);
+  await first.evaluate("document.querySelector('[data-world-menu=events]').click()");
+  await first.wait("document.getElementById('interaction-dialog').open && document.getElementById('interaction-title').textContent==='WORLD EVENTS'");
+  await first.wait("document.getElementById('interaction-content').textContent.includes('Registered')", 20_000);
+  await first.evaluate('document.getElementById("interaction-close").click()');
 
   // Mobile layout: the dock stays inside the viewport with a usable input.
   await second.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
@@ -161,8 +188,21 @@ try {
   assert.ok(mobile.input.width > 100 && mobile.input.height >= 20, 'the mobile chat input stays usable');
   await second.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
 
+  // The event board keeps its standings and share card usable on mobile.
+  await first.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  await first.evaluate("document.querySelector('[data-world-menu=events]').click()");
+  await first.wait("document.getElementById('interaction-dialog').open && document.getElementById('interaction-title').textContent==='WORLD EVENTS'");
+  await first.wait("document.querySelector('.event-card') !== null");
+  const eventMobile = await first.evaluate(`(()=>{const box=document.getElementById('interaction-dialog').getBoundingClientRect();const card=document.querySelector('.event-card').getBoundingClientRect();return {box:{left:box.left,right:box.right,top:box.top,bottom:box.bottom},card:{width:card.width},viewport:{width:innerWidth,height:innerHeight}};})()`);
+  assert.ok(eventMobile.box.left >= 0 && eventMobile.box.right <= eventMobile.viewport.width + 1, 'the mobile event dialog fits horizontally');
+  assert.ok(eventMobile.box.top >= 0 && eventMobile.box.bottom <= eventMobile.viewport.height + 16, `the mobile event sheet stays anchored to the viewport: ${JSON.stringify(eventMobile)}`);
+  assert.ok(eventMobile.card.width > 200, 'the mobile event card remains readable');
+  await screenshot(first, 'events-mobile');
+  await first.evaluate('document.getElementById("interaction-close").click()');
+  await first.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+
   for (const [label, page] of [['A', first], ['B', second]]) assert.deepEqual(page.errors, [], `browser ${label} reported no runtime errors`);
-  console.log('PASS social: signed-in chat delivery, bubbles, friend request/accept, Arena invite, reconnect history, mobile layout');
+  console.log('PASS social: signed-in chat delivery, bubbles, friend request/accept, Arena and event invites, event registration persistence, share card, reconnect history, mobile layouts');
 } catch (error) {
   failed = true;
   console.error(error);

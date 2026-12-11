@@ -24,6 +24,7 @@ import { ArenaCumulativeStats } from './service/arena-stats.js';
 import { GameplayProfile } from './service/gameplay-profile.js';
 import { GameplayProgress, SEASON_ID, SEASON_TITLE, playerRef } from './service/gameplay-progress.js';
 import { SocialWorld } from './service/social-world.js';
+import { WorldEvents } from './service/world-events.js';
 import { TableSession, visitorIdentity } from './service/world-table.js';
 import { publicRequestError } from './service/http-error.js';
 import { WorldPresenceService } from './service/world-presence.js';
@@ -114,6 +115,8 @@ const progressStore=new WorldStore({directory:path.join(directory,'world'),datab
 const gameplayProgress=new GameplayProgress(progressStore);
 const socialStore=new WorldStore({directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'social',fileName:'social.json'});
 const socialWorld=new SocialWorld(socialStore);
+const eventsStore=new WorldStore({directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'world-events',fileName:'world-events.json'});
+const worldEvents=new WorldEvents(eventsStore);
 const arenaRooms=new ArenaRoomPool(path.join(directory,'arena'),{onMatch:()=>recordArenaMatches(),collection:durableDatabase.collection('arena-rooms',{directory:path.join(directory,'arena'),maxRecords:4,maxBytes:32_000_000})});
 const arenaSurvival=new ArenaSurvivalService(core,path.join(directory,'arena'),{profiles:()=>arenaRooms.profiles(),onMatch:()=>recordSurvivalMatches(),checkpointTicks:30,collection:durableDatabase.collection('arena-survival',{directory:path.join(directory,'arena'),maxRecords:1,maxBytes:16_000_000})});
 function logArenaStatsError(event,error){console.error(JSON.stringify({event,errorType:error instanceof Error?error.name:'UnknownError',code:typeof error?.code==='string'?error.code:'UNKNOWN',...(error?.code==='STALE_WORLD_STATE'?{rowId:error.rowId,expectedRevision:error.expectedRevision,observedRevision:error.observedRevision}:{}),...(error?.code==='ARENA_RECONCILIATION_GAP'?{game:error.game}:{} )}));}
@@ -266,12 +269,21 @@ async function observeProgressFarm(accountKey,account){
 function survivalHistory(){try{return arenaSurvival.researchHistory();}catch{return [];}}
 function survivalCurrentMatch(){try{return arenaSurvival.snapshot();}catch{return null;}}
 async function settleProgressScouting(){
-  try{return await gameplayProgress.settleScouting(survivalHistory());}
+  try{
+    const settled=await gameplayProgress.settleScouting(survivalHistory());
+    for(const item of settled){
+      if(!item.account_key)continue;
+      await worldEvents.recordScout({accountKey:item.account_key,matchId:item.match_id,score:item.score,winners:item.winners,top3:item.top3})
+        .catch(error=>progressError('world_event_score_failed',error));
+    }
+    return settled;
+  }
   catch(error){progressError('gameplay_progress_scout_settle_failed',error);return [];}
 }
 /* ----------------------------- Social World ----------------------------- */
 const socialCommands=new SlidingWindowLimiter({limit:90,windowMs:60_000});
 const socialFriendCommands=new SlidingWindowLimiter({limit:40,windowMs:60_000});
+const eventCommands=new SlidingWindowLimiter({limit:30,windowMs:60_000});
 function socialOnlineCounts(){return socialWorld.onlineCounts(worldPresence,'main');}
 function socialOnlineRefs(){
   const refs=new Set();
@@ -335,6 +347,7 @@ async function buildSocialProfile(viewerKey,ref){
     verified_play:base.shares_activity?{active_seconds:progress.activity.active_seconds,trust:progress.activity.trust,last_event_at:progress.activity.last_event_at}:null,
     current_activity:base.online&&base.shares_activity?(activity?.activity||'In the world'):null,
     privacy:{shares_activity:base.shares_activity,shows_online:base.shows_online},
+    events:worldEvents.profileSummary(target.key),
   };
 }
 /**
@@ -357,6 +370,19 @@ function announceSurvivalResult(){
     }).then(message=>{if(message)worldPresence.broadcast('main','WorldChatMessage',{message:socialWorld.messageView(null,message)});})
       .catch(error=>progressError('social_npc_announce_failed',error));
   }catch{}
+}
+/** Advance the event calendar and voice phase changes through Marlow, once. */
+async function announceEventPhases(){
+  try{
+    await worldEvents.tick();
+    const lines=worldEvents.drainAnnouncements();
+    if(!lines.length)return;
+    await worldEvents.persist();
+    for(const line of lines){
+      const message=await socialWorld.announce({agentId:'quest-giver',name:'Marlow',text:line.text,sourceId:line.sourceId});
+      if(message)worldPresence.broadcast('main','WorldChatMessage',{message:socialWorld.messageView(null,message)});
+    }
+  }catch(error){progressError('world_event_announce_failed',error);}
 }
 async function buildRewardsView(accountKey,identity){
   const farmAccount=worldFarm.state?.accounts?.[accountKey]||null;
@@ -419,6 +445,10 @@ async function buildRewardsView(accountKey,identity){
       claimed:claimed.slice(0,20),
     },
     settled_scouting_reports:settled.length,
+    events:{
+      eligible_results:worldEvents.eligibility(accountKey),
+      note:'Event results are evidence only. The existing developer-sponsored inference campaign decides any reward; events never grant credits.',
+    },
   };
 }
 let experimentAdmission=Promise.resolve();
@@ -1043,6 +1073,38 @@ const server = http.createServer(async (req, res) => {
       }
       return json(res,200,{signed_in:true,saved:true,...result});
     }
+    if(route==='/api/world/events'||route.startsWith('/api/world/events/')){
+      const accountKey=accountSession(req);
+      await worldEvents.tick();
+      if(route==='/api/world/events'){
+        if(req.method!=='GET')return json(res,405,{error:'The event board is read-only'});
+        return json(res,200,{signed_in:Boolean(accountKey),board:worldEvents.board(accountKey),rewards:{note:'Event results can be read by the existing promotional inference campaign. No credits are granted here.'}});
+      }
+      if(route==='/api/world/events/register'){
+        if(req.method!=='POST')return json(res,405,{error:'Registration requires POST'});
+        if(!accountKey)return json(res,401,{error:'Sign in to join an event',code:'SIGN_IN_REQUIRED'});
+        if(!eventCommands.allow())return json(res,429,{error:'Event actions are temporarily limited'});
+        const data=await body(req,2048),identity=socialIdentity(accountKey);
+        try{
+          const result=worldEvents.register(accountKey,{ref:identity.ref,name:identity.displayName,eventId:data.event_id??null});
+          await worldEvents.persist();
+          return json(res,200,{...result,board:worldEvents.board(accountKey)});
+        }catch(error){return json(res,error.status||400,{error:error.message,code:error.code});}
+      }
+      if(route==='/api/world/events/eligibility'){
+        if(req.method!=='GET')return json(res,405,{error:'Eligibility is read-only'});
+        if(!accountKey)return json(res,200,{signed_in:false,events:[],note:'Sign in to see your completed event results.'});
+        return json(res,200,{signed_in:true,events:worldEvents.eligibility(accountKey),note:'Evidence only. The developer-sponsored inference campaign decides rewards; events grant nothing.'});
+      }
+      const eventRoute=route.match(/^\/api\/world\/events\/(evt-[a-z0-9-]{3,64})$/);
+      if(eventRoute){
+        if(req.method!=='GET')return json(res,405,{error:'Events are read-only'});
+        const event=worldEvents.findEvent(eventRoute[1]);
+        if(!event)return json(res,404,{error:'Event not found'});
+        return json(res,200,{signed_in:Boolean(accountKey),event:worldEvents.publicEvent(event,{accountKey})});
+      }
+      return json(res,404,{error:'Unknown event route'});
+    }
     if(route==='/api/world/chat'||route==='/api/world/chat/read'||route.startsWith('/api/world/social/')){
       const accountKey=accountSession(req);
       const socialError=(error)=>json(res,error?.status||400,{error:error?.message||'Social request failed',code:error?.code||'SOCIAL_ERROR'});
@@ -1141,9 +1203,10 @@ const server = http.createServer(async (req, res) => {
         const data=await body(req,2048),identity=socialIdentity(accountKey),target=socialWorld.resolveRef(data.ref);
         if(!target)return json(res,404,{error:'That player is not known here',code:'PLAYER_NOT_FOUND'});
         if(socialWorld.isBlocked(accountKey,target.key))return json(res,403,{error:'Invites are blocked between these accounts',code:'BLOCKED'});
-        if(data.kind!=='arena')return json(res,400,{error:'Unknown invite kind'});
+        if(!['arena','event'].includes(data.kind))return json(res,400,{error:'Unknown invite kind'});
         const online=socialOnlineRefs().has(target.ref);
-        if(online)notifyRef(target.ref,'SocialInvite',{kind:'arena',url:'/arena',from:{ref:identity.ref,name:identity.displayName},at:new Date().toISOString()});
+        const inviteUrl=data.kind==='arena'?'/arena':'/world';
+        if(online)notifyRef(target.ref,'SocialInvite',{kind:data.kind,url:inviteUrl,from:{ref:identity.ref,name:identity.displayName},at:new Date().toISOString()});
         return json(res,200,{sent:online,reason:online?null:'OFFLINE'});
       }
       return json(res,404,{error:'Unknown social route'});
@@ -1562,7 +1625,7 @@ const server = http.createServer(async (req, res) => {
       const metadata=await core.request({command:'metadata'});
       await mkdir(directory,{recursive:true});
       await access(directory,constants.W_OK);
-      return json(res,200,{ok:true,application:'ready',engine:'Rust',simulation_host:'ready',storage:'ok',production_storage:production?{status:'ok',public_world_id:'main',canonical_agents:20,initialized:productionStorage.initialized,mode:productionStorage.mode||'file',persistent_disk_required:productionStorage.persistentDiskRequired!==false}:null,experiments:experiments.health(),private_arena:privateArena.health(),compound:compoundGame.health(),world_economy:worldEconomy.health(),world_farm:worldFarm.health(),gameplay_progress:gameplayProgress.health(),social:socialWorld.health(),treasury:treasury.health(),session:'ready',network_mode:publicDevnet?'devnet':'simulated',public_model_inference_enabled:publicModelInferenceEnabled,presence:worldPresence.health(),arena:arenaRooms.health(),arena_lifetime:arenaCumulative.health(),survival:arenaSurvival.health(),payments:publicDevnet?'devnet_test_sol':'disabled',...metadata});
+      return json(res,200,{ok:true,application:'ready',engine:'Rust',simulation_host:'ready',storage:'ok',production_storage:production?{status:'ok',public_world_id:'main',canonical_agents:20,initialized:productionStorage.initialized,mode:productionStorage.mode||'file',persistent_disk_required:productionStorage.persistentDiskRequired!==false}:null,experiments:experiments.health(),private_arena:privateArena.health(),compound:compoundGame.health(),world_economy:worldEconomy.health(),world_farm:worldFarm.health(),gameplay_progress:gameplayProgress.health(),social:socialWorld.health(),world_events:worldEvents.health(),treasury:treasury.health(),session:'ready',network_mode:publicDevnet?'devnet':'simulated',public_model_inference_enabled:publicModelInferenceEnabled,presence:worldPresence.health(),arena:arenaRooms.health(),arena_lifetime:arenaCumulative.health(),survival:arenaSurvival.health(),payments:publicDevnet?'devnet_test_sol':'disabled',...metadata});
     }
     if(req.method==='GET'&&route==='/api/capabilities')return json(res,200,{
       public_site:production,
@@ -1748,6 +1811,9 @@ try{
   startupPhase='social';
   await socialStore.open();
   await socialWorld.restore();
+  startupPhase='world_events';
+  await eventsStore.open();
+  await worldEvents.restore();
   startupPhase='arena_rooms';
   await arenaRooms.restore();
   await arenaSurvival.restore();
@@ -1762,6 +1828,8 @@ try{
   await compoundGame.restoreHistory();
   await worldEconomy.restore();
   worldFarm.start();funded.start();arenaRooms.start();arenaSurvival.start();compoundGame.start();
+  setInterval(()=>void announceEventPhases(),60_000).unref();
+  void announceEventPhases();
 }catch(error){console.error(`Session recovery failed during ${startupPhase}: ${error.message}`);core.stop();process.exit(1);}
 const {host,port}=deployment;
 server.listen(port, host, () => {
@@ -1789,7 +1857,7 @@ async function shutdown(signal){
     const httpDrained=new Promise(resolve=>server.close(resolve));
     server.closeIdleConnections?.();
     let timeout;
-    const drained=Promise.allSettled([httpDrained,worldPresence.close(),roomSpectators.close(),arenaRooms.close(),arenaSurvival.close(),privateArena.close(),compoundGame.close(),worldEconomy.close(),worldFarm.close(),marketResearch.close(),perpPaper.close(),treasury.close(),funded.close()]).then(async()=>{await arenaCumulativeStore.close();await gameplayStore.close();await progressStore.close();await socialStore.close();await durableDatabase.close();return true;});
+    const drained=Promise.allSettled([httpDrained,worldPresence.close(),roomSpectators.close(),arenaRooms.close(),arenaSurvival.close(),privateArena.close(),compoundGame.close(),worldEconomy.close(),worldFarm.close(),marketResearch.close(),perpPaper.close(),treasury.close(),funded.close()]).then(async()=>{await arenaCumulativeStore.close();await gameplayStore.close();await progressStore.close();await socialStore.close();await eventsStore.close();await durableDatabase.close();return true;});
     const completed=await Promise.race([drained,new Promise(resolve=>{timeout=setTimeout(()=>resolve(false),10_000);})]);
     clearTimeout(timeout);
     if(!completed){
