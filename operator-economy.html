@@ -56,13 +56,17 @@ body{margin:0;background:#0e1915;color:#e6efe9;font:15px system-ui,sans-serif}ma
 
 <section>
   <h2>Developer-funded inference grind league (experiment)</h2>
-  <p class="muted">Ranks signed-in players by persisted play time, XP and farming actions, then awards spend-only promotional inference credits. The developer funds the existing promotional budget; no token, SOL, wallet signature or payout is involved. Rankings are an experiment and can be paused at any time.</p>
+  <p class="muted">Ranks signed-in players by persisted play time, XP and farming actions, then awards spend-only promotional inference credits. Account age, action-density and counted-time limits prevent fresh alt accounts and idle tabs from winning. The developer funds the existing promotional budget; no token, SOL, wallet signature or payout is involved. Rankings are an experiment and can be paused at any time.</p>
   <div class="grid">
     <label><input type="checkbox" id="grind-enabled"> Enable league awards</label>
     <label>Winners per run<input id="grind-top-n" inputmode="numeric"></label>
     <label>Minimum seconds played<input id="grind-min-seconds" inputmode="numeric"></label>
     <label>Active within days<input id="grind-active-days" inputmode="numeric"></label>
+    <label>Minimum account age (days)<input id="grind-min-age" inputmode="numeric"></label>
     <label>Minimum harvest + sale actions<input id="grind-min-actions" inputmode="numeric"></label>
+    <label>Minimum actions per hour (AFK floor)<input id="grind-min-rate" inputmode="numeric"></label>
+    <label>Maximum counted seconds per entry<input id="grind-max-counted" inputmode="numeric"></label>
+    <label>Maximum award runs per UTC day<input id="grind-max-runs" inputmode="numeric"></label>
     <label>Top prize (credits)<input id="grind-reward" inputmode="numeric"></label>
     <label>Rank decay (basis points)<input id="grind-decay" inputmode="numeric"></label>
   </div>
@@ -253,7 +257,11 @@ function fillGrind(experiment){
   $('#grind-top-n').value=experiment.top_n;
   $('#grind-min-seconds').value=experiment.min_seconds_played;
   $('#grind-active-days').value=experiment.active_within_days;
+  $('#grind-min-age').value=experiment.min_account_age_days;
   $('#grind-min-actions').value=experiment.min_grind_actions;
+  $('#grind-min-rate').value=experiment.min_actions_per_hour;
+  $('#grind-max-counted').value=experiment.max_counted_seconds;
+  $('#grind-max-runs').value=experiment.max_awards_per_utc_day;
   $('#grind-reward').value=experiment.reward_credits;
   $('#grind-decay').value=experiment.rank_decay_bps;
   $('#grind-w-seconds').value=experiment.weights.seconds_played;
@@ -269,7 +277,11 @@ function grindPatch(){
     top_n:Number($('#grind-top-n').value||1),
     min_seconds_played:Number($('#grind-min-seconds').value||0),
     active_within_days:Number($('#grind-active-days').value||1),
+    min_account_age_days:Number($('#grind-min-age').value||0),
     min_grind_actions:Number($('#grind-min-actions').value||0),
+    min_actions_per_hour:Number($('#grind-min-rate').value||0),
+    max_counted_seconds:Number($('#grind-max-counted').value||60),
+    max_awards_per_utc_day:Number($('#grind-max-runs').value||1),
     reward_credits:Number($('#grind-reward').value||1),
     rank_decay_bps:Number($('#grind-decay').value||1000),
     weights:{

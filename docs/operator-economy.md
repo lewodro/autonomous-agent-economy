@@ -103,17 +103,25 @@ ranks signed-in (`clerk:`) accounts from persisted world-farm data:
 
 - `seconds_played`, `xp`, `stats.harvested`, `stats.sold` and
   `stats.credits_from_sales` are combined with operator-editable integer weights.
-- Eligibility also requires `last_seen` inside the active window, minimum play
-  time and a minimum number of harvest plus sale actions.
+- Eligibility also requires `last_seen` inside the active window, minimum
+  account age (`created_at`), minimum play time, a minimum number of harvest
+  plus sale actions and a minimum action density (harvests + sales per hour of
+  play). A tab left open accumulates play time but no actions, so it fails the
+  AFK floor instead of earning credits.
+- Only `max_counted_seconds` of play time per entry is scored, so a single
+  very old account cannot dominate forever.
 - The top N receive a descending prize ladder of promotional inference credits.
   The top prize is `reward_credits`; each next rank decays by `rank_decay_bps`.
 
 Preview shows the budget, per-account cap, pending credits and explicit blockers
 (`EXPERIMENT_DISABLED`, `INFERENCE_DISABLED`, `PROMOTION_NOT_FUNDED`,
-`NO_ELIGIBLE_PLAYERS`, `INSUFFICIENT_PROMO_BUDGET`, `PER_ACCOUNT_CAP`). Awards
-require `confirm: true`. The run id is deterministic and each grant uses
-`grind-{run_id}-{rank}` as its gateway request id, so retries reuse the existing
-grant instead of double-paying.
+`DAILY_LIMIT_CHECK_FAILED`, `DAILY_RUN_LIMIT`, `NO_ELIGIBLE_PLAYERS`,
+`INSUFFICIENT_PROMO_BUDGET`, `PER_ACCOUNT_CAP`). Awards require `confirm: true`.
+The run id is deterministic and each grant uses `grind-{run_id}-{rank}` as its
+gateway request id, so retries reuse the existing grant instead of double-paying.
+At most `max_awards_per_utc_day` award runs (default 1) can grant credits per UTC
+day, counted from the promo ledger itself; repeating the same run id is a retry,
+not a new run.
 
 Rewards are spend-only promotional inference credits. They are stored separately
 from economic credits and can never become payout-eligible. The experiment reads

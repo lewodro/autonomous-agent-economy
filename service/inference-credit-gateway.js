@@ -171,6 +171,19 @@ export class InferenceCreditGateway{
     return new Map(result.rows.map(row=>[row.request_id,{...row,credits:Number(row.credits)}]));
   }
 
+  /**
+   * Promotional grants created at or after an ISO timestamp. Used by the grind
+   * league to enforce a per-UTC-day award limit without a second ledger.
+   */
+  async promotionGrantsSince({since, limit=2_000}={}){
+    if(!this.config.enabled)return [];
+    const at=Date.parse(since);
+    if(!Number.isFinite(at))throw Object.assign(new Error('since must be an ISO timestamp'),{code:'INVALID_SINCE',status:400});
+    const bounded=Math.max(1,Math.min(2_000,Number(limit)||2_000));
+    const result=await this.store.pool.query('select id,account_key,credits,reason,actor,request_id,created_at from world_inference_promo_grants where created_at >= $1 order by created_at desc limit $2',[new Date(at).toISOString(),bounded]);
+    return result.rows.map(row=>({...row,credits:Number(row.credits)}));
+  }
+
   /** Total promotional credits already granted per account, keyed by account key. */
   async promotionAccountTotals(accountKeys=[]){
     const keys=[...new Set((Array.isArray(accountKeys)?accountKeys:[]).filter(key=>typeof key==='string'&&key.startsWith('clerk:')))].slice(0,50);
