@@ -283,6 +283,8 @@ export class CanvasWorldRenderer implements WorldRenderer {
       // The Blockchain House is hand-painted at its authored footprint instead
       // of using the generic house vocabulary.
       if(b.custom==='blockchain-house'){paintBlockchainHouse(c);continue;}
+      // The Arena is the plaza's marquee destination: bespoke facade, not a box.
+      if(b.name==='ARENA'){this.paintArena(c,b);continue;}
       rect(b.x+8,b.y+9,b.width,b.height,'#172a25');
       if(b.kind==='stall'){
         rect(b.x,b.y+26,b.width,b.height-26,b.color);rect(b.x+7,b.y+34,7,b.height-34,'#4d4034');rect(b.x+b.width-14,b.y+34,7,b.height-34,'#4d4034');
@@ -339,7 +341,7 @@ export class CanvasWorldRenderer implements WorldRenderer {
       else{rect(x-18,y-12,14,22,'#655044');rect(x+2,y-12,14,22,'#705548');rect(x-20,y-9,18,3,'#9a795b');rect(x,y-9,18,3,'#9a795b');}
     }
     c.fillStyle='#e5dfab';c.font='bold 12px monospace';c.textAlign='center';c.fillText('ARENA STATISTICS',560,770);
-    c.fillText('FREE TABLE',224,655);c.fillText('PLAZA',558,415);
+    c.fillText('FREE TABLE',224,655);c.fillText('PLAZA',772,432);
     c.fillStyle='#b89a5a';c.fillRect(534,419,44,2);
     // Trees share trunk collision; varied crowns keep the garden organic.
     const treePalettes=[['#496345','#56734b'],['#3e6145','#638052'],['#4d6440','#71804c']];
@@ -543,11 +545,10 @@ export class CanvasWorldRenderer implements WorldRenderer {
       const mx=mcx+dx,my=mcy+dy;
       c.fillStyle='#4c6548';c.fillRect(mx,my,4,2);c.fillRect(mx+2,my-1,2,2);
     }
-    // A gently worn walking line drifts from the fountain towards the Arena
-    // door. It is lighter stone, not a new path: collision stays identical.
-    // The end point follows the real door so moving the fountain deeper into
-    // the plaza does not send the worn line off toward the Bazaar.
-    const wearFromX=mcx+52,wearFromY=mcy+40,wearToX=928,wearToY=674;
+    // A gently worn walking line drifts from the fountain towards the east
+    // road that now leads to the relocated Arena. It is lighter stone, not a
+    // new path: collision stays identical.
+    const wearFromX=mcx+52,wearFromY=mcy+40,wearToX=1140,wearToY=462;
     for(let step=0;step<16;step++){
       const t=step/15,wx=Math.round(wearFromX+(wearToX-wearFromX)*t),wy=Math.round(wearFromY+(wearToY-wearFromY)*t);
       c.fillStyle=step%2===0?'#7b7160':'#746a5b';
@@ -595,6 +596,77 @@ export class CanvasWorldRenderer implements WorldRenderer {
     }
     c.fillStyle='#4c6548';c.fillRect(398,824,4,3);c.fillRect(1140,780,3,4);
     c.restore();
+  }
+  /**
+   * A bespoke Arena gatehouse: stepped plinth, crenellated towers with banners,
+   * a gold-trimmed portcullis arch, flanking braziers and a tiled crown. The
+   * footprint is the authored collision rectangle, so the art never widens the
+   * walkable path by accident.
+   */
+  private paintArena(c:CanvasRenderingContext2D,b:{x:number;y:number;width:number;height:number}):void {
+    const {x,y,width:w,height:h}=b,cx=Math.round(x+w/2),bottom=y+h;
+    const rect=(px:number,py:number,pw:number,ph:number,color:string)=>{c.fillStyle=color;c.fillRect(px,py,pw,ph);};
+    // Ground shadow and the three-step ceremonial approach.
+    rect(x+14,y+18,w,h,'#172a2544');
+    rect(x-28,bottom-2,w+56,10,'#3f3a33');
+    rect(x-20,bottom-12,w+40,12,'#575044');
+    rect(x-12,bottom-22,w+24,12,'#6b6254');
+    // Twin towers first; the central hall overlaps their inner edges.
+    for(const tx of [x,x+w-56]){
+      rect(tx,y+34,56,h-56,'#5c5549');
+      rect(tx,y+34,56,10,'#746b5b');
+      rect(tx+4,y+44,48,h-70,'#6b6254');
+      for(let course=y+60;course<bottom-24;course+=16)rect(tx+4,course,48,2,'#4b453b');
+      for(let merlon=0;merlon<5;merlon+=2)rect(tx+merlon*12,y+24,10,12,'#575044');
+      rect(tx-2,y+34,60,4,'#857a66');
+      // Hanging banner.
+      rect(tx+18,y+60,20,50,'#5c3a2e');rect(tx+21,y+64,14,42,'#a34a3f');
+      rect(tx+26,y+74,5,10,'#d8b865');rect(tx+24,y+86,9,3,'#d8b865');
+      // Warm arrow slits.
+      rect(tx+24,y+124,8,16,'#2a2320');rect(tx+26,y+128,4,9,'#e0b562');
+      rect(tx+24,y+156,8,16,'#2a2320');rect(tx+26,y+160,4,9,'#c98f4a');
+    }
+    // Main hall with cut-stone courses.
+    rect(x+44,y+54,w-88,h-76,'#7d7361');
+    rect(x+44,y+54,w-88,10,'#948a75');
+    for(let course=y+72;course<bottom-26;course+=14){
+      rect(x+44,course,w-88,2,'#6b6254');
+      rect(x+44,course+2,w-88,1,'#857a66');
+    }
+    // Tiled crown and gold ridge.
+    rect(x+36,y+38,w-72,20,'#493d36');
+    for(let tile=x+40;tile<x+w-40;tile+=16){rect(tile,y+38,14,8,'#574842');rect(tile+2,y+48,12,8,'#3f3430');}
+    rect(x+32,y+34,w-64,6,'#2e2724');rect(x+30,y+32,w-60,4,'#b89a5a');
+    // Stepped pediment, gold finial and a laurel sunburst.
+    rect(cx-58,y+56,116,10,'#857a66');rect(cx-48,y+50,96,8,'#948a75');rect(cx-34,y+44,68,8,'#a99d83');
+    rect(cx-4,y+38,8,8,'#d8b865');
+    for(let ray=0;ray<7;ray++){const angle=Math.PI+ray*Math.PI/6;rect(Math.round(cx+Math.cos(angle)*24)-1,y+58+Math.round(Math.sin(angle)*8),3,3,'#d8b865');}
+    // Name plaque.
+    rect(cx-44,y+66,88,22,'#2a2320');rect(cx-42,y+68,84,18,'#3f3430');
+    c.font='bold 13px monospace';c.textAlign='center';c.fillStyle='#f0cf75';c.fillText('ARENA',cx,y+81);
+    c.font='bold 7px monospace';c.fillStyle='#b89a5a';c.fillText('LAST SEAT',cx,y+91);
+    // Grand arch: stepped stone surround, dark throat and portcullis.
+    rect(cx-44,y+112,88,84,'#5c5549');
+    rect(cx-40,y+104,80,8,'#857a66');
+    for(let row=0;row<5;row++)rect(cx-32+row*2,y+96+row*2,64-row*4,4,'#6b6254');
+    rect(cx-34,y+112,68,84,'#231f1c');
+    rect(cx-30,y+116,60,80,'#141b19');
+    for(let bar=cx-26;bar<=cx+26;bar+=10)rect(bar,y+116,3,80,'#6b6254');
+    for(const barY of [y+136,y+160])rect(cx-30,barY,60,3,'#6b6254');
+    rect(cx-4,y+108,8,8,'#d8b865');rect(cx-2,y+110,4,4,'#8a6f3a');
+    // Side doors.
+    for(const dx of [x+58,x+w-84]){
+      rect(dx,y+142,26,54,'#2a2320');rect(dx+4,y+146,18,50,'#3f3430');
+      rect(dx+8,y+150,10,3,'#b89a5a');
+    }
+    // Braziers flanking the door.
+    for(const bx of [cx-60,cx+60]){
+      rect(bx-10,y+196,20,4,'#3f3a33');rect(bx-8,y+180,16,18,'#4b453b');rect(bx-11,y+176,22,6,'#6b6254');
+      rect(bx-6,y+168,12,9,'#d98336');rect(bx-4,y+162,8,8,'#e8b04a');rect(bx-2,y+156,4,8,'#f4dc8a');
+    }
+    // Moss and hairline cracks keep the stone from reading as a clean box.
+    rect(x+48,bottom-28,26,4,'#4c6548');rect(x+w-80,bottom-28,20,3,'#4c6548');
+    rect(x+70,y+140,3,10,'#4b453b');rect(x+w-72,y+96,2,8,'#4b453b');
   }
   /**
    * A three-tier stone fountain inside the original 112x64 collision footprint.

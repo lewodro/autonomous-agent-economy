@@ -43,7 +43,7 @@ test('invalid saved positions reset; interactions require spatial proximity', ()
   for(const value of [null,{x:NaN,y:20},{x:200,y:200},{x:MAP.minX-1,y:100}])assert.deepEqual(safePosition(value),MAP.spawn);
   assert.deepEqual(safePosition({x:-1,y:100}),{x:-1,y:100});
   assert.equal(nearestInteraction(MAP.spawn,LANDMARKS),undefined);
-  assert.equal(nearestInteraction({x:928,y:660},LANDMARKS)?.id,'arena-door');
+  assert.equal(nearestInteraction({x:2054,y:700},LANDMARKS)?.id,'arena-door');
 });
 test('crowded interactions select the nearest actor deterministically',()=>{
   const targets=[
@@ -99,13 +99,12 @@ test('east road connects the plaza, Agency door, and botanical trail at walkable
 });
 test('plaza floor, fountain and furniture share one authored, walkable layout',()=>{
   assert.deepEqual(PLAZA_FLOOR,{x:392,y:300,width:760,height:560});
-  assert.deepEqual(FOUNTAIN,{x:540,y:548,width:112,height:64});
-  // The fountain must sit at the centre of the open plaza square west of the
-  // Arena building, not hugging the north-west corner or under the Arena.
-  const openSquare={left:PLAZA_FLOOR.x,top:PLAZA_FLOOR.y,right:800,bottom:PLAZA_FLOOR.y+PLAZA_FLOOR.height};
+  assert.deepEqual(FOUNTAIN,{x:716,y:548,width:112,height:64});
+  // The fountain is the world-spawn anchor: it sits at the exact centre of the
+  // plaza floor, with arrival just north of it.
   const fountainCenter={x:FOUNTAIN.x+FOUNTAIN.width/2,y:FOUNTAIN.y+FOUNTAIN.height/2};
-  assert.ok(Math.abs(fountainCenter.x-(openSquare.left+openSquare.right)/2)<=24,'the fountain is horizontally centred in the open square');
-  assert.ok(Math.abs(fountainCenter.y-(openSquare.top+openSquare.bottom)/2)<=24,'the fountain is vertically centred in the open square');
+  assert.ok(Math.abs(fountainCenter.x-(PLAZA_FLOOR.x+PLAZA_FLOOR.width/2))<=2,'the fountain is horizontally centred in the plaza');
+  assert.ok(Math.abs(fountainCenter.y-(PLAZA_FLOOR.y+PLAZA_FLOOR.height/2))<=2,'the fountain is vertically centred in the plaza');
   assert.deepEqual(PATHS[0],PLAZA_FLOOR,'the plaza path keeps the authored floor geometry');
   assert.equal(collides({x:FOUNTAIN.x+FOUNTAIN.width/2,y:FOUNTAIN.y+FOUNTAIN.height/2}),true,'the fountain basin blocks movement');
   const furniture=[
@@ -232,7 +231,7 @@ test('camera remains inside the map',()=>{
 test('the old edge is now walkable in all four directions while the new edge blocks',()=>{
   assert.equal(MAP.width*MAP.height,6300*5500);
   assert.ok(MAP.width*MAP.height>2*4800*3456,'the expanded world roughly doubles the old walkable area');
-  for(const point of [{x:-200,y:600},{x:2020,y:600},{x:600,y:-200},{x:600,y:1400}])assert.equal(collides(point),false,`extension ${JSON.stringify(point)} should be walkable`);
+  for(const point of [{x:-200,y:600},{x:1870,y:830},{x:600,y:-200},{x:600,y:1400}])assert.equal(collides(point),false,`extension ${JSON.stringify(point)} should be walkable`);
   for(const point of [{x:WORLD_BOUNDS.minX-1,y:600},{x:WORLD_BOUNDS.maxX+1,y:600},{x:600,y:WORLD_BOUNDS.minY-1},{x:600,y:WORLD_BOUNDS.maxY+1}])assert.equal(collides(point),true,'the new edge should block movement');
 });
 test('avatar settings allow registered presets only and survive a JSON roundtrip',()=>{
