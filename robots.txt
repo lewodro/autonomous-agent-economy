@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+
+# Brand and social assets
+Allow: /assets/branding/
+Allow: /favicon.ico
+Allow: /site.webmanifest

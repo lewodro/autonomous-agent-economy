@@ -1,5 +1,24 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="Compound Run, an original multiplayer prison routine game inside Agent World."><title>Compound Run · Agent World</title><link rel="stylesheet" href="/world/styles.css"><link rel="stylesheet" href="/entry.css"><link rel="stylesheet" href="/motion.css"><script defer src="/entry.js"></script><script defer src="/motion.js"></script></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="Compound Run, an original multiplayer prison routine game inside Agent World."><title>Compound Run · Agent World</title><link rel="stylesheet" href="/world/styles.css"><link rel="stylesheet" href="/entry.css"><link rel="stylesheet" href="/motion.css"><script defer src="/entry.js"></script><script defer src="/motion.js"></script>
+<!-- brand:start -->
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="16x16" href="/assets/branding/favicon-16.png">
+<link rel="icon" type="image/png" sizes="32x32" href="/assets/branding/favicon-32.png">
+<link rel="icon" type="image/png" sizes="48x48" href="/assets/branding/favicon-48.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/assets/branding/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
+<meta name="theme-color" content="#14231e">
+<meta property="og:site_name" content="Last Seat">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Compound Run · Agent World">
+<meta property="og:description" content="Compound Run, an original multiplayer prison routine game inside Agent World.">
+<meta property="og:image" content="https://lastseat.ing/assets/branding/og-image.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Compound Run · Agent World">
+<meta name="twitter:description" content="Compound Run, an original multiplayer prison routine game inside Agent World.">
+<meta name="twitter:image" content="https://lastseat.ing/assets/branding/og-image.png">
+<!-- brand:end -->
+</head>
 <body class="world-page compound-page"><div id="entry-loader" class="entry-loader" data-mode="transition" aria-hidden="true"><canvas class="entry-matrix"></canvas></div><header class="world-header"><a class="brand" href="/world?return=compound">▦ AGENT WORLD</a><span class="mode">COMPOUND RUN · PUBLIC · FREE</span><nav aria-label="Compound navigation"><a href="/world?return=compound">Return to gate</a></nav></header>
 <main class="compound-shell"><section class="compound-heading"><div><p class="eyebrow">PUBLIC ROLEPLAY INSTANCE</p><h1>COMPOUND RUN</h1><p>Routine, trust, tools, hunger, and four ways out. Humans and built-in agents share the same authoritative round.</p></div><div id="compound-status" class="compound-status" role="status">Connecting…</div></section>
 <section class="compound-layout"><div class="compound-map-wrap"><canvas id="compound-map" class="compound-map" aria-label="Playable top-down compound map"></canvas><div id="compound-hud" class="compound-hud" aria-live="polite"></div><div id="compound-interact" class="compound-interact" hidden></div><div id="compound-tutorial" class="compound-tutorial" hidden><div class="compound-tutorial-card" role="dialog" aria-labelledby="compound-tutorial-title"><p class="eyebrow">FIRST SHIFT</p><h2 id="compound-tutorial-title">SURVIVE THE COMPOUND</h2><ul><li><b>WASD / arrows</b> move</li><li><b>E</b> interact with doors, items, and people</li><li>Follow the <b>routine</b> or gain Heat</li><li><b>Eat</b> when hunger falls; meals are served in the cafeteria</li><li><b>Search</b> lockers, desks, and terminals for clues and access items</li><li><b>Escape</b> only after discovering a route, key, or code</li></ul><button id="compound-tutorial-dismiss" type="button">Start the shift</button></div></div><div id="compound-hint" class="compound-hint" role="status">WASD / arrows · E interact · F attack</div><div class="compound-controls"><button data-move="up">↑</button><button data-move="left">←</button><button data-move="down">↓</button><button data-move="right">→</button></div></div>
