@@ -22,7 +22,11 @@ required to distinguish free-plan sleep/wake, a crash restart or a deploy gap;
 none were available from this checkout. By 11:10 UTC the origin had returned
 502 continuously for over an hour, with the Render edge header
 `x-render-routing: dynamic-paid-error`, so this was no longer a simple cold
-start.
+start. At 18:47 UTC the origin returned 200 again; the market snapshot showed a
+process started at 18:45, and the build was still the old one (no `/api/status`).
+The outage therefore ended without a code deploy - a platform/instance
+recovery - but its cause still requires the Render events log to confirm. It
+lasted roughly nine hours.
 
 ## Where to look
 
