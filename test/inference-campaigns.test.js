@@ -80,7 +80,7 @@ test('campaign defaults are off and validation is bounded', () => {
   assert.throws(() => normalizeCampaignSettings({mode: 'automatic'}), /campaign.mode/);
   assert.throws(() => normalizeCampaignSettings({budget_credits: 10, per_account_cap_credits: 20}), /must not exceed/);
   assert.throws(() => normalizeCampaignSettings({enabled: true, budget_credits: 0}), /budget_credits must be positive/);
-  assert.throws(() => normalizeCampaignSettings({enabled: true, daily: {reward_credits: 0}, weekly: {reward_credits: 0}, achievement: {reward_credits: 0}}), /At least one campaign reward/);
+  assert.throws(() => normalizeCampaignSettings({enabled: true, daily: {reward_credits: 0}, weekly: {reward_credits: 0}, achievement: {reward_credits: 0}, event: {reward_credits: 0}}), /At least one campaign reward/);
   assert.throws(() => normalizeCampaignSettings({starts_at: '2026-12-11T00:00:00Z', ends_at: '2026-12-10T00:00:00Z'}), /ends_at must be after/);
 });
 
@@ -258,4 +258,42 @@ test('a new day or week produces a new deterministic window award', async () => 
   const dayAward = next.awards.find(award => award.kind === 'day');
   assert.equal(dayAward.existing_grant, null);
   assert.notEqual(dayAward.request_id, first.awarded.find(award => award.kind === 'day').request_id);
+});
+
+function events(results) {
+  return {rewardAccounts: () => new Map(results.length ? [['clerk:one', results]] : [])};
+}
+
+test('completed World Events results are an eligible campaign input', async () => {
+  const service = new InferenceCampaign({
+    progress: progress([account('clerk:one')]),
+    gateway: new FakeGateway(),
+    settings: settings(campaign()),
+    events: events([{event_id: 'evt-scout-2026-12-08', title: "Scout's Table", rank: 2, points: 12, matches: 3}]),
+    now: () => NOW,
+  });
+  const plan = await service.plan();
+  const eventAward = plan.awards.find(award => award.kind === 'event');
+  assert.ok(eventAward, 'a completed event with enough points produces an award');
+  assert.equal(eventAward.reward_credits, 15);
+  assert.equal(eventAward.window_id, 'evt-scout-2026-12-08');
+  assert.match(eventAward.request_id, /^campaign-beta-inference-1-event-evt-scout-2026-12-08-[a-f0-9]{16}$/);
+  assert.equal(plan.players[0].event.results[0].rank, 2);
+  const result = await service.award({actor: 'clerk:operator', confirm: true});
+  assert.ok(result.awarded.some(award => award.kind === 'event'));
+});
+
+test('event results below the point threshold or without matches are not rewarded', async () => {
+  const service = new InferenceCampaign({
+    progress: progress([account('clerk:one')]),
+    gateway: new FakeGateway(),
+    settings: settings(campaign()),
+    events: events([
+      {event_id: 'evt-scout-2026-12-01', title: 'Low', rank: 9, points: 4, matches: 3},
+      {event_id: 'evt-scout-2026-11-24', title: 'Registered only', rank: null, points: 0, matches: 0},
+    ]),
+    now: () => NOW,
+  });
+  const plan = await service.plan();
+  assert.equal(plan.awards.some(award => award.kind === 'event'), false);
 });

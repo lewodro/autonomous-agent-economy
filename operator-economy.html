@@ -108,6 +108,8 @@ body{margin:0;background:#0e1915;color:#e6efe9;font:15px system-ui,sans-serif}ma
     <label>Weekly · reward credits<input id="campaign-week-reward" inputmode="numeric"></label>
     <label>Achievement · min unlocked<input id="campaign-ach-min" inputmode="numeric"></label>
     <label>Achievement · reward credits<input id="campaign-ach-reward" inputmode="numeric"></label>
+    <label>World Event · min points<input id="campaign-event-points" inputmode="numeric"></label>
+    <label>World Event · reward credits<input id="campaign-event-reward" inputmode="numeric"></label>
   </div>
   <div class="actions"><button id="save-campaign">SAVE CAMPAIGN</button><span id="campaign-settings-result" class="muted"></span></div>
   <div class="actions"><button id="preview-campaign" class="secondary">PREVIEW CAMPAIGN</button><button id="award-campaign">CONFIRM AND AWARD CAMPAIGN</button><a href="/api/economy/campaign" target="_blank" rel="noopener">Public campaign rules JSON</a><span id="campaign-result" class="muted"></span></div>
@@ -383,6 +385,8 @@ function fillCampaign(campaign){
   $('#campaign-week-reward').value=campaign.weekly?.reward_credits??0;
   $('#campaign-ach-min').value=campaign.achievement?.min_unlocked??0;
   $('#campaign-ach-reward').value=campaign.achievement?.reward_credits??0;
+  $('#campaign-event-points').value=campaign.event?.min_points??0;
+  $('#campaign-event-reward').value=campaign.event?.reward_credits??0;
 }
 function campaignPatch(){
   return {campaign:{
@@ -408,6 +412,10 @@ function campaignPatch(){
     achievement:{
       min_unlocked:Number($('#campaign-ach-min').value||0),
       reward_credits:Number($('#campaign-ach-reward').value||0),
+    },
+    event:{
+      min_points:Number($('#campaign-event-points').value||0),
+      reward_credits:Number($('#campaign-event-reward').value||0),
     },
   }};
 }

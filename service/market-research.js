@@ -1550,6 +1550,38 @@ export class MarketResearchService {
     await this.spend?.close();
   }
 
+  /**
+   * Compact operational view for the public status endpoint: scheduler state,
+   * quote freshness and durable spend, without the full snapshot payload.
+   */
+  diagnostics() {
+    const at = this.clock();
+    const active = (this.state?.markets || []).filter(market => market.status === 'open' && !market.result);
+    const stamps = active.map(market => Date.parse(market.source?.fetchedAt || '')).filter(Number.isFinite);
+    const oldest = stamps.length ? Math.min(...stamps) : null;
+    return {
+      scheduler: {
+        autoRefreshMs: this.autoMs,
+        discoveryMs: this.discoveryMs,
+        autoRounds: this.autoRounds,
+        running: Boolean(this.timer),
+        quoteRefreshMs: this.quoteMonitorMs,
+        quoteRunning: Boolean(this.quoteTimer),
+        lastTickAt: this.state?.scheduler?.lastTickAt || null,
+        lastSuccessAt: this.state?.scheduler?.lastSuccessAt || null,
+        lastRoundAt: this.state?.scheduler?.lastRoundAt || null,
+        lastError: this.state?.scheduler?.lastError || null,
+      },
+      markets: {
+        monitored: active.length,
+        live: active.filter(market => effectiveSourceKind(market, at) === 'live').length,
+        oldestQuoteAgeMs: oldest === null ? null : Math.max(0, at - oldest),
+        executableWindowMs: 15_000,
+      },
+      spend: this.spend?.view() || null,
+    };
+  }
+
   health() {
     return {
       status: this.state ? 'ready' : 'starting',

@@ -10,6 +10,7 @@ payout.
 | Concern | Existing service |
 |---|---|
 | Verified active time, daily/weekly objectives, achievements | `service/gameplay-progress.js` |
+| Completed World Events results | `service/world-events.js` (`eligibility`) |
 | Promotional ledger, global budget, per-account cap, idempotent grants | `service/inference-credit-gateway.js` |
 | Persisted campaign settings and operator audit | `service/economy-operator-settings.js` |
 | Operator console | `/operator/economy` |
@@ -30,6 +31,9 @@ A signed-in `clerk:` account can receive each award once per UTC window:
   `weekly.min_objectives` completed weekly objectives → `weekly.reward_credits`.
 - **Achievement**: at least `achievement.min_unlocked` unlocked achievements →
   `achievement.reward_credits` once per campaign.
+- **World Event**: a completed event result with at least one settled match and
+  `event.min_points` points → `event.reward_credits` once per event. Event
+  results are read from the World Events service; it never grants credits.
 
 Active seconds require real input, are rate-limited against wall-clock time and
 are capped at two hours per day and ten hours per week. A tab left open earns
@@ -45,6 +49,9 @@ submit a reward total.
 - `max_grants_per_run` caps one award batch (at most 25 in automatic mode).
 - The global promotional budget and `WORLD_INFERENCE_PROMO_PER_ACCOUNT_CAP` are
   enforced by the gateway.
+- The per-account campaign cap is consumed cumulatively inside one run: awards
+  are evaluated richest-first, so two awards cannot each pass against the same
+  starting balance.
 - `mode: approval` requires an operator to preview and confirm. `mode: auto`
   runs at most every ten minutes, only while enabled, and is bounded the same way.
 - `WORLD_ECONOMIC_EMERGENCY_PAUSE=1` or an operator pause of hosted inference
@@ -66,6 +73,13 @@ submit a reward total.
 To activate the prepared public beta: keep `mode` on `approval`, tick
 **Enable campaign**, save, preview, then award. Switch to `auto` only after the
 manual runs look correct.
+
+The operator console also shows the campaign budget, the global promotional
+budget and cap, the current UTC day/week windows, each player's verified
+activity, objectives, achievements and event points, every award's status
+(pending, already awarded, per-account cap) and explicit blockers. Emergency
+pauses: untick **Enable campaign**, or use the economic emergency pause; the
+campaign refuses to plan or award while paused.
 
 ## Public disclosure
 

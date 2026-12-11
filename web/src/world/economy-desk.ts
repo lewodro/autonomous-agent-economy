@@ -22,6 +22,7 @@ interface CampaignRules {
   daily:CampaignWindow;
   weekly:CampaignWindow;
   achievement:{ min_unlocked:number; reward_credits:number };
+  event:{ min_points:number; reward_credits:number; source?:string };
   credits_note:string;
   summary:{ granted_credits:number; remaining_credits:number; grants:number; active:boolean };
 }
@@ -140,7 +141,7 @@ function renderCampaign(campaign:CampaignRules):void {
   const heading=document.createElement('p'); heading.className='eyebrow'; heading.textContent='INFERENCE CAMPAIGN · DEVELOPER SPONSORED'; node.append(heading);
   node.append(chip(campaign.enabled ? (campaign.summary.active ? 'CAMPAIGN ACTIVE' : 'CAMPAIGN SCHEDULED') : 'CAMPAIGN OFF', campaign.enabled ? 'preview' : 'disabled'));
   const line=document.createElement('p');
-  line.textContent=`${campaign.title} · ${campaign.summary.granted_credits} of ${campaign.budget_credits} credits granted · per-account cap ${campaign.per_account_cap_credits}. Daily ${campaign.daily.reward_credits} credits for ${campaign.daily.min_active_seconds}s verified active and ${campaign.daily.min_objectives} objectives; weekly ${campaign.weekly.reward_credits} for ${campaign.weekly.min_active_seconds}s and ${campaign.weekly.min_objectives} objectives; achievement bonus ${campaign.achievement.reward_credits} after ${campaign.achievement.min_unlocked} unlocked.`;
+  line.textContent=`${campaign.title} · ${campaign.summary.granted_credits} of ${campaign.budget_credits} credits granted · per-account cap ${campaign.per_account_cap_credits}. Daily ${campaign.daily.reward_credits} credits for ${campaign.daily.min_active_seconds}s verified active and ${campaign.daily.min_objectives} objectives; weekly ${campaign.weekly.reward_credits} for ${campaign.weekly.min_active_seconds}s and ${campaign.weekly.min_objectives} objectives; achievement bonus ${campaign.achievement.reward_credits} after ${campaign.achievement.min_unlocked} unlocked; World Event ${campaign.event.reward_credits} credits after ${campaign.event.min_points} points.`;
   node.append(line);
   const note=document.createElement('p'); note.className='grind-note'; note.textContent=campaign.credits_note; node.append(note);
 }
