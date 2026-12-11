@@ -78,6 +78,10 @@ Last Seat runs a deliberately bounded experiment: the developer funds hosted-inf
 
 Public standings are at `/api/economy/grind` and on the Blockchain House economy desk. Operators configure and preview awards at `/operator/economy`; nothing is granted until an explicit confirmation.
 
+### Developer-sponsored inference campaign
+
+The campaign is the end-to-end sponsorship workflow on top of the same credits and the season record. It rewards verified daily and weekly objectives plus achievement milestones, with deterministic per-window award ids, a campaign budget, a per-account cap and either operator approval or a bounded automatic mode. Public rules are at `/api/economy/campaign` and are shown on the economy desk. The prepared public beta stays off until an operator enables it in the campaign section of `/operator/economy`; see [inference campaigns](docs/inference-campaigns.md).
+
 ## Run locally
 
 **Requirements:** Node.js 22 or newer, npm, and Rust 1.89 or newer with Cargo.

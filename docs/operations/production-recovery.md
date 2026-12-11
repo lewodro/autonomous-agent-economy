@@ -1,0 +1,114 @@
+# Production recovery runbook
+
+Applies to the single Render web service `lastseat` (Docker, free plan) and its
+Render PostgreSQL database. Read this before restarting, redeploying, rolling
+back or changing environment variables.
+
+## Symptom: the origin returns 502
+
+A Render 502 means the platform could not get a healthy response from the
+instance. It is not proof that the database is broken, and it is not fixed by
+"just redeploying" in every case.
+
+Observed on 2026-12-11: `lastseat.ing` returned 502 on `/`, `/world` and
+`/api/health`, then returned 200 on all three a short time later with no action
+taken. That pattern is consistent with a free-plan cold start, an instance
+restart or a rolling deploy gap. Render logs are required to distinguish them;
+none were available from this checkout.
+
+## Where to look
+
+1. Render dashboard → the `lastseat` web service → **Logs**. Filter for:
+   - `Session recovery failed:` - a store open or restore failed and the
+     process exited. The following startup services never ran.
+   - `world_store_restart_required` - a competing writer advanced the
+     PostgreSQL revision; the instance deliberately exits to reload.
+   - `market_research_start_failed`, `perp_paper_start_failed`,
+     `market_research_background_failed` - a background subsystem failed.
+   - `server_started` / `server_shutdown_started` - deployment overlap or
+     restarts.
+   - `request_failed` with a repeated error code - a runtime fault, not startup.
+2. **Events** - did the instance restart, spin down, exhaust memory (OOM) or
+   fail a deploy? A free instance sleeps when idle and wakes on request.
+3. **Metrics** - memory near the 512 MB free-plan limit, or sustained CPU.
+4. **Deploys** - which commit is live, and whether an older deploy is still
+   draining during a rolling deploy.
+5. `https://lastseat.ing/api/health` - once it responds, this is the fastest
+   way to see storage mode, background subsystems and their status.
+
+## First response, in order
+
+1. **Wait and retry once.** Request `/api/health` with a long timeout. A free
+   instance may need up to a minute to wake. Do not redeploy while it is waking.
+2. **If it returns 200:** record the health JSON and the deploy commit. Check
+   that `production_storage.mode` is `postgres`, `world_farm.storage` is
+   `postgres`, and that `market-research` reports the expected scheduler. No
+   recovery action is needed; investigate the 502 window from the logs.
+3. **If it stays 502:** open the logs before changing anything. Read the last
+   `server_started`, failure line or restart reason. Do not recreate the
+   database or the service.
+4. **If the process is crash-looping on startup:** disable the optional
+   background services below, then redeploy the same commit. If startup still
+   fails on a durable store, stop and inspect the `world_state` rows before any
+   further action.
+5. **If the current deploy is broken and the previous one was healthy:** roll
+   back to the previous successful deploy from the Render Deploys page. Do not
+   roll back the database.
+
+## Disabling background services temporarily
+
+Set these in Render → Environment, then save (Render redeploys):
+
+| Variable | Temporary value | Effect |
+|---|---|---|
+| `MARKET_MODELS_ENABLED` | `0` | Stops paid Agent Markets inference |
+| `MARKET_RESEARCH_AUTO_MS` | `0` | Stops the 30-minute research scheduler |
+| `MARKET_QUOTE_REFRESH_MS` | `0` | Stops the quote monitor |
+| `MARKET_PERP_PAPER_ENABLED` | `0` | Stops the paper perpetual ledger |
+| `WORLD_ECONOMIC_EMERGENCY_PAUSE` | `1` | Pauses every economic product |
+
+These are diagnostic switches. Re-enable them one at a time and watch the logs
+after the service is healthy. `WORLD_ECONOMIC_EMERGENCY_PAUSE=1` can always be
+set, and runtime operator controls can only pause products, never enable one
+the environment did not enable.
+
+## Competing writers and deployment overlap
+
+The world uses one authoritative PostgreSQL document per `rowId` with an
+optimistic revision check. Two instances writing the same row cannot silently
+overwrite each other: the loser receives `STALE_WORLD_STATE`.
+
+- Keep the web service at **one instance**. Do not scale Render horizontally.
+- During a rolling deploy the old and new instances can briefly overlap. The
+  old instance may log `world_store_restart_required` and exit after the new
+  one writes. That is the designed handoff, not corruption.
+- `market_research` now catches background timer failures. On a stale revision
+  it stops its own timers and keeps serving reads until Render drains it,
+  instead of crashing on an unhandled rejection.
+- `perp-paper` already disables itself and reloads the newer row on conflict.
+- If repeated conflicts continue after the deploy settles, one deployment is
+  still writing: identify and stop it in Render rather than deleting data.
+
+## Never do this
+
+- Never delete or recreate the Render PostgreSQL database, or run `drop table`.
+- Never point production at an empty database or an empty `MATCHES_DIR` expecting it to "reinitialize".
+- Never force-push over a deploy, or restore an old JSON snapshot over newer PostgreSQL writes.
+- Never paste `DATABASE_URL`, API keys or the operator token into a PR, issue or chat.
+- Never enable payouts, trading or mainnet signing to "test" recovery.
+
+## Safe rollback
+
+1. Roll back the **web service** to the previous successful deploy if the new commit is the cause.
+2. Keep the database as-is; revisions are monotonic and an older process will detect a newer row instead of overwriting it.
+3. If a configuration change caused the failure, revert the environment variable and redeploy.
+4. If the database itself is unhealthy, use the Render PostgreSQL backup/restore tooling with the provider's support - never a hand-copied production file.
+5. Verify `/api/health`, one real account, and a restart before reopening traffic.
+
+## Post-recovery verification
+
+- `/api/health` returns `ok: true` with `production_storage.mode=postgres`.
+- `/api/market-research/snapshot` returns markets and the expected scheduler limits.
+- `/api/economy/public` returns treasury and revenue status without error.
+- Sign in with a test Clerk account, read the balance, and confirm no payout or trade is possible.
+- Redeploy once more and confirm the same account values and revisions persist.

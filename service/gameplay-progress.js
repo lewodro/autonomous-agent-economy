@@ -683,6 +683,31 @@ export class GameplayProgress {
     });
   }
 
+  /**
+   * Read-only summaries for the reward layer. Account keys stay in this
+   * server-side object; campaign plans hash them before returning anything.
+   * A window from an earlier day/week is reported as zero rather than as the
+   * stale totals of the last time the account played.
+   */
+  rewardAccounts(now = this.now()) {
+    const day = dayKey(now);
+    const week = weekKey(now);
+    const windowSummary = (account, kind, id) => {
+      const window = account.windows[kind];
+      if (!window || window.id !== id) return {id, active_seconds: 0, objectives: 0};
+      return {id, active_seconds: safeCount(window.counters.active_seconds), objectives: Object.keys(window.completed).length};
+    };
+    return Object.values(this.state.accounts).map(account => ({
+      key: account.key,
+      display_name: account.display_name,
+      level: 1 + Math.floor(safeCount(account.totals.season_points) / 100),
+      season_points: safeCount(account.totals.season_points),
+      achievements_unlocked: Object.keys(account.achievements).length,
+      day: windowSummary(account, 'day', day),
+      week: windowSummary(account, 'week', week),
+    }));
+  }
+
   snapshot(key) {
     return this.publicPlayer(key);
   }

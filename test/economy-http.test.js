@@ -51,6 +51,12 @@ test('public economy status is honest by default and previews stay disabled', { 
     assert.equal(grind.body.enabled, false);
     assert.match(grind.body.note, /Never a token, SOL payout or investment/);
     assert.equal(JSON.stringify(grind.body).includes('clerk:'), false);
+    const campaign = await getJson(`${server.base}/api/economy/campaign`);
+    assert.equal(campaign.status, 200);
+    assert.equal(campaign.body.enabled, false);
+    assert.equal(campaign.body.summary.active, false);
+    assert.match(campaign.body.credits_note, /Never transferable/);
+    assert.equal(JSON.stringify(campaign.body).includes('clerk:'), false);
     const products = Object.fromEntries(economy.body.flags.products.map(product => [product.id, product]));
     assert.equal(products.jupiter_swap.status, 'disabled');
     assert.equal(products.prediction_trading.status, 'disabled');
@@ -104,7 +110,7 @@ test('operator economy console and settings require an authenticated allowlisted
     const page = await fetch(`${server.base}/operator/economy`);
     assert.equal(page.status, 403);
 
-    for (const path of ['/api/operator/economy', '/api/operator/economy/settings', '/api/operator/economy/readiness', '/api/operator/economy/grind']) {
+    for (const path of ['/api/operator/economy', '/api/operator/economy/settings', '/api/operator/economy/readiness', '/api/operator/economy/grind', '/api/operator/economy/campaign']) {
       const response = await getJson(`${server.base}${path}`);
       assert.equal(response.status, 401);
     }
