@@ -25,6 +25,26 @@ WORLD_INFERENCE_PROMO_PER_ACCOUNT_CAP=0
 
 The API key environment variable name is configurable, but the value must exist in the server environment. Input/output prices are explicitly configured per model and persisted as integer micro-USD based on provider-reported usage; update them whenever provider pricing changes. The provider endpoint must pass the existing outbound transport policy. Requests are limited by prompt byte size, output tokens, response body size, and daily account request count. The UI/service should explain the configured rate before the player submits a request.
 
+### Bounded beta budget (recommended starting point)
+
+Hosted inference stays disabled until an operator funds it. When opening a
+small developer-sponsored beta, start with all three bounds rather than only a
+budget:
+
+```text
+WORLD_INFERENCE_PROMO_BUDGET_CREDITS=5000   # total spend-only promotional pool
+WORLD_INFERENCE_PROMO_PER_ACCOUNT_CAP=250   # per signed-in account
+WORLD_INFERENCE_DAILY_REQUESTS_PER_ACCOUNT=20
+```
+
+These are example operator decisions, not promises. The per-account cap must not
+exceed the total pool, the global budget is enforced by the gateway, and the
+daily request limit is per account. `WORLD_ECONOMIC_EMERGENCY_PAUSE=1` stops every
+economic product immediately; runtime operator controls can only pause, never
+enable a product the environment did not enable. Promotional credits remain
+spend-only and are never payout-eligible. Re-check the provider invoice against
+the recorded micro-USD cost before topping up.
+
 ## API
 
 - `GET /api/world/inference/usage` returns the authenticated account's most recent requests and daily request count.
