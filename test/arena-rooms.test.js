@@ -97,6 +97,7 @@ test('room scheduler stops after its bounded retry budget',async()=>{
   pool.rooms.get('rps-1').lastError={code:'EIO',type:'Error',at:new Date().toISOString()};
   const health=pool.health();
   assert.equal(health.status,'degraded');
+  assert.equal(health.roomCount,4);
   assert.deepEqual(health.failedRooms,['rps-1']);
   assert.equal(health.failures.length,1);
   assert.equal(health.failures[0].id,'rps-1');
@@ -105,6 +106,21 @@ test('room scheduler stops after its bounded retry budget',async()=>{
   assert.ok(Number.isFinite(Date.parse(health.failures[0].at)));
   pool.close();
 });
+test('a room stuck after settlement failure rotates its run once and keeps the old run in history', async () => {
+  const pool=new ArenaRoomPool(await mkdtemp(path.join(os.tmpdir(),'arena-rotate-')),{stageMs:0,restMs:0,retryMs:1});
+  await pool.restore();
+  const room=pool.rooms.get('rps-1');
+  const oldRunId=room.saved.runId, oldState=room.saved.state;
+  room.status='failed';room.phase='settle';
+  await pool.step('rps-1');
+  assert.notEqual(room.saved.runId,oldRunId,'the failed run is replaced by a fresh one');
+  assert.equal(room.saved.previous[0].runId,oldRunId,'the failed run stays in bounded history');
+  assert.equal(room.saved.previous[0].state,oldState);
+  assert.equal(room.status,'finished','the room settles a match again');
+  assert.equal(room.rotatedAfterFailure,true);
+  await pool.close();
+});
+
 test('room failure logs expose safe error codes without raw messages',async()=>{
   const pool=new ArenaRoomPool(await mkdtemp(path.join(os.tmpdir(),'arena-error-log-')),{retryMs:1});await pool.restore();
   pool.step=async()=>{throw Object.assign(new Error('private path /data/matches/secret'),{code:'EIO'});};
