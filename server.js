@@ -22,7 +22,8 @@ import { SlidingWindowLimiter } from './service/rate-limit.js';
 import { ArenaRoomPool } from './service/arena-rooms.js';
 import { ArenaCumulativeStats } from './service/arena-stats.js';
 import { GameplayProfile } from './service/gameplay-profile.js';
-import { GameplayProgress, SEASON_ID, SEASON_TITLE } from './service/gameplay-progress.js';
+import { GameplayProgress, SEASON_ID, SEASON_TITLE, playerRef } from './service/gameplay-progress.js';
+import { SocialWorld } from './service/social-world.js';
 import { TableSession, visitorIdentity } from './service/world-table.js';
 import { publicRequestError } from './service/http-error.js';
 import { WorldPresenceService } from './service/world-presence.js';
@@ -111,13 +112,15 @@ const gameplayStore=new WorldStore({directory:path.join(directory,'world'),datab
 const gameplayProfile=new GameplayProfile(gameplayStore);
 const progressStore=new WorldStore({directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'gameplay-progress',fileName:'gameplay-progress.json'});
 const gameplayProgress=new GameplayProgress(progressStore);
+const socialStore=new WorldStore({directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'social',fileName:'social.json'});
+const socialWorld=new SocialWorld(socialStore);
 const arenaRooms=new ArenaRoomPool(path.join(directory,'arena'),{onMatch:()=>recordArenaMatches(),collection:durableDatabase.collection('arena-rooms',{directory:path.join(directory,'arena'),maxRecords:4,maxBytes:32_000_000})});
 const arenaSurvival=new ArenaSurvivalService(core,path.join(directory,'arena'),{profiles:()=>arenaRooms.profiles(),onMatch:()=>recordSurvivalMatches(),checkpointTicks:30,collection:durableDatabase.collection('arena-survival',{directory:path.join(directory,'arena'),maxRecords:1,maxBytes:16_000_000})});
 function logArenaStatsError(event,error){console.error(JSON.stringify({event,errorType:error instanceof Error?error.name:'UnknownError',code:typeof error?.code==='string'?error.code:'UNKNOWN',...(error?.code==='STALE_WORLD_STATE'?{rowId:error.rowId,expectedRevision:error.expectedRevision,observedRevision:error.observedRevision}:{}),...(error?.code==='ARENA_RECONCILIATION_GAP'?{game:error.game}:{} )}));}
 function arenaSources(){return {rooms:arenaRooms.runs(),survival:arenaSurvival.researchHistory()};}
 function persistArenaCumulative(recorded){if(!recorded)return;void arenaCumulative.persist({reconcile:arenaSources}).catch(error=>logArenaStatsError('arena_cumulative_save_failed',error));}
 function recordArenaMatches(){try{persistArenaCumulative(arenaCumulative.recordRooms(arenaRooms.runs()));}catch(error){logArenaStatsError('arena_cumulative_record_failed',error);}}
-function recordSurvivalMatches(){try{persistArenaCumulative(arenaCumulative.recordSurvival(arenaSurvival.researchHistory()));}catch(error){logArenaStatsError('arena_cumulative_survival_failed',error);}}
+function recordSurvivalMatches(){try{persistArenaCumulative(arenaCumulative.recordSurvival(arenaSurvival.researchHistory()));}catch(error){logArenaStatsError('arena_cumulative_survival_failed',error);}setTimeout(()=>announceSurvivalResult(),0);}
 function mergedArenaProfiles(){return arenaCumulative.applyProfiles(arenaSurvival.mergeProfiles(arenaRooms.profiles()));}
 function accumulatedArenaStatistics(){return arenaCumulative.statistics(arenaSurvival.statistics(arenaRooms.statistics()),mergedArenaProfiles());}
 const privateArena=new PrivateArenaManager(core,path.join(directory,'private-arena'),{durableDatabase});
@@ -266,6 +269,93 @@ async function settleProgressScouting(){
   try{return await gameplayProgress.settleScouting(survivalHistory());}
   catch(error){progressError('gameplay_progress_scout_settle_failed',error);return [];}
 }
+/* ----------------------------- Social World ----------------------------- */
+const socialCommands=new SlidingWindowLimiter({limit:90,windowMs:60_000});
+const socialFriendCommands=new SlidingWindowLimiter({limit:40,windowMs:60_000});
+function socialOnlineCounts(){return socialWorld.onlineCounts(worldPresence,'main');}
+function socialOnlineRefs(){
+  const refs=new Set();
+  for(const player of worldPresence.snapshot('main').players)if(player.profile_ref)refs.add(player.profile_ref);
+  return refs;
+}
+/**
+ * Targeted notice over the shared presence stream. Only the addressed
+ * presence session acts on it; other clients receive an opaque player id.
+ */
+function notifyRef(ref,type,payload){
+  try{
+    for(const player of worldPresence.snapshot('main').players){
+      if(player.profile_ref!==ref)continue;
+      worldPresence.broadcast('main',type,{...payload,to_player_id:player.player_id});
+    }
+  }catch(error){progressError('social_notify_failed',error);}
+}
+/** Presence is optional for global chat, required for nearby chat. */
+function socialPresence(req){
+  const visitor=visitorSession(req);
+  const presenceId=worldPresence.presenceId('main',visitor.id);
+  return {visitor,presenceId,player:worldPresence.player('main',presenceId)||null};
+}
+/** Registers the signed-in public identity and returns its server-owned name. */
+function socialIdentity(accountKey){
+  if(!accountKey)return null;
+  const view=worldFarm.view({key:accountKey,provider:'clerk'});
+  socialWorld.account(accountKey,view.display_name);
+  return {accountKey,displayName:view.display_name,ref:playerRef(accountKey)};
+}
+function socialActivityForRef(ref){
+  if(!ref)return null;
+  const player=worldPresence.snapshot('main').players.find(value=>value.profile_ref===ref);
+  return player?{activity:player.activity,updated_at:player.updated_at}:null;
+}
+/** Whitelisted public profile: no balances, wallets, payouts or account keys. */
+async function buildSocialProfile(viewerKey,ref){
+  const onlineRefs=socialOnlineRefs();
+  const base=socialWorld.profileBase(viewerKey,ref,{onlineRefs});
+  const target=socialWorld.resolveRef(ref);
+  const progress=gameplayProgress.publicPlayer(target.key);
+  const gameplay=gameplayProfile.profile(target.key);
+  const names=new Map(arenaRooms.profiles().map(profile=>[profile.id,profile.name]));
+  const rivalries=Object.entries(gameplay.rivalries||{})
+    .map(([agentId,record])=>({agent_id:agentId,name:names.get(agentId)||agentId,matches:record.matches,wins:record.wins,losses:record.losses,best_streak:record.bestStreak}))
+    .sort((a,b)=>b.matches-a.matches||a.name.localeCompare(b.name)).slice(0,10);
+  const activity=base.shares_activity?socialActivityForRef(ref):null;
+  return {
+    ref:base.ref,
+    display_name:base.display_name,
+    member_since:base.member_since,
+    online:base.online,
+    relationship:base.relationship,
+    season:progress.season,
+    achievements:{unlocked:progress.achievements.unlocked,total:progress.achievements.total,earned:progress.achievements.items.filter(item=>item.unlocked).map(item=>({id:item.id,name:item.name,description:item.description,at:item.unlocked_at}))},
+    rivalry:rivalries,
+    scouting:progress.scouting,
+    verified_play:base.shares_activity?{active_seconds:progress.activity.active_seconds,trust:progress.activity.trust,last_event_at:progress.activity.last_event_at}:null,
+    current_activity:base.online&&base.shares_activity?(activity?.activity||'In the world'):null,
+    privacy:{shares_activity:base.shares_activity,shows_online:base.shows_online},
+  };
+}
+/**
+ * One real recorded Survival result becomes an occasional NPC line. The text
+ * is built from the retained match record, never invented, and the social
+ * service enforces a global cooldown.
+ */
+function announceSurvivalResult(){
+  try{
+    const match=survivalHistory()[0];
+    if(!match||!Array.isArray(match.agents)||!match.agents.length)return;
+    const winner=match.agents.find(agent=>agent.id===match.winner_id)||match.agents.find(agent=>agent.metrics?.final_placement===1);
+    if(!winner)return;
+    const name=arenaRooms.profiles().find(profile=>profile.id===winner.id)?.name||winner.name||winner.id;
+    const kills=Number(winner.metrics?.eliminations)||0;
+    void socialWorld.announce({
+      agentId:winner.id,name,
+      text:`${name} won the Survival round at the Arena${kills?` with ${kills} elimination${kills===1?'':'s'}`:''}. The board is open by the fountain.`,
+      sourceId:`survival:${match.match_id}`,
+    }).then(message=>{if(message)worldPresence.broadcast('main','WorldChatMessage',{message:socialWorld.messageView(null,message)});})
+      .catch(error=>progressError('social_npc_announce_failed',error));
+  }catch{}
+}
 async function buildRewardsView(accountKey,identity){
   const farmAccount=worldFarm.state?.accounts?.[accountKey]||null;
   const view=await observeProgressFarm(accountKey,farmAccount?worldFarm.view(identity):null);
@@ -411,6 +501,24 @@ const server = http.createServer(async (req, res) => {
       if(!match)return json(res,404,{error:'Unknown operator inference action'});
       await inferenceCreditGateway.resolveAmbiguous(match[1],{actor:operatorIdentity.key,outcome:match[2]==='refund'?'refund':'charge_max'});
       return json(res,200,{ok:true,status:match[2]==='refund'?'REFUNDED':'CHARGED_REVIEWED'});
+    }
+    if(route==='/api/operator/social'||route.startsWith('/api/operator/social/')){
+      const bearer=/^Bearer ([A-Za-z0-9._-]{20,8192})$/.exec(String(req.headers.authorization||''));
+      if(!bearer||!clerk.configured)return json(res,401,{error:'A current Clerk session is required'});
+      let operatorIdentity;try{operatorIdentity=await clerk.verify(bearer[1]);}catch{return json(res,401,{error:'Clerk session could not be verified'});}
+      if(!isPayoutAdmin(operatorIdentity.key,payoutAdminClerkIds)||payoutAdminActor!==operatorIdentity.key)return json(res,403,{error:'Operator access denied'});
+      if(route==='/api/operator/social'){
+        if(req.method!=='GET')return json(res,405,{error:'Method not allowed'});
+        return json(res,200,{...socialWorld.operatorSnapshot({limit:url.searchParams.get('limit')}),actor:operatorIdentity.key});
+      }
+      if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
+      const action=route.slice('/api/operator/social/'.length),data=await body(req,8_192);
+      try{
+        const result=await socialWorld.operatorAction(action,{...data,actor:operatorIdentity.key});
+        if(action==='delete-message')worldPresence.broadcast('main','WorldChatRemoved',{message_id:result.deleted});
+        return json(res,200,result);
+      }
+      catch(error){return json(res,error?.status||400,{error:error?.message||'Moderation action failed',code:error?.code||'SOCIAL_MODERATION_FAILED'});}
     }
     if(route==='/api/operator/rewards'||route.startsWith('/api/operator/rewards/')){
       const bearer=/^Bearer ([A-Za-z0-9._-]{20,8192})$/.exec(String(req.headers.authorization||''));
@@ -762,7 +870,12 @@ const server = http.createServer(async (req, res) => {
         worldChallenges.playerLeft(worldId,visitor.id);
         return json(res,200,result,cookie);
       }
-      const result=action==='join'?worldPresence.join(worldId,visitor.id,data):action==='move'?worldPresence.move(worldId,visitor.id,data):action==='heartbeat'?worldPresence.heartbeat(worldId,visitor.id,data):worldPresence.updateAppearance(worldId,visitor.id,data.appearance);
+      const result=action==='join'?worldPresence.join(worldId,visitor.id,(()=>{
+        const {social:_clientSocial,...safeData}=data;
+        const accountKey=accountSession(req);
+        const identity=accountKey?socialIdentity(accountKey):null;
+        return identity?{...safeData,social:{ref:identity.ref,display_name:identity.displayName}}:safeData;
+      })()):action==='move'?worldPresence.move(worldId,visitor.id,data):action==='heartbeat'?worldPresence.heartbeat(worldId,visitor.id,data):worldPresence.updateAppearance(worldId,visitor.id,data.appearance);
       return json(res,action==='join'?201:200,result,cookie);
     }
     const challengeRoute=route.match(/^\/api\/worlds\/([a-zA-Z0-9_-]{1,64})\/presence\/challenges\/(chal-[a-f0-9-]{36})\/(accept|decline|cancel)$/);
@@ -927,6 +1040,111 @@ const server = http.createServer(async (req, res) => {
         }
       }
       return json(res,200,{signed_in:true,saved:true,...result});
+    }
+    if(route==='/api/world/chat'||route==='/api/world/chat/read'||route.startsWith('/api/world/social/')){
+      const accountKey=accountSession(req);
+      const socialError=(error)=>json(res,error?.status||400,{error:error?.message||'Social request failed',code:error?.code||'SOCIAL_ERROR'});
+      if(route==='/api/world/chat'){
+        if(req.method==='GET'){
+          const channel=url.searchParams.get('channel')||'global';
+          const {player}=socialPresence(req);
+          try{
+            const messages=socialWorld.history({accountKey,channel,position:player?.position||null,after:url.searchParams.get('after'),limit:url.searchParams.get('limit')});
+            return json(res,200,{signed_in:Boolean(accountKey),online:socialOnlineCounts(),server_time:new Date().toISOString(),channel,messages});
+          }catch(error){return socialError(error);}
+        }
+        if(req.method!=='POST')return json(res,405,{error:'Chat requires GET or POST'});
+        if(!accountKey)return json(res,401,{error:'Sign in to send messages',code:'SIGN_IN_REQUIRED'});
+        if(!socialCommands.allow())return json(res,429,{error:'Chat commands are temporarily limited'});
+        const data=await body(req,8192),identity=socialIdentity(accountKey),{presenceId,player}=socialPresence(req);
+        try{
+          const result=await socialWorld.send({accountKey,displayName:identity.displayName,presenceId:player?.player_id||null,position:player?.position||null,channel:data.channel||'global',text:data.text,nonce:data.nonce});
+          if(!result.duplicate)worldPresence.broadcast('main','WorldChatMessage',{message:socialWorld.messageView(null,result.message)});
+          return json(res,200,{signed_in:true,duplicate:result.duplicate,message:socialWorld.messageView(accountKey,result.message)});
+        }catch(error){return socialError(error);}
+      }
+      if(route==='/api/world/chat/read'){
+        if(req.method!=='POST')return json(res,405,{error:'Read receipts require POST'});
+        if(!accountKey)return json(res,401,{error:'Sign in to save read state',code:'SIGN_IN_REQUIRED'});
+        const data=await body(req,2048);
+        try{await socialWorld.markRead(accountKey,data.channel||'global',data.message_id??null);return json(res,200,{ok:true});}
+        catch(error){return socialError(error);}
+      }
+      if(route==='/api/world/social/me'){
+        if(req.method!=='GET')return json(res,405,{error:'Social profile is read-only'});
+        if(!accountKey)return json(res,200,{signed_in:false,me:null,online:socialOnlineCounts(),note:'Sign in to keep friends, blocks and read state across visits.'});
+        const identity=socialIdentity(accountKey);
+        return json(res,200,{signed_in:true,me:socialWorld.me(accountKey,{onlineRefs:socialOnlineRefs()}),online:socialOnlineCounts(),ref:identity.ref});
+      }
+      const profileRoute=route.match(/^\/api\/world\/social\/profile\/(player_[a-f0-9]{16})$/);
+      if(profileRoute){
+        if(req.method!=='GET')return json(res,405,{error:'Player profiles are read-only'});
+        try{return json(res,200,{signed_in:Boolean(accountKey),profile:await buildSocialProfile(accountKey,profileRoute[1])});}
+        catch(error){return socialError(error);}
+      }
+      const friendRoute=route.match(/^\/api\/world\/social\/friends\/(request|accept|decline|remove)$/);
+      if(friendRoute){
+        if(req.method!=='POST')return json(res,405,{error:'Friend actions require POST'});
+        if(!accountKey)return json(res,401,{error:'Sign in to manage friends',code:'SIGN_IN_REQUIRED'});
+        if(!socialFriendCommands.allow())return json(res,429,{error:'Friend actions are temporarily limited'});
+        const data=await body(req,2048);const identity=socialIdentity(accountKey);
+        try{
+          const action=friendRoute[1];
+          const result=action==='request'?await socialWorld.requestFriend(accountKey,data.ref)
+            :action==='accept'?await socialWorld.acceptFriend(accountKey,data.ref)
+            :action==='decline'?await socialWorld.declineFriend(accountKey,data.ref)
+            :await socialWorld.removeFriend(accountKey,data.ref);
+          if(action==='request'&&result.status==='requested')notifyRef(data.ref,'SocialFriendRequest',{from:{ref:identity.ref,name:identity.displayName}});
+          if(action==='accept'&&result.status==='friends'){
+            const requester=socialWorld.resolveRef(data.ref);
+            if(requester)notifyRef(requester.ref,'SocialFriendAccepted',{by:{ref:identity.ref,name:identity.displayName}});
+          }
+          return json(res,200,{...result,me:socialWorld.me(accountKey,{onlineRefs:socialOnlineRefs()})});
+        }catch(error){return socialError(error);}
+      }
+      const relationRoute=route.match(/^\/api\/world\/social\/(block|unblock|mute|unmute)$/);
+      if(relationRoute){
+        if(req.method!=='POST')return json(res,405,{error:'Social actions require POST'});
+        if(!accountKey)return json(res,401,{error:'Sign in to manage blocks and mutes',code:'SIGN_IN_REQUIRED'});
+        if(!socialFriendCommands.allow())return json(res,429,{error:'Social actions are temporarily limited'});
+        const data=await body(req,2048);socialIdentity(accountKey);
+        try{
+          const action=relationRoute[1];
+          const result=action==='block'?await socialWorld.block(accountKey,data.ref)
+            :action==='unblock'?await socialWorld.unblock(accountKey,data.ref)
+            :action==='mute'?await socialWorld.mute(accountKey,data.ref)
+            :await socialWorld.unmute(accountKey,data.ref);
+          return json(res,200,{...result,me:socialWorld.me(accountKey,{onlineRefs:socialOnlineRefs()})});
+        }catch(error){return socialError(error);}
+      }
+      if(route==='/api/world/social/settings'){
+        if(req.method!=='POST')return json(res,405,{error:'Settings require POST'});
+        if(!accountKey)return json(res,401,{error:'Sign in to change social settings',code:'SIGN_IN_REQUIRED'});
+        const data=await body(req,2048);socialIdentity(accountKey);
+        try{const settings=await socialWorld.updateSettings(accountKey,data);return json(res,200,{settings,me:socialWorld.me(accountKey,{onlineRefs:socialOnlineRefs()})});}
+        catch(error){return socialError(error);}
+      }
+      if(route==='/api/world/social/report'){
+        if(req.method!=='POST')return json(res,405,{error:'Reports require POST'});
+        if(!accountKey)return json(res,401,{error:'Sign in to report a player',code:'SIGN_IN_REQUIRED'});
+        if(!socialFriendCommands.allow())return json(res,429,{error:'Reports are temporarily limited'});
+        const data=await body(req,4096);socialIdentity(accountKey);
+        try{return json(res,200,await socialWorld.report(accountKey,{ref:data.ref,messageId:data.message_id??null,reason:data.reason,note:data.note||''}));}
+        catch(error){return socialError(error);}
+      }
+      if(route==='/api/world/social/invite'){
+        if(req.method!=='POST')return json(res,405,{error:'Invites require POST'});
+        if(!accountKey)return json(res,401,{error:'Sign in to invite a friend',code:'SIGN_IN_REQUIRED'});
+        if(!socialFriendCommands.allow())return json(res,429,{error:'Invites are temporarily limited'});
+        const data=await body(req,2048),identity=socialIdentity(accountKey),target=socialWorld.resolveRef(data.ref);
+        if(!target)return json(res,404,{error:'That player is not known here',code:'PLAYER_NOT_FOUND'});
+        if(socialWorld.isBlocked(accountKey,target.key))return json(res,403,{error:'Invites are blocked between these accounts',code:'BLOCKED'});
+        if(data.kind!=='arena')return json(res,400,{error:'Unknown invite kind'});
+        const online=socialOnlineRefs().has(target.ref);
+        if(online)notifyRef(target.ref,'SocialInvite',{kind:'arena',url:'/arena',from:{ref:identity.ref,name:identity.displayName},at:new Date().toISOString()});
+        return json(res,200,{sent:online,reason:online?null:'OFFLINE'});
+      }
+      return json(res,404,{error:'Unknown social route'});
     }
     if(route==='/api/world/progress'||route==='/api/world/progress/active'||route==='/api/world/progress/leaderboards'||route==='/api/world/scout'||route==='/api/world/rewards'){
       const accountKey=accountSession(req);
@@ -1342,7 +1560,7 @@ const server = http.createServer(async (req, res) => {
       const metadata=await core.request({command:'metadata'});
       await mkdir(directory,{recursive:true});
       await access(directory,constants.W_OK);
-      return json(res,200,{ok:true,application:'ready',engine:'Rust',simulation_host:'ready',storage:'ok',production_storage:production?{status:'ok',public_world_id:'main',canonical_agents:20,initialized:productionStorage.initialized,mode:productionStorage.mode||'file',persistent_disk_required:productionStorage.persistentDiskRequired!==false}:null,experiments:experiments.health(),private_arena:privateArena.health(),compound:compoundGame.health(),world_economy:worldEconomy.health(),world_farm:worldFarm.health(),gameplay_progress:gameplayProgress.health(),treasury:treasury.health(),session:'ready',network_mode:publicDevnet?'devnet':'simulated',public_model_inference_enabled:publicModelInferenceEnabled,presence:worldPresence.health(),arena:arenaRooms.health(),arena_lifetime:arenaCumulative.health(),survival:arenaSurvival.health(),payments:publicDevnet?'devnet_test_sol':'disabled',...metadata});
+      return json(res,200,{ok:true,application:'ready',engine:'Rust',simulation_host:'ready',storage:'ok',production_storage:production?{status:'ok',public_world_id:'main',canonical_agents:20,initialized:productionStorage.initialized,mode:productionStorage.mode||'file',persistent_disk_required:productionStorage.persistentDiskRequired!==false}:null,experiments:experiments.health(),private_arena:privateArena.health(),compound:compoundGame.health(),world_economy:worldEconomy.health(),world_farm:worldFarm.health(),gameplay_progress:gameplayProgress.health(),social:socialWorld.health(),treasury:treasury.health(),session:'ready',network_mode:publicDevnet?'devnet':'simulated',public_model_inference_enabled:publicModelInferenceEnabled,presence:worldPresence.health(),arena:arenaRooms.health(),arena_lifetime:arenaCumulative.health(),survival:arenaSurvival.health(),payments:publicDevnet?'devnet_test_sol':'disabled',...metadata});
     }
     if(req.method==='GET'&&route==='/api/capabilities')return json(res,200,{
       public_site:production,
@@ -1517,6 +1735,8 @@ try{
   await gameplayProfile.restore();
   await progressStore.open();
   await gameplayProgress.restore();
+  await socialStore.open();
+  await socialWorld.restore();
   await arenaRooms.restore();
   await arenaSurvival.restore();
   // Seed from retained checkpoints once, idempotently, so an existing deployment
@@ -1555,7 +1775,7 @@ async function shutdown(signal){
     const httpDrained=new Promise(resolve=>server.close(resolve));
     server.closeIdleConnections?.();
     let timeout;
-    const drained=Promise.allSettled([httpDrained,worldPresence.close(),roomSpectators.close(),arenaRooms.close(),arenaSurvival.close(),privateArena.close(),compoundGame.close(),worldEconomy.close(),worldFarm.close(),marketResearch.close(),perpPaper.close(),treasury.close(),funded.close()]).then(async()=>{await arenaCumulativeStore.close();await gameplayStore.close();await progressStore.close();await durableDatabase.close();return true;});
+    const drained=Promise.allSettled([httpDrained,worldPresence.close(),roomSpectators.close(),arenaRooms.close(),arenaSurvival.close(),privateArena.close(),compoundGame.close(),worldEconomy.close(),worldFarm.close(),marketResearch.close(),perpPaper.close(),treasury.close(),funded.close()]).then(async()=>{await arenaCumulativeStore.close();await gameplayStore.close();await progressStore.close();await socialStore.close();await durableDatabase.close();return true;});
     const completed=await Promise.race([drained,new Promise(resolve=>{timeout=setTimeout(()=>resolve(false),10_000);})]);
     clearTimeout(timeout);
     if(!completed){
