@@ -37,6 +37,7 @@ import {
   type RivalryMatchState,
 } from './rivalry.js';
 import { publishGameplay, syncGameplayProfile } from './gameplay-profile.js';
+import { loadProgress, loadProgressLeaderboards, loadRewards, reportActive, type AchievementView, type LeaderboardView, type RewardCampaign, type RewardsView, type SeasonObjective, type WorldProgress } from './progress.js';
 const $=<T extends HTMLElement>(id:string)=>document.getElementById(id) as T;
 const canvas=$<HTMLCanvasElement>('world-canvas'),dialog=$<HTMLDialogElement>('interaction-dialog'),character=$<HTMLDialogElement>('character-dialog');
 const content=$('interaction-content'),hint=$('world-hint'),connection=$('connection'),liveNotice=$<HTMLDivElement>('world-live');
@@ -125,6 +126,8 @@ const itemHudRoot=$<HTMLDivElement>('item-hud'),hotbarRoot=$<HTMLDivElement>('ho
 const resourceRoot=$<HTMLDivElement>('item-hud-resources'),hotbarPicker=$<HTMLDivElement>('hotbar-picker'),itemTooltip=$<HTMLDivElement>('item-tooltip');
 let hotbarSelection=0,pickerSlot:number|null=null;
 let farmSnapshot:FarmSnapshot|null=null,lastPlayTick=0;
+let progressView:WorldProgress|null=null,progressRequest:Promise<WorldProgress|null>|null=null;
+let lastActiveReportAt=0,activeInputBursts=0,lastInputBurstAt=0,progressOwner:string|null=null;
 let discoveryReportTimer=0,discoveryReporting=false,discoveryRewardSeen=new Set<string>();
 let savedProfileApplied=false,savedProfileDirty=false,savedProfileTimer=0,authConfigured=false;
 const knownTiles=new Map<string,string>();
@@ -415,14 +418,199 @@ function renderTrophyCase(parent:HTMLElement,evidence:TrophyEvidence):void {
   const first=TROPHY_CATALOG.find(trophy=>trophyView(trophy,trophyState,evidence).unlocked)?.id??TROPHY_CATALOG[0]?.id;
   if(first)showDetail(first);
 }
+function noteInputBurst():void{
+  const now=Date.now();
+  if(now-lastInputBurstAt>3_000){lastInputBurstAt=now;activeInputBursts+=1;}
+}
+function durationLabel(seconds:number):string{
+  const value=Math.max(0,Math.round(seconds));
+  const hours=Math.floor(value/3_600),minutes=Math.floor(value%3_600/60);
+  if(hours)return minutes?`${hours}h ${minutes}m`:`${hours}h`;
+  if(minutes)return `${minutes}m`;
+  return `${value}s`;
+}
+function resetLabel(iso:string):string{
+  const ms=Date.parse(iso)-Date.now();
+  if(!Number.isFinite(ms))return 'soon';
+  if(ms<=0)return 'now';
+  const hours=Math.floor(ms/3_600_000),minutes=Math.floor(ms%3_600_000/60_000);
+  return hours?`${hours}h ${minutes}m`:`${Math.max(1,minutes)}m`;
+}
+function seasonChipText(progress:WorldProgress):string{
+  const daily=progress.objectives.day.items.filter(item=>item.complete).length;
+  return `SEASON ${progress.season.id.replace(/^season-/,'')} · LVL ${progress.season.level} · ${progress.season.points} PTS · DAILY ${daily}/${progress.objectives.day.items.length}`;
+}
+function updateSeasonChip():void{
+  const chip=$<HTMLButtonElement>('hud-season');if(!chip)return;
+  const progress=progressView;
+  chip.hidden=!(farmSnapshot?.account?.signed_in===true&&progress);
+  if(!progress||chip.hidden)return;
+  chip.textContent=seasonChipText(progress);
+  const daily=progress.objectives.day.items.filter(item=>item.complete).length;
+  chip.title=`${progress.season.title} · ${daily}/${progress.objectives.day.items.length} daily objectives · ${progress.achievements.unlocked}/${progress.achievements.total} badges`;
+  chip.dataset.seasonPoints=String(progress.season.points);
+  chip.dataset.seasonLevel=String(progress.season.level);
+  chip.dataset.seasonRef=progress.ref;
+}
+async function refreshProgress(force=false):Promise<WorldProgress|null>{
+  if(!force&&progressRequest)return progressRequest;
+  const request=loadProgress().then(progress=>{progressView=progress;updateSeasonChip();return progress;}).catch(()=>progressView).finally(()=>{progressRequest=null;});
+  progressRequest=request;
+  return request;
+}
+function objectiveRow(parent:HTMLElement,objective:SeasonObjective):void{
+  const row=document.createElement('div');row.className='season-objective';row.dataset.complete=objective.complete?'1':'0';
+  const head=text('p',`${objective.complete?'✓ ':'○ '}${objective.title}`,row);
+  const score=text('span',`${objective.progress}/${objective.target} ${objective.unit} · +${objective.points} pts`,head);
+  score.className='season-objective__score';
+  const bar=document.createElement('i');bar.className='season-bar';
+  const fill=document.createElement('b');fill.style.width=`${Math.min(100,Math.round(100*objective.progress/objective.target))}%`;bar.append(fill);
+  row.append(bar);
+  parent.append(row);
+}
+function achievementRow(parent:HTMLElement,achievement:AchievementView):void{
+  const row=document.createElement('p');row.className='season-achievement';
+  row.dataset.unlocked=achievement.unlocked?'1':'0';
+  row.textContent=achievement.unlocked?`✓ ${achievement.name} · ${achievement.description}`:`○ ${achievement.name} · ${achievement.description} (${achievement.progress}/${achievement.target})`;
+  parent.append(row);
+}
+function renderSeasonBoards(host:HTMLElement,progress:WorldProgress,expanded:boolean):void{
+  text('p','Loading leaderboards…',host).className='season-loading';
+  void loadProgressLeaderboards(expanded?5:3).then((board:LeaderboardView|null)=>{
+    if(!host.isConnected||!board)return;
+    host.replaceChildren();
+    const boards=[{label:'SEASON POINTS',rows:board.boards.season}];
+    if(expanded)boards.push({label:'SCOUTING',rows:board.boards.scouting},{label:'ARENA TABLES',rows:board.boards.arena});
+    let rendered=0;
+    for(const {label,rows} of boards){
+      if(!rows.length)continue;
+      rendered+=1;
+      text('h4',label,host);
+      const list=document.createElement('ol');list.className='season-leaderboard';
+      for(const entry of rows){
+        const li=document.createElement('li');if(entry.ref===progress.ref)li.className='is-you';
+        text('b',`${entry.rank}. ${entry.display_name}${entry.ref===progress.ref?' (you)':''}`,li);
+        const detail=label==='SCOUTING'?`${entry.scout_score} scouting pts · ${entry.scout_winners} winners`:`${entry.season_points} pts · lvl ${entry.level} · ${entry.achievements} badges`;
+        text('span',detail,li);list.append(li);
+      }
+      host.append(list);
+    }
+    if(!rendered)text('p','No ranked play yet. Complete a daily objective to appear here.',host).className='diary-note';
+    else text('p',`${board.totals.accounts} ranked account${board.totals.accounts===1?'':'s'} · server-verified season play only.`,host).className='season-note';
+  });
+}
+function seasonSection(parent:HTMLElement,expanded:boolean):void{
+  const signedIn=farmSnapshot?.account?.signed_in===true,progress=progressView;
+  const panel=document.createElement('section');panel.className='diary-section season-panel';panel.dataset.section='season';
+  parent.append(panel);
+  text('h3',progress?`SEASON · ${progress.season.title.toUpperCase()}`:'SEASON & REWARDS',panel).className='season-title';
+  if(!signedIn){
+    text('p','Season goals, achievement badges and leaderboards are saved to a signed-in account. Guest play keeps its journal and trophy case in this browser.',panel).className='diary-note';
+    return;
+  }
+  if(!progress){
+    text('p','Loading your season…',panel).className='season-loading';
+    return;
+  }
+  const score=document.createElement('div');score.className='season-score';
+  text('strong',`LEVEL ${progress.season.level}`,score);
+  text('span',`${progress.season.points} SEASON POINTS · ${progress.season.points_next} TO NEXT LEVEL`,score);
+  panel.append(score);
+  const levelBar=document.createElement('i');levelBar.className='season-bar season-bar--level';
+  const levelFill=document.createElement('b');levelFill.style.width=`${Math.round(progress.season.level_progress*100)}%`;levelBar.append(levelFill);
+  panel.append(levelBar);
+  for(const [label,window] of [['DAILY',progress.objectives.day],['WEEKLY',progress.objectives.week]] as const){
+    const block=document.createElement('div');block.className='season-objectives';
+    text('h4',`${label} OBJECTIVES · RESETS IN ${resetLabel(window.resets_at).toUpperCase()}`,block);
+    for(const item of window.items)objectiveRow(block,item);
+    panel.append(block);
+  }
+  const achievements=document.createElement('div');achievements.className='season-achievements';
+  text('h4',`ACHIEVEMENTS · ${progress.achievements.unlocked}/${progress.achievements.total}`,achievements);
+  const shown=expanded?progress.achievements.items:progress.achievements.items.filter(item=>item.unlocked).slice(-4).reverse();
+  if(!shown.length)text('p','Badges unlock as you harvest, explore and compete.',achievements).className='diary-note';
+  else for(const achievement of shown)achievementRow(achievements,achievement);
+  if(!expanded&&progress.achievements.total>progress.achievements.unlocked)text('p',`${progress.achievements.total-progress.achievements.unlocked} more badges to find.`,achievements).className='diary-note';
+  panel.append(achievements);
+  text('p',`VERIFIED ACTIVE PLAY · ${durationLabel(progress.activity.active_seconds.today)} today · ${durationLabel(progress.activity.active_seconds.week)} this week · ${durationLabel(progress.activity.active_seconds.total)} total`,panel).className='season-note';
+  text('p',`Daily cap ${durationLabel(progress.activity.active_seconds.daily_cap)} · weekly cap ${durationLabel(progress.activity.active_seconds.weekly_cap)}. Active time needs real input; idle tabs do not count.`,panel).className='diary-note';
+  text('p',`SURVIVAL SCOUTING · ${progress.scouting.matches} reports · ${progress.scouting.winners} winners called · ${progress.scouting.top3} top-3 · best score ${progress.scouting.best}`,panel).className='season-note';
+  const host=document.createElement('div');host.className='season-boards';panel.append(host);
+  renderSeasonBoards(host,progress,expanded);
+  if(expanded)text('p','Farm, shared table and Survival scouting records are written by the world server. Rivalry records are account-synced. Active seconds are a bounded heartbeat, not an economic balance.',panel).className='diary-note';
+}
+const ELIGIBILITY_REASON:Record<string,string>={
+  SIGN_IN_REQUIRED:'Sign in with a saved account to be evaluated.',
+  NO_ACCOUNT:'No farm account yet.',
+  NO_ACTIVITY:'No recent play recorded.',
+  INACTIVE:'Play again within the campaign activity window.',
+  PLAYTIME_BELOW_MINIMUM:'Below the campaign minimum play time.',
+  GRIND_ACTIONS_BELOW_MINIMUM:'Below the campaign minimum farm activity.',
+};
+function renderRewardsPanel(panel:HTMLElement,rewards:RewardsView):void{
+  text('h3','REWARDS & CAMPAIGNS',panel);
+  text('p',`PROMOTIONAL INFERENCE CREDITS · ${rewards.claims.available_credits}`,panel).className='reward-balance';
+  text('p',rewards.inference.promo_credit_note,panel).className='diary-note';
+  for(const campaign of rewards.campaigns){
+    const card=document.createElement('div');card.className='reward-campaign';card.dataset.status=campaign.status;
+    const head=text('p',campaign.title,card);
+    const badge=text('span',campaign.status==='active'?'ACTIVE':campaign.status==='paused'?'PAUSED':'NOT CONFIGURED',head);
+    badge.className='reward-campaign__status';
+    text('p',campaign.description,card).className='diary-note';
+    const eligible=campaign.eligibility.eligible;
+    text('p',eligible?'✓ Eligible at your last verified check.':`○ Not currently eligible · ${ELIGIBILITY_REASON[campaign.eligibility.reason]||campaign.eligibility.reason}`,card).className=eligible?'reward-eligible':'reward-ineligible';
+    if(campaign.rewards.length){
+      const list=document.createElement('ul');list.className='reward-tiers';
+      for(const tier of campaign.rewards)text('li',`Rank ${tier.rank} · ${tier.credits} inference credits`,list);
+      card.append(list);
+    }
+    panel.append(card);
+  }
+  text('h4','CLAIMED PROMOTIONAL CREDITS',panel);
+  if(!rewards.claims.claimed.length)text('p','Nothing claimed yet. Campaign grants are issued by the server, never by this panel.',panel).className='diary-note';
+  else{
+    const list=document.createElement('ul');list.className='reward-claims';
+    for(const claim of rewards.claims.claimed)text('li',`${claim.credits} inference credits · ${claim.status} · ${new Date(claim.claimed_at).toLocaleDateString()}${claim.reason?` · ${claim.reason}`:''}`,list);
+    panel.append(list);
+  }
+  if(rewards.claims.pending.length)text('p',`${rewards.claims.pending.length} claim${rewards.claims.pending.length===1?'':'s'} pending review.`,panel).className='diary-note';
+  text('p','Only the server decides eligibility and grants. Nothing here is SOL, a token balance or a payout. Last Seat stays fully playable without claiming anything.',panel).className='diary-note';
+}
+function rewardsSection(parent:HTMLElement):void{
+  const panel=document.createElement('section');panel.className='reward-panel';panel.dataset.section='rewards';
+  parent.append(panel);
+  if(farmSnapshot?.account?.signed_in!==true){
+    text('h3','REWARDS & CAMPAIGNS',panel);
+    text('p','Sign in to see verified season activity, campaign eligibility and any promotional inference credits. Guests never receive a fabricated balance here.',panel).className='diary-note';
+    return;
+  }
+  text('p','Checking campaign rules and claims…',panel).className='season-loading';
+  void loadRewards().then(rewards=>{
+    if(!panel.isConnected)return;
+    panel.replaceChildren();
+    if(!rewards){text('h3','REWARDS & CAMPAIGNS',panel);text('p','Rewards are unavailable right now. Nothing has changed in your account.',panel).className='diary-note';return;}
+    renderRewardsPanel(panel,rewards);
+  });
+}
+async function showSeason():Promise<void>{
+  const version=show('SEASON & REWARDS');
+  text('p','Loading season progress…');
+  await refreshProgress(true);
+  if(!dialog.open||version!==interactionVersion)return;
+  content.replaceChildren();
+  seasonSection(content,true);
+  rewardsSection(content);
+}
 function showDiary():void {
   bestiaryKinds=new Set(loadBestiary());
   refreshTrophies(false);
   const evidence=currentTrophyEvidence();
   const completed=QUESTS.filter(quest=>diary.quests[quest.id]?.status==='complete').length;
   const recorded=new Set([...discoveries,...(farmSnapshot?.account?.discovery?.sites||[])]);
-  show('DIARY');
+  const version=show('DIARY');
+  seasonSection(content,false);
   text('p',`${recorded.size} of ${DISCOVERY_SITES.length} places found · ${diary.agents.length} agents met · ${bestiaryKinds.size} of ${CAVE_CREATURES.length} creatures recorded · ${completed} of ${QUESTS.length} quests complete · ${unlockedTrophyCount(trophyState,evidence)} of ${TROPHY_CATALOG.length} trophies.`).className='diary-summary';
+  if(farmSnapshot?.account?.signed_in===true&&!progressView)void refreshProgress().then(progress=>{if(progress&&dialog.open&&version===interactionVersion&&$('interaction-title').textContent==='DIARY')showDiary();});
   renderTrophyCase(content,evidence);
   const places=document.createElement('section');places.className='diary-section';places.dataset.section='places';
   text('h3','PLACES',places);
@@ -1317,6 +1505,9 @@ async function loadFarm():Promise<void>{
     for(const id of snapshot.account?.discovery?.sites||[])if(!discoveries.has(id)){discoveries.add(id);synced=true;}
     if(synced){saveDiscoveries(discoveries);discoveryMarkers=minimapMarkers(discoveries);updateDiscoverySummary();}
     if(snapshot.account?.signed_in&&savedProfileDirty)scheduleSavedProfile();
+    const owner=snapshot.account?.signed_in?snapshot.account.id:null;
+    if(owner!==progressOwner){progressOwner=owner;progressView=null;progressRequest=null;updateSeasonChip();}
+    if(owner&&!progressView)void refreshProgress();else updateSeasonChip();
     for(const tile of snapshot.tiles){
       const before=knownTiles.get(tile.id);
       const canDescribe=withinFarmGuidance(player.position,tile.position);
@@ -1518,6 +1709,7 @@ async function showAccount():Promise<void>{
   content.replaceChildren();
   accountSection();
   if(farmSnapshot?.account?.signed_in)walletSection(null,network,showAccount);
+  rewardsSection(content);
 }
 async function loadTreasuryNetwork():Promise<string>{
   try{const response=await fetch('/api/treasury/public',{signal:AbortSignal.timeout(6000)});if(!response.ok)return 'not_configured';const state=await response.json() as {network?:string};return state.network||'not_configured';}
@@ -2047,7 +2239,7 @@ $('avatar-change').onclick=()=>{resetInput();updateCharacterControls();drawChara
 $('character-close').onclick=()=>{if(entered)character.close();else $('enter-world').click();};
 $('plaza-tour-skip').onclick=()=>skipPlazaTour();
 syncPlazaTourCard();
-$('enter-world').onclick=()=>{entered=true;restoreWorldFocus=true;persist();void flushSavedProfile();try{sessionStorage.setItem('agent-world-entered','1');}catch{}character.close();canvas.focus();const joined=startPresence();lastPlayTick=Date.now();void joined.then(()=>loadFarm());};
+$('enter-world').onclick=()=>{entered=true;restoreWorldFocus=true;persist();void flushSavedProfile();try{sessionStorage.setItem('agent-world-entered','1');}catch{}character.close();canvas.focus();const joined=startPresence();lastPlayTick=Date.now();lastActiveReportAt=Date.now();void joined.then(()=>loadFarm());};
 // Act on the click immediately instead of waiting for the next frame's input
 // buffer, which a blur or reset can clear before it is read.
 $('interact').addEventListener('click',()=>{if(!nearby)return;touch.reset();void interact();});
@@ -2066,6 +2258,7 @@ if(worldMenu){
       const action=item.dataset.worldMenu;closeWorldMenu();
       if(action==='directions'){if(legend)legend.open=true;}
       else if(action==='diary'||action==='discoveries')showDiary();
+      else if(action==='season')void showSeason();
       else if(action==='help')revealFooterPanel('world-help');
       else if(action==='directory')revealFooterPanel('world-directory');
       else if(action==='account')void showAccount();
@@ -2076,6 +2269,7 @@ if(worldMenu){
   document.addEventListener('keydown',event=>{if(event.key==='Escape')closeWorldMenu();});
 }
 $('hud-account').onclick=()=>{void showAccount();};
+$('hud-season').onclick=()=>{void showSeason();};
 $('minimap-journal').onclick=()=>{showDiary();};
 updateDiscoverySummary();
 updateQuestGiverMarker();
@@ -2107,6 +2301,7 @@ character.addEventListener('close',()=>{
   });
 });
 canvas.addEventListener('pointerdown',event=>{
+  noteInputBurst();
   canvas.focus();if(dialog.open||character.open||stopped)return;
   const rect=canvas.getBoundingClientRect(),view=renderer.viewport();
   const point={x:camera.x+(event.clientX-rect.left)*view.width/rect.width,y:camera.y+(event.clientY-rect.top)*view.height/rect.height};
@@ -2212,6 +2407,7 @@ function farmGuide():{target:{x:number;y:number};label:string}|null{
 function frame(time:number):void {
   const dt=Math.min(.1,(time-previous)/1000);previous=time;
   const k=keyboard.read(),t=touch.read();
+  if(k.x||k.y||k.interact||t.x||t.y||t.interact)noteInputBurst();
   if(entered&&!dialog.open&&!character.open&&!quickChatOpen&&!document.hidden){
     const input=normalizeInput(k.x+t.x,k.y+t.y,k.interact||t.interact);
     if(input.x||input.y){moveTarget=null;targetStuckMs=0;}
@@ -2261,6 +2457,13 @@ function frame(time:number):void {
   if(entered&&!document.hidden&&lastPlayTick&&Date.now()-lastPlayTick>=15_000){
     const seconds=Math.min(30,Math.round((Date.now()-lastPlayTick)/1000));lastPlayTick=Date.now();
     void farmClient.post('heartbeat',{seconds}).then(result=>mergeFarmAccount(result.account as FarmAccount|undefined)).catch(()=>{});
+  }
+  // Season activity is a separate, bounded heartbeat. It only reports windows
+  // that contained real input; the server re-checks elapsed time and caps.
+  if(entered&&!document.hidden&&farmSnapshot?.account?.signed_in===true&&Date.now()-lastActiveReportAt>=15_000){
+    const inputs=activeInputBursts,seconds=Math.min(30,Math.max(1,Math.round((Date.now()-lastActiveReportAt)/1000)));
+    lastActiveReportAt=Date.now();activeInputBursts=0;
+    if(inputs>0)void reportActive(seconds,inputs).then(progress=>{if(progress){progressView=progress;updateSeasonChip();}}).catch(()=>{});
   }
   const message=nearby
     ? nearby.prompt
@@ -2339,7 +2542,7 @@ let skipIntroOnce=false;
 try{skipIntroOnce=sessionStorage.getItem('agent-world-skip-intro')==='1';sessionStorage.removeItem('agent-world-skip-intro');}catch{}
 const afterEntry=()=>{if(!skipIntroOnce)openIntro();};
 void (((window as Window & {entryGate?:Promise<unknown>}).entryGate)??Promise.resolve()).then(afterEntry,afterEntry);
-const joined=startPresence();lastPlayTick=Date.now();
+const joined=startPresence();lastPlayTick=Date.now();lastActiveReportAt=Date.now();
 // The presence join owns the anonymous visitor cookie. Wait for it before
 // loading other visitor-scoped state so a concurrent request cannot mint a
 // second identity and ghost this visitor on refresh.
