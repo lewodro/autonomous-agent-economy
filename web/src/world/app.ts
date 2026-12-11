@@ -18,7 +18,7 @@ import { HttpArenaGateway, type AgentProfile, type MatchRecord } from './gateway
 import { liveMatchMessages } from './live-statistics.js';
 import { loadSurvivalSnapshot } from './survival.js';
 import { mountTable } from './table.js';
-import { WorldPresenceClient, type PresenceAgent, type PresenceChallenge, type PresenceChallengeAccepted, type PresenceChallengeUpdate, type PresencePlayer, type PresenceQuickChat, type PresenceSnapshot } from './presence-client.js';
+import { WorldPresenceClient, type PresenceAgent, type PresenceChallenge, type PresenceChallengeAccepted, type PresenceChallengeUpdate, type PresencePlayer, type PresenceQuickChat, type PresenceSocialEvent, type PresenceSnapshot } from './presence-client.js';
 import { QUICK_CHAT_BUBBLE_EXIT_MS, QUICK_CHAT_BUBBLE_MS, QUICK_CHAT_HOLD_MS, QUICK_CHAT_PAGE_LABEL, QUICK_CHAT_RADIUS, QUICK_CHAT_VISIBLE_RADIUS, nextQuickChatPage, quickChatForDirection, quickChatPhrase, quickChatPhrases, type QuickChatDirection, type QuickChatPage } from './quick-chat.js';
 import { withinFarmGuidance } from './scale.js';
 import { FarmClient, FarmHud, CROPS, connectAndSignWallet, createAuth, type FarmSnapshot, type FarmTile, type FarmAccount, type CropKind, type DiscoveryGroupView, type EquipmentItem } from './farm.js';
@@ -38,6 +38,7 @@ import {
 } from './rivalry.js';
 import { publishGameplay, syncGameplayProfile } from './gameplay-profile.js';
 import { loadProgress, loadProgressLeaderboards, loadRewards, reportActive, type AchievementView, type LeaderboardView, type RewardCampaign, type RewardsView, type SeasonObjective, type WorldProgress } from './progress.js';
+import { friendAction, inviteFriend, loadChatHistory, loadSocialMe, loadSocialProfile, markChatRead, relationAction, reportPlayer, sendChat, updateSocialSettings, type ChatChannel, type ChatMessage, type SocialMe, type SocialProfile } from './social.js';
 const $=<T extends HTMLElement>(id:string)=>document.getElementById(id) as T;
 const canvas=$<HTMLCanvasElement>('world-canvas'),dialog=$<HTMLDialogElement>('interaction-dialog'),character=$<HTMLDialogElement>('character-dialog');
 const content=$('interaction-content'),hint=$('world-hint'),connection=$('connection'),liveNotice=$<HTMLDivElement>('world-live');
@@ -104,6 +105,8 @@ const speechLimiter=new SpeechLimiter();
 const thoughtCounts=new Map<string,number>();
 let visitorName='human',publicHistory:MatchRecord[]=[],nextHistoryRefresh=0;
 const remotePlayers=new Map<string,{actor:WorldActor;target:{x:number;y:number}}>();
+/** Public profile ref per presence player id, so avatars can open a profile. */
+const remoteRefs=new Map<string,string|null>();
 let quickChatOpen=false,quickChatSending=false,quickChatNoticeTimer=0,quickChatPage:QuickChatPage='social';
 const quickChatBubbleElements=new Map<string,{element:HTMLDivElement;expiresAt:number;removeAt:number;leaving:boolean}>();
 let incomingChallenge:PresenceChallenge|null=null,incomingChallengeTimer=0;
@@ -869,6 +872,7 @@ function syncRemotePlayers(snapshot:PresenceSnapshot):void {
   for(const value of snapshot.players){
     if(value.player_id===ownId){visitorName=value.display_name||'human';continue;}
     const id=`presence:${value.player_id}`;next.add(id);
+    remoteRefs.set(id,value.profile_ref||null);
     const facing=value.direction==='up'||value.direction==='left'||value.direction==='right'?value.direction:'down';
     const spriteId=AVATARS.includes(value.avatar)?value.avatar:'visitor_starter';
     const appearance=parseAppearance(value.appearance);
@@ -882,7 +886,7 @@ function syncRemotePlayers(snapshot:PresenceSnapshot):void {
         position:{...value.position},facing,movementState:value.animation_state==='walk'?'walking':'idle',spriteId,appearance,activity:value.activity,recentWinner:false}});
     }
   }
-  for(const id of remotePlayers.keys())if(!next.has(id))remotePlayers.delete(id);
+  for(const id of remotePlayers.keys())if(!next.has(id)){remotePlayers.delete(id);remoteRefs.delete(id);}
   syncCanonicalAgents(snapshot.agents);
   updateConnectionLabel();
 }
@@ -935,8 +939,10 @@ function startPresence():Promise<void> {
   if(!entered||stopped||presenceClient)return Promise.resolve();
   let client:WorldPresenceClient,heartbeatFailures=0;
   client=new WorldPresenceClient({avatar:player.spriteId,appearance:player.appearance??null,position:{...player.position},direction:player.facing,activity:player.activity,
-    onPlayers:syncRemotePlayers,onQuickChat:receiveQuickChat,onChallenge:receiveChallengeUpdate,onConnection:state=>{
+    onPlayers:syncRemotePlayers,onQuickChat:receiveQuickChat,onChallenge:receiveChallengeUpdate,onSocial:receiveSocialEvent,onConnection:state=>{
       if(presenceClient!==client)return;
+      chatStreamDot.dataset.state=state==='connected'?'connected':state==='reconnecting'?'reconnecting':'closed';
+      if(state==='connected'){void refreshChatHistory('global');void refreshChatHistory('nearby');}
       if(state==='reconnecting'){schedulePresenceReconnectLabel();return;}
       settlePresenceState(state==='closed'?'closed':'connected');
     }});
@@ -1053,6 +1059,284 @@ function receiveQuickChat(chat:PresenceQuickChat):void {
   if(!position)return;
   if(!own&&Math.hypot(position.x-player.position.x,position.y-player.position.y)>QUICK_CHAT_VISIBLE_RADIUS)return;
   showQuickChatBubble(chat,position,own);
+}
+/* ------------------------------- Social chat ------------------------------- */
+const chatRoot=$<HTMLElement>('world-chat'),chatToggle=$<HTMLButtonElement>('chat-toggle'),chatPanel=$<HTMLElement>('chat-panel'),
+  chatLog=$<HTMLOListElement>('chat-log'),chatForm=$<HTMLFormElement>('chat-form'),chatInput=$<HTMLInputElement>('chat-input'),
+  chatSend=$<HTMLButtonElement>('chat-send'),chatStatus=$<HTMLElement>('chat-status'),chatFriends=$<HTMLElement>('chat-friends'),
+  chatOnline=$<HTMLElement>('chat-online'),chatUnread=$<HTMLElement>('chat-unread'),chatStreamDot=$<HTMLElement>('chat-stream');
+type ChatTab=ChatChannel|'friends';
+let chatOpen=false,chatTab:ChatTab='global',chatMessages:ChatMessage[]=[],chatSeen=new Set<string>(),chatLastSeq=0,
+  chatUnreadCount=0,chatMe:SocialMe|null=null,chatRef:string|null=null,chatHistoryRequest=0;
+const CHAT_LIMIT=120;
+function chatClock(at:string):string {
+  const date=new Date(at);
+  return Number.isFinite(date.getTime())?`${String(date.getHours()).padStart(2,'0')}:${String(date.getMinutes()).padStart(2,'0')}`:'--:--';
+}
+function setChatStatus(value:string):void {chatStatus.textContent=value;}
+function setChatOnline(online:{players:number;agents:number;total:number}|null):void {
+  if(online)chatOnline.textContent=`${online.players} VISITOR${online.players===1?'':'S'} · ${online.agents} AGENT${online.agents===1?'':'S'}`;
+}
+function updateChatUnread():void {
+  chatUnread.hidden=chatUnreadCount<=0;chatUnread.textContent=String(Math.min(99,chatUnreadCount));
+  chatToggle.setAttribute('aria-label',chatUnreadCount?`World chat, ${chatUnreadCount} unread`:'World chat');
+}
+function chatLine(message:ChatMessage):HTMLLIElement {
+  const line=document.createElement('li');
+  line.className=`world-chat__line world-chat__line--${message.speaker}${message.mine?' is-mine':''}`;
+  line.dataset.id=message.id;
+  if(message.speaker==='npc'){
+    const badge=document.createElement('b');badge.className='world-chat__npc';badge.textContent=`◆ ${message.sender?.name||'NPC'} · NPC`;
+    const body=document.createElement('span');body.textContent=message.text;
+    line.append(badge,body);
+  }else{
+    const author=document.createElement('button');author.type='button';author.className='world-chat__author';author.textContent=message.sender?.name||'Visitor';
+    if(message.sender?.ref)author.onclick=()=>void openProfile(message.sender!.ref);
+    const body=document.createElement('span');body.textContent=message.text;
+    line.append(author,body);
+  }
+  const time=document.createElement('time');time.dateTime=message.at;time.textContent=chatClock(message.at);line.append(time);
+  return line;
+}
+function renderChatLog():void {
+  const channel:ChatChannel=chatTab==='nearby'?'nearby':'global';
+  chatLog.replaceChildren(...chatMessages.filter(message=>message.channel===channel).slice(-CHAT_LIMIT).map(chatLine));
+  chatLog.scrollTop=chatLog.scrollHeight;
+}
+function rememberChat(message:ChatMessage):boolean {
+  if(!message||typeof message.id!=='string'||chatSeen.has(message.id))return false;
+  chatSeen.add(message.id);chatMessages.push(message);chatMessages=chatMessages.slice(-400);
+  if(chatSeen.size>800)chatSeen=new Set(chatMessages.map(item=>item.id));
+  chatLastSeq=Math.max(chatLastSeq,message.seq||0);
+  return true;
+}
+/** Short-lived bubble above the speaker, reusing the quick-chat overlay. */
+function chatBubble(message:ChatMessage):void {
+  if(message.speaker!=='player'||!message.presence_id)return;
+  const own=message.presence_id===presenceClient?.player_id;
+  const position=own?player.position:remotePlayers.get(`presence:${message.presence_id}`)?.actor.position;
+  if(!position)return;
+  if(!own&&Math.hypot(position.x-player.position.x,position.y-player.position.y)>QUICK_CHAT_VISIBLE_RADIUS*1.6)return;
+  const element=document.createElement('div');element.className='quick-chat__bubble world-chat__bubble';
+  const author=document.createElement('b');author.textContent=own?'YOU':(message.sender?.name||'VISITOR').toUpperCase();
+  const phrase=document.createElement('span');phrase.textContent=message.text.length>90?`${message.text.slice(0,87)}…`:message.text;
+  element.append(author,phrase);quickChatBubbles.append(element);positionQuickChatBubble(element,position);
+  requestAnimationFrame(()=>element.classList.add('is-visible'));
+  window.setTimeout(()=>{element.classList.remove('is-visible');window.setTimeout(()=>element.remove(),260);},5_500);
+}
+function receiveChatMessage(message:ChatMessage):void {
+  if(!rememberChat(message))return;
+  chatBubble(message);
+  const visible=chatOpen&&chatTab!=='friends'&&chatTab===message.channel;
+  if(visible)renderChatLog();
+  if(!message.mine&&!visible){chatUnreadCount+=1;updateChatUnread();}
+  if(visible)void markChatRead(message.channel,message.id);
+}
+async function refreshChatHistory(channel:ChatChannel,after=0):Promise<void> {
+  const request=++chatHistoryRequest;
+  try{
+    const history=await loadChatHistory(channel,after);
+    if(request!==chatHistoryRequest)return;
+    for(const message of history.messages)rememberChat(message);
+    setChatOnline(history.online);
+    if(chatOpen&&chatTab===channel)renderChatLog();
+  }catch{setChatStatus('Chat is reconnecting…');}
+}
+function openChat(tab?:ChatTab):void {
+  chatOpen=true;chatRoot.dataset.open='true';chatPanel.hidden=false;chatToggle.setAttribute('aria-expanded','true');
+  chatUnreadCount=0;updateChatUnread();
+  const next=tab||chatTab;
+  void setChatTab(next);
+}
+function closeChat():void {
+  if(!chatOpen)return;
+  chatOpen=false;chatRoot.dataset.open='false';chatPanel.hidden=true;chatToggle.setAttribute('aria-expanded','false');
+  if(entered&&!stopped&&!dialog.open&&!character.open)canvas.focus({preventScroll:true});
+}
+async function setChatTab(tab:ChatTab):Promise<void> {
+  chatTab=tab;
+  for(const button of chatRoot.querySelectorAll<HTMLElement>('[data-chat-tab]'))button.setAttribute('aria-selected',String(button.dataset.chatTab===tab));
+  chatLog.hidden=tab==='friends';chatFriends.hidden=tab!=='friends';chatForm.hidden=tab==='friends';
+  if(tab==='friends'){await refreshSocialMe();renderFriends();}
+  else{
+    renderChatLog();await refreshChatHistory(tab);
+    const last=[...chatMessages].reverse().find(message=>message.channel===tab);
+    if(last&&chatMe)void markChatRead(tab,last.id);
+  }
+  if(chatOpen&&tab!=='friends')chatInput.focus({preventScroll:true});
+}
+async function refreshSocialMe():Promise<SocialMe|null> {
+  try{
+    const view=await loadSocialMe();chatMe=view.me;chatRef=view.ref||view.me?.ref||null;setChatOnline(view.online);
+    chatInput.disabled=!view.me;chatSend.disabled=!view.me;
+    chatInput.placeholder=view.me?'Message the world…':'Sign in to send messages…';
+    return view.me;
+  }catch{return chatMe;}
+}
+function friendRow(person:{ref:string;name:string;online:boolean}, actions:Array<[string,()=>void]>):HTMLElement {
+  const row=document.createElement('div');row.className='world-chat__friend';row.dataset.online=person.online?'1':'0';
+  const name=document.createElement('button');name.type='button';name.className='world-chat__friend-name';name.textContent=person.name;name.onclick=()=>void openProfile(person.ref);
+  const dot=document.createElement('span');dot.className='world-chat__friend-dot';dot.textContent=person.online?'● ONLINE':'○ OFFLINE';
+  const controls=document.createElement('span');controls.className='world-chat__friend-actions';
+  for(const [label,handler] of actions){const button=document.createElement('button');button.type='button';button.textContent=label;button.onclick=handler;controls.append(button);}
+  row.append(name,dot,controls);
+  return row;
+}
+function renderFriends():void {
+  chatFriends.replaceChildren();
+  if(!chatMe){
+    const note=document.createElement('p');note.className='world-chat__empty';note.textContent='Sign in to keep a friend list. Click a player name to open their profile and add them.';
+    chatFriends.append(note);
+    return;
+  }
+  const section=(title:string,people:Array<{ref:string;name:string;online:boolean}>,actions:(person:{ref:string;name:string;online:boolean})=>Array<[string,()=>void]>):void=>{
+    if(!people.length)return;
+    const heading=document.createElement('h4');heading.textContent=title;chatFriends.append(heading);
+    for(const person of people)chatFriends.append(friendRow(person,actions(person)));
+  };
+  section('FRIENDS',chatMe.friends,person=>[
+    ['CHALLENGE',()=>void challengeFriend(person.ref)],
+    ['INVITE',()=>void inviteFriendToArena(person.ref)],
+    ['REMOVE',()=>void friendAction('remove',person.ref).then(refreshAfterSocial)],
+  ]);
+  section('REQUESTS',chatMe.incoming,person=>[
+    ['ACCEPT',()=>void friendAction('accept',person.ref).then(refreshAfterSocial)],
+    ['DECLINE',()=>void friendAction('decline',person.ref).then(refreshAfterSocial)],
+  ]);
+  section('SENT',chatMe.outgoing,person=>[['CANCEL',()=>void friendAction('decline',person.ref).then(refreshAfterSocial)]]);
+  section('BLOCKED',chatMe.blocked,person=>[['UNBLOCK',()=>void relationAction('unblock',person.ref).then(refreshAfterSocial)]]);
+  section('MUTED',chatMe.muted,person=>[['UNMUTE',()=>void relationAction('unmute',person.ref).then(refreshAfterSocial)]]);
+  if(!chatMe.friends.length&&!chatMe.incoming.length&&!chatMe.outgoing.length&&!chatMe.blocked.length&&!chatMe.muted.length){
+    const note=document.createElement('p');note.className='world-chat__empty';note.textContent='No friends yet. Walk near another visitor, click their name, and send a request.';
+    chatFriends.append(note);
+  }
+  const settings=document.createElement('div');settings.className='world-chat__settings';
+  for(const [key,label] of [['share_activity','Share my activity'],['show_online','Show me online']] as const){
+    const toggle=document.createElement('label');const input=document.createElement('input');input.type='checkbox';input.checked=chatMe.settings[key];
+    input.onchange=()=>void updateSocialSettings({[key]:input.checked}).then(result=>{chatMe=result.me;renderFriends();});
+    toggle.append(input,document.createTextNode(` ${label}`));settings.append(toggle);
+  }
+  chatFriends.append(settings);
+}
+function refreshAfterSocial(result:{me:SocialMe}):void {chatMe=result.me;renderFriends();}
+async function challengeFriend(ref:string):Promise<void> {
+  const entry=[...remoteRefs.entries()].find(([,value])=>value===ref);
+  if(!entry||!presenceClient){setChatStatus('Move near your friend to challenge them.');return;}
+  const target=remotePlayers.get(entry[0])?.actor.position;
+  if(!target||Math.hypot(target.x-player.position.x,target.y-player.position.y)>QUICK_CHAT_RADIUS){setChatStatus('Move closer to your friend to challenge them.');return;}
+  try{await presenceClient.sendQuickChat('tictactoe',entry[0].slice('presence:'.length));setChatStatus('Challenge sent.');}
+  catch(error){setChatStatus(error instanceof Error?error.message:'Challenge failed');}
+}
+async function inviteFriendToArena(ref:string):Promise<void> {
+  try{const result=await inviteFriend(ref);setChatStatus(result.sent?'Arena invite sent.':'They are offline right now.');}
+  catch(error){setChatStatus(error instanceof Error?error.message:'Invite failed');}
+}
+function profileAction(label:string,handler:()=>void,kind=''):HTMLButtonElement {
+  const button=document.createElement('button');button.type='button';button.textContent=label;if(kind)button.className=kind;button.onclick=handler;return button;
+}
+async function openProfile(ref:string):Promise<void> {
+  const version=show('PLAYER PROFILE');
+  text('p','Loading public profile…');
+  try{
+    const {profile}=await loadSocialProfile(ref);
+    if(!dialog.open||version!==interactionVersion)return;
+    content.replaceChildren();
+    const head=document.createElement('div');head.className='social-profile__head';
+    text('h3',profile.display_name,head);
+    text('p',`${profile.online?'● ONLINE':'○ OFFLINE'} · member since ${new Date(profile.member_since).toLocaleDateString()} · ${profile.ref}`,head).className='social-profile__meta';
+    content.append(head);
+    const rel=profile.relationship;
+    const actions=document.createElement('div');actions.className='social-profile__actions';
+    if(rel.you){
+      text('p','This is your public profile. Only the fields below are shared with other players.',content).className='diary-note';
+      for(const [key,label] of [['share_activity','Share my activity'],['show_online','Show me online']] as const){
+        const toggle=document.createElement('label');toggle.className='social-profile__toggle';
+        const input=document.createElement('input');input.type='checkbox';input.checked=profile.privacy[key==='share_activity'?'shares_activity':'shows_online'];
+        input.onchange=()=>void updateSocialSettings({[key]:input.checked}).then(()=>openProfile(ref));
+        toggle.append(input,document.createTextNode(` ${label}`));content.append(toggle);
+      }
+    }else if(rel.blocked){
+      actions.append(profileAction('UNBLOCK',()=>void relationAction('unblock',ref).then(()=>openProfile(ref))));
+    }else{
+      if(rel.friend)actions.append(profileAction('REMOVE FRIEND',()=>void friendAction('remove',ref).then(()=>openProfile(ref))));
+      else if(rel.incoming_request)actions.append(profileAction('ACCEPT FRIEND',()=>void friendAction('accept',ref).then(()=>openProfile(ref))));
+      else if(rel.outgoing_request)actions.append(profileAction('CANCEL REQUEST',()=>void friendAction('decline',ref).then(()=>openProfile(ref))));
+      else actions.append(profileAction('ADD FRIEND',()=>void friendAction('request',ref).then(()=>openProfile(ref))));
+      actions.append(profileAction(rel.muted?'UNMUTE':'MUTE',()=>void relationAction(rel.muted?'unmute':'mute',ref).then(()=>openProfile(ref))));
+      actions.append(profileAction('BLOCK',()=>void relationAction('block',ref).then(()=>openProfile(ref))));
+      actions.append(profileAction('REPORT',()=>{
+        const reasons=document.createElement('span');reasons.className='social-profile__reasons';
+        for(const reason of ['spam','harassment','impersonation','other']){
+          reasons.append(profileAction(reason.toUpperCase(),()=>void reportPlayer(ref,null,reason).then(result=>{setChatStatus(result.status==='reported'?'Report sent to moderators.':'Already reported.');reasons.remove();})));
+        }
+        actions.append(reasons);
+      }));
+      if(rel.friend){
+        actions.append(profileAction('CHALLENGE · TIC-TAC-TOE',()=>void challengeFriend(ref)));
+        actions.append(profileAction('INVITE TO ARENA',()=>void inviteFriendToArena(ref)));
+      }
+    }
+    if(actions.childElementCount)content.append(actions);
+    const season=document.createElement('section');season.className='diary-section';
+    text('h3',`SEASON · ${profile.season.title.toUpperCase()}`,season);
+    text('p',`Level ${profile.season.level} · ${profile.season.points} season points · ${profile.season.points_next} to next level`,season).className='season-note';
+    const bar=document.createElement('i');bar.className='season-bar';const fill=document.createElement('b');fill.style.width=`${Math.round(profile.season.level_progress*100)}%`;bar.append(fill);season.append(bar);
+    text('p',`Badges ${profile.achievements.unlocked}/${profile.achievements.total}`,season).className='season-note';
+    for(const badge of profile.achievements.earned.slice(0,12))text('p',`✓ ${badge.name} · ${badge.description}`,season).className='season-achievement';
+    content.append(season);
+    const rivalry=document.createElement('section');rivalry.className='diary-section';
+    text('h3','RIVALRY RECORDS',rivalry);
+    if(!profile.rivalry.length)text('p','No rivalry matches recorded yet.',rivalry).className='diary-note';
+    for(const record of profile.rivalry)text('p',`${record.name} · ${record.matches} matches · ${record.wins}W ${record.losses}L · best streak ${record.best_streak}`,rivalry).className='diary-entry is-found';
+    content.append(rivalry);
+    const scouting=document.createElement('section');scouting.className='diary-section';
+    text('h3','SURVIVAL SCOUTING',scouting);
+    text('p',`${profile.scouting.matches} settled reports · ${profile.scouting.winners} winners called · ${profile.scouting.top3} top-3 · best score ${profile.scouting.best}`,scouting).className='diary-entry is-found';
+    if(profile.verified_play)text('p',`Verified active play · ${Math.round((profile.verified_play.active_seconds.today||0)/60)}m today · ${Math.round((profile.verified_play.active_seconds.total||0)/60)}m total · bounded heartbeat`,scouting).className='diary-note';
+    if(profile.current_activity)text('p',`Doing now · ${profile.current_activity}`,scouting).className='diary-note';
+    text('p','Public profile only: no balances, wallets, payouts or contact details are shared.',scouting).className='diary-note';
+    content.append(scouting);
+  }catch(error){
+    if(dialog.open&&version===interactionVersion)text('p',error instanceof Error?error.message:'Profile unavailable');
+  }
+}
+function receiveSocialEvent(event:PresenceSocialEvent):void {
+  // Directed notices carry the target presence id; only that session acts.
+  if('to_player_id' in event && event.to_player_id && event.to_player_id!==presenceClient?.player_id)return;
+  if(event.type==='chat'){
+    const message=event.message;
+    message.mine=Boolean(chatRef&&message.sender?.ref===chatRef);
+    const hidden=chatMe&&message.sender&&(chatMe.blocked.some(person=>person.ref===message.sender!.ref)||chatMe.muted.some(person=>person.ref===message.sender!.ref));
+    if(!hidden)receiveChatMessage(message);
+    return;
+  }
+  if(event.type==='chat-removed'){
+    chatMessages=chatMessages.filter(message=>message.id!==event.message_id);chatSeen.delete(event.message_id);
+    if(chatOpen&&chatTab!=='friends')renderChatLog();
+    return;
+  }
+  if(event.type==='friend-request'){
+    setChatStatus(`${event.from.name} sent you a friend request.`);
+    void refreshSocialMe().then(()=>{if(chatTab==='friends')renderFriends();});
+    return;
+  }
+  if(event.type==='friend-accepted'){
+    setChatStatus(`${event.by.name} accepted your friend request.`);
+    void refreshSocialMe().then(()=>{if(chatTab==='friends')renderFriends();});
+    return;
+  }
+  setChatStatus(`${event.from.name} invited you to ${event.kind}.`);
+  const link=document.createElement('a');link.href=event.url;link.textContent=' OPEN ARENA';chatStatus.append(link);
+  farmHud.notice(`${event.from.name} invited you to the Arena`,'info');
+}
+async function sendChatFromInput():Promise<void> {
+  const value=chatInput.value.trim();
+  if(!value)return;
+  if(!chatMe){setChatStatus('Sign in to send messages · open Account & credits.');return;}
+  try{
+    const result=await sendChat(chatTab==='nearby'?'nearby':'global',value,crypto.randomUUID());
+    chatInput.value='';receiveChatMessage(result.message);
+  }catch(error){setChatStatus(error instanceof Error?error.message:'Message failed');}
 }
 const CHALLENGE_GAME_LABELS:Record<PresenceChallenge['game'],string>={tictactoe:'TIC-TAC-TOE',rps:'ROCK PAPER SCISSORS',swordduel:'SWORD DUEL'};
 function challengeRemainingMs(challenge:PresenceChallenge):number {
@@ -2271,6 +2555,19 @@ if(worldMenu){
 $('hud-account').onclick=()=>{void showAccount();};
 $('hud-season').onclick=()=>{void showSeason();};
 $('minimap-journal').onclick=()=>{showDiary();};
+/* Chat controls: T toggles the dock, Escape closes it, and typing in the chat
+   input is ignored by the movement handler. */
+chatToggle.onclick=()=>{if(chatOpen)closeChat();else openChat();};
+for(const tab of chatRoot.querySelectorAll<HTMLElement>('[data-chat-tab]'))tab.onclick=()=>void setChatTab(tab.dataset.chatTab as ChatTab);
+chatForm.addEventListener('submit',event=>{event.preventDefault();void sendChatFromInput();});
+window.addEventListener('keydown',event=>{
+  const target=event.target;
+  const typing=target instanceof HTMLElement&&(target.matches('input,textarea,select')||target.isContentEditable);
+  if(event.key==='Escape'&&chatOpen&&(!typing||target===chatInput)){event.preventDefault();closeChat();return;}
+  if(typing||event.metaKey||event.ctrlKey||event.altKey)return;
+  if(event.key==='t'||event.key==='T'){event.preventDefault();if(chatOpen)closeChat();else openChat();}
+});
+void refreshChatHistory('global');void refreshChatHistory('nearby');void refreshSocialMe();
 updateDiscoverySummary();
 updateQuestGiverMarker();
 syncRegion(false);
@@ -2313,6 +2610,14 @@ canvas.addEventListener('pointerdown',event=>{
     clickSparkle(point,time);
     if(actor===questGiver)void interact({id:'quest-giver',type:'quest',position:questGiver.position,radius:72,label:'Talk to Marlow'});
     else void interact({id:actor.agentId!,type:'agent',position:actor.position,radius:72,label:`Inspect ${actor.name}`});
+    return;
+  }
+  // Remote visitors are clickable too: their public profile opens when their
+  // hashed ref is attached to the presence actor.
+  const remote=[...remotePlayers.values()].find(value=>Math.hypot(point.x-value.actor.position.x,point.y-value.actor.position.y)<30);
+  if(remote&&Math.hypot(player.position.x-remote.actor.position.x,player.position.y-remote.actor.position.y)<=72){
+    const ref=remoteRefs.get(remote.actor.id);
+    if(ref)void openProfile(ref);else farmHud.notice('That visitor is not signed in','info');
     return;
   }
   // Mouse and touch both walk to the tapped point, like a classic RPG.

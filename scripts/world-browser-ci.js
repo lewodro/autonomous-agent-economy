@@ -91,6 +91,9 @@ try{
       const progression=launch(process.execPath,['scripts/world-progression-browser-smoke.js'],{stdio:'inherit',env:browserEnv});
       const [progressionCode,progressionSignal]=await once(progression,'exit');
       if(progressionCode!==0)throw new Error(`Progression browser journey failed (${progressionSignal||progressionCode}):\n${progression.output()}`);
+      const social=launch(process.execPath,['scripts/social-browser-smoke.js'],{stdio:'inherit',env:browserEnv});
+      const [socialCode,socialSignal]=await once(social,'exit');
+      if(socialCode!==0)throw new Error(`Social browser journey failed (${socialSignal||socialCode}):\n${social.output()}`);
     }
   }
 }catch(error){failed=true;console.error(error);}
