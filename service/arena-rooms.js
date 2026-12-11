@@ -51,8 +51,9 @@ export class ArenaRoomPool {
       }),url:`/arena/${r.saved.game}/${id}`}));
   }
   health() {
-    const failedRooms=[...this.rooms.values()].filter(room=>room.status==='failed').map(room=>room.saved.id).sort();
-    return {status:failedRooms.length?'degraded':'ok',roomCount:this.rooms.size,failedRooms};
+    const failed=[...this.rooms.values()].filter(room=>room.status==='failed').sort((a,b)=>a.saved.id.localeCompare(b.saved.id));
+    return {status:failed.length?'degraded':'ok',roomCount:this.rooms.size,failedRooms:failed.map(room=>room.saved.id),
+      failures:failed.map(room=>({id:room.saved.id,code:room.lastError?.code||null,type:room.lastError?.type||null,at:room.lastError?.at||null}))};
   }
   getRoom(id) {
     const room=this.rooms.get(id);if(!room)throw Object.assign(new Error('Room not found'),{status:404});
@@ -132,11 +133,14 @@ export class ArenaRoomPool {
       room.phase=phase;room.current=match;room.status='live';
       if(this.stageMs)await this.delay(this.stageMs);
     },onSave:()=>this.checkpoint(room)});
-    try {await orchestrator.step(null,room.saved.game);room.status='finished';room.finishedAt=Date.now();
+    try {await orchestrator.step(null,room.saved.game);room.status='finished';room.lastError=null;room.finishedAt=Date.now();
       for(const agentId of room.current?.players||[])this.recentFinishes.set(agentId,{roomId:id,at:room.finishedAt});
       try{await this.onMatch?.({roomId:id,game:room.saved.game,runId:room.saved.runId,match:room.current});}
       catch(error){console.error(JSON.stringify({event:'arena_match_record_failed',roomId:id,errorType:error instanceof Error?error.name:'UnknownError'}));}}
-    catch(error){room.state=structuredClone(room.saved.state);room.current=room.state.matches.at(-1)||null;room.status='failed';throw error;}
+    catch(error){room.state=structuredClone(room.saved.state);room.current=room.state.matches.at(-1)||null;room.status='failed';
+      // Public health reports the error class only: no message, path or SQL.
+      room.lastError={code:typeof error?.code==='string'&&/^[A-Z0-9_]{1,64}$/.test(error.code)?error.code:null,type:error instanceof Error?error.name:'UnknownError',at:new Date().toISOString()};
+      throw error;}
     finally {room.running=false;}
   }
   delay(ms) {if(this.closed)return Promise.resolve();return new Promise(resolve=>{const done=()=>{clearTimeout(timer);this.waiters.delete(done);resolve();};const timer=setTimeout(done,ms);this.waiters.add(done);});}
