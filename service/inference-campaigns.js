@@ -217,7 +217,8 @@ export class InferenceCampaign {
     };
   }
 
-  async _ledger(config) {    const promotion = await this.gateway.promotionSummary();
+  async _ledger(config) {
+    const promotion = await this.gateway.promotionSummary();
     const prefix = campaignGrantPrefix(config.id);
     const rows = typeof this.gateway.promotionGrantsByPrefix === 'function'
       ? await this.gateway.promotionGrantsByPrefix(prefix, {limit: 5_000})
@@ -278,10 +279,14 @@ export class InferenceCampaign {
         achievement,
         awards: [],
       };
-      for (const row of rows) {
+      // Awards for one account are evaluated richest-first and consume the
+      // campaign per-account cap as they go, so the preview cannot promise two
+      // awards that together exceed the cap.
+      let capRemaining = Math.max(0, config.per_account_cap_credits - player.campaign_granted_credits);
+      for (const row of [...rows].sort((a, b) => b.reward_credits - a.reward_credits)) {
         const requestId = campaignRequestId(config.id, row.kind, row.window_id, account.key);
         const prior = ledger.rows.find(grant => grant.request_id === requestId) || null;
-        const capRemaining = Math.max(0, config.per_account_cap_credits - player.campaign_granted_credits);
+        const capBlocked = Boolean(!prior && row.reward_credits > capRemaining);
         const award = {
           account_ref: player.account_ref,
           display_name: player.display_name,
@@ -293,8 +298,9 @@ export class InferenceCampaign {
           eligible: row.eligible,
           existing_grant: prior,
           cap_remaining_credits: capRemaining,
-          cap_blocked: Boolean(!prior && row.reward_credits > capRemaining),
+          cap_blocked: capBlocked,
         };
+        if (!prior && !capBlocked) capRemaining -= row.reward_credits;
         player.awards.push(award);
         if (award.eligible) awards.push(award);
       }

@@ -186,19 +186,29 @@ test('per-account and per-campaign caps skip only the blocked awards', async () 
   assert.equal(partial.awarded.length, 1, 'the 10-credit achievement fits the remaining 10 campaign credits');
   assert.equal(partial.awarded[0].kind, 'achievement');
   assert.equal(partial.awarded_credits, 10);
-  assert.equal(partial.failed.length, 1, 'the 5-credit daily award then exceeds the gateway per-account cap');
-  assert.equal(partial.failed[0].code, 'PROMO_ACCOUNT_CAP');
-  assert.equal(partial.skipped.length, 1);
-  assert.equal(partial.skipped[0].kind, 'week');
+  assert.equal(partial.skipped.length, 2, 'the 20-credit weekly award and the 5-credit daily award no longer fit');
+  assert.deepEqual(partial.skipped.map(award => award.kind).sort(), ['day', 'week']);
+  assert.equal(partial.failed.length, 0);
+});
+
+test('one run cannot exceed the campaign per-account cap', async () => {
+  const gateway = new FakeGateway({budget: 1_000, cap: 100});
+  const service = runner({config: campaign({per_account_cap_credits: 25}), gateway});
+  const plan = await service.plan();
+  assert.deepEqual(plan.awards.filter(award => !award.cap_blocked && !award.existing_grant).map(award => award.reward_credits), [20, 5],
+    'the weekly award consumes the cap before the smaller daily award is considered');
+  const result = await service.award({actor: 'clerk:operator', confirm: true});
+  assert.equal(result.awarded.length, 2);
+  assert.equal(result.awarded_credits, 25);
+  assert.equal(result.skipped.length, 1);
 });
 
 test('the campaign budget is a hard stop across runs', async () => {
   const gateway = new FakeGateway({budget: 1_000, cap: 100});
-  const service = runner({config: campaign({budget_credits: 20, per_account_cap_credits: 20}), gateway});
+  const service = runner({config: campaign({budget_credits: 25, per_account_cap_credits: 25}), accounts: [account('clerk:one'), account('clerk:two')], gateway});
   const result = await service.award({actor: 'clerk:operator', confirm: true});
-  assert.equal(result.awarded_credits, 20);
-  assert.equal(result.skipped.length, 2);
-  assert.ok(result.skipped.every(award => award.code === 'INSUFFICIENT_CAMPAIGN_BUDGET'));
+  assert.equal(result.awarded_credits, 25, 'only awards that fit the remaining campaign budget are granted');
+  assert.ok(result.skipped.some(award => award.code === 'INSUFFICIENT_CAMPAIGN_BUDGET'));
   const plan = await service.plan();
   assert.equal(plan.campaign_ledger.remaining_credits, 0);
   const again = await service.award({actor: 'clerk:operator', confirm: true});
