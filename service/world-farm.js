@@ -46,7 +46,7 @@ export const FARM_ANCHORS = Object.freeze([
   { id: 'north-east', zone: 'north_ridge', tier: 3, x: 1000, y: -420 },
   { id: 'east-north', zone: 'east_outskirts', tier: 3, x: 2400, y: -200 },
   { id: 'east-mid', zone: 'outer_forest', tier: 3, x: 2500, y: 680 },
-  { id: 'garden-east', zone: 'botanical', tier: 2, x: 1600, y: 650 },
+  { id: 'garden-east', zone: 'botanical', tier: 2, x: 1730, y: 380 },
   { id: 'south-east', zone: 'east_meadow', tier: 3, x: 1950, y: 1450 },
   { id: 'south-west', zone: 'south_meadow', tier: 3, x: -500, y: 1500 },
   { id: 'south-mid', zone: 'south_fields', tier: 3, x: 1020, y: 1610 },

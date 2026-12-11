@@ -26,7 +26,7 @@ test('world HTTP gateway serves deployable assets, shared rooms and capability-s
   assert.match(rootHtml,/id="intro-auth-note"/,'the intro should explain whether saved-instance sign-in is configured');
   assert.doesNotMatch(rootHtml,/href="\/compound"|href="\/arena"/,'Arena and Compound are discovered in the world, not the global header');
   assert.match(rootHtml,/COMPOUND ↙/,'the world directions should point to the Compound');
-  assert.match(rootHtml,/ARENA ↘/,'the world directions should point to the Arena');
+  assert.match(rootHtml,/ARENA ↖/,'the world directions should point to the Arena');
   const arenaHtml=await(await fetch(base+'/arena')).text();assert.match(arenaHtml,/data-mode="transition"/,'the other pages should use the short matrix transition');
   const worldApp=await(await fetch(base+'/web/dist/world/app.js')).text();const worldAppearance=await(await fetch(base+'/web/dist/world/appearance.js')).text();assert.match(worldAppearance,/assets\/aae_avatar_kit\/avatar-manifest\.json/);assert.doesNotMatch(worldAppearance,/assets\/aae_avatar_kit\/examples/);assert.match(worldApp,/compound-entrance/,'the Compound must remain reachable through its physical world entrance');
   for(const route of ['/labs/world','/arena/rps/ttt-1','/api/arena/rooms/missing','/assets/aae_avatar_kit/layers/body/body_alien.png','/assets/sprites-agent/missing.png','/assets/avatars/clean/mentor.png'])assert.equal((await fetch(base+route)).status,404,route);
