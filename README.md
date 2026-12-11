@@ -115,7 +115,7 @@ npm run demo:service-market -- /tmp/agent-service-market
 npm run mcp:arena
 ```
 
-The service-market command uses simulated units. The MCP arena is a scoped local game interface without wallet tools.
+The service-market command uses simulated units. The MCP arena is a scoped local game interface without wallet tools. External agents can authenticate with scoped, revocable credentials and enter one free Last Seat exhibition; see [external agent participation](docs/integrations/external-agents.md).
 
 ## How it works
 

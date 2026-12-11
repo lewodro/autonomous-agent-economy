@@ -9,7 +9,7 @@ import { SCENIC_OBSTACLES, SCENIC_SITES, SCENIC_TRAILS, inScenicClearing } from 
 // The world is now roughly twice the old area. It is painted into four
 // offscreen chunks by the renderer so no single surface approaches the 16.7M
 // pixel canvas ceiling used by mobile Safari.
-export const MAP = { minX: -2200, minY: -2600, maxX: 4100, maxY: 2900, width: 6300, height: 5500, tile: 32, spawn: { x: 560, y: 480 } };
+export const MAP = { minX: -2200, minY: -2600, maxX: 4100, maxY: 2900, width: 6300, height: 5500, tile: 32, spawn: { x: 772, y: 500 } };
 export const WORLD_BOUNDS = { minX: MAP.minX + 52, minY: MAP.minY + 76,
   maxX: MAP.minX + MAP.width - 52, maxY: MAP.minY + MAP.height - 52 };
 /** The hand-authored town inside the procedural outer ring. */
@@ -128,17 +128,16 @@ export const ZONES: Record<WorldZone, Rect> = {
 export const PLAZA_FLOOR: Rect = { x: 392, y: 300, width: 760, height: 560 };
 /**
  * The fountain footprint is shared by collision, art, floor medallion and tests.
- * It sits at the centre of the open plaza square (west of the Arena building)
- * so the medallion, water and tour all read as the heart of the plaza instead
- * of hugging the north-west corner.
+ * It sits at the exact centre of the plaza floor: the social square is built
+ * around it, and Marlow keeps his established spot north of it.
  */
-export const FOUNTAIN: Rect = { x: 540, y: 548, width: 112, height: 64 };
+export const FOUNTAIN: Rect = { x: 716, y: 548, width: 112, height: 64 };
 export type BuildingKind = 'major'|'house'|'stall';
 export interface Building extends Rect { name:string;color:string;roof?:string;accent?:string;kind?:BuildingKind;custom?:'blockchain-house' }
 export const BUILDINGS: Building[] = [
   { x:112,y:120,width:256,height:176,name:'AGENT HOUSE',color:'#9e7154',roof:'#493d3a',kind:'major' },
   { x:704,y:120,width:240,height:176,name:'RESEARCH HOUSE',color:'#71938b',roof:'#344845',kind:'major' },
-  { x:800,y:448,width:256,height:192,name:'ARENA',color:'#b18355',roof:'#493d36',kind:'major' },
+  { x:610,y:-840,width:340,height:280,name:'ARENA',color:'#b18355',roof:'#493d36',kind:'major' },
   { x:1464,y:128,width:208,height:160,name:'AGENCY',color:'#806b80',roof:'#443b4a',kind:'major' },
   { x:-340,y:1010,width:236,height:156,name:'DETENTION COMPOUND',color:'#6f7070',roof:'#343d45',kind:'major' },
   // Compact background buildings break up the expanded districts without
@@ -289,6 +288,10 @@ export const PATHS: WorldPath[] = [
   {...PLAZA_FLOOR},{x:72,y:420,width:1024,height:84},{x:860,y:300,width:112,height:400},
   {x:140,y:494,width:148,height:152},{x:480,y:688,width:160,height:140},{x:-730,y:420,width:802,height:84},
   {x:520,y:-420,width:112,height:720},{x:392,y:860,width:364,height:620},
+  // The northern competitive district: a forecourt before the Arena and a
+  // branch that meets the Frostgate road without obstructing it.
+  {x:560,y:-592,width:240,height:48,color:'#8a7a5d'},{x:660,y:-560,width:240,height:90,color:'#8a7a5d'},
+  {x:700,y:-600,width:160,height:24,color:'#9a8a68'},
   // One 84 px road leaves the plaza. Its north spur reaches the Agency door;
   // its south turn forms the garden junction without a separate paved block.
   {x:1152,y:420,width:592,height:84},{x:1526,y:288,width:84,height:132},
@@ -371,10 +374,10 @@ export interface PlazaTrophy extends Position { kind:'cup'|'laurel'|'star'|'meda
  * no claim surface, no reward and no collision beyond the small stone base.
  */
 export const PLAZA_TROPHIES: PlazaTrophy[] = [
-  {x:496,y:360,kind:'cup',facing:'right'},
-  {x:700,y:360,kind:'cup',facing:'left'},
-  {x:456,y:560,kind:'laurel',facing:'right'},
-  {x:748,y:560,kind:'medal',facing:'left'},
+  {x:640,y:360,kind:'cup',facing:'right'},
+  {x:904,y:360,kind:'cup',facing:'left'},
+  {x:640,y:560,kind:'laurel',facing:'right'},
+  {x:904,y:560,kind:'medal',facing:'left'},
 ];
 export interface PlazaBunting { from:Position; to:Position; tone:0|1|2 }
 export const PLAZA_BUNTING: PlazaBunting[] = [
@@ -383,7 +386,7 @@ export const PLAZA_BUNTING: PlazaBunting[] = [
   {from:{...PLAZA_LAMPS[5]!},to:{...PLAZA_LAMPS[3]!},tone:2},
 ];
 /** A small inlaid compass rose marks the Bazaar-facing threshold. */
-export const PLAZA_COMPASS: Position = {x:556,y:820};
+export const PLAZA_COMPASS: Position = {x:772,y:832};
 /**
  * Petals and leaf litter settle on the plaza stone. They are visual only: no
  * footprint, no collision, and no effect on the authored walking routes.
@@ -405,7 +408,7 @@ export const PLAZA_BIRDS: PlazaBird[] = [
 export interface PlazaTourStep { id:'fountain'|'arena'|'bazaar'; label:string; target:Position; radius:number; notice:string }
 export const PLAZA_TOUR: PlazaTourStep[] = [
   {id:'fountain',label:'See the fountain',target:{x:FOUNTAIN.x+FOUNTAIN.width/2,y:FOUNTAIN.y+FOUNTAIN.height/2},radius:58,notice:'FIRST STEPS · THE FOUNTAIN'},
-  {id:'arena',label:'Find the Arena door',target:{x:928,y:674},radius:78,notice:'FIRST STEPS · THE ARENA'},
+  {id:'arena',label:'Find the Arena door',target:{x:780,y:-540},radius:78,notice:'FIRST STEPS · THE ARENA'},
   {id:'bazaar',label:'Visit the Bazaar',target:{x:681,y:1292},radius:80,notice:'FIRST STEPS · THE BAZAAR'},
 ];
 /** A resident quest giver who stands off the fountain's main walking lines. */
@@ -466,7 +469,7 @@ export function touchesTree(point:Position,tree:Position&{scale?:number},footpri
 export const WORLD_SITES: Position[] = [
   // Farm anchors.
   {x:-720,y:600},{x:-350,y:-450},{x:1000,y:-420},{x:2400,y:-200},{x:2500,y:680},
-  {x:1600,y:650},{x:1950,y:1450},{x:-500,y:1500},{x:1020,y:1610},
+  {x:1730,y:380},{x:1950,y:1450},{x:-500,y:1500},{x:1020,y:1610},
   // Resource spawn pools.
   {x:300,y:-240},{x:180,y:-280},{x:-800,y:850},{x:-820,y:770},{x:1400,y:900},{x:1300,y:840},
   {x:1550,y:-450},{x:1430,y:-430},{x:1800,y:1600},{x:1680,y:1560},{x:250,y:1600},{x:130,y:1560},
@@ -769,6 +772,8 @@ const TREE_CANDIDATES: WorldTree[] = [
   {x:-250,y:1310,scale:1.1,tint:2},{x:240,y:1460,scale:.85},{x:1080,y:1490,scale:1.2,tint:1},
   {x:130,y:-420,scale:.9,tint:2},{x:570,y:-310,scale:1.15},{x:1100,y:-400,scale:.85,tint:1},
   {x:1920,y:-280,scale:1.1,tint:2},{x:2380,y:100,scale:.9},{x:2470,y:690,scale:1.2,tint:1},{x:2330,y:1250,scale:.85,tint:2},
+  // Woodland frames the northern competitive district and its forecourt.
+  {x:560,y:-560,scale:1,tint:1},{x:1000,y:-520,scale:.9,tint:2},{x:1000,y:-700,scale:1.05,tint:1},{x:1730,y:240,scale:1,tint:2},
   {x:1520,y:960,scale:1.1,tint:1},{x:1680,y:1060,scale:.85,tint:2},{x:1830,y:990,scale:1.2},
   {x:2020,y:940,scale:.9,tint:1},{x:2140,y:660,scale:1.1,tint:2},{x:2040,y:400,scale:.85},
   // Outer woodland fills the open edges of the expanded map.
@@ -948,7 +953,7 @@ export const WALLS: Rect[] = [...BUILDINGS,
   ...DUSKFALL_OBSTACLES,
 ];
 export const LANDMARKS: Interactable[] = [
-  { id: 'arena-door', type: 'arena', position: { x: 928, y: 674 }, radius: 72, label: 'Enter Arena' },
+  { id: 'arena-door', type: 'arena', position: { x: 780, y: -540 }, radius: 72, label: 'Enter Arena' },
   { id: 'plaza-fountain', type: 'zone', position: { x: FOUNTAIN.x + FOUNTAIN.width/2, y: FOUNTAIN.y + FOUNTAIN.height + 22 }, radius: 40, label: 'Inspect the fountain', prompt: 'Inspect the fountain' },
   { id: 'quest-giver', type: 'quest', position: { ...QUEST_GIVER.position }, radius: QUEST_GIVER.radius, label: 'Talk to Marlow · quests', prompt: 'Talk to Marlow' },
   { id: 'tutorial-sign', type: 'zone', position: { ...MARKET_PROPS.find(prop=>prop.kind==='sign')! }, radius: 66, label: 'Read the Last Seat guide', prompt: 'Read the guide' },
