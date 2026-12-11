@@ -416,6 +416,44 @@
 .diary-entry{margin:4px 0;font-size:11px;line-height:1.5;overflow-wrap:anywhere}
 .diary-entry.is-found{color:#e8ddb8}
 .diary-entry.is-unknown{opacity:.58;letter-spacing:.06em}
+#hud-season{pointer-events:auto;width:100%;text-align:left;padding:4px 7px;border:1px solid #6d7c62;background:#1d2f27e8;color:#e6d3a0;font:700 8px/1.3 ui-monospace,monospace;letter-spacing:.5px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#hud-season:hover,#hud-season:focus-visible{border-color:#d7b675;color:#f4e4b8}
+.season-panel{border-color:#6d6a45;background:linear-gradient(180deg,#26382c,#1b2a23)}
+.season-title{color:#f0d68f!important}
+.season-loading,.season-note{margin:6px 0;color:#b9c7ad;font-size:10px;line-height:1.5}
+.season-score{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:6px;margin:4px 0 6px}
+.season-score strong{color:#f2d98f;font-size:14px;letter-spacing:.08em}
+.season-score span{color:#c7d3b8;font-size:9px;letter-spacing:.08em}
+.season-bar{display:block;height:5px;margin:4px 0 8px;background:#2c3a31;border:1px solid #45594c}
+.season-bar b{display:block;height:100%;background:#d3b75f;transition:width .3s}
+.season-bar--level{height:7px}
+.season-objectives{margin:10px 0}
+.season-objectives h4,.season-achievements h4,.season-boards h4{margin:10px 0 6px;color:#d7b675;font-size:9px;letter-spacing:.12em}
+.season-objective{padding:6px 8px;margin:5px 0;border-left:3px solid #5d6c4c;background:#22352c}
+.season-objective[data-complete="1"]{border-left-color:#8fc07a;background:#253b2f}
+.season-objective p{display:flex;justify-content:space-between;gap:8px;margin:0 0 4px;color:#e8ddb8;font-size:10px}
+.season-objective__score{color:#b9c7ad;font-size:8.5px;white-space:nowrap}
+.season-achievement{margin:4px 0;color:#9fae9a;font-size:10px;line-height:1.45}
+.season-achievement[data-unlocked="1"]{color:#f0d68f}
+.season-leaderboard{margin:0 0 8px;padding:0;list-style:none}
+.season-leaderboard li{display:flex;justify-content:space-between;gap:8px;padding:4px 6px;border-top:1px solid #34483c;font-size:9.5px;color:#c7d3b8}
+.season-leaderboard li:first-child{border-top:0}
+.season-leaderboard b{color:#e8ddb8;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.season-leaderboard span{color:#9fae9a;white-space:nowrap}
+.season-leaderboard li.is-you{background:#33452f;outline:1px solid #8fc07a}
+.reward-panel{margin-top:16px;padding:12px;border:1px solid #6d6a45;background:linear-gradient(180deg,#2b3528,#1c2923)}
+.reward-panel h3{margin:0 0 8px;color:#f0d68f;font-size:11px;letter-spacing:.14em}
+.reward-panel h4{margin:12px 0 6px;color:#d7b675;font-size:9px;letter-spacing:.12em}
+.reward-balance{margin:4px 0;color:#f2e3b2;font-size:13px;letter-spacing:.06em}
+.reward-campaign{margin:8px 0;padding:9px;border:1px solid #566a4d;background:#22352c}
+.reward-campaign p{display:flex;justify-content:space-between;gap:8px;margin:0 0 4px;color:#e8ddb8;font-size:11px}
+.reward-campaign__status{color:#b9c7ad;font-size:8px;letter-spacing:.1em;white-space:nowrap}
+.reward-campaign[data-status="active"] .reward-campaign__status{color:#9fd283}
+.reward-campaign[data-status="paused"] .reward-campaign__status{color:#e0b47a}
+.reward-eligible{margin:6px 0 0!important;color:#9fd283!important;font-size:10px!important}
+.reward-ineligible{margin:6px 0 0!important;color:#c7b48f!important;font-size:10px!important}
+.reward-tiers,.reward-claims{margin:6px 0;padding-left:16px;color:#c7d3b8;font-size:9.5px;line-height:1.5}
+.reward-panel .diary-note{display:block;margin:6px 0;color:#9fae9a;font-size:9.5px;line-height:1.5}
 .quest-card{padding:12px;margin:10px 0;border:2px solid #5d6c4c;background:#23352d;box-shadow:3px 3px 0 #142821}
 .quest-card h3{margin:0 0 6px;color:#f0cf75;font-size:13px}
 .quest-card p{margin:4px 0;font-size:11px;line-height:1.55}
