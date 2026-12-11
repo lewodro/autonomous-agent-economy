@@ -55,7 +55,7 @@ test('public economy status is honest by default and previews stay disabled', { 
     assert.equal(products.jupiter_swap.status, 'disabled');
     assert.equal(products.prediction_trading.status, 'disabled');
     assert.equal(products.perpetual_trading.status, 'disabled');
-    assert.match(products.perpetual_trading.note, /work in progress/);
+    assert.match(products.perpetual_trading.note, /paper ledger/);
     assert.equal(products.sol_rewards.execution_enabled, false);
     assert.equal(products.hosted_inference.execution_enabled, false);
     assert.equal(economy.body.jupiter.perpetual.status, 'not_available');
