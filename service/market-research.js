@@ -11,6 +11,7 @@ import {
   settleMarketPositions,
   effectiveSourceKind,
   freshnessKind,
+  quoteFreshEnough,
 } from './paper-trading.js';
 import {
   BASELINE_PROFILE,
@@ -229,6 +230,7 @@ export class MarketResearchService {
     autoMs = 0,
     autoRounds = false,
     quoteMonitorMs = 0,
+    discoveryMs = 0,
     production = false,
     commitmentService = null,
     evidenceCollector = null,
@@ -248,6 +250,10 @@ export class MarketResearchService {
     this.autoMs = clampInt(autoMs, 0, 86_400_000, 0);
     this.autoRounds = Boolean(autoRounds);
     this.quoteMonitorMs = clampInt(quoteMonitorMs, 0, 60_000, 0);
+    // Discovery is intentionally slower than quote polling: rotating the
+    // market universe is not the same job as keeping an executable quote
+    // fresh, and re-discovering every round burns the rate limit.
+    this.discoveryMs = clampInt(discoveryMs, 15_000, 86_400_000, 10 * 60_000);
     this.production = Boolean(production);
     this.modelConfig = modelConfig || marketModelConfig(process.env, {production});
     this.budget = new DailyMarketInferenceBudget({
@@ -278,6 +284,7 @@ export class MarketResearchService {
     this.quoteTimer = null;
     this.quoteRunning = false;
     this.quoteSavedAt = 0;
+    this.marketsRevision = 0;
   }
 
   async open() {
@@ -320,17 +327,23 @@ export class MarketResearchService {
     return run;
   }
 
+  /** Replace the quote set atomically and version it for the independent monitor. */
+  _setMarkets(markets) {
+    this.state.markets = markets;
+    this._markets = new Map(markets.map(market => [market.marketId, market]));
+    this.marketsRevision += 1;
+  }
+
   _markMarketsStale(message) {
-    this.state.markets = this.state.markets.map(market => ({
+    this._setMarkets(this.state.markets.map(market => ({
       ...market,
       source: {...market.source, kind: 'stale', note: message, staleAt: nowIso(this.clock)},
-    }));
-    this._markets = new Map(this.state.markets.map(market => [market.marketId, market]));
+    })));
   }
 
   async _refreshUnsafe({force = false} = {}) {
     const fetchedAt = this.state.marketsFetchedAt ? Date.parse(this.state.marketsFetchedAt) : 0;
-    if (!force && fetchedAt && this.clock() - fetchedAt < 15_000 && this.state.markets.length) {
+    if (!force && fetchedAt && this.clock() - fetchedAt < this.discoveryMs && this.state.markets.length) {
       return {markets: this.state.markets, source: this.state.marketSource, cached: true};
     }
     try {
@@ -345,10 +358,9 @@ export class MarketResearchService {
         financialFocus: this.production,
       });
       if (result.source?.kind !== 'live') throw Object.assign(new Error('Jupiter did not return a live market snapshot'), {code: 'MARKET_DATA_UNAVAILABLE'});
-      this.state.markets = result.markets;
+      this._setMarkets(result.markets.slice(0, this.monitorLimit));
       this.state.marketSource = {...result.source, kind: 'live'};
       this.state.marketsFetchedAt = result.fetchedAt || nowIso(this.clock);
-      this._markets = new Map(this.state.markets.map(market => [market.marketId, market]));
       this._mergeWatchlistUnsafe(result.markets);
       // Resolutions often appear after a market has rotated out of the active
       // set. Polling the persisted watchlist keeps the evidence trail intact.
@@ -438,78 +450,84 @@ export class MarketResearchService {
     });
   }
 
-  /** Quote and depth polling without discovery, financial history, news or inference. */
+  /**
+   * Quote and depth polling without discovery, financial history, news or
+   * inference. This deliberately does not share the research queue: a paid
+   * model round can take minutes, and blocking the quote monitor for that long
+   * makes every market non-executable. The monitor versions the market set and
+   * discards a batch if discovery replaced it underneath it.
+   */
   async monitorQuotes() {
     if (this.quoteRunning || !this.state?.markets?.length) return {skipped: true};
     this.quoteRunning = true;
     try {
-      return await this._serialize(async () => {
-        let updated = 0;
-        const markets = [];
-        for (const prior of this.state.markets) {
-          if (prior.status !== 'open' || prior.result) {markets.push(prior); continue;}
-          try {
-            const {market, source} = await this.marketData.getMarket(prior.marketId);
-            if (source?.kind === 'live' && freshnessKind(source, this.clock()) === 'live' && market.result) {
-              const resolved = {...prior, status: market.status, result: market.result, source: {...prior.source, ...source}};
-              markets.push(resolved);
-              this._recordResolutionUnsafe(resolved, nowIso(this.clock));
-              updated += 1;
-              continue;
-            }
-            const depth = await this.marketData.getOrderbook(prior.marketId);
-            if (source?.kind !== 'live' || depth.source?.kind !== 'live' || !depth.orderbook
-                || freshnessKind(source, this.clock()) !== 'live'
-                || freshnessKind(depth.source, this.clock()) !== 'live') {
-              markets.push(prior);
-              continue;
-            }
-            const next = {
-              ...prior,
-              status: market.status,
-              result: market.result,
-              prices: market.prices,
-              impliedYes: market.impliedYes,
-              impliedNo: market.impliedNo,
-              orderbook: depth.orderbook,
-              liquidity: {
-                yesUsd: depth.orderbook.yes.usd,
-                noUsd: depth.orderbook.no.usd,
-                totalUsd: depth.orderbook.totalUsd,
-                yesLevels: depth.orderbook.yes.levels,
-                noLevels: depth.orderbook.no.levels,
-              },
-              source: {...prior.source, ...source, liquidityFetchedAt: depth.source.fetchedAt},
-            };
-            markets.push(next);
+      const revision = this.marketsRevision;
+      const priorMarkets = this.state.markets.slice(0, this.monitorLimit);
+      let updated = 0;
+      const markets = [];
+      for (const prior of priorMarkets) {
+        if (prior.status !== 'open' || prior.result) {markets.push(prior); continue;}
+        try {
+          const {market, source} = await this.marketData.getMarket(prior.marketId);
+          if (source?.kind === 'live' && freshnessKind(source, this.clock()) === 'live' && market.result) {
+            const resolved = {...prior, status: market.status, result: market.result, source: {...prior.source, ...source}};
+            markets.push(resolved);
+            this._recordResolutionUnsafe(resolved, nowIso(this.clock));
             updated += 1;
-          } catch (error) {
-            this.logger?.warn?.(JSON.stringify({event: 'market_quote_refresh_failed', marketId: prior.marketId, code: error.code || error.name}));
+            continue;
+          }
+          const depth = await this.marketData.getOrderbook(prior.marketId);
+          if (source?.kind !== 'live' || depth.source?.kind !== 'live' || !depth.orderbook
+              || freshnessKind(source, this.clock()) !== 'live'
+              || freshnessKind(depth.source, this.clock()) !== 'live') {
             markets.push(prior);
+            continue;
           }
-        }
-        this.state.markets = markets;
-        this._markets = new Map(markets.map(m => [m.marketId, m]));
-        const active = markets.filter(m => m.status === 'open' && !m.result);
-        const stamps = active.map(m => Date.parse(m.source?.fetchedAt || '')).filter(Number.isFinite);
-        if (stamps.length) {
-          const oldest = Math.min(...stamps);
-          this.state.marketSource = {
-            ...this.state.marketSource,
-            fetchedAt: new Date(oldest).toISOString(),
-            kind: active.every(m => effectiveSourceKind(m, this.clock()) === 'live') ? 'live' : 'stale',
+          const next = {
+            ...prior,
+            status: market.status,
+            result: market.result,
+            prices: market.prices,
+            impliedYes: market.impliedYes,
+            impliedNo: market.impliedNo,
+            orderbook: depth.orderbook,
+            liquidity: {
+              yesUsd: depth.orderbook.yes.usd,
+              noUsd: depth.orderbook.no.usd,
+              totalUsd: depth.orderbook.totalUsd,
+              yesLevels: depth.orderbook.yes.levels,
+              noLevels: depth.orderbook.no.levels,
+            },
+            source: {...prior.source, ...source, liquidityFetchedAt: depth.source.fetchedAt},
           };
+          markets.push(next);
+          updated += 1;
+        } catch (error) {
+          this.logger?.warn?.(JSON.stringify({event: 'market_quote_refresh_failed', marketId: prior.marketId, code: error.code || error.name}));
+          markets.push(prior);
         }
-        if (updated) {
-          const at = nowIso(this.clock);
-          for (const agent of Object.values(this.state.agents)) pushEquityPoint(agent.portfolio, this._markets, at);
-          if (this.clock() - this.quoteSavedAt >= 60_000) {
-            await this.save();
-            this.quoteSavedAt = this.clock();
-          }
+      }
+      if (this.marketsRevision !== revision) return {skipped: true, reason: 'market_universe_changed'};
+      this._setMarkets(markets);
+      const active = markets.filter(m => m.status === 'open' && !m.result);
+      const stamps = active.map(m => Date.parse(m.source?.fetchedAt || '')).filter(Number.isFinite);
+      if (stamps.length) {
+        const oldest = Math.min(...stamps);
+        this.state.marketSource = {
+          ...this.state.marketSource,
+          fetchedAt: new Date(oldest).toISOString(),
+          kind: active.every(m => effectiveSourceKind(m, this.clock()) === 'live') ? 'live' : 'stale',
+        };
+      }
+      if (updated) {
+        const at = nowIso(this.clock);
+        for (const agent of Object.values(this.state.agents)) pushEquityPoint(agent.portfolio, this._markets, at);
+        if (this.clock() - this.quoteSavedAt >= 60_000) {
+          await this.save();
+          this.quoteSavedAt = this.clock();
         }
-        return {updated, monitored: active.length};
-      });
+      }
+      return {updated, monitored: active.length};
     } finally {this.quoteRunning = false;}
   }
 
@@ -719,11 +737,25 @@ export class MarketResearchService {
   }
 
   /**
-   * Re-fetch the market + orderbook after model inference and recompute
-   * freshness from timestamps. Returns null when we cannot revalidate a
-   * still-live, executable market (caller must not execute).
+   * The monitor may already have a fresher executable snapshot. Reusing it
+   * avoids two extra API calls per agent while keeping the same 15-second
+   * price + orderbook freshness rule.
+   */
+  _latestExecutableMarket(marketId) {
+    const current = this._markets.get(marketId) || this.state.markets.find(market => market.marketId === marketId);
+    if (!current || effectiveSourceKind(current, this.clock()) !== 'live') return null;
+    if (current.orderbook && !quoteFreshEnough(current, this.clock())) return null;
+    return current;
+  }
+
+  /**
+   * Re-fetch the market + orderbook when no fresh executable snapshot exists.
+   * Returns null when we cannot revalidate a still-live, executable market
+   * (caller must not execute).
    */
   async _revalidateExecutableMarket(original) {
+    const warm = this._latestExecutableMarket(original.marketId);
+    if (warm) return warm;
     let m;
     try {
       const r = await this.marketData.getMarket(original.marketId);
@@ -781,20 +813,25 @@ export class MarketResearchService {
     const at = nowIso(this.clock);
     const decisionGate = this._shouldReevaluate(agent.profile.id, market, {force});
     if (!decisionGate.ok) return {skipped: true, reason: decisionGate.reason};
-    if (market.source?.kind !== 'live') {
+    // Evidence collection and history fetches can take longer than the
+    // 15-second executable window. Revalidate before spending inference, then
+    // revalidate again after the model returns and before any execution.
+    let researchMarket = effectiveSourceKind(market, this.clock()) === 'live' ? market : null;
+    if (!researchMarket) researchMarket = await this._revalidateExecutableMarket(market);
+    if (!researchMarket || effectiveSourceKind(researchMarket, this.clock()) !== 'live') {
       agent.status = {kind: 'stale_data', message: 'Market data is stale; the agent observed but did not trade.', at};
       return {skipped: true, reason: 'market_data_not_live'};
     }
     // A financial market cannot be researched with missing or stale data. This
     // is an explicit, recorded abstention - never a made-up probability.
     if (evidence?.required && !evidence.available) {
-      return this._evidenceAbstention(agent, market, evidence, news);
+      return this._evidenceAbstention(agent, researchMarket, evidence, news);
     }
-    const observation = this._observation(agent, market, evidence, news);
+    const observation = this._observation(agent, researchMarket, evidence, news);
     let forecast;
     let meta;
     if (agent.profile.baseline) {
-      forecast = baselineForecast(market);
+      forecast = baselineForecast(researchMarket);
       meta = {provider: 'deterministic-baseline', model: 'market-implied-v1', latencyMs: 0, usage: null, attempts: 1};
     } else {
       const call = await this.model.forecast(agent.profile, observation);
@@ -811,7 +848,7 @@ export class MarketResearchService {
           error: call.error,
           at,
         };
-        agent.runs.unshift({at, marketId: market.marketId, ok: false, code: call.code, error: call.error, meta: call.meta || null});
+        agent.runs.unshift({at, marketId: researchMarket.marketId, ok: false, code: call.code, error: call.error, meta: call.meta || null});
         agent.runs = agent.runs.slice(0, MAX_AGENT_RUNS);
         return {skipped: true, reason: call.code, error: call.error};
       }
@@ -824,7 +861,7 @@ export class MarketResearchService {
     // snapshot above is preserved for scientific evaluation, but execution
     // uses a freshly re-fetched, still-live, still-liquid market.
     const execAt = nowIso(this.clock);
-    const execMarket = await this._revalidateExecutableMarket(market);
+    const execMarket = await this._revalidateExecutableMarket(researchMarket);
     let assessment = execMarket
       ? assessForecast({profile: agent.profile, market: execMarket, forecast, at: this.clock()})
       : {action: 'abstain', reason: 'market_revalidation_failed', edge: null};
@@ -845,10 +882,10 @@ export class MarketResearchService {
       }
     }
     // original pre-inference market snapshot is preserved for evaluation
-    const decision = this._baseDecision({agent, market, forecast, meta, assessment, at, evidence, news});
+    const decision = this._baseDecision({agent, market: researchMarket, forecast, meta, assessment, at, evidence, news});
     let exited = false;
     if (execMarket && !agent.profile.baseline) {
-      for (const position of agent.portfolio.positions.filter(item => item.marketId === market.marketId)) {
+      for (const position of agent.portfolio.positions.filter(item => item.marketId === researchMarket.marketId)) {
         const signal = paperExitSignal({position, market: execMarket, forecast, at: this.clock()});
         if (!signal) continue;
         const quantity = signal.fraction === 1 ? null : Math.floor(position.contracts * signal.fraction * 10_000) / 10_000;
@@ -898,12 +935,12 @@ export class MarketResearchService {
     // the scientific claim, not only the trades. The baseline is a deterministic
     // control and is labelled as such rather than presented as model output.
     if (agent.profile.baseline) {
-      decision.commitment = this.commitments.offchain(decision, market, 'Deterministic market-implied control; not a model forecast.');
+      decision.commitment = this.commitments.offchain(decision, researchMarket, 'Deterministic market-implied control; not a model forecast.');
     } else {
       try {
-        decision.commitment = await this.commitments.commit(decision, market);
+        decision.commitment = await this.commitments.commit(decision, researchMarket);
       } catch (error) {
-        decision.commitment = this.commitments.offchain(decision, market, `Commitment failed safely: ${error.code || error.name}`);
+        decision.commitment = this.commitments.offchain(decision, researchMarket, `Commitment failed safely: ${error.code || error.name}`);
       }
     }
     agent.portfolio.decisions += 1;
@@ -911,7 +948,7 @@ export class MarketResearchService {
     pushEquityPoint(agent.portfolio, this._markets, at);
     agent.lastRunAt = at;
     agent.lastDecisionAt = at;
-    agent.runs.unshift({at, marketId: market.marketId, ok: true, code: null, meta});
+    agent.runs.unshift({at, marketId: researchMarket.marketId, ok: true, code: null, meta});
     agent.runs = agent.runs.slice(0, MAX_AGENT_RUNS);
     this.state.decisions.push(decision);
     return {decision};
@@ -988,7 +1025,19 @@ export class MarketResearchService {
     if (this.state.decisions.length >= MAX_DECISIONS) {
       throw Object.assign(new Error('Market research decision capacity reached for this MVP'), {code: 'MARKET_RESEARCH_CAPACITY', status: 409});
     }
-    const refresh = await this._refreshUnsafe({force: false});
+    let refresh;
+    try {
+      refresh = await this._refreshUnsafe({force: false});
+    } catch (error) {
+      if (error?.code !== 'MARKET_DATA_UNAVAILABLE') throw error;
+      // Discovery is a rotation job, not a precondition for research. If the
+      // monitor already has live quotes, a temporary listing failure must not
+      // discard the round.
+      const usable = this.state.markets.filter(market => market.status === 'open' && !market.result
+        && effectiveSourceKind(market, this.clock()) === 'live');
+      if (!usable.length) throw error;
+      refresh = {markets: this.state.markets, source: this.state.marketSource, cached: true, degraded: error.message};
+    }
     const available = refresh.markets.filter(market => market.status === 'open' && !market.result);
     let selected = available;
     if (Array.isArray(marketIds) && marketIds.length) {
@@ -1014,6 +1063,7 @@ export class MarketResearchService {
       trigger,
       markets: selected.map(market => market.marketId),
       modelUnavailable,
+      degraded: refresh.degraded || null,
       decisions: 0,
       modelDecisions: 0,
       filled: 0,
@@ -1114,7 +1164,7 @@ export class MarketResearchService {
         recentDecisions: [],
         resolutions: [],
         watchlist: [],
-        scheduler: {autoRefreshMs: this.autoMs, autoRounds: this.autoRounds, running: Boolean(this.timer)},
+        scheduler: {autoRefreshMs: this.autoMs, discoveryMs: this.discoveryMs, autoRounds: this.autoRounds, running: Boolean(this.timer)},
         commitments: {hashed: 0, onChain: 0},
         rounds: [],
         feedback: {count: 0, averageRating: null, comparisons: {a: 0, b: 0, tie: 0}},
@@ -1290,6 +1340,7 @@ export class MarketResearchService {
       scheduler: {
         ...this.state.scheduler,
         autoRefreshMs: this.autoMs,
+        discoveryMs: this.discoveryMs,
         autoRounds: this.autoRounds,
         running: Boolean(this.timer),
         nextTickAt: this.timer && this.state.scheduler?.startedAt
@@ -1311,6 +1362,7 @@ export class MarketResearchService {
         modelName: this.modelConfig.configured ? this.modelConfig.model : null,
         modelReason: this.model.available ? null : this.modelConfig.reason,
         autoRefreshMs: this.autoMs,
+        discoveryMs: this.discoveryMs,
         autoRounds: this.autoRounds,
         quoteRefreshMs: this.quoteMonitorMs,
         marketLimit: this.marketLimit,
@@ -1433,7 +1485,16 @@ export class MarketResearchService {
     this.state.scheduler.lastTickAt = nowIso(this.clock);
     this.state.scheduler.ticks += 1;
     try {
-      await this.refresh({force: true});
+      const fetchedAt = this.state.marketsFetchedAt ? Date.parse(this.state.marketsFetchedAt) : 0;
+      const discoveryDue = !fetchedAt || this.clock() - fetchedAt >= this.discoveryMs;
+      try {
+        await this.refresh({force: discoveryDue});
+      } catch (error) {
+        const usable = this.state.markets.some(market => market.status === 'open' && !market.result
+          && effectiveSourceKind(market, this.clock()) === 'live');
+        if (!usable) throw error;
+        this.logger?.warn?.(JSON.stringify({event: 'market_discovery_degraded', code: error.code || error.name}));
+      }
       if (this.autoRounds) {
         const result = await this.runRound({trigger: 'scheduled'});
         if (this.model.available && !result.round.modelDecisions) {

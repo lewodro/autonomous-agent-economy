@@ -270,3 +270,78 @@ test('missing or stale financial evidence records an explicit abstention, not a 
   }
   assert.equal(snapshot.agents.find(agent => agent.id === 'agent-4').status.kind, 'evidence_unavailable');
 });
+
+test('continuous quote monitoring is not blocked by a long paid research round', async () => {
+  let now = NOW();
+  const data = marketData(market());
+  data.getOrderbook = async () => ({orderbook: market().orderbook, source: {kind: 'live', fetchedAt: new Date(now).toISOString()}});
+  const service = new MarketResearchService({
+    store: new MemoryStore(), marketData: data,
+    modelConfig: {configured: true, enabled: true, provider: 'stub-model', model: 'stub-1'},
+    evidenceCollector: evidenceCollector(evidenceFixture()), newsCollector: newsCollector(), clock: () => now,
+    discoveryMs: 15_000,
+  });
+  await service.open();
+  await service.refresh();
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  service.model = {
+    available: true,
+    async forecast(profile) {
+      await gate;
+      return {ok: false, code: 'TEST_RELEASE', error: 'released without a model call'};
+    },
+  };
+  const round = service.runRound({trigger: 'slow-research'});
+  await new Promise(resolve => setTimeout(resolve, 10));
+  now += 5_000;
+  const monitored = await service.monitorQuotes();
+  assert.equal(monitored.updated, 1, 'the monitor refreshed a quote while research held the round queue');
+  release();
+  await round;
+});
+
+test('a fresh timestamp is live even if an earlier discovery marked the source label stale', async () => {
+  const data = marketData(market({source: {...market().source, kind: 'stale', note: 'earlier discovery failed'}}));
+  const service = new MarketResearchService({
+    store: new MemoryStore(), marketData: data,
+    modelConfig: {configured: false, enabled: false, reason: 'test', provider: null, model: null},
+    evidenceCollector: evidenceCollector(evidenceFixture()), newsCollector: newsCollector(), clock: NOW,
+  });
+  await service.open();
+  const {snapshot} = await service.runRound({trigger: 'fresh-timestamp'});
+  assert.equal(snapshot.recentDecisions.length, 1, 'the deterministic control is still recorded');
+  assert.equal(snapshot.recentDecisions[0].baseline, true);
+  assert.equal(Boolean(snapshot.recentDecisions[0].evidenceId), true);
+});
+
+test('a discovery failure falls back to live monitored markets instead of discarding the round', async () => {
+  let now = NOW();
+  const data = marketData(market());
+  const service = new MarketResearchService({
+    store: new MemoryStore(), marketData: data,
+    modelConfig: {configured: false, enabled: false, reason: 'test', provider: null, model: null},
+    evidenceCollector: evidenceCollector(evidenceFixture()), newsCollector: newsCollector(), clock: () => now,
+    discoveryMs: 15_000,
+  });
+  await service.open();
+  await service.refresh();
+  service.model = {
+    available: true,
+    async forecast(profile) {
+      return {ok: true, forecast: {
+        probabilityYes: 0.5, confidence: 0.6, rationale: `${profile.name} test forecast`,
+        evidence: [], bullishFactors: [], bearishFactors: [], uncertainties: [], invalidationConditions: [],
+      }, meta: {provider: 'stub', model: 'stub', latencyMs: 1, usage: null, attempts: 1}};
+    },
+  };
+  now += 16_000;
+  data.discoverMarkets = async () => { throw Object.assign(new Error('listing unavailable'), {code: 'MARKET_DATA_UNAVAILABLE'}); };
+  // The independent monitor keeps the executable quote fresh while discovery fails.
+  data.getMarket = async () => ({market: market(), source: {...market().source, fetchedAt: new Date(now).toISOString()}});
+  data.getOrderbook = async () => ({orderbook: market().orderbook, source: {kind: 'live', fetchedAt: new Date(now).toISOString()}});
+  assert.equal((await service.monitorQuotes()).updated, 1);
+  const {snapshot} = await service.runRound({trigger: 'degraded-discovery'});
+  assert.equal(snapshot.recentDecisions.length, 4);
+  assert.match(snapshot.rounds[0].degraded, /market data is unavailable/);
+});

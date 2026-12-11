@@ -151,6 +151,7 @@ const marketResearch=new MarketResearchService({
   autoMs:Number(process.env.MARKET_RESEARCH_AUTO_MS||0),
   autoRounds:process.env.MARKET_RESEARCH_AUTO_ROUNDS==='1',
   quoteMonitorMs:Number(process.env.MARKET_QUOTE_REFRESH_MS||0),
+  discoveryMs:Number(process.env.MARKET_DISCOVERY_MS||600000),
 });
 const marketRefreshes=new SlidingWindowLimiter({limit:6,windowMs:60_000});
 const marketRounds=new SlidingWindowLimiter({limit:2,windowMs:60_000});
