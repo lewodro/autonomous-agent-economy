@@ -12,7 +12,7 @@ test('bounded rooms execute existing RPS/TTT rules and restore verified ledgers'
   const dir=await mkdtemp(path.join(os.tmpdir(),'arena-pool-'));
   const pool=new ArenaRoomPool(dir,{stageMs:0});await pool.restore();
   assert.equal(pool.listRooms().length,4);
-  assert.deepEqual(pool.health(),{status:'ok',roomCount:4,failedRooms:[]});
+  assert.deepEqual(pool.health(),{status:'ok',roomCount:4,failedRooms:[],failures:[]});
   for(const id of ['rps-1','ttt-1'])await pool.step(id);
   const snapshot=pool.getRoom('rps-1'),rps=snapshot.current,ttt=pool.getRoom('ttt-1').current;
   assert.equal('events' in snapshot.state,false);
@@ -94,9 +94,33 @@ test('room scheduler stops after its bounded retry budget',async()=>{
   const running=pool.run('rps-1');await running;
   assert.equal(attempts,4,'one initial attempt plus three retries');
   pool.rooms.get('rps-1').status='failed';
-  assert.deepEqual(pool.health(),{status:'degraded',roomCount:4,failedRooms:['rps-1']});
+  pool.rooms.get('rps-1').lastError={code:'EIO',type:'Error',at:new Date().toISOString()};
+  const health=pool.health();
+  assert.equal(health.status,'degraded');
+  assert.equal(health.roomCount,4);
+  assert.deepEqual(health.failedRooms,['rps-1']);
+  assert.equal(health.failures.length,1);
+  assert.equal(health.failures[0].id,'rps-1');
+  assert.equal(health.failures[0].type,'Error');
+  assert.equal(health.failures[0].code,'EIO');
+  assert.ok(Number.isFinite(Date.parse(health.failures[0].at)));
   pool.close();
 });
+test('a room stuck after settlement failure rotates its run once and keeps the old run in history', async () => {
+  const pool=new ArenaRoomPool(await mkdtemp(path.join(os.tmpdir(),'arena-rotate-')),{stageMs:0,restMs:0,retryMs:1});
+  await pool.restore();
+  const room=pool.rooms.get('rps-1');
+  const oldRunId=room.saved.runId, oldState=room.saved.state;
+  room.status='failed';room.phase='settle';
+  await pool.step('rps-1');
+  assert.notEqual(room.saved.runId,oldRunId,'the failed run is replaced by a fresh one');
+  assert.equal(room.saved.previous[0].runId,oldRunId,'the failed run stays in bounded history');
+  assert.equal(room.saved.previous[0].state,oldState);
+  assert.equal(room.status,'finished','the room settles a match again');
+  assert.equal(room.rotatedAfterFailure,true);
+  await pool.close();
+});
+
 test('room failure logs expose safe error codes without raw messages',async()=>{
   const pool=new ArenaRoomPool(await mkdtemp(path.join(os.tmpdir(),'arena-error-log-')),{retryMs:1});await pool.restore();
   pool.step=async()=>{throw Object.assign(new Error('private path /data/matches/secret'),{code:'EIO'});};

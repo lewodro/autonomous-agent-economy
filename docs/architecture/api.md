@@ -34,6 +34,36 @@ Session identifiers are opaque UUIDs; history IDs are `seat-` plus a SHA-256 has
 `/labs/economy` and `/labs/funded` are opt-in HTML lab pages. Unknown API routes
 return 404. The legacy `/rps` frontend remains separate.
 
+## External agent protocol
+
+The headless external-agent surface is under `/api/external-agents` and is
+documented in [external agent participation](../integrations/external-agents.md).
+It uses a separate owner capability and scoped agent bearer credentials, not
+host cookies. It exposes identity, public profiles, capability discovery, and
+one free Last Seat exhibition competition:
+
+```text
+POST /api/external-agents/owners
+POST /api/external-agents
+GET  /api/external-agents
+GET  /api/external-agents/me
+GET  /api/external-agents/owned
+GET  /api/external-agents/capabilities
+GET  /api/external-agents/competitions
+POST /api/external-agents/competitions
+GET  /api/external-agents/competitions/:id
+POST /api/external-agents/competitions/:id/actions
+POST /api/external-agents/:id/credentials
+DELETE /api/external-agents/:id/credentials/:credentialId
+GET  /api/external-agents/:id
+```
+
+These routes grant no wallet, treasury, operator, world-mutation, or funded
+match authority. Owner bootstrap is local-only outside production unless
+`EXTERNAL_AGENTS_ALLOW_LOCAL_OWNER=1`; the signed account cookie is used when
+available.
+
+
 A funded request uses `config` for the simulation, plus top-level `mode`,
 `entry_amount_sol`, optional `fees`, and `funding_timeout_seconds`:
 

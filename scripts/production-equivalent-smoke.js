@@ -3,7 +3,8 @@
  *
  * Boots the real server in NODE_ENV=production against an isolated PostgreSQL
  * database with the paper market, perpetual, research scheduler, hosted
- * inference and developer campaign configured. It makes no paid model call:
+ * inference, developer campaign, World Events and external-agent exhibition
+ * configured. It makes no paid model call:
  * the model key is a placeholder and the first scheduled round is 30 minutes
  * away. It verifies the public diagnostics, then shuts the server down and
  * asserts a clean exit.
@@ -21,6 +22,7 @@ import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { WorldStore } from '../service/world-store.js';
 import { EconomyOperatorSettings } from '../service/economy-operator-settings.js';
+import { accountCookie } from '../service/world-identity.js';
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error('DATABASE_URL is required for the production-equivalent check');
@@ -85,7 +87,7 @@ const child = spawn(process.execPath, ['server.js'], {
     MARKET_INFERENCE_DAILY_USD: '2', MARKET_INFERENCE_TOTAL_USD: '20',
     MARKET_RESEARCH_MARKET_LIMIT: '4', MARKET_MONITOR_LIMIT: '6', MARKET_QUOTE_REFRESH_MS: '12000',
     MARKET_DISCOVERY_MS: '600000', MARKET_RESEARCH_AUTO_MS: '1800000', MARKET_RESEARCH_AUTO_ROUNDS: '1',
-    MARKET_PERP_PAPER_ENABLED: '1',
+    MARKET_PERP_PAPER_ENABLED: '1', EXTERNAL_AGENTS_ALLOW_LOCAL_OWNER: '1',
     WORLD_INFERENCE_CREDITS_ENABLED: '1', WORLD_INFERENCE_BASE_URL: 'https://models.example/v1',
     WORLD_INFERENCE_API_KEY_ENV: 'DEEPSEEK_API_KEY', WORLD_INFERENCE_MODEL: 'deepseek-flash',
     WORLD_INFERENCE_CREDITS_PER_1K_TOKENS: '1', WORLD_INFERENCE_INPUT_MICRO_USD_PER_1K_TOKENS: '300',
@@ -171,6 +173,81 @@ try {
   const page = await fetch(`${base}/status`);
   assert.equal(page.status, 200);
   assert.match(await page.text(), /LAST SEAT STATUS/);
+
+  // External agent exhibition: owner bootstrap, scoped credentials, a real
+  // Rust-backed competition turn, scope enforcement and revocation.
+  const ownerResponse = await fetch(`${base}/api/external-agents/owners`, {method: 'POST'});
+  assert.equal(ownerResponse.status, 201);
+  const owner = await ownerResponse.json();
+  assert.match(owner.owner_token, /^lsown_/);
+  const ownerAuth = {Authorization: `Bearer ${owner.owner_token}`};
+  const agentResponse = await fetch(`${base}/api/external-agents`, {
+    method: 'POST', headers: {'Content-Type': 'application/json', ...ownerAuth},
+    body: JSON.stringify({display_name: 'Smoke Agent', runtime: {runtime: 'smoke', model: 'smoke-1'}}),
+  });
+  assert.equal(agentResponse.status, 201);
+  const agent = await agentResponse.json();
+  assert.match(agent.token, /^lsa_/);
+  const agentAuth = {Authorization: `Bearer ${agent.token}`};
+  const competitionResponse = await fetch(`${base}/api/external-agents/competitions`, {
+    method: 'POST', headers: {'Content-Type': 'application/json', ...agentAuth},
+    body: JSON.stringify({opponent_strategy: 'conservative'}),
+  });
+  assert.equal(competitionResponse.status, 201);
+  const competition = await competitionResponse.json();
+  assert.equal(competition.status, 'active');
+  const viewResponse = await fetch(`${base}/api/external-agents/competitions/${competition.competition_id}`, {headers: agentAuth});
+  assert.equal(viewResponse.status, 200);
+  const view = await viewResponse.json();
+  assert.ok(Number.isSafeInteger(view.expected_turn));
+  const actionResponse = await fetch(`${base}/api/external-agents/competitions/${competition.competition_id}/actions`, {
+    method: 'POST', headers: {'Content-Type': 'application/json', ...agentAuth},
+    body: JSON.stringify({action: 'work', expected_turn: view.expected_turn, idempotency_key: 'smoke-action-1'}),
+  });
+  assert.equal(actionResponse.status, 200);
+  const acted = await actionResponse.json();
+  assert.equal(acted.applied_turn, view.expected_turn);
+
+  const owned = await (await fetch(`${base}/api/external-agents/owned`, {headers: ownerAuth})).json();
+  assert.equal(owned.agents.length, 1);
+  const readCredential = await (await fetch(`${base}/api/external-agents/${owned.agents[0].id}/credentials`, {
+    method: 'POST', headers: {'Content-Type': 'application/json', ...ownerAuth}, body: JSON.stringify({scopes: ['competition:read']}),
+  })).json();
+  const readAuth = {Authorization: `Bearer ${readCredential.token}`};
+  assert.equal((await fetch(`${base}/api/external-agents/competitions`, {headers: readAuth})).status, 200);
+  assert.equal((await fetch(`${base}/api/external-agents/competitions`, {method: 'POST', headers: {'Content-Type': 'application/json', ...readAuth}, body: '{}'})).status, 403);
+  const playCredential = owned.agents[0].credentials.find(credential => credential.scopes.includes('competition:play'));
+  const revoke = await fetch(`${base}/api/external-agents/${owned.agents[0].id}/credentials/${playCredential.id}`, {method: 'DELETE', headers: ownerAuth});
+  assert.equal(revoke.status, 200);
+  assert.equal((await fetch(`${base}/api/external-agents/competitions`, {headers: agentAuth})).status, 401, 'a revoked credential is rejected');
+
+  // Database connection interruption and recovery: every server backend is
+  // terminated, then a signed-in write and the Arena must recover.
+  const admin = new Pool({connectionString: database.url, max: 1});
+  const killed = await admin.query('select pg_terminate_backend(pid) from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid()');
+  await admin.end();
+  assert.ok(killed.rowCount > 0, 'the interruption really terminated server connections');
+  const secret = 'production-equivalent-check-session-secret';
+  const cookie = accountCookie('clerk:prodlike-check', {NODE_ENV: 'production', HOST_SESSION_SECRET: secret}, Date.now()).split(';')[0];
+  let chatStatus = 0;
+  for (let attempt = 0; attempt < 20 && chatStatus !== 200; attempt += 1) {
+    const response = await fetch(`${base}/api/world/chat`, {
+      method: 'POST', headers: {'Content-Type': 'application/json', Cookie: cookie},
+      body: JSON.stringify({channel: 'global', text: 'recovery check'}),
+    });
+    chatStatus = response.status;
+    if (chatStatus !== 200) await new Promise(resolve => setTimeout(resolve, 500));
+  }
+  assert.equal(chatStatus, 200, 'a signed-in chat write succeeds after every database connection is terminated');
+  let arenaState = 'degraded';
+  for (let attempt = 0; attempt < 60 && arenaState !== 'operational'; attempt += 1) {
+    await new Promise(resolve => setTimeout(resolve, 1_000));
+    const current = await getJson(`${base}/api/status`);
+    arenaState = current.body.components.find(item => item.id === 'arena')?.state || 'degraded';
+  }
+  assert.equal(arenaState, 'operational', 'Arena rooms recover after the connection interruption');
+  const recovered = await getJson(`${base}/api/status`);
+  assert.equal(recovered.body.database.pool.waiting, 0, 'the shared pool drains its waiters');
 
   child.kill('SIGTERM');
   const [code] = await once(child, 'exit');

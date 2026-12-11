@@ -28,6 +28,42 @@ The outage therefore ended without a code deploy - a platform/instance
 recovery - but its cause still requires the Render events log to confirm. It
 lasted roughly nine hours.
 
+## Connection-refused evidence (2026-12-11 ~13:56 UTC, from the Render logs)
+
+```
+arena_room_failed roomId=ttt-1 errorType=StorageError code=ECONNREFUSED
+arena_room_failed roomId=ttt-2 errorType=StorageError code=ECONNREFUSED
+# both rooms exhausted the four-attempt retry budget
+arena_survival_failed (repeated)
+market_research_background_failed job=quote_monitor
+```
+
+`ECONNREFUSED` is a connection failure, not a game-rule or settlement
+failure. It affected Arena checkpoints, Survival and the market quote monitor,
+which all write through PostgreSQL-backed stores. Investigate in this order:
+
+1. **Database availability** - is `lastseat-db` available, restarting or at its
+   connection limit? Check its status, connection graph and Render events.
+2. **Connection count** - until this release every durable document had its own
+   pool (up to four clients each, fourteen pools). During a rolling deploy two
+   instances could double that and exceed the plan's limit. This release shares
+   one bounded pool (`DATABASE_POOL_MAX`, default 8).
+3. **DATABASE_URL** - confirm the service uses the database's internal
+   connection string, not an old external/localhost URL. Never print it.
+4. **Deployment overlap** - check whether two deploys were live at once.
+5. **Postgres maintenance** - provider restarts refuse connections briefly;
+   pools should recover on the next query.
+
+After deploying this release, `/api/status` reports
+`database.pool {max,total,idle,waiting}` and `arena.failures`. A waiting count
+that stays high, or `total` at `max`, means the pool is saturated: lower
+`DATABASE_POOL_MAX` only if the database limit is lower, otherwise investigate
+slow queries. Run `npm run smoke:production-equivalent` locally, which now
+terminates the server's database connections mid-run and verifies recovery.
+
+Failed-run rotation is **not** a fix for `ECONNREFUSED`; it only unsticks a room
+whose settlement failed for a non-connectivity reason.
+
 ## Where to look
 
 1. Render dashboard → the `lastseat` web service → **Logs**. Filter for:
