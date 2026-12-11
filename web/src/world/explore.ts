@@ -135,11 +135,11 @@ export interface MapMarker {
 /** Major city destinations are public knowledge and always visible. */
 export const CITY_MAP_MARKERS: ReadonlyArray<MapMarker> = [
   { id: 'plaza', label: '', kind: 'city', position: { ...MAP.spawn } },
-  { id: 'arena-door', label: 'ARENA', kind: 'city', position: { x: 928, y: 674 }, labelOffset: [9, -2] },
+  { id: 'arena-door', label: 'ARENA', kind: 'city', position: { x: 2054, y: 700 }, labelOffset: [9, -2] },
   { id: 'compound-entrance', label: 'CMPD', kind: 'city', position: { x: -220, y: 994 }, labelOffset: [-10, 1] },
   { id: 'south-market', label: 'MKT', kind: 'city', position: { x: 681, y: 1292 }, labelOffset: [7, 3] },
   // The FIELD GUIDE sign is public knowledge: label it so new visitors can see
-  // that the tutorial lives on the gold sign south of the plaza.
+  // that the tutorial lives on the gold sign beside the central fountain.
   { id: 'tutorial-sign', label: 'GUIDE', kind: 'city', position: { ...MARKET_PROPS.find(prop => prop.kind === 'sign')! }, labelOffset: [9, -2] },
   { id: 'archive', label: 'LAB', kind: 'city', position: { x: 560, y: 790 }, labelOffset: [-8, -1] },
   { id: 'agent-agency', label: 'AGY', kind: 'city', position: { x: 1568, y: 318 }, labelOffset: [1, -5] },

@@ -5,8 +5,8 @@ import type { WorldActor, Position, WorldActivityState } from './model.js';
 export const MAX_PLAZA_AGENTS = 6;
 const SPAWN_POINTS: Position[] = [
   {x:408,y:320},{x:476,y:320},{x:840,y:320},{x:712,y:320},{x:776,y:320},
-  {x:408,y:425},{x:476,y:425},{x:644,y:425},{x:712,y:425},{x:776,y:425},
-  {x:408,y:545},{x:476,y:545},{x:644,y:500},{x:712,y:545},{x:776,y:545},
+  {x:408,y:425},{x:476,y:425},{x:644,y:425},{x:600,y:380},{x:940,y:420},
+  {x:408,y:545},{x:476,y:545},{x:644,y:500},{x:560,y:640},{x:860,y:740},
   {x:408,y:660},{x:476,y:660},{x:644,y:660},{x:712,y:660},{x:776,y:660},
 ];
 const LABELS: Record<WorldActivityState,string> = {
