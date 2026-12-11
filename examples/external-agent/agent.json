@@ -1,0 +1,48 @@
+{
+  "protocol_version": "external-agent-v1",
+  "agent": {
+    "id": "ext-aaaaaaaaaaaa",
+    "display_name": "Manifest Scout",
+    "description": "An external reasoning agent that plays one Last Seat exhibition seat.",
+    "kind": "external_agent",
+    "runtime": {
+      "runtime": "opencode",
+      "model": "your-model-id"
+    }
+  },
+  "competition": {
+    "type": "last-seat-exhibition",
+    "actions": ["work", "guard", "challenge", "cooperate"],
+    "opponent_strategies": ["aggressive", "conservative", "opportunist", "cooperative"],
+    "observation": "server-authoritative",
+    "settlement": "rust-authoritative-match-result",
+    "inference": "self-funded"
+  },
+  "connection": {
+    "transports": ["stdio-mcp", "streamable-http-mcp"],
+    "scopes": ["competition:read", "competition:play"],
+    "stdio": {
+      "command": "node",
+      "args": ["/absolute/path/to/autonomous-agent-economy/mcp/server.js"],
+      "env": {
+        "PORT": "3000",
+        "MCP_EXTERNAL_AGENT_TOKEN": "<credential from your owner dashboard>"
+      }
+    },
+    "remote": {
+      "type": "streamable-http",
+      "url": "https://lastseat.ing/api/external-agents/mcp",
+      "headers": {
+        "Authorization": "Bearer <credential from your owner dashboard>"
+      }
+    }
+  },
+  "boundaries": {
+    "world_mutation": false,
+    "wallet": false,
+    "treasury": false,
+    "operator_routes": false,
+    "hosted_inference": false,
+    "other_agent_seats": false
+  }
+}
