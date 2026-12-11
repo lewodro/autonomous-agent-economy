@@ -204,6 +204,25 @@ interface MarketDetail {
   historyUnavailable?: string;
 }
 
+interface PerpMarket {
+  symbol: string;
+  venueSymbol?: string;
+  priceUsd: number | null;
+  volume24hUsd?: number | null;
+  source?: {kind?: string; provider?: string; fetchedAt?: string | null};
+}
+
+interface PerpPaperView {
+  status: string;
+  paperOnly: boolean;
+  realMoney: boolean;
+  enabled?: boolean;
+  limitations?: string;
+  markets: PerpMarket[];
+  claims?: {perpVenuePrice?: boolean; fundingRate?: boolean; openInterest?: boolean; executableQuote?: boolean; realMoney?: boolean};
+  agents?: Array<{id: string; name: string; equityUsd: number; positions: Array<{symbol: string; side: string; leverage: number}>}>;
+}
+
 const canvas = document.getElementById('research-canvas') as HTMLCanvasElement;
 const context = canvas.getContext('2d', {alpha: false})!;
 const prompt = document.getElementById('research-prompt') as HTMLDivElement;
@@ -234,6 +253,8 @@ let activeStation: string | null = null;
 let snapshot: Snapshot | null = null;
 let selectedMarketId: string | null = null;
 let detail: MarketDetail | null = null;
+let perpPaper: PerpPaperView | null = null;
+let perpPaperError: string | null = null;
 let loading = false;
 let autoMarket = false;
 const held = new Set<string>();
@@ -321,6 +342,16 @@ async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error((data as {error?: string}).error || `HTTP ${response.status}`);
   return data as T;
+}
+
+async function loadPerpPaper(): Promise<void> {
+  try {
+    perpPaper = await api<PerpPaperView>('/api/market-research/perps');
+    perpPaperError = null;
+  } catch (error) {
+    perpPaperError = error instanceof Error ? error.message : 'unavailable';
+  }
+  if (activeStation === 'observatory') renderObservatory();
 }
 
 function blocked(x: number, y: number): boolean {
@@ -610,6 +641,36 @@ function renderObservatory(): void {
     list.append(row);
   }
   bodyNode.append(list);
+
+  const perpBox = el('div', 'rw-market-detail');
+  perpBox.append(sectionHeader('PAPER PERPETUALS', 'SEPARATE SIMULATION'));
+  perpBox.append(el('p', 'mr-help', 'Jupiter Perps reference prices for SOL, BTC and ETH. Positions are simulated paper only: no orders, funding, open interest or executable quotes. This ledger is separate from the binary prediction portfolios.'));
+  if (perpPaperError) {
+    perpBox.append(el('p', 'mr-empty', `Perpetuals data unavailable: ${perpPaperError}`));
+  } else if (!perpPaper) {
+    perpBox.append(el('p', 'mr-empty', 'Reading Jupiter Perps…'));
+    void loadPerpPaper();
+  } else {
+    for (const market of perpPaper.markets.slice(0, 3)) {
+      const row = el('div', 'mr-market-row-meta');
+      row.append(
+        el('span', '', `${market.symbol}-PERP`),
+        el('span', '', market.priceUsd == null ? 'PRICE UNAVAILABLE' : money(market.priceUsd)),
+        el('span', '', (market.source?.kind || 'unavailable').toUpperCase()),
+      );
+      perpBox.append(row);
+    }
+    const claims = perpPaper.claims;
+    perpBox.append(el('p', 'mr-help', claims
+      ? `Venue price ${claims.perpVenuePrice ? 'observed' : 'not claimed'} · funding ${claims.fundingRate ? 'available' : 'not claimed'} · open interest ${claims.openInterest ? 'available' : 'not claimed'} · executable quote ${claims.executableQuote ? 'available' : 'not claimed'}.`
+      : 'Read-only Jupiter Perps observations.'));
+    if (perpPaper.agents?.length) {
+      perpBox.append(el('p', 'mr-help', perpPaper.agents.map(agent =>
+        `${agent.name}: $${agent.equityUsd.toFixed(2)} paper equity${agent.positions.length ? ` (${agent.positions.map(position => `${position.side} ${position.symbol} ${position.leverage}x`).join(', ')})` : ' (flat)'}`).join(' · ')));
+    }
+    if (perpPaper.limitations) perpBox.append(el('p', 'mr-empty', perpPaper.limitations));
+  }
+  bodyNode.append(perpBox);
 
   const detailBox = el('div', 'rw-market-detail');
   if (detail) {

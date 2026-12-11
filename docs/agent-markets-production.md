@@ -1,9 +1,10 @@
 # Agent Markets — production requirements and Render audit
 
-This document records what the Agent Markets module needs before it could run as
-a continuous public service. It is an audit only: nothing here was deployed, and
-`render.yaml` was not modified. Values marked **measured** come from the local
-evidence runs; values marked **assumption** are explicitly not guarantees.
+This document records what the Agent Markets module needs to run as a
+continuous public service. It is an audit and readiness record: the bounded
+configuration is checked into `render.yaml`, but no deployment was verified
+from this checkout. Values marked **measured** come from the local evidence
+runs; values marked **assumption** are explicitly not guarantees.
 
 ## Current Render configuration (read-only audit)
 
@@ -39,12 +40,14 @@ following are read by `service/market-model.js`, `service/market-research.js`,
 | `MARKET_MODEL_RETRIES` | optional | `1` | Clamped to 0–3. |
 | `MARKET_MODEL_TEMPERATURE` | optional | `0.2` | Clamped to 0–1.5. |
 | `MARKET_RESEARCH_OPERATOR_TOKEN` | production yes | none | Required for write routes outside loopback; sent as `x-market-research-token`. |
-| `MARKET_RESEARCH_AUTO_MS` | optional | `0` (off) | In-process scheduler interval. |
-| `MARKET_RESEARCH_AUTO_ROUNDS` | optional | off | Set `1` to run a model round on each tick. |
+| `MARKET_RESEARCH_AUTO_MS` | optional | `0` (off; `render.yaml` sets `1800000`) | In-process scheduler interval. |
+| `MARKET_RESEARCH_AUTO_ROUNDS` | optional | off (`render.yaml` sets `1`) | Set `1` to run a model round on each tick. |
 | `MARKET_RESEARCH_MARKET_LIMIT` | optional | `4` | Maximum markets receiving paid research per round. Production cap is 12 model calls (four markets × three agents). |
-| `MARKET_MONITOR_LIMIT` | optional | research limit | Separate Jupiter market universe, capped at eight. |
-| `MARKET_QUOTE_REFRESH_MS` | optional | `0` | Separate quote/depth monitor with no model, news or candle calls. Use 10 seconds only when API capacity supports all monitored markets; keyless polling of four markets needs about 20 seconds and may briefly display STALE. |
-| `MARKET_PERP_PAPER_ENABLED` | optional | `0` | Separate SOL/BTC/ETH Jupiter Perps reference-price paper ledger. Uses a rule-based 30-minute decision policy and minute venue observation; no model calls, orders, funding-rate or executable-quote claim. |
+| `MARKET_MONITOR_LIMIT` | optional | research limit | Separate Jupiter market universe, capped at eight. `render.yaml` uses six. |
+| `MARKET_QUOTE_REFRESH_MS` | optional | `0` | Separate quote/depth monitor with no model, news or candle calls. It does not share the research queue, so a slow model round cannot age quotes. Six markets at 12 seconds fit the 1 RPS keyed tier and the 15-second executable window; keyless 0.5 RPS cannot poll six markets in time. |
+| `MARKET_DISCOVERY_MS` | optional | `600000` | Market-universe rotation interval. Discovery is deliberately slower than quote polling. |
+| `JUPITER_REQUEST_INTERVAL_MS` | optional | `1100` keyed / `2100` keyless | Jupiter request spacing. Raise only for a verified paid plan. |
+| `MARKET_PERP_PAPER_ENABLED` | optional | `0` (`render.yaml` sets `1`) | Separate SOL/BTC/ETH Jupiter Perps reference-price paper ledger. Uses a rule-based 30-minute decision policy and minute venue observation; no model calls, orders, funding-rate or executable-quote claim. |
 | `MARKET_RESEARCH_STARTING_CASH` | optional | `1000` | Paper starting cash. |
 | `MARKET_RESEARCH_MAX_DAYS` / `MARKET_RESEARCH_NEAR_DAYS` | optional | adapter defaults | Discovery horizon / preferred near-term window. |
 | `MARKET_INFERENCE_MAX_REQUESTS` | optional | `300` | Secondary request guard per UTC day, per process. |
@@ -139,10 +142,10 @@ at a 2.1 s floor (~0.5 RPS), which is the practical ceiling on discovery.
 2. Set `MARKET_MODELS_ENABLED=1`, a production HTTPS base URL and the key env var.
 3. Set `MARKET_RESEARCH_OPERATOR_TOKEN` and keep write routes behind it.
 4. Confirm `DATABASE_URL` is present so research state survives redeploys.
-5. Keep automatic rounds off until a bounded supervised round succeeds, the
-   PostgreSQL spending ledger is ready, and the request/token guards support
-   the desired daily cadence. A two-market, three-model round every 30 minutes
-   can attempt up to 288 hosted requests per UTC day.
+5. Automatic rounds are bounded by the durable spend ledger and the request/token
+   guards; still run one supervised round first, then confirm the 30-minute
+   cadence. A four-market, three-model round every 30 minutes can attempt up to
+   576 hosted requests per UTC day, so the request guard is raised to 1000.
 6. Probe `/api/health` and `/api/agent-markets/v1/snapshot` after each restart.
 7. Keep `PREDICTIONS_ENABLED=false`, `ENTRY_FEE_ENABLED=false` and
    `WORLD_SOL_PAYOUTS_ENABLED=0`; Agent Markets does not need any of them.
@@ -175,8 +178,11 @@ browser. No treasury/payout/wallet key. Do not buy credits or change secrets.**
 ### Already in render.yaml (safe defaults; no secret value)
 - `NODE_ENV=production`, `DATABASE_URL=<Render Postgres>`, `MATCHES_DIR=/data/matches`, `DEPLOYMENT_MODE=POSTGRES_DURABLE`
 - `ENABLE_PUBLIC_MODEL_INFERENCE=false`, `PREDICTIONS_ENABLED=false`
-- `MARKET_RESEARCH_MARKET_LIMIT=4`, `MARKET_RESEARCH_AUTO_MS=0`, `MARKET_RESEARCH_AUTO_ROUNDS=0`
-- `MARKET_MODELS_ENABLED=0`, `MARKET_MODEL_TIMEOUT_MS=30000`, `MARKET_MODEL_MAX_TOKENS=800`, `MARKET_MODEL_RETRIES=1`
+- `MARKET_RESEARCH_MARKET_LIMIT=4`, `MARKET_MONITOR_LIMIT=6`, `MARKET_QUOTE_REFRESH_MS=12000`, `MARKET_DISCOVERY_MS=600000`
+- `MARKET_RESEARCH_AUTO_MS=1800000`, `MARKET_RESEARCH_AUTO_ROUNDS=1`
+- `MARKET_MODELS_ENABLED=1`, `MARKET_MODEL_TIMEOUT_MS=60000`, `MARKET_MODEL_MAX_TOKENS=1200`, `MARKET_MODEL_RETRIES=0`, `MARKET_MODEL_THINKING=1`, `MARKET_MODEL_REASONING_EFFORT=high`
+- `MARKET_MODEL_INPUT_COST_PER_MTOK=0.30`, `MARKET_MODEL_OUTPUT_COST_PER_MTOK=1.20`, `MARKET_INFERENCE_DAILY_USD=2`, `MARKET_INFERENCE_TOTAL_USD=20`, `MARKET_INFERENCE_MAX_REQUESTS=1000`, `MARKET_INFERENCE_MAX_TOKENS=4000000`
+- `MARKET_PERP_PAPER_ENABLED=1`
 - `MARKET_COMMITMENTS_ENABLED=0`, `MARKET_COMMITMENT_CLUSTER=devnet`, `MARKET_COMMITMENT_ALLOW_MAINNET=0`
 - secrets `sync: false` placeholders: `MARKET_RESEARCH_OPERATOR_TOKEN`, `MARKET_MODEL_BASE_URL`, `MARKET_MODEL_NAME`
 
@@ -211,4 +217,4 @@ browser. No treasury/payout/wallet key. Do not buy credits or change secrets.**
 - commitment registration uses the same operator token.
 
 ### Scaling / scheduling
-- **Single world authority**: the world still requires one active writer. Agent Markets uses a PostgreSQL round lease to reject concurrent hosted rounds during overlapping deployments; the local scheduler skips overlapping ticks. `MARKET_RESEARCH_AUTO_MS=0` is the default.
+- **Single world authority**: the world still requires one active writer. Agent Markets uses a PostgreSQL round lease to reject concurrent hosted rounds during overlapping deployments; the local scheduler skips overlapping ticks. `render.yaml` enables the 30-minute scheduler; set `MARKET_RESEARCH_AUTO_MS=0` to pause it.

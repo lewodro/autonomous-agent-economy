@@ -19,7 +19,7 @@ wins over every enabled flag.
 |---|---|---|---|
 | `WORLD_JUPITER_SWAP_ENABLED` | Jupiter spot swap | `0` | Allows read-only `/order` quote previews |
 | `WORLD_PREDICTION_TRADING_ENABLED` | Jupiter prediction markets | `0` | Allows read-only market previews (beta API) |
-| `WORLD_PERPETUAL_TRADING_ENABLED` | Jupiter perpetuals | `0` | Reserved only; no REST integration exists |
+| `WORLD_PERPETUAL_TRADING_ENABLED` | Jupiter perpetuals | `0` | No real execution exists. The separate paper ledger is enabled by `MARKET_PERP_PAPER_ENABLED` |
 | `WORLD_SOL_REWARDS_ENABLED` | SOL holder rewards | `0` | Dry-run reward batches only |
 | `WORLD_INFERENCE_CREDITS_ENABLED` | Hosted inference | `0` | Existing internal-credit inference gateway |
 | `WORLD_SOL_PAYOUTS_ENABLED` | SOL payout queue | `0` | Existing payout service |
@@ -28,7 +28,10 @@ wins over every enabled flag.
 Enabling a preview flag never enables execution. The public snapshot always
 reports `real_trading_implemented: false` and
 `reward_execution_implemented: false`, and the perpetual product is reported as
-`disabled` with an explicit "work in progress" note.
+`disabled` because no real perp execution exists. A separate paper ledger
+(`MARKET_PERP_PAPER_ENABLED`, `GET /api/market-research/perps`) observes Jupiter
+Perps reference prices and simulates long/short positions; it sends no orders
+and claims no funding rate, open interest or executable quote.
 
 The public summary is `GET /api/economy/public`; the public Blockchain House desk
 renders it. Other trading configuration:
@@ -51,9 +54,10 @@ API facts were checked against <https://developers.jup.ag/docs> on 2026-12-09.
   are micro-USD integers; this build forms implied probabilities by dividing by
   one million. Jupiter documents a `$5` minimum for buys and restricts buys from
   the US, South Korea and Australia. No order is built or submitted.
-- **Perps API** is documented by Jupiter as work in progress. No REST endpoint is
-  claimed, called or documented as available; using the Perps program would
-  require on-chain IDL parsing.
+- **Perps API** exposes read-only market and pool observations
+  (`https://perps-api.jup.ag/v1/market-stats`, `/pool-info`), which the separate
+  paper ledger uses for SOL/BTC/ETH reference prices. Order endpoints, funding
+  rates, open interest and executable quotes are not claimed or used.
 
 ### Endpoints
 

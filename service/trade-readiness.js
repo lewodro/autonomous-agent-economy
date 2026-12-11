@@ -185,5 +185,5 @@ export async function previewPredictionMarket(marketId, { fetchImpl = fetch, con
 export const JUPITER_CAPABILITIES = Object.freeze({
   swap: { status: 'available', api: 'Swap API V2', endpoints: ['GET /swap/v2/order'], execution_in_this_build: false },
   prediction: { status: 'beta', api: 'Prediction API v1', endpoints: ['GET /events', 'GET /markets/{id}', 'GET /orderbook/{id}'], execution_in_this_build: false },
-  perpetual: { status: 'not_available', note: 'Jupiter documents the Perps API as work in progress; no REST endpoint is claimed or called.' },
+  perpetual: { status: 'not_available', note: 'No real perp trading exists. A separate paper ledger reads Jupiter Perps market stats and pool info for SOL/BTC/ETH reference prices; no order endpoint is called, and funding rate, open interest and executable quotes are not claimed.' },
 });

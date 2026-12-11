@@ -23,7 +23,7 @@ test('economic product flags default off, never enable real trading, and describ
   assert.equal(byId.jupiter_swap.execution_enabled, false);
   assert.equal(byId.prediction_trading.execution_enabled, false);
   assert.equal(byId.perpetual_trading.status, 'disabled');
-  assert.match(byId.perpetual_trading.note, /work in progress/);
+  assert.match(byId.perpetual_trading.note, /paper ledger/);
   assert.equal(byId.sol_rewards.execution_enabled, false);
   assert.equal(byId.hosted_inference.execution_enabled, false);
   const publicFlags = publicEconomicFlags(flags);
