@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test && node scripts/test-mcp-bridge.js",
+    "test": "node --test && node scripts/test-mcp-bridge.js && node scripts/test-mcp-external-agents.js",
     "test:postgres": "node --test --test-concurrency=1 scripts/postgres-persistence-ci.js scripts/postgres-payout-ci.js scripts/postgres-operator-preflight-ci.js scripts/postgres-market-spend-ci.js scripts/postgres-inference-ci.js scripts/postgres-rewards-ci.js scripts/postgres-revenue-ci.js scripts/postgres-economy-settings-ci.js scripts/postgres-grind-ci.js scripts/beta-journey-ci.js",
     "test:devnet:payout-manual": "node scripts/devnet-manual-payout-smoke.js",
     "test:devnet:payout-spl": "node scripts/devnet-spl-payout-smoke.js",
@@ -57,7 +57,9 @@
     "production:init": "node scripts/production-init.js",
     "demo:devnet-wallets": "node scripts/devnet-wallets.js",
     "mcp:arena": "node mcp/server.js",
-    "test:mcp": "node scripts/test-mcp-bridge.js"
+    "test:mcp": "node scripts/test-mcp-bridge.js",
+    "test:mcp:external": "node scripts/test-mcp-external-agents.js",
+    "demo:external-agent": "node scripts/external-agent-demo.js"
   },
   "engines": {
     "node": ">=22"
