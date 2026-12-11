@@ -17,6 +17,6 @@ The market-research timers previously called `void monitorQuotes()`; a `STALE_WO
 `docs/operations/production-recovery.md` records the 502 response observed on 2026-12-11, the recovery order, where to find Render logs, which background services to disable temporarily and safe rollback rules. The PostgreSQL cutover document now notes that production is running in Postgres mode.
 
 ## Tests
-- `node --test`: 769 tests, 765 pass, 4 skipped, 0 fail.
+- `node --test`: 770 tests, 766 pass, 4 skipped, 0 fail.
 - `npm run test:postgres`: 27 pass, including the campaign grant-prefix query.
 - `node scripts/check.js`, `tsc -p web/tsconfig.json --noEmit` and `docs:check` pass.

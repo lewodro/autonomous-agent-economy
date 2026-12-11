@@ -47,7 +47,8 @@ submit a reward total.
   enforced by the gateway.
 - `mode: approval` requires an operator to preview and confirm. `mode: auto`
   runs at most every ten minutes, only while enabled, and is bounded the same way.
-- `WORLD_ECONOMIC_EMERGENCY_PAUSE=1` stops every economic product.
+- `WORLD_ECONOMIC_EMERGENCY_PAUSE=1` or an operator pause of hosted inference
+  blocks campaign grants as well as every other economic product.
 
 ## Operator workflow
 

@@ -158,7 +158,7 @@ function publicWindow(window, definition, kind, windowId) {
  * existing promotional gateway so there is exactly one promo ledger and cap.
  */
 export class InferenceCampaign {
-  constructor({progress, gateway, settings, now = () => Date.now(), logger = console}) {
+  constructor({progress, gateway, settings, now = () => Date.now(), logger = console, paused = () => false}) {
     if (!progress || typeof progress.rewardAccounts !== 'function') throw new Error('InferenceCampaign requires GameplayProgress');
     if (!gateway) throw new Error('InferenceCampaign requires an InferenceCreditGateway');
     if (!settings?.snapshot) throw new Error('InferenceCampaign requires EconomyOperatorSettings');
@@ -167,6 +167,7 @@ export class InferenceCampaign {
     this.settings = settings;
     this.now = now;
     this.logger = logger;
+    this.paused = paused;
   }
 
   get config() {
@@ -210,7 +211,7 @@ export class InferenceCampaign {
       granted_credits: granted,
       remaining_credits: Math.max(0, config.budget_credits - granted),
       grants,
-      active: config.enabled
+      active: config.enabled && !this.paused()
         && (!config.starts_at || this.now() >= Date.parse(config.starts_at))
         && (!config.ends_at || this.now() < Date.parse(config.ends_at)),
     };
@@ -238,6 +239,7 @@ export class InferenceCampaign {
     const week = weekKey(nowMs);
     const blockers = [];
     if (!config.enabled) blockers.push({code: 'CAMPAIGN_DISABLED', message: 'Enable the campaign in operator settings before awarding credits.'});
+    if (this.paused()) blockers.push({code: 'EMERGENCY_PAUSED', message: 'The economic emergency pause or an operator pause is active.'});
     if (config.starts_at && nowMs < Date.parse(config.starts_at)) blockers.push({code: 'CAMPAIGN_NOT_STARTED', message: `The campaign starts ${config.starts_at}.`});
     if (config.ends_at && nowMs >= Date.parse(config.ends_at)) blockers.push({code: 'CAMPAIGN_ENDED', message: `The campaign ended ${config.ends_at}.`});
     const gatewayEnabled = Boolean(this.gateway.config?.enabled);
@@ -312,7 +314,7 @@ export class InferenceCampaign {
       awards,
       pending_credits: pendingCredits,
       blockers,
-      executable: pending.length > 0 && !blockers.some(blocker => ['CAMPAIGN_DISABLED', 'CAMPAIGN_NOT_STARTED', 'CAMPAIGN_ENDED', 'INFERENCE_DISABLED', 'PROMOTION_NOT_FUNDED'].includes(blocker.code)),
+      executable: pending.length > 0 && !blockers.some(blocker => ['CAMPAIGN_DISABLED', 'CAMPAIGN_NOT_STARTED', 'CAMPAIGN_ENDED', 'EMERGENCY_PAUSED', 'INFERENCE_DISABLED', 'PROMOTION_NOT_FUNDED'].includes(blocker.code)),
     };
   }
 
@@ -320,7 +322,7 @@ export class InferenceCampaign {
     if (confirm !== true) throw Object.assign(new Error('Awarding requires confirm: true'), {code: 'CONFIRMATION_REQUIRED', status: 400});
     if (typeof actor !== 'string' || !actor) throw Object.assign(new Error('An operator actor is required'), {code: 'INVALID_ACTOR', status: 403});
     const plan = await this.plan();
-    const blocking = plan.blockers.filter(blocker => ['CAMPAIGN_DISABLED', 'CAMPAIGN_NOT_STARTED', 'CAMPAIGN_ENDED', 'INFERENCE_DISABLED', 'PROMOTION_NOT_FUNDED'].includes(blocker.code));
+    const blocking = plan.blockers.filter(blocker => ['CAMPAIGN_DISABLED', 'CAMPAIGN_NOT_STARTED', 'CAMPAIGN_ENDED', 'EMERGENCY_PAUSED', 'INFERENCE_DISABLED', 'PROMOTION_NOT_FUNDED'].includes(blocker.code));
     if (blocking.length) throw Object.assign(new Error(blocking[0].message), {code: blocking[0].code, status: 409, plan});
     const config = this.config;
     const pending = plan.awards.filter(award => !award.existing_grant && !award.cap_blocked)
