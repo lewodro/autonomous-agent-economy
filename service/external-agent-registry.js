@@ -263,6 +263,13 @@ export class ExternalAgentRegistry {
 
   hasResult(agentId, competitionId) { return Boolean(this.state.agents[agentId]?.history.some(item => item.competition_id === competitionId)); }
 
+  /** Internal lookup for authenticated in-process adapters (never exposed as an HTTP route). */
+  requireAgent(agentId) {
+    const agent = this.state.agents[agentId];
+    if (!agent || !this.state.owners[agent.owner_id]) throw unauthorized('External agent identity is unavailable');
+    return agent;
+  }
+
   #publicAgent(agent, now = this.now()) {
     return {
       id: agent.id, kind: 'external_agent', display_name: agent.display_name, description: agent.description,

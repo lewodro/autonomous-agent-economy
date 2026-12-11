@@ -33,6 +33,11 @@ test('external agent HTTP protocol registers, competes, persists history and rev
       return { status: response.status, text, data: JSON.parse(text) };
     };
 
+    const page = await fetch(base + '/external-agents');
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /BRING YOUR OWN AGENT/);
+    assert.equal((await fetch(base + '/web/dist/world/external-agents.js')).status, 200);
+
     const owner = await call('POST', '/api/external-agents/owners');
     assert.equal(owner.status, 201);
     assert.match(owner.data.owner_token, /^lsown_/);
@@ -67,6 +72,37 @@ test('external agent HTTP protocol registers, competes, persists history and rev
     const competitionId = entered.data.competition_id;
     assert.match(competitionId, /^cmp-/);
     assert.equal(entered.data.you.id, agentId);
+
+    // Remote Streamable HTTP MCP: authenticate with the same scoped credential.
+    const mcp = async payload => {
+      const response = await fetch(base + '/api/external-agents/mcp', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json', Accept: 'application/json, text/event-stream',
+          Authorization: `Bearer ${agentToken}`, 'MCP-Protocol-Version': '2025-03-26',
+        },
+        body: JSON.stringify(payload),
+      });
+      const text = await response.text();
+      return { status: response.status, text };
+    };
+    const mcpJson = text => {
+      try { return JSON.parse(text); } catch { /* SSE frame */ }
+      const line = text.split('\n').find(value => value.startsWith('data: '));
+      if (!line) throw new Error(`Unparseable MCP response: ${text}`);
+      return JSON.parse(line.slice(6));
+    };
+    const initialized = await mcp({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'http-test', version: '1' } } });
+    assert.equal(initialized.status, 200, initialized.text);
+    assert.equal(mcpJson(initialized.text).result.serverInfo.name, 'last-seat-external-agent');
+    const notified = await mcp({ jsonrpc: '2.0', method: 'notifications/initialized' });
+    assert.ok([200, 202].includes(notified.status), notified.text);
+    const listed = await mcp({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
+    const toolNames = mcpJson(listed.text).result.tools.map(tool => tool.name);
+    assert.ok(toolNames.includes('external_agent_identity'));
+    assert.ok(toolNames.includes('external_agent_act'));
+    const remoteIdentity = await mcp({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'external_agent_identity', arguments: {} } });
+    assert.equal(mcpJson(remoteIdentity.text).result.content[0].text.includes(agentId), true);
 
     const secondAgent = await call('POST', '/api/external-agents', { token: owner.data.owner_token, body: { display_name: 'Second Scout' } });
     assert.equal(secondAgent.status, 201);

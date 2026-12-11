@@ -7,6 +7,8 @@ import { constants } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { randomUUID, randomInt, timingSafeEqual } from 'node:crypto';
 import { Core } from './service/core.js';
 import { MatchRuntime } from './service/runtime.js';
@@ -44,6 +46,7 @@ import { WorldStore } from './service/world-store.js';
 import { DurableStateDatabase } from './service/durable-state.js';
 import { ExternalAgentRegistry } from './service/external-agent-registry.js';
 import { ExternalCompetitionService } from './service/external-competitions.js';
+import { createExternalAgentMcpHandler, EXTERNAL_MCP_PATH, EXTERNAL_MCP_MAX_BODY } from './service/external-agent-mcp.js';
 import { createClerkVerifier, accountCookie, clearAccountCookie, accountSession } from './service/world-identity.js';
 import { TreasuryLedger } from './service/treasury.js';
 import { readPayoutConfig } from './service/payout-config.js';
@@ -165,6 +168,10 @@ const externalCompetitionStore=new WorldStore({pool:sharedDatabasePool,directory
 const externalAgents=new ExternalAgentRegistry({store:externalAgentStore});
 const externalCompetitions=new ExternalCompetitionService({
   registry:externalAgents,store:externalCompetitionStore,core,runtime,createSession,persistReplay:persist,
+  onError:error=>console.error(JSON.stringify(error)),
+});
+const externalAgentMcp=createExternalAgentMcpHandler({
+  registry:externalAgents,competitions:externalCompetitions,
   onError:error=>console.error(JSON.stringify(error)),
 });
 const externalOwnerBootstrapEnabled=!production||process.env.EXTERNAL_AGENTS_ALLOW_LOCAL_OWNER==='1';
@@ -528,6 +535,31 @@ function externalAgentError(error) {
   const code = typeof error?.code === 'string' ? error.code : 'EXTERNAL_AGENT_ERROR';
   return { status, body: { error: status >= 500 ? 'Service temporarily unavailable' : error?.message || 'Request rejected', code } };
 }
+const HOP_BY_HOP = new Set(['connection','keep-alive','proxy-authenticate','proxy-authorization','te','trailer','transfer-encoding','upgrade']);
+async function webRequestFromNode(req, maxBytes) {
+  const chunks = []; let length = 0;
+  if (!['GET', 'HEAD'].includes(req.method)) {
+    for await (const chunk of req) {
+      length += chunk.length;
+      if (length > maxBytes) throw Object.assign(new Error('Request exceeds the supported size'), { status: 413, code: 'REQUEST_TOO_LARGE' });
+      chunks.push(chunk);
+    }
+  }
+  const headers = new Headers();
+  for (const [key, value] of Object.entries(req.headers)) {
+    if (value === undefined || HOP_BY_HOP.has(key) || key === 'host' || key === 'content-length') continue;
+    headers.set(key, Array.isArray(value) ? value.join(', ') : String(value));
+  }
+  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  return new Request(url, { method: req.method, headers, ...(chunks.length ? { body: Buffer.concat(chunks) } : {}) });
+}
+async function writeWebResponse(res, response) {
+  const headers = {};
+  for (const [key, value] of response.headers) if (!HOP_BY_HOP.has(key)) headers[key] = value;
+  res.writeHead(response.status, headers);
+  if (!response.body) return res.end();
+  await pipeline(Readable.fromWeb(response.body), res);
+}
 /**
  * Headless external-agent surface. It exposes identity, scoped credentials and
  * one bounded exhibition competition over the existing Rust arena. It never
@@ -543,6 +575,19 @@ async function handleExternalAgentRoutes(req, res, route) {
   const rateKey = accountKey || (authorization ? `credential:${String(authorization).slice(7, 27)}` : `address:${req.socket.remoteAddress || 'unknown'}`);
   if (!externalAgentCommands.allow(rateKey)) return send(429, {error: 'External agent requests are temporarily limited', code: 'EXTERNAL_AGENT_RATE_LIMITED'});
   try {
+    if (route === EXTERNAL_MCP_PATH) {
+      if (!['POST', 'GET', 'DELETE'].includes(req.method)) return send(405, { error: 'Method not allowed' });
+      // Re-authenticate every MCP request so revocation and quotas apply to an
+      // existing connection, not only to the first handshake.
+      const { agent, credential } = externalAgents.authenticate(authorization);
+      const request = await webRequestFromNode(req, EXTERNAL_MCP_MAX_BODY);
+      const response = await externalAgentMcp.fetch(request, {
+        authInfo: { token: credential.id, clientId: agent.id, scopes: [...credential.scopes], extra: { agent_id: agent.id } },
+      });
+      try { await writeWebResponse(res, response); }
+      catch (error) { if (!res.headersSent) throw error; res.destroy(error); }
+      return true;
+    }
     if (route === '/api/external-agents' || route === '/api/external-agents/') {
       if (req.method === 'GET') return send(200, { agents: externalAgents.publicAgents() });
       if (req.method !== 'POST') return send(405, { error: 'Method not allowed' });
@@ -1889,9 +1934,9 @@ const server = http.createServer(async (req, res) => {
     }
     if (route.startsWith('/api/')) return json(res, 404, { error: 'Route or local session not found' });
     if (req.method !== 'GET') return json(res, 405, { error: 'Method not allowed' });
-    const pathname = decodeURIComponent(route), page = pathname === '/' ? '/world/index.html' : ['/home','/home/','/landing','/landing/'].includes(pathname) ? '/index.html' : ['/world','/world/','/labs/world'].includes(pathname) ? '/world/index.html' : ['/status','/status/'].includes(pathname) ? '/world/status.html' : ['/treasury','/treasury/'].includes(pathname) ? '/world/treasury.html' : ['/blockchain-house','/blockchain-house/'].includes(pathname) ? '/world/blockchain-house.html' : ['/blockchain-house/research','/blockchain-house/research/'].includes(pathname) ? '/world/blockchain-house-research.html' : ['/market-research','/market-research/'].includes(pathname) ? '/world/market-research.html' : ['/compound','/compound/'].includes(pathname) ? '/world/compound.html' : ['/arena','/arena/','/arena/survival/survival-main'].includes(pathname) ? '/world/arena.html' : ['/private-arena','/private-arena/'].includes(pathname) ? '/world/private-arena.html' : pathname === '/cave' ? '/world/cave.html' : pathname === '/snow' ? '/world/snow.html' : /^\/duel\/duel-[a-f0-9-]{36}$/.test(pathname) ? '/world/duel.html' : pathname === '/rps' || /^\/arena\/(rps\/rps-[12]|tictactoe\/ttt-[12])$/.test(pathname) ? '/legacy/index.html' : ['/post', '/post/'].includes(pathname) ? '/post/index.html' : pathname;
+    const pathname = decodeURIComponent(route), page = pathname === '/' ? '/world/index.html' : ['/home','/home/','/landing','/landing/'].includes(pathname) ? '/index.html' : ['/world','/world/','/labs/world'].includes(pathname) ? '/world/index.html' : ['/status','/status/'].includes(pathname) ? '/world/status.html' : ['/treasury','/treasury/'].includes(pathname) ? '/world/treasury.html' : ['/blockchain-house','/blockchain-house/'].includes(pathname) ? '/world/blockchain-house.html' : ['/blockchain-house/research','/blockchain-house/research/'].includes(pathname) ? '/world/blockchain-house-research.html' : ['/market-research','/market-research/'].includes(pathname) ? '/world/market-research.html' : ['/compound','/compound/'].includes(pathname) ? '/world/compound.html' : ['/arena','/arena/','/arena/survival/survival-main'].includes(pathname) ? '/world/arena.html' : ['/private-arena','/private-arena/'].includes(pathname) ? '/world/private-arena.html' : ['/external-agents','/external-agents/'].includes(pathname) ? '/world/external-agents.html' : pathname === '/cave' ? '/world/cave.html' : pathname === '/snow' ? '/world/snow.html' : /^\/duel\/duel-[a-f0-9-]{36}$/.test(pathname) ? '/world/duel.html' : pathname === '/rps' || /^\/arena\/(rps\/rps-[12]|tictactoe\/ttt-[12])$/.test(pathname) ? '/legacy/index.html' : ['/post', '/post/'].includes(pathname) ? '/post/index.html' : pathname;
     const target = path.resolve(root, `.${page}`), relative = path.relative(root, target);
-    if (relative.startsWith('..') || !/^(index\.html|operator-payouts\.html|operator-rewards\.html|styles\.css|(entry|motion)\.(css|js)|legacy\/(index\.html|styles.css|script\.js)|post\/(index\.html|styles.css|devlog.js|devlog.json)|world\/(index\.html|arena.html|private-arena.html|compound.html|treasury.html|inference.html|blockchain-house.html|blockchain-house-research.html|market-research.html|duel.html|cave.html|snow.html|status.html|styles.css)|src\/[\w-]+\.js|web\/dist\/(world\/)?[\w-]+\.js|(favicon\.ico|site\.webmanifest|robots\.txt|assets\/branding\/[\w.-]+\.(png|ico))|assets\/(agents|sprites-agent)\/[\w-]+\.png|assets\/aae_avatar_kit\/(avatar-manifest\.json|layers\/(body|hair|outfits|accessories)\/[\w-]+\.png)|assets\/avatars\/(index\.json|clean\/(starter|ember|atlas|nova|echo)(_preview)?\.png))$/.test(relative)) { res.writeHead(404).end('Not found'); return; }
+    if (relative.startsWith('..') || !/^(index\.html|operator-payouts\.html|operator-rewards\.html|styles\.css|(entry|motion)\.(css|js)|legacy\/(index\.html|styles.css|script\.js)|post\/(index\.html|styles.css|devlog.js|devlog.json)|world\/(index\.html|arena.html|private-arena.html|external-agents.html|compound.html|treasury.html|inference.html|blockchain-house.html|blockchain-house-research.html|market-research.html|duel.html|cave.html|snow.html|status.html|styles.css)|src\/[\w-]+\.js|web\/dist\/(world\/)?[\w-]+\.js|(favicon\.ico|site\.webmanifest|robots\.txt|assets\/branding\/[\w.-]+\.(png|ico))|assets\/(agents|sprites-agent)\/[\w-]+\.png|assets\/aae_avatar_kit\/(avatar-manifest\.json|layers\/(body|hair|outfits|accessories)\/[\w-]+\.png)|assets\/avatars\/(index\.json|clean\/(starter|ember|atlas|nova|echo)(_preview)?\.png))$/.test(relative)) { res.writeHead(404).end('Not found'); return; }
     const bytes = await readFile(target);res.writeHead(200, { 'Content-Type': types[path.extname(target)] || 'application/octet-stream', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' }).end(bytes);
   } catch (error) {
     const {status,code,error:safeMessage}=publicRequestError(error,{production});
@@ -2003,7 +2048,7 @@ async function shutdown(signal){
     const httpDrained=new Promise(resolve=>server.close(resolve));
     server.closeIdleConnections?.();
     let timeout;
-    const drained=Promise.allSettled([httpDrained,worldPresence.close(),roomSpectators.close(),arenaRooms.close(),arenaSurvival.close(),privateArena.close(),compoundGame.close(),worldEconomy.close(),worldFarm.close(),marketResearch.close(),perpPaper.close(),treasury.close(),funded.close()]).then(async()=>{await arenaCumulativeStore.close();await gameplayStore.close();await progressStore.close();await socialStore.close();await eventsStore.close();await externalAgentStore.close();await externalCompetitionStore.close();await durableDatabase.close();await sharedDatabasePool?.end();return true;});
+    const drained=Promise.allSettled([httpDrained,worldPresence.close(),roomSpectators.close(),arenaRooms.close(),arenaSurvival.close(),privateArena.close(),compoundGame.close(),worldEconomy.close(),worldFarm.close(),marketResearch.close(),perpPaper.close(),treasury.close(),funded.close(),externalAgentMcp.close()]).then(async()=>{await arenaCumulativeStore.close();await gameplayStore.close();await progressStore.close();await socialStore.close();await eventsStore.close();await externalAgentStore.close();await externalCompetitionStore.close();await durableDatabase.close();await sharedDatabasePool?.end();return true;});
     const completed=await Promise.race([drained,new Promise(resolve=>{timeout=setTimeout(()=>resolve(false),10_000);})]);
     clearTimeout(timeout);
     if(!completed){
