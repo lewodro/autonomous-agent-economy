@@ -15,7 +15,7 @@ const TABLE = 'world_state';
  * outlive retained match checkpoints, such as cumulative arena statistics.
  */
 export class WorldStore {
-  constructor({ directory, databaseUrl = null, logger = console, rowId = 'main', fileName = 'world-farm.json', continueAfterWriteFailure = false } = {}) {
+  constructor({ directory, databaseUrl = null, pool = null, logger = console, rowId = 'main', fileName = 'world-farm.json', continueAfterWriteFailure = false } = {}) {
     this.directory = directory;
     this.databaseUrl = databaseUrl;
     this.logger = logger;
@@ -23,27 +23,33 @@ export class WorldStore {
     this.mode = databaseUrl ? 'postgres' : 'json';
     this.file = path.join(directory, fileName);
     this.continueAfterWriteFailure = continueAfterWriteFailure;
-    this.pool = null;
+    // A caller may share one bounded pool across many documents. Only the
+    // pool's creator ends it; a store never closes a borrowed connection pool.
+    this.pool = pool;
+    this.ownsPool = false;
     this.queue = Promise.resolve();
     this.revision = null;
   }
 
   async open() {
     if (this.mode === 'postgres') {
-      let pg;
-      try { pg = await import('pg'); } catch { throw new Error('DATABASE_URL is set but the pg package is not installed. Run npm install.'); }
-      const Pool = pg.Pool || pg.default?.Pool;
-      if (!Pool) throw new Error('The pg package does not export a Pool.');
-      this.pool = new Pool({
-        connectionString: this.databaseUrl,
-        max: 4,
-        idleTimeoutMillis: 30_000,
-        connectionTimeoutMillis: 10_000,
-        ssl: /sslmode=require|render\.com/.test(this.databaseUrl) ? { rejectUnauthorized: false } : undefined,
-      });
-      // pg emits errors from idle clients on the Pool. Without a listener,
-      // a database restart or terminated idle connection crashes Node.
-      this.pool.on('error', error => this.logger?.error?.(JSON.stringify({event: 'world_store_idle_client_error', rowId: this.rowId, code: error?.code || error?.name || 'UNKNOWN'})));
+      if (!this.pool) {
+        let pg;
+        try { pg = await import('pg'); } catch { throw new Error('DATABASE_URL is set but the pg package is not installed. Run npm install.'); }
+        const Pool = pg.Pool || pg.default?.Pool;
+        if (!Pool) throw new Error('The pg package does not export a Pool.');
+        this.pool = new Pool({
+          connectionString: this.databaseUrl,
+          max: 4,
+          idleTimeoutMillis: 30_000,
+          connectionTimeoutMillis: 10_000,
+          ssl: /sslmode=require|render\.com/.test(this.databaseUrl) ? { rejectUnauthorized: false } : undefined,
+        });
+        this.ownsPool = true;
+        // pg emits errors from idle clients on the Pool. Without a listener,
+        // a database restart or terminated idle connection crashes Node.
+        this.pool.on('error', error => this.logger?.error?.(JSON.stringify({event: 'world_store_idle_client_error', rowId: this.rowId, code: error?.code || error?.name || 'UNKNOWN'})));
+      }
       await this.pool.query(`create table if not exists ${TABLE} (
         id text primary key,
         state jsonb not null,
@@ -174,6 +180,6 @@ export class WorldStore {
 
   async close() {
     try { await this.queue; } catch { /* reported by the caller that triggered the write */ }
-    if (this.pool) await this.pool.end();
+    if (this.pool && this.ownsPool) await this.pool.end();
   }
 }

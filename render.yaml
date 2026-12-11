@@ -13,6 +13,10 @@ services:
         fromDatabase:
           name: lastseat-db
           property: connectionString
+      # One bounded pool is shared by every Postgres-backed document. Lower
+      # this if the database plan's connection limit is smaller.
+      - key: DATABASE_POOL_MAX
+        value: "8"
       - key: CLERK_PUBLISHABLE_KEY
         sync: false
       - key: WORLD_PUBLIC_DOMAIN

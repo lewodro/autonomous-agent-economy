@@ -91,7 +91,27 @@ const walletVerificationDomain=process.env.WORLD_PUBLIC_DOMAIN||(production?'las
 const fundedApiEnabled=!production||process.env.ECONOMY_LAB==='1'||publicDevnet;
 const directory = path.resolve(process.env.MATCHES_DIR || path.join(root,'matches'));
 const productionStorage = await ensureProductionStorage(directory, { production, databaseUrl:process.env.DATABASE_URL||null });
-const durableDatabase=new DurableStateDatabase({directory:path.join(directory,'durable'),databaseUrl:process.env.DATABASE_URL||null});
+
+// One bounded pool for every Postgres-backed document. Fourteen independent
+// pools (each up to four clients) could exhaust the database's connection
+// limit during startup or a rolling deploy, which surfaces as ECONNREFUSED
+// in background services.
+const sharedDatabasePool = await (async () => {
+  const databaseUrl = process.env.DATABASE_URL;
+  if (!databaseUrl) return null;
+  const pg = await import('pg');
+  const Pool = pg.Pool || pg.default?.Pool;
+  if (!Pool) throw new Error('The pg package does not export a Pool.');
+  const max = Math.max(1, Math.min(100, Number(process.env.DATABASE_POOL_MAX) || 8));
+  const pool = new Pool({
+    connectionString: databaseUrl, max,
+    idleTimeoutMillis: 30_000, connectionTimeoutMillis: 10_000,
+    ssl: /sslmode=require|render\.com/.test(databaseUrl) ? { rejectUnauthorized: false } : undefined,
+  });
+  pool.on('error', error => console.error(JSON.stringify({event: 'database_pool_idle_client_error', code: error?.code || error?.name || 'UNKNOWN'})));
+  return pool;
+})();
+const durableDatabase=new DurableStateDatabase({directory:path.join(directory,'durable'),databaseUrl:process.env.DATABASE_URL||null,pool:sharedDatabasePool});
 const replayArchive=new ReplayArchive(directory,{collection:durableDatabase.collection('replays',{directory,maxRecords:1000,maxBytes:32_000_000,legacyIdPattern:/^seat-[a-f0-9]{64}$/})});
 const sessionStore=new SessionStore(path.join(directory,'sessions'),{collection:durableDatabase.collection('experiment-sessions',{directory:path.join(directory,'sessions'),maxRecords:100,maxBytes:32_000_000,legacyIdPattern:/^[a-f0-9-]{36}$/})});
 const core = new Core(), runtime = new MatchRuntime(sessionStore), sessions = new Map();
@@ -111,15 +131,15 @@ const compoundCommands=new SlidingWindowLimiter({limit:1200,windowMs:60_000});
 const compoundInputs=new SlidingWindowLimiter({limit:12_000,windowMs:60_000});
 const worldEconomyCommands=new SlidingWindowLimiter({limit:240,windowMs:60_000});
 const inferenceCommands=new SlidingWindowLimiter({limit:30,windowMs:60_000});
-const arenaCumulativeStore=new WorldStore({directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'arena-stats',fileName:'arena-stats.json',continueAfterWriteFailure:true});
+const arenaCumulativeStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'arena-stats',fileName:'arena-stats.json',continueAfterWriteFailure:true});
 const arenaCumulative=new ArenaCumulativeStats(arenaCumulativeStore);
-const gameplayStore=new WorldStore({directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'gameplay',fileName:'gameplay.json'});
+const gameplayStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'gameplay',fileName:'gameplay.json'});
 const gameplayProfile=new GameplayProfile(gameplayStore);
-const progressStore=new WorldStore({directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'gameplay-progress',fileName:'gameplay-progress.json'});
+const progressStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'gameplay-progress',fileName:'gameplay-progress.json'});
 const gameplayProgress=new GameplayProgress(progressStore);
-const socialStore=new WorldStore({directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'social',fileName:'social.json'});
+const socialStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'social',fileName:'social.json'});
 const socialWorld=new SocialWorld(socialStore);
-const eventsStore=new WorldStore({directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'world-events',fileName:'world-events.json'});
+const eventsStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'world-events',fileName:'world-events.json'});
 const worldEvents=new WorldEvents(eventsStore);
 const arenaRooms=new ArenaRoomPool(path.join(directory,'arena'),{onMatch:()=>recordArenaMatches(),collection:durableDatabase.collection('arena-rooms',{directory:path.join(directory,'arena'),maxRecords:4,maxBytes:32_000_000})});
 const arenaSurvival=new ArenaSurvivalService(core,path.join(directory,'arena'),{profiles:()=>arenaRooms.profiles(),onMatch:()=>recordSurvivalMatches(),checkpointTicks:30,collection:durableDatabase.collection('arena-survival',{directory:path.join(directory,'arena'),maxRecords:1,maxBytes:16_000_000})});
@@ -132,7 +152,7 @@ function mergedArenaProfiles(){return arenaCumulative.applyProfiles(arenaSurviva
 function accumulatedArenaStatistics(){return arenaCumulative.statistics(arenaSurvival.statistics(arenaRooms.statistics()),mergedArenaProfiles());}
 const privateArena=new PrivateArenaManager(core,path.join(directory,'private-arena'),{durableDatabase});
 const compoundGame=new CompoundGame(path.join(directory,'compound'),{profiles:()=>arenaRooms.profiles(),historyCollection:durableDatabase.collection('compound-history',{directory:path.join(directory,'compound'),maxRecords:1,maxBytes:32_000_000})});
-const worldEconomyStore=new WorldStore({directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'world-economy',fileName:'world-economy.json'});
+const worldEconomyStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'world-economy',fileName:'world-economy.json'});
 const worldEconomy=new WorldEconomy(path.join(directory,'world-economy'),{
   treasuryAddress:process.env.WORLD_TREASURY_ADDRESS||null,
   payoutsEnabled:false,
@@ -140,25 +160,25 @@ const worldEconomy=new WorldEconomy(path.join(directory,'world-economy'),{
   store:worldEconomyStore,
 });
 const worldTable=new TableSession(path.join(directory,'world'));
-const externalAgentStore=new WorldStore({directory:path.join(directory,'external-agents'),databaseUrl:process.env.DATABASE_URL||null,rowId:'external-agents',fileName:'external-agents.json'});
-const externalCompetitionStore=new WorldStore({directory:path.join(directory,'external-agents'),databaseUrl:process.env.DATABASE_URL||null,rowId:'external-competitions',fileName:'external-competitions.json'});
+const externalAgentStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(directory,'external-agents'),databaseUrl:process.env.DATABASE_URL||null,rowId:'external-agents',fileName:'external-agents.json'});
+const externalCompetitionStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(directory,'external-agents'),databaseUrl:process.env.DATABASE_URL||null,rowId:'external-competitions',fileName:'external-competitions.json'});
 const externalAgents=new ExternalAgentRegistry({store:externalAgentStore});
 const externalCompetitions=new ExternalCompetitionService({
   registry:externalAgents,store:externalCompetitionStore,core,runtime,createSession,persistReplay:persist,
   onError:error=>console.error(JSON.stringify(error)),
 });
 const externalOwnerBootstrapEnabled=!production||process.env.EXTERNAL_AGENTS_ALLOW_LOCAL_OWNER==='1';
-const worldStore=new WorldStore({directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null});
+const worldStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null});
 const revenueLedger=new RevenueLedger({store:worldStore});
-const treasuryStore=new WorldStore({directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'treasury-ledger',fileName:'treasury-ledger.json'});
+const treasuryStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'treasury-ledger',fileName:'treasury-ledger.json'});
 const treasury=new TreasuryLedger(treasuryStore,{
   address:process.env.WORLD_TREASURY_ADDRESS||null,
   network:process.env.SOLANA_NETWORK||null,
   payoutsEnabled:process.env.WORLD_SOL_PAYOUTS_ENABLED==='1',
 });
-const marketResearchStore=new WorldStore({directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'market-research',fileName:'market-research.json'});
-const marketSpendStore=new WorldStore({directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'market-inference-spend',fileName:'market-inference-spend.json'});
-const perpPaperStore=new WorldStore({directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'perp-paper',fileName:'perp-paper.json'});
+const marketResearchStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'market-research',fileName:'market-research.json'});
+const marketSpendStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'market-inference-spend',fileName:'market-inference-spend.json'});
+const perpPaperStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'perp-paper',fileName:'perp-paper.json'});
 const perpPaper=new PerpPaperLedger({store:perpPaperStore,enabled:process.env.MARKET_PERP_PAPER_ENABLED==='1'});
 const marketDataClient=new JupiterMarketDataClient({apiKey:process.env.JUPITER_PREDICTION_API_KEY||''});
 const marketResearch=new MarketResearchService({
@@ -1605,7 +1625,7 @@ const server = http.createServer(async (req, res) => {
         commit:releaseCommit,startup_phase:startupPhase,
         started_at:new Date(Date.now()-Math.round(process.uptime()*1000)).toISOString(),uptime_seconds:Math.round(process.uptime()),
         components,
-        database:{mode:worldStore.mode,row_id:worldStore.rowId,revision:worldStore.revision,last_writer_conflict:worldStoreConflict},
+        database:{mode:worldStore.mode,row_id:worldStore.rowId,revision:worldStore.revision,last_writer_conflict:worldStoreConflict,pool:sharedDatabasePool?{max:sharedDatabasePool.options?.max??null,total:sharedDatabasePool.totalCount,idle:sharedDatabasePool.idleCount,waiting:sharedDatabasePool.waitingCount}:null},
         market_research:marketDiag,
         spending:{research:marketDiag.spend,campaign:{enabled:campaignConfig.enabled,granted_credits:campaign.granted_credits,remaining_credits:campaign.remaining_credits,budget_credits:campaignConfig.budget_credits}},
         recovery:'See docs/operations/production-recovery.md. Do not reset production data.',
@@ -1983,7 +2003,7 @@ async function shutdown(signal){
     const httpDrained=new Promise(resolve=>server.close(resolve));
     server.closeIdleConnections?.();
     let timeout;
-    const drained=Promise.allSettled([httpDrained,worldPresence.close(),roomSpectators.close(),arenaRooms.close(),arenaSurvival.close(),privateArena.close(),compoundGame.close(),worldEconomy.close(),worldFarm.close(),marketResearch.close(),perpPaper.close(),treasury.close(),funded.close()]).then(async()=>{await arenaCumulativeStore.close();await gameplayStore.close();await progressStore.close();await socialStore.close();await eventsStore.close();await externalAgentStore.close();await externalCompetitionStore.close();await durableDatabase.close();return true;});
+    const drained=Promise.allSettled([httpDrained,worldPresence.close(),roomSpectators.close(),arenaRooms.close(),arenaSurvival.close(),privateArena.close(),compoundGame.close(),worldEconomy.close(),worldFarm.close(),marketResearch.close(),perpPaper.close(),treasury.close(),funded.close()]).then(async()=>{await arenaCumulativeStore.close();await gameplayStore.close();await progressStore.close();await socialStore.close();await eventsStore.close();await externalAgentStore.close();await externalCompetitionStore.close();await durableDatabase.close();await sharedDatabasePool?.end();return true;});
     const completed=await Promise.race([drained,new Promise(resolve=>{timeout=setTimeout(()=>resolve(false),10_000);})]);
     clearTimeout(timeout);
     if(!completed){
