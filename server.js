@@ -18,7 +18,7 @@ import { MatchEventStream } from './service/event-stream.js';
 import { authorizeRequest } from './service/http-policy.js';
 import { validateDeploymentConfig } from './service/deployment-config.js';
 import { hostCookie, hasHostCookie } from './service/host-auth.js';
-import { SlidingWindowLimiter } from './service/rate-limit.js';
+import { SlidingWindowLimiter, KeyedSlidingWindowLimiter } from './service/rate-limit.js';
 import { ArenaRoomPool } from './service/arena-rooms.js';
 import { ArenaCumulativeStats } from './service/arena-stats.js';
 import { GameplayProfile } from './service/gameplay-profile.js';
@@ -295,6 +295,7 @@ async function settleProgressScouting(){
 /* ----------------------------- Social World ----------------------------- */
 const socialCommands=new SlidingWindowLimiter({limit:90,windowMs:60_000});
 const socialFriendCommands=new SlidingWindowLimiter({limit:40,windowMs:60_000});
+const externalAgentCommands=new KeyedSlidingWindowLimiter({limit:120,windowMs:60_000});
 const eventCommands=new SlidingWindowLimiter({limit:30,windowMs:60_000});
 function socialOnlineCounts(){return socialWorld.onlineCounts(worldPresence,'main');}
 function socialOnlineRefs(){
@@ -517,6 +518,10 @@ async function handleExternalAgentRoutes(req, res, route) {
   const send = (status, data, headers = {}) => { json(res, status, data, headers); return true; };
   const accountKey = accountSession(req);
   const authorization = req.headers.authorization || null;
+  // One key per owner/credential (or client address for anonymous bootstrap)
+  // keeps identity creation, credentials and competition actions bounded.
+  const rateKey = accountKey || (authorization ? `credential:${String(authorization).slice(7, 27)}` : `address:${req.socket.remoteAddress || 'unknown'}`);
+  if (!externalAgentCommands.allow(rateKey)) return send(429, {error: 'External agent requests are temporarily limited', code: 'EXTERNAL_AGENT_RATE_LIMITED'});
   try {
     if (route === '/api/external-agents' || route === '/api/external-agents/') {
       if (req.method === 'GET') return send(200, { agents: externalAgents.publicAgents() });

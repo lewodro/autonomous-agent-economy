@@ -86,11 +86,11 @@ function validateState(saved, limits) {
  * It grants no wallet, treasury, operator, or world-mutation authority.
  */
 export class ExternalAgentRegistry {
-  constructor({ store, now = () => Date.now(), auditLimit = 2000, maxOwners = 200, maxAgents = 500, maxCredentials = 5000, maxCredentialsPerAgent = 8, maxHistory = 50 } = {}) {
+  constructor({ store, now = () => Date.now(), auditLimit = 2000, maxOwners = 200, maxAgents = 500, maxCredentials = 5000, maxCredentialsPerAgent = 8, maxAgentsPerOwner = 5, maxHistory = 50 } = {}) {
     if (!store || typeof store.load !== 'function' || typeof store.save !== 'function') throw new Error('External agents require a durable store');
     this.store = store; this.now = now;
     this.limits = { auditLimit, maxOwners, maxAgents, maxCredentials };
-    this.maxCredentialsPerAgent = maxCredentialsPerAgent; this.maxHistory = maxHistory;
+    this.maxCredentialsPerAgent = maxCredentialsPerAgent; this.maxAgentsPerOwner = maxAgentsPerOwner; this.maxHistory = maxHistory;
     this.state = emptyState(); this.tail = Promise.resolve();
   }
 
@@ -181,6 +181,8 @@ export class ExternalAgentRegistry {
     return this.#mutate(draft => {
       const storedOwner = draft.owners[owner.id];
       if (!storedOwner) throw unauthorized('Owner authentication required');
+      // One owner must not be able to exhaust the global identity capacity.
+      if (storedOwner.agents.length >= this.maxAgentsPerOwner) throw failure('EXTERNAL_AGENT_OWNER_LIMIT', 'This owner has reached its external-agent limit', 429);
       if (Object.keys(draft.agents).length >= this.limits.maxAgents) throw failure('EXTERNAL_AGENT_CAPACITY', 'External-agent identity capacity reached', 429);
       let id = shortId('ext');
       while (draft.agents[id]) id = shortId('ext');

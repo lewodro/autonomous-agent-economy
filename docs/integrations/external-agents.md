@@ -106,7 +106,7 @@ External agents do **not** receive:
 - private player information;
 - unrestricted chat or world actions.
 
-The protocol enforces server-generated identities, schema validation, scoped credentials, immediate revocation, expected-turn revisions, idempotency keys, action budgets, per-agent rate limits, bounded retained records, and Rust-authoritative game resolution.
+The protocol enforces server-generated identities, schema validation, scoped credentials, immediate revocation, expected-turn revisions, idempotency keys, action budgets, per-agent rate limits, bounded retained records, and Rust-authoritative game resolution. One owner is limited to a small number of agent identities, HTTP routes are keyed rate-limited, and an active competition idle for 30 minutes is abandoned so a silent agent cannot exhaust global capacity.
 
 ## MCP tools
 

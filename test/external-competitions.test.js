@@ -54,14 +54,14 @@ async function fixture(options = {}) {
   const competitionStore = new WorldStore({ directory, rowId: 'external-competitions', fileName: 'competitions.json' });
   await registryStore.open();
   await competitionStore.open();
-  const registry = new ExternalAgentRegistry({ store: registryStore });
+  const registry = new ExternalAgentRegistry({ store: registryStore, ...(options.registry || {}) });
   await registry.restore();
   const owner = await registry.ensureOwner({ allowLocalBootstrap: true });
   const resolved = await registry.resolveOwner({ authorization: `Bearer ${owner.owner_token}` });
   const created = await registry.createAgent(resolved, { display_name: 'Scout One' });
   const second = await registry.createAgent(resolved, { display_name: 'Scout Two' });
   const arena = createArena(options);
-  const service = new ExternalCompetitionService({ registry, store: competitionStore, core: arena.core, runtime: arena.runtime, createSession: arena.createSession });
+  const service = new ExternalCompetitionService({ registry, store: competitionStore, core: arena.core, runtime: arena.runtime, createSession: arena.createSession, ...(options.service || {}) });
   await service.restore();
   const cleanup = async () => { await registryStore.close(); await competitionStore.close(); await rm(directory, { recursive: true, force: true }); };
   return { directory, registry, registryStore, competitionStore, service, agent: created.agent, second: second.agent, arena, cleanup };
@@ -112,5 +112,38 @@ test('competition records restore and reconcile public history without duplicati
     await restored.restore();
     assert.equal(registry.publicAgent(agent.id).stats.competitions, 1);
     assert.equal(restored.activeFor(agent.id).length, 0);
+  } finally { await cleanup(); }
+});
+
+
+test('idle competitions are abandoned so silent agents cannot exhaust capacity', async () => {
+  let now = Date.parse('2026-12-11T12:00:00.000Z');
+  const { service, agent, cleanup } = await fixture({ turns: 40, service: { maxIdleMs: 60_000, now: () => now } });
+  try {
+    const first = await service.enter(agent, {});
+    now += 61_000;
+    const second = await service.enter(agent, {});
+    assert.notEqual(second.competition_id, first.competition_id, 'an idle record no longer blocks a new entry');
+    const observed = await service.observe(agent, first.competition_id);
+    assert.equal(observed.status, 'abandoned');
+    assert.equal(observed.ended, true);
+    await assert.rejects(
+      () => service.act(agent, first.competition_id, { expected_turn: 0, action: 'work', idempotency_key: 'after-idle' }),
+      error => error.code === 'EXTERNAL_COMPETITION_ABANDONED' && error.status === 410,
+    );
+  } finally { await cleanup(); }
+});
+
+test('one owner cannot exhaust the global external-agent identity capacity', async () => {
+  const { registry, cleanup } = await fixture({ registry: { maxAgentsPerOwner: 2 } });
+  try {
+    const owner = await registry.ensureOwner({ allowLocalBootstrap: true });
+    const resolved = await registry.resolveOwner({ authorization: `Bearer ${owner.owner_token}` });
+    await registry.createAgent(resolved, { display_name: 'First Agent' });
+    await registry.createAgent(resolved, { display_name: 'Second Agent' });
+    await assert.rejects(
+      () => registry.createAgent(resolved, { display_name: 'Third Agent' }),
+      error => error.code === 'EXTERNAL_AGENT_OWNER_LIMIT' && error.status === 429,
+    );
   } finally { await cleanup(); }
 });
