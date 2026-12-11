@@ -3,6 +3,7 @@ import { acceptsSurvivalUpdate, loadSurvivalSnapshot, SurvivalRenderer, hitTest,
 import { loadFollowing, saveFollowing, toggleFollowing } from './following.js';
 import { loadPreferences, publishGameplay, publishPreference, syncGameplayProfile } from './gameplay-profile.js';
 import { SCOUT_LIMIT, loadScoutState, saveScoutState, scoutButtonState, scoutRecord, settleScouts, toggleScoutPick } from './scouting.js';
+import { loadProgress, syncScoutingPicks, type WorldProgress } from './progress.js';
 const gateway=new HttpArenaGateway(),rooms=document.getElementById('rooms')!,status=document.getElementById('lobby-status')!,agents=document.getElementById('arena-agents')!;
 const survivalView=document.getElementById('survival-view')!,roomsView=document.getElementById('rooms-view')!;
 const survivalRoster=document.getElementById('survival-roster')!,survivalResult=document.getElementById('survival-result')!,survivalScout=document.getElementById('survival-scout')!;
@@ -161,20 +162,39 @@ function paintRoster(s:SurvivalSnapshot):void{
    placements in the authoritative finished snapshot.
    --------------------------------------------------------------- */
 let scoutSignature='';
+let serverScout:WorldProgress|null=null,scoutSyncedMatch='';
+function syncScout(matchId:string,picks:Array<{agentId:string;name:string}>):void{
+  void syncScoutingPicks(matchId,picks.map(pick=>({agent_id:pick.agentId,name:pick.name}))).then(progress=>{
+    if(!progress)return;
+    serverScout=progress;
+    scoutSignature='';
+    if(snapshot)paintScout(snapshot);
+  });
+}
+void loadProgress().then(progress=>{
+  if(!progress)return;
+  serverScout=progress;
+  scoutSignature='';
+  if(snapshot)paintScout(snapshot);
+});
 function paintScout(s:SurvivalSnapshot):void{
   if(s.status==='finished'){
     const placements=new Map(s.agents.map(agent=>[agent.id,agent.metrics.final_placement]));
     scoutState=saveScoutState(settleScouts(scoutState,s.match_id,placements));
+    if(s.match_id!==scoutSyncedMatch){
+      scoutSyncedMatch=s.match_id;
+      syncScout(s.match_id,scoutRecord(scoutState,s.match_id).picks);
+    }
   }
   const record=scoutRecord(scoutState,s.match_id);
-  const signature=`${s.match_id}|${record.picks.map(pick=>pick.agentId).join(',')}|${record.finished}|${scoutState.stats.matches}:${scoutState.stats.best}`;
+  const signature=`${s.match_id}|${record.picks.map(pick=>pick.agentId).join(',')}|${record.finished}|${scoutState.stats.matches}:${scoutState.stats.best}|${serverScout?.scouting.matches??0}:${serverScout?.scouting.winners??0}`;
   if(signature===scoutSignature)return;
   scoutSignature=signature;
   survivalScout.replaceChildren();
   const head=document.createElement('div');head.className='survival-scout__head';
   const label=document.createElement('p');label.className='eyebrow';label.textContent=`SCOUT PICKS · ${record.picks.length}/${SCOUT_LIMIT}`;
   const stats=document.createElement('span');stats.className='survival-scout__record';
-  stats.textContent=`${scoutState.stats.matches} matches · ${scoutState.stats.winners} winners called · ${scoutState.stats.top3} top-3 · best ${scoutState.stats.best}`;
+  stats.textContent=`${scoutState.stats.matches} matches · ${scoutState.stats.winners} winners called · ${scoutState.stats.top3} top-3 · best ${scoutState.stats.best}${serverScout?` · account ${serverScout.scouting.matches} settled · ${serverScout.scouting.winners} called`:''}`;
   head.append(label,stats);survivalScout.append(head);
   const slots=document.createElement('div');slots.className='survival-scout__slots';
   if(!record.picks.length){const hint=document.createElement('p');hint.className='survival-scout__hint';hint.textContent='Select an agent on the field, then press SCOUT in the match monitor.';slots.append(hint);}
@@ -390,7 +410,7 @@ document.getElementById('survival-inspector-body')!.addEventListener('click',eve
   if(scout&&snapshot){
     event.preventDefault();
     const agent=snapshot.agents.find(value=>value.id===scout.dataset.scoutId);
-    if(agent){scoutState=saveScoutState(toggleScoutPick(scoutState,snapshot.match_id,{agentId:agent.id,name:agent.name}));paintSurvival();}
+    if(agent){scoutState=saveScoutState(toggleScoutPick(scoutState,snapshot.match_id,{agentId:agent.id,name:agent.name}));syncScout(snapshot.match_id,scoutRecord(scoutState,snapshot.match_id).picks);paintSurvival();}
     return;
   }
   const button=target.closest<HTMLButtonElement>('[data-follow-id]');if(!button)return;
