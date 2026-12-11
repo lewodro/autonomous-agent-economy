@@ -77,6 +77,30 @@ test('world HTTP gateway serves deployable assets, shared rooms and capability-s
   let state=(await post('start',{},a.cookie)).data;
   for(const [cookie,cell] of [[a.cookie,0],[b.cookie,3],[a.cookie,1],[b.cookie,4],[a.cookie,2]]){const result=await post('move',{cell,revision:state.revision},cookie);assert.equal(result.status,200);state=result.data;}
   assert.equal(state.status,'finished');assert.ok(verifyTicTacToeProof(state.match));
+  // Social World: guest reads, signed-in writes, dedupe, friends, profiles,
+  // blocking, reports, nearby chat from a real presence session and SSE join.
+  const refA=signedProgress.progress.ref,accountB='clerk:social-http-b',accountBCookie=accountCookie(accountB).split(';')[0];
+  const withB=(route,init={})=>fetch(base+route,{...init,headers:{...init.headers,Cookie:accountBCookie}});
+  const chatPost=(cookie,data)=>fetch(base+'/api/world/chat',{method:'POST',headers:{'Content-Type':'application/json',Cookie:cookie},body:JSON.stringify(data)});
+  const guestChat=await(await fetch(base+'/api/world/chat')).json();assert.equal(guestChat.signed_in,false);assert.ok(Array.isArray(guestChat.messages));assert.ok(Number.isSafeInteger(guestChat.online.total));assert.match(guestChat.server_time,/^\d{4}-\d{2}-\d{2}T/);
+  assert.equal((await chatPost('',{channel:'global',text:'guest cannot send'})).status,401,'guests may read but not send');
+  const chatA=await(await chatPost(accountHeader,{channel:'global',text:'hello <b>world</b>',nonce:'http_nonce_aaaa'})).json();assert.equal(chatA.message.mine,true);assert.equal(chatA.message.sender.ref,refA);assert.equal(chatA.message.text,'hello <b>world</b>');assert.equal(JSON.stringify(chatA).includes(account),false,'chat never returns the raw account key');
+  const chatADupe=await(await chatPost(accountHeader,{channel:'global',text:'hello <b>world</b>',nonce:'http_nonce_aaaa'})).json();assert.equal(chatADupe.duplicate,true);assert.equal(chatADupe.message.id,chatA.message.id,'a reconnect replay is deduplicated');
+  const chatB=await(await chatPost(accountBCookie,{channel:'global',text:'hey from B',nonce:'http_nonce_bbbb'})).json();const refB=(await(await withB('/api/world/social/me')).json()).ref;
+  const historyA=await(await withAccount('/api/world/chat?channel=global')).json();assert.ok(historyA.messages.some(message=>message.id===chatB.message.id));assert.ok(historyA.messages.every(message=>message.at&&message.sender||message.speaker==='npc'));
+  const blockB=await(await withB('/api/world/social/block',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ref:refA})})).json();assert.equal(blockB.status,'blocked');
+  const historyBBlocked=await(await withB('/api/world/chat?channel=global')).json();assert.equal(historyBBlocked.messages.some(message=>message.sender?.ref===refA),false,'a blocked player is filtered server-side');
+  await withB('/api/world/social/unblock',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ref:refA})});
+  const friendRequest=await(await withB('/api/world/social/friends/request',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ref:refA})})).json();assert.equal(friendRequest.status,'requested');
+  const meA=await(await withAccount('/api/world/social/me')).json();assert.equal(meA.me.incoming[0].ref,refB);assert.equal(JSON.stringify(meA).includes(account),false);
+  const friendAccept=await(await withAccount('/api/world/social/friends/accept',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ref:refB})})).json();assert.equal(friendAccept.status,'friends');assert.equal(friendAccept.me.friends[0].ref,refB);
+  const profile=await(await withB(`/api/world/social/profile/${refA}`)).json();assert.equal(profile.profile.ref,refA);assert.equal(profile.profile.relationship.friend,true);assert.equal(profile.profile.season.id,'season-1');assert.ok(Array.isArray(profile.profile.rivalry));assert.ok(profile.profile.achievements.total>=1);assert.equal(JSON.stringify(profile).includes(account),false);for(const hidden of ['credits','wallet','payout','email'])assert.equal(JSON.stringify(profile).includes(hidden),false,`profile omits ${hidden}`);
+  const report=await(await withB('/api/world/social/report',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ref:refA,message_id:chatA.message.id,reason:'spam'})})).json();assert.equal(report.status,'reported');
+  const accountC='clerk:social-http-c',accountCCookie=accountCookie(accountC).split(';')[0];
+  const visitorC=(await fetch(base+'/api/world/economy')).headers.get('set-cookie')?.split(';')[0];
+  const joinC=await(await fetch(base+'/api/worlds/main/presence/join',{method:'POST',headers:{'Content-Type':'application/json',Cookie:`${visitorC}; ${accountCCookie}`},body:JSON.stringify({position:{x:772,y:470},avatar:'visitor_starter'})})).json();assert.match(joinC.player.profile_ref,/^player_[a-f0-9]{16}$/,'a signed-in presence carries only its hashed profile ref');
+  const nearbyC=await(await fetch(base+'/api/world/chat',{method:'POST',headers:{'Content-Type':'application/json',Cookie:`${visitorC}; ${accountCCookie}`},body:JSON.stringify({channel:'nearby',text:'nearby hello'})})).json();assert.ok(nearbyC.message.position,'nearby messages carry the sender position for bubbles');
+  const nearbyHistory=await(await fetch(base+'/api/world/chat?channel=nearby',{headers:{Cookie:`${visitorC}; ${accountCCookie}`}})).json();assert.ok(nearbyHistory.messages.some(message=>message.id===nearbyC.message.id));
   const history=await(await fetch(base+'/api/arena/history')).json();assert.ok(Array.isArray(history.matches));
  }finally{if(child.exitCode===null){child.kill('SIGTERM');await once(child,'exit');}}
 });
