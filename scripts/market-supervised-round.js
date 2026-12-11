@@ -31,15 +31,21 @@ const hiddenInput = () => new Promise((resolve, reject) => {
 
 const before = await request('/api/market-research/snapshot');
 const spend = before.capabilities?.inferenceSpend;
-if (!before.capabilities?.modelsConfigured || !spend?.ready || spend.dailyLimitUsd !== 0.5
-    || spend.totalLimitUsd !== 5 || before.capabilities.marketLimit !== 2 || before.scheduler?.autoRounds) {
-  throw new Error('Production is not ready for a supervised round: confirm model, durable $0.50/$5 budget, two-market limit and disabled scheduler.');
+const marketLimit = Math.max(1, Math.min(4, Number(before.capabilities?.marketLimit) || 0));
+// The exact limits belong to the deployment, but a supervised round must
+// never run without a durable spend ledger or with an unbounded configuration.
+if (!before.capabilities?.modelsConfigured || !spend?.ready
+    || !(Number(spend.dailyLimitUsd) > 0 && Number(spend.dailyLimitUsd) <= 10)
+    || !(Number(spend.totalLimitUsd) > 0 && Number(spend.totalLimitUsd) <= 100)
+    || marketLimit !== Number(before.capabilities?.marketLimit)) {
+  throw new Error('Production is not ready for a supervised round: confirm the model, a durable bounded spend ledger and a market limit of at most four.');
 }
+if (before.scheduler?.autoRounds) console.log('Note: the scheduled research loop is enabled; the PostgreSQL round lease prevents overlapping model rounds.');
 let token = await hiddenInput();
 try {
   const refreshed = await request('/api/market-research/refresh', {token, body: {}});
   const markets = refreshed.markets || refreshed.snapshot?.markets || [];
-  if (!markets.length || markets.length > 2 || refreshed.source?.kind !== 'live') throw new Error('Refresh did not return one or two live Jupiter markets');
+  if (!markets.length || markets.length > marketLimit || refreshed.source?.kind !== 'live') throw new Error(`Refresh did not return one to ${marketLimit} live Jupiter markets`);
   console.log('Live markets selected:');
   for (const market of markets) console.log(`- ${market.marketId}: ${market.question} | volume $${market.volumeUsd} | depth $${market.liquidity?.totalUsd ?? 0}`);
   const rl = readline.createInterface({input: process.stdin, output: process.stdout});

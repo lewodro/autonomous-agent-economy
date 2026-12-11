@@ -62,7 +62,7 @@ export function readEconomicFlags(env = process.env) {
       }),
       product('perpetual_trading', 'Jupiter perpetuals', false, {
         preview: false,
-        note: 'Jupiter documents the Perps API as work in progress. No REST integration is claimed; on-chain IDL parsing would be required.',
+        note: 'No real perp execution exists. A separate paper ledger (MARKET_PERP_PAPER_ENABLED, GET /api/market-research/perps) observes Jupiter Perps reference prices and simulates positions; it sends no orders and claims no funding rate or executable quote.',
       }),
       product('sol_rewards', 'SOL holder rewards', requested.rewards, {
         preview: false,

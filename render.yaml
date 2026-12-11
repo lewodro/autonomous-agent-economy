@@ -43,21 +43,47 @@ services:
         value: "0"
       - key: PREDICTIONS_ENABLED
         value: "false"
-      # Agent Markets research is read-only by default. Enabling hosted
-      # inference or Memo commitments is an explicit operator change.
+      # Agent Markets research: bounded paper research with a hard spend cap.
+      # Real trading is not implemented; Jupiter data is read-only and every
+      # portfolio is simulated. Secrets (model key, operator token) stay in
+      # Render's secret store via sync:false.
       - key: MARKET_RESEARCH_MARKET_LIMIT
         value: "4"
+      - key: MARKET_MONITOR_LIMIT
+        value: "6"
+      - key: MARKET_QUOTE_REFRESH_MS
+        value: "12000"
+      - key: MARKET_DISCOVERY_MS
+        value: "600000"
       - key: MARKET_RESEARCH_AUTO_MS
-        value: "0"
+        value: "1800000"
       - key: MARKET_RESEARCH_AUTO_ROUNDS
-        value: "0"
+        value: "1"
       - key: MARKET_MODELS_ENABLED
-        value: "0"
+        value: "1"
       - key: MARKET_MODEL_TIMEOUT_MS
-        value: "30000"
+        value: "60000"
       - key: MARKET_MODEL_MAX_TOKENS
-        value: "800"
+        value: "1200"
       - key: MARKET_MODEL_RETRIES
+        value: "0"
+      - key: MARKET_MODEL_THINKING
+        value: "1"
+      - key: MARKET_MODEL_REASONING_EFFORT
+        value: high
+      - key: MARKET_MODEL_INPUT_COST_PER_MTOK
+        value: "0.30"
+      - key: MARKET_MODEL_OUTPUT_COST_PER_MTOK
+        value: "1.20"
+      - key: MARKET_INFERENCE_DAILY_USD
+        value: "2"
+      - key: MARKET_INFERENCE_TOTAL_USD
+        value: "20"
+      - key: MARKET_INFERENCE_MAX_REQUESTS
+        value: "1000"
+      - key: MARKET_INFERENCE_MAX_TOKENS
+        value: "4000000"
+      - key: MARKET_PERP_PAPER_ENABLED
         value: "1"
       - key: MARKET_COMMITMENTS_ENABLED
         value: "0"
