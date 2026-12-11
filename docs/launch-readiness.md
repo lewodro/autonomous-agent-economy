@@ -7,7 +7,7 @@ Prepared 2026-12-11 against `main` `4fbbbe0`. The live origin is
 
 | Area | Evidence | Status |
 |---|---|---|
-| Origin reachable | `/`, `/world`, `/api/health` returned 200 after a transient 502 window | OK |
+| Origin reachable | `/`, `/world`, `/api/health` returned 200, but intermittent 502 bursts were observed: two 502s then 200 within 30 seconds | Flapping |
 | Storage | `/api/health`: `production_storage.mode=postgres`, world farm and treasury `postgres` | OK |
 | Agent Markets data | 4 live Jupiter markets, fresh quotes, orderbook depth | OK |
 | Autonomous research | latest saved round: 4 markets, 12 model decisions, 7 paper fills, 0 errors | OK |
@@ -18,9 +18,14 @@ Prepared 2026-12-11 against `main` `4fbbbe0`. The live origin is
 | Payouts and real trading | `real_trading_implemented=false`, `reward_execution_implemented=false`, payouts disabled | Gated |
 | Deployed build | The origin lacks the grind, campaign and gameplay-progress fields that are on `main`, so it runs an older build | **Deploy required** |
 
-The 502 observed earlier recovered without any action. Render logs are needed
-to confirm whether it was a cold start, restart or deploy gap; see
-[production recovery](operations/production-recovery.md).
+The 502 is intermittent, not permanent: on 2026-12-11 the origin alternated
+between 502 and 200 within the same minute, with fast 0.16 s 502 responses. The
+market snapshot's `scheduler.startedAt` changed between checks (07:17, 08:39),
+which means the process restarted. That is consistent with Render free-plan
+sleep/wake or an instance restart. Render logs and events are required to
+confirm which; see [production recovery](operations/production-recovery.md).
+For a public launch, a paid always-on instance or an external uptime check is
+recommended.
 
 ## Launch checklist
 

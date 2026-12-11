@@ -12,8 +12,11 @@ instance. It is not proof that the database is broken, and it is not fixed by
 
 Observed on 2026-12-11: `lastseat.ing` returned 502 on `/`, `/world` and
 `/api/health`, then returned 200 on all three a short time later with no action
-taken. That pattern is consistent with a free-plan cold start, an instance
-restart or a rolling deploy gap. Render logs are required to distinguish them;
+taken. Later the same day it flapped again (two 502s, then 200 within 30
+seconds). The market snapshot's `scheduler.startedAt` changed between checks
+(07:17 and 08:39), proving the process restarted. Fast 502 responses (about
+0.16 s) come from the platform router, not the app. Render logs and events are
+required to distinguish free-plan sleep/wake, a crash restart or a deploy gap;
 none were available from this checkout.
 
 ## Where to look

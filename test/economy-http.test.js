@@ -63,6 +63,8 @@ test('public economy status is honest by default and previews stay disabled', { 
     assert.ok(status.body.components.some(component => component.id === 'agent_markets'));
     assert.ok(status.body.components.some(component => component.id === 'payouts' && component.state === 'disabled'));
     assert.match(status.body.note, /simulated/);
+    assert.equal(Number.isInteger(status.body.uptime_seconds), true);
+    assert.ok(Number.isFinite(Date.parse(status.body.started_at)));
     const statusPage = await fetch(`${server.base}/status`);
     assert.equal(statusPage.status, 200);
     assert.match(await statusPage.text(), /LAST SEAT STATUS/);

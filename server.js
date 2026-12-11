@@ -1205,7 +1205,7 @@ const server = http.createServer(async (req, res) => {
         {id:'payouts',label:'SOL payouts',state:'disabled'},
       ];
       const degraded=components.some(component=>component.state==='degraded');
-      return json(res,200,{ok:!degraded,status:degraded?'degraded':'operational',at,application:'Last Seat',components,
+      return json(res,200,{ok:!degraded,status:degraded?'degraded':'operational',at,application:'Last Seat',started_at:new Date(Date.now()-Math.round(process.uptime()*1000)).toISOString(),uptime_seconds:Math.round(process.uptime()),components,
         note:'Games and paper markets are simulated. Real-value trading, treasury transfers and payouts are disabled.'});
     }
     if(route==='/api/economy/campaign'){
