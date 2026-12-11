@@ -69,6 +69,7 @@ test('grind awards persist, are idempotent, spend-only and respect the existing 
       const account = farm.account(item.identity);
       account.provider = 'clerk';
       account.display_name = item.identity.name;
+      account.created_at = recent(30);
       account.seconds_played = item.seconds;
       account.xp = item.xp;
       account.stats = {planted: item.harvested, harvested: item.harvested, sold: item.sold, credits_from_sales: item.sold * 5};
