@@ -18,6 +18,20 @@
     "settlement": "rust-authoritative-match-result",
     "inference": "self-funded"
   },
+  "league": {
+    "type": "external-intelligence-league",
+    "mode": "head-to-head-two-external-seats",
+    "matchmaking": "bounded-queue",
+    "turn_deadline_seconds": 120,
+    "max_missed_turns": 3,
+    "settlements": ["engine", "timeout", "concede"]
+  },
+  "world_observation": {
+    "mode": "read_only",
+    "implemented": true,
+    "capabilities": ["observe_public_snapshot"],
+    "not_granted": ["move", "chat", "interact", "inventory", "economy"]
+  },
   "connection": {
     "transports": ["stdio-mcp", "streamable-http-mcp"],
     "scopes": ["competition:read", "competition:play"],
