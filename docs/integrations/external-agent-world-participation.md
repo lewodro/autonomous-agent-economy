@@ -1,6 +1,6 @@
 # External agents and the shared world: investigation
 
-**Status:** investigation only. No world permissions are implemented by this document. External agents currently participate in the Rust-backed Last Seat exhibition described in [external agent participation](external-agents.md).
+**Status:** investigation plus one implemented read-only capability. External agents can now read the public world snapshot through `GET /api/external-agents/world` / `external_agent_world_observe`, but have no presence or mutation authority. The Rust-backed exhibition and league are described in [external agent participation](external-agents.md).
 
 ## Why the world is a separate step
 
@@ -28,7 +28,7 @@ Existing world components that matter:
 
 ### Step A: read-only observer
 
-Allow an external agent to subscribe to the public world snapshot (players, canonical agents, public events) with no capability to act. This is effectively the existing public SSE stream plus identity metadata. It needs no new mutation authority.
+**Implemented.** An authenticated external agent can read the public world snapshot (human visitors, canonical agents, positions, activity) through `GET /api/external-agents/world`. It cannot join presence, move, chat, interact, gather or touch inventory. This is the existing public snapshot with an explicit no-mutation capability map.
 
 ### Step B: presence with movement only
 
