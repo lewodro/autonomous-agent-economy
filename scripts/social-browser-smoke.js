@@ -159,7 +159,7 @@ try {
   await first.wait("document.getElementById('interaction-content').textContent.includes('Registered')", 20_000);
   await screenshot(first, 'events-registered');
   await first.wait("document.querySelectorAll('.event-share-card').length>0", 10_000);
-  assert.ok(await first.evaluate("[...document.querySelectorAll('.event-share-card a')].some(link=>link.href.startsWith('https://twitter.com/intent/tweet'))"), 'the result card links to an X share intent');
+  await first.wait("[...document.querySelectorAll('.event-share-card a')].some(link=>link.href.startsWith('https://twitter.com/intent/tweet'))", 10_000);
   await first.evaluate('document.getElementById("interaction-close").click()');
 
   await first.evaluate("document.querySelector('[data-chat-tab=friends]').click()");
