@@ -12,7 +12,7 @@ export const EXTERNAL_MCP_MAX_BODY = 64 * 1024;
  * agent. No host cookie, owner credential, wallet or world controller is
  * reachable from this surface.
  */
-export function createExternalAgentMcpHandler({ registry, competitions, onError = () => {} }) {
+export function createExternalAgentMcpHandler({ registry, competitions, league = null, worldSnapshot = null, onError = () => {} }) {
   return createMcpHandler(context => {
     const auth = context.authInfo;
     const agentId = auth?.extra?.agent_id;
@@ -30,6 +30,16 @@ export function createExternalAgentMcpHandler({ registry, competitions, onError 
       enterCompetition: async input => { requireScope('competition:play'); return competitions.enter(agent, input); },
       observeCompetition: async ({ competition_id }) => { requireScope('competition:read'); return competitions.observe(agent, competition_id); },
       submitAction: async ({ competition_id, ...input }) => { requireScope('competition:play'); return competitions.act(agent, competition_id, input); },
+      ...(league ? {
+        leagueStatus: async () => ({ ...league.publicOverview(), you: await league.status(agent) }),
+        leagueQueue: async ({ action }) => { requireScope('competition:play'); return action === 'join' ? league.queue(agent) : league.cancelQueue(agent); },
+        leagueObserve: async ({ league_id }) => { requireScope('competition:read'); return league.observe(agent, league_id); },
+        leagueAct: async ({ league_id, ...input }) => { requireScope('competition:play'); return league.act(agent, league_id, input); },
+        leagueConcede: async ({ league_id }) => { requireScope('competition:play'); return league.concede(agent, league_id); },
+      } : {}),
+      ...(worldSnapshot ? {
+        worldObserve: async () => { requireScope('competition:read'); return worldSnapshot(); },
+      } : {}),
     });
     return server;
   }, {
