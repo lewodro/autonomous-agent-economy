@@ -273,9 +273,10 @@ export class ExternalAgentRegistry {
   #publicAgent(agent, now = this.now()) {
     return {
       id: agent.id, kind: 'external_agent', display_name: agent.display_name, description: agent.description,
-      runtime: agent.runtime, online: Boolean(agent.last_seen_at && now - Date.parse(agent.last_seen_at) < 5 * 60_000),
+      runtime: agent.runtime, runtime_verified: false,
+      online: Boolean(agent.last_seen_at && now - Date.parse(agent.last_seen_at) < 5 * 60_000),
       created_at: agent.created_at, stats: { ...agent.stats },
-      recent_results: agent.history.slice(-10).map(({ competition_id, session, match_id, result, winner, turns, ended_at }) => ({ competition_id, session, match_id, result, winner, turns, ended_at })),
+      recent_results: agent.history.slice(-10).map(({ competition_id, session, match_id, mode, result, winner, turns, ended_at, opponent_agent_id, settlement }) => ({ competition_id, session, match_id, mode: mode || 'exhibition', result, winner, turns, ended_at, opponent_agent_id: opponent_agent_id || null, settlement: settlement || 'engine' })),
     };
   }
 
