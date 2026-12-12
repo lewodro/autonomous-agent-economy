@@ -451,6 +451,7 @@ export class CanvasWorldRenderer implements WorldRenderer {
     // Generated caves and stone landmarks are painted into the same static map;
     // only their small ambient glints animate per frame.
     for(const [index,site] of EXPLORATION_SITES.entries()){
+      if(site.hidden)continue;
       const {x,y}=site.position;
       if(site.kind==='cave')this.paintCave(c,x,y,index,site.facing);
       else if(site.kind==='pass')site.requiredLevel?paintDuskfallGate(c,x,y):this.paintPass(c,x,y,index);
@@ -464,6 +465,7 @@ export class CanvasWorldRenderer implements WorldRenderer {
     this.paintSignpost(c,OUTER_LOOP.right+70,980,'left');
     c.font='bold 9px monospace';c.textAlign='center';
     for(const site of EXPLORATION_SITES){
+      if(site.hidden)continue;
       const label=site.label.toUpperCase(),labelWidth=label.length*5.4+8;
       rect(site.position.x-labelWidth/2,site.position.y+32,labelWidth,12,'#172823bb');
       c.fillStyle='#d8cf9f';c.fillText(label,site.position.x,site.position.y+41);
@@ -1266,7 +1268,7 @@ export class CanvasWorldRenderer implements WorldRenderer {
       c.fillStyle='#d7b675';c.fillRect(x-6,y-96+bob,12,3);c.fillRect(x-4,y-92+bob,8,3);c.fillRect(x-2,y-88+bob,4,3);
     }
     if(!reduced)for(const site of EXPLORATION_SITES){
-      if(site.kind!=='cave')continue;
+      if(site.hidden||site.kind!=='cave')continue;
       const {x,y}=site.position;
       if(x<frame.camera.x-60||x>frame.camera.x+width+60||y<frame.camera.y-60||y>frame.camera.y+height+60)continue;
       const pulse=Math.floor((frame.time+x*3)/520)%3;

@@ -7,13 +7,13 @@ import type { Position } from './model.js';
 /** The journal and minimap share one discovery taxonomy. */
 export type DiscoveryKind = 'cave' | 'ruin' | 'shrine' | 'pass' | 'camp';
 export interface DiscoverySite {
-  id: string; kind: DiscoveryKind; position: Position; label: string;
+  id: string; kind: DiscoveryKind; position: Position; label: string; hidden?: boolean;
   /** Venue sites share the journal but are not plotted on the main-world map. */
   venue?: 'snow';
 }
 export const DISCOVERY_SITES: DiscoverySite[] = [
   ...[...EXPLORATION_SITES, ...CAMP_SITES].map(site => ({
-    id: site.id, kind: site.kind, position: { ...site.position }, label: site.label,
+    id: site.id, kind: site.kind, position: { ...site.position }, label: site.label, hidden: (site as { hidden?: boolean }).hidden === true,
   })),
   ...FROSTGATE_LANDMARKS.map(site => ({
     id: site.id, kind: site.kind, position: { ...site.position }, label: site.label, venue: 'snow' as const,
@@ -79,7 +79,9 @@ export interface DiscoveryGroup {
 }
 export function discoveryGroups(discovered: ReadonlySet<string>): DiscoveryGroup[] {
   return DISCOVERY_GROUPS.map(group => {
-    const sites = DISCOVERY_SITES.filter(site => site.kind === group.kind);
+    // A hidden site is not spoiled by the journal: it joins its group's count
+    // only after the visitor has actually found it.
+    const sites = DISCOVERY_SITES.filter(site => site.kind === group.kind && (!site.hidden || discovered.has(site.id)));
     return {
       kind: group.kind, label: group.label, total: sites.length,
       discoveredCount: sites.filter(site => discovered.has(site.id)).length,

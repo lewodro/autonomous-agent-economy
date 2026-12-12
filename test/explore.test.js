@@ -65,7 +65,11 @@ test('discoveries persist per browser and ignore stale or duplicate ids', () => 
 test('discovery journal groups stay compact and counts follow interactions', () => {
   const none = discoveryGroups(new Set());
   assert.deepEqual(none.map(group => group.label), ['CAVES', 'RUINS', 'SHRINES', 'PASSES', 'CAMPS']);
-  assert.deepEqual(none.map(group => group.total), ['cave', 'ruin', 'shrine', 'pass', 'camp'].map(kind => DISCOVERY_SITES.filter(site => site.kind === kind).length));
+  assert.deepEqual(none.map(group => group.total), ['cave', 'ruin', 'shrine', 'pass', 'camp'].map(kind => DISCOVERY_SITES.filter(site => site.kind === kind && !site.hidden).length), 'undiscovered secrets are not spoiled by the journal');
+  const secretIds = DISCOVERY_SITES.filter(site => site.hidden).map(site => site.id);
+  assert.ok(secretIds.length >= 3, 'the world keeps observation-only secrets');
+  const revealed = discoveryGroups(new Set(secretIds));
+  assert.ok(revealed.every((group, index) => group.total >= none[index].total), 'finding a secret only adds to its group');
   assert.deepEqual(none.map(group => group.discoveredCount), [0, 0, 0, 0, 0]);
   const some = discoveryGroups(new Set(['cave-north', 'cave-east', 'mossy-ruin', 'camp-west-1']));
   assert.deepEqual(some.map(group => group.discoveredCount), [2, 1, 0, 0, 1]);

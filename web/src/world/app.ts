@@ -156,11 +156,11 @@ function enterVenue(entranceId:string,entrance:Position,returnUrl:string,opts?:{
   saveReturnLocation(location);persistAt(location.position);
 }
 function updateDiscoverySummary():void {minimap.setSummary(`DIARY ${discoveries.size}/${DISCOVERY_SITES.length}`);}
-function showDiscoveryToast(label:string):void {
+function showDiscoveryToast(label:string,secret=false):void {
   const title=discoveryToast.querySelector('strong');
   if(title)title.textContent=label.toUpperCase();
   const tag=discoveryToast.querySelector('span');
-  if(tag)tag.textContent='DISCOVERED';
+  if(tag)tag.textContent=secret?'SECRET FOUND':'DISCOVERED';
   discoveryToast.dataset.reward='';
   if(discoveryToastTimer)window.clearTimeout(discoveryToastTimer);
   discoveryToast.hidden=false;
@@ -280,7 +280,7 @@ function recordDiscovery(id:string):void {
   discoveryMarkers=minimapMarkers(discoveries);
   updateDiscoverySummary();
   updateQuestGiverMarker();
-  showDiscoveryToast(site.label);
+  showDiscoveryToast(site.label,site.hidden===true);
   refreshTrophies(true);
   scheduleDiscoveryReport();
 }
@@ -742,6 +742,19 @@ function showDiary():void {
     grid.append(section);
   }
   content.append(places);
+  const quiet=EXPLORATION_SITES.filter(site=>site.hidden);
+  if(quiet.length){
+    const section=document.createElement('section');section.className='diary-section';section.dataset.section='secrets';
+    const found=quiet.filter(site=>recorded.has(site.id)).length;
+    text('h3',`QUIET SIGNS · ${found} / ${quiet.length}`,section);
+    text('p','Some places only reveal themselves to a visitor who stops and looks. Nothing marks them on the map.',section).className='diary-note';
+    for(const site of quiet){
+      const known=recorded.has(site.id);
+      const row=text('p',known?`✓ ${site.label} · ${site.discovery}`:`? · ${site.hint||site.description}`,section);
+      row.className=known?'diary-entry is-found':'diary-entry is-unknown';
+    }
+    content.append(section);
+  }
   const agents=document.createElement('section');agents.className='diary-section';agents.dataset.section='agents';
   text('h3',`AGENTS MET · ${diary.agents.length}`,agents);
   if(!diary.agents.length)text('p','Talk to a visiting agent in the plaza to record them here.',agents).className='diary-note';
@@ -2827,6 +2840,30 @@ function farmGuide():{target:{x:number;y:number};label:string}|null{
   const nearest=[...candidates].sort((a,b)=>Math.hypot(player.position.x-a.position.x,player.position.y-a.position.y)-Math.hypot(player.position.x-b.position.x,player.position.y-b.position.y)||a.id.localeCompare(b.id))[0]!;
   return {target:{...nearest.position},label:ready.length?`Harvest ${cropLabel(nearest.crop).toLowerCase()}`:'Plant a crop'};
 }
+/* Region-aware ambient motes: fireflies in the garden, warm dust at the
+   market, pale motes in the north, violet embers near Duskfall. Visual only. */
+let lastAmbientMoteAt=0;
+const AMBIENT_MOTES:Record<string,{colors:string[];life:number;size:number;driftY:number}> = {
+  city:{colors:['#e5c979','#d7b675','#f0e0b0'],life:2_600,size:1,driftY:-24},
+  east:{colors:['#9fd283','#cfe2a8','#7fae6a'],life:3_200,size:2,driftY:-14},
+  south:{colors:['#e0b47a','#f0cf75','#c98f4a'],life:2_800,size:1,driftY:-20},
+  west:{colors:['#a7c489','#7f9f6a','#d8cb75'],life:3_000,size:2,driftY:18},
+  north:{colors:['#dff4ff','#8fc8dd','#cfe9df'],life:3_600,size:1,driftY:12},
+  frostline:{colors:['#dff4ff','#b7d9e5','#ffffff'],life:3_600,size:1,driftY:14},
+  duskfall:{colors:['#dcc4f2','#a885d6','#f0c36f'],life:3_000,size:2,driftY:-10},
+};
+function ambientMotes(time:number):void {
+  if(document.hidden||time-lastAmbientMoteAt<650)return;
+  lastAmbientMoteAt=time;
+  const spec=AMBIENT_MOTES[regionAt(player.position)];
+  if(!spec)return;
+  const x=player.position.x+(Math.random()*420-210),y=player.position.y+(Math.random()*280-140);
+  particles.push({
+    id:`ambient-${time}`,position:{x,y},
+    velocity:{x:(Math.random()*2-1)*26,y:spec.driftY*(0.5+Math.random())},
+    color:spec.colors[Math.floor(Math.random()*spec.colors.length)]!,expiresAt:time+spec.life,life:spec.life,size:spec.size,
+  });
+}
 function frame(time:number):void {
   const dt=Math.min(.1,(time-previous)/1000);previous=time;
   const k=keyboard.read(),t=touch.read();
@@ -2845,6 +2882,7 @@ function frame(time:number):void {
       if(targetStuckMs>650){moveTarget=null;targetStuckMs=0;}
     }
     if(player.movementState==='walking')footstepPuff(player.position,time);
+    ambientMotes(time);
     for(const npc of npcs)if(npc.speech&&npc.speech.expiresAt<=time)npc.speech=undefined;
     const closeNpc=npcs.filter(npc=>Math.hypot(player.position.x-npc.position.x,player.position.y-npc.position.y)<170)
       .sort((a,b)=>Math.hypot(player.position.x-a.position.x,player.position.y-a.position.y)-Math.hypot(player.position.x-b.position.x,player.position.y-b.position.y)||a.id.localeCompare(b.id))[0];

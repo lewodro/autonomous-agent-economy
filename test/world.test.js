@@ -421,7 +421,7 @@ test('outer loop pushes toward the map edges and every landmark keeps a connecti
   assert.ok(OUTER_LOOP.bottom > CORE_BOUNDS.maxY + 200, 'the southern loop opens a real wilderness band');
   assert.ok(OUTER_LOOP.left > WORLD_BOUNDS.minX && OUTER_LOOP.right < WORLD_BOUNDS.maxX);
   assert.ok(OUTER_LOOP.top > WORLD_BOUNDS.minY && OUTER_LOOP.bottom < WORLD_BOUNDS.maxY);
-  for (const site of EXPLORATION_SITES) {
+  for (const site of EXPLORATION_SITES.filter(site => !site.hidden)) {
     assert.ok(PATHS.some(path => site.position.x >= path.x - site.radius && site.position.x <= path.x + path.width + site.radius
       && site.position.y >= path.y - site.radius && site.position.y <= path.y + path.height + site.radius), `${site.id} must connect to the trail network`);
   }
