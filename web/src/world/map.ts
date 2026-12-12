@@ -28,6 +28,10 @@ export interface ExplorationSite {
   prompt?:string;
   /** Locked thresholds show a level requirement and never transfer the visitor. */
   requiredLevel?:number;
+  /** Hidden sites are not painted or journal-listed until a visitor finds them. */
+  hidden?:boolean;
+  /** A riddle shown in the diary while a hidden site is still undiscovered. */
+  hint?:string;
 }
 /** Action wording is intentionally literal: only interactions that exist. */
 export const EXPLORATION_PROMPTS = {
@@ -103,6 +107,20 @@ export const EXPLORATION_SITES: ExplorationSite[] = [
     prompt:'Inspect the sealed gate',requiredLevel:DUSKFALL_REQUIRED_LEVEL,
     description:'The wardens built a basalt throat around this black iron gate. Amber lanterns still burn beside its mossy pillars.',
     discovery:'Violet runes pulse along the lintel. A worn plate reads: DUSKFALL — LEVEL 12. Tool marks show the gate was barred from the far side.'},
+  // Quiet signs: no marker points at them. Each sits beside a place a curious
+  // visitor already has a reason to stand, and the diary offers only a riddle.
+  {id:'colosseum-echo',kind:'shrine',facing:'south',position:{x:COLOSSEUM.center.x+90,y:COLOSSEUM.center.y},radius:66,label:'Colosseum echo',accent:'amber',hidden:true,
+    hint:'Stand inside the Colosseum and listen for a crowd that is no longer there.',
+    description:'The sand is scuffed in a ring around this spot. Sound behaves strangely inside the walls.',
+    discovery:'For a breath the old crowd chant returns: ONE SEAT LEFT. A laurel and a tally of long-past bouts are carved underfoot.'},
+  {id:'garden-moth',kind:'shrine',facing:'west',position:{x:1810,y:690},radius:66,label:'Gold-dust moth',accent:'moss',hidden:true,
+    hint:'Something small lands in the botanical garden when the fountain is in sight.',
+    description:'A pale flicker moves between the flower beds, never settling for long in the open garden.',
+    discovery:'A moth with gold-dusted wings rests on the oldest bed. Its wings carry the same crest as the plaza fountain.'},
+  {id:'shrine-keepsake',kind:'ruin',facing:'east',position:{x:OUTER_LOOP.left-204,y:510},radius:66,label:'Keeper keepsake',hidden:true,
+    hint:'The sunken shrine keeps more than an empty bowl.',
+    description:'Loose stones and an empty offering bowl. Something metal catches the light beneath the moss.',
+    discovery:'Beneath the bowl: a keeper tally of twelve nights, three lamps and one road, signed with the same spiral carved in the west hollow.'},
 ];
 /** Small deterministic PRNG keeps generated content stable between sessions. */
 function seededRandom(seed:number):()=>number {
