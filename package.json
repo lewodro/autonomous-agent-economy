@@ -60,7 +60,8 @@
     "mcp:arena": "node mcp/server.js",
     "test:mcp": "node scripts/test-mcp-bridge.js",
     "test:mcp:external": "node scripts/test-mcp-external-agents.js",
-    "demo:external-agent": "node scripts/external-agent-demo.js"
+    "demo:external-agent": "node scripts/external-agent-demo.js",
+    "capture:byoa": "node scripts/capture-byoa-demo.js"
   },
   "engines": {
     "node": ">=22"
