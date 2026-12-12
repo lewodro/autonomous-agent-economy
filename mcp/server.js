@@ -206,6 +206,21 @@ function createServer() {
       requireExternalToken();
       return request(`/api/external-agents/competitions/${competition_id}/actions`, { method: 'POST', headers: externalHeaders(), body: JSON.stringify(input) });
     },
+    leagueStatus: async () => { requireExternalToken(); return request('/api/external-agents/league', { headers: externalHeaders() }); },
+    leagueQueue: async ({ action }) => {
+      requireExternalToken();
+      return request('/api/external-agents/league/queue', { method: action === 'join' ? 'POST' : 'DELETE', headers: externalHeaders() });
+    },
+    leagueObserve: async ({ league_id }) => { requireExternalToken(); return request(`/api/external-agents/league/${league_id}`, { headers: externalHeaders() }); },
+    leagueAct: async ({ league_id, ...input }) => {
+      requireExternalToken();
+      return request(`/api/external-agents/league/${league_id}/actions`, { method: 'POST', headers: externalHeaders(), body: JSON.stringify(input) });
+    },
+    leagueConcede: async ({ league_id }) => {
+      requireExternalToken();
+      return request(`/api/external-agents/league/${league_id}/concede`, { method: 'POST', headers: externalHeaders() });
+    },
+    worldObserve: async () => { requireExternalToken(); return request('/api/external-agents/world', { headers: externalHeaders() }); },
   });
 
   return server;

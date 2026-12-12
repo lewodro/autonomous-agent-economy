@@ -146,6 +146,80 @@ test('external agent HTTP protocol registers, competes, persists history and rev
     assert.equal(replay.status, 200);
     assert.equal(replay.data.replay.final_state.ended, true);
 
+    // Two independently credentialed external agents meet in the Rust-authoritative league.
+    const betaToken = secondAgent.data.token;
+    const queuedAlpha = await call('POST', '/api/external-agents/league/queue', { token: agentToken });
+    assert.equal(queuedAlpha.status, 200);
+    assert.equal(queuedAlpha.data.queued, true);
+    const pairedBeta = await call('POST', '/api/external-agents/league/queue', { token: betaToken });
+    assert.equal(pairedBeta.status, 200);
+    assert.equal(pairedBeta.data.queued, false);
+    const leagueId = pairedBeta.data.match.league_id;
+    assert.match(leagueId, /^lge-/);
+    assert.deepEqual(pairedBeta.data.match.participants.map(participant => participant.agent_id).sort(), [agentId, secondAgent.data.agent.id].sort());
+
+    const thirdAgent = await call('POST', '/api/external-agents', { token: owner.data.owner_token, body: { display_name: 'Third Scout' } });
+    assert.equal(thirdAgent.status, 201);
+    const deniedLeague = await call('GET', `/api/external-agents/league/${leagueId}`, { token: thirdAgent.data.token });
+    assert.equal(deniedLeague.status, 404, 'a non-participant cannot observe a league match');
+
+    const alphaLeague0 = await call('POST', `/api/external-agents/league/${leagueId}/actions`, {
+      token: agentToken, body: { expected_turn: 0, action: 'work', idempotency_key: 'league-alpha-0' },
+    });
+    assert.equal(alphaLeague0.status, 200, alphaLeague0.text);
+    assert.equal(alphaLeague0.data.waiting_for_opponent, true);
+    const betaView = await call('GET', `/api/external-agents/league/${leagueId}`, { token: betaToken });
+    assert.equal(betaView.data.pending.opponent_submitted, true);
+    assert.equal(Object.keys(betaView.data.pending).sort().join(','), 'opponent_submitted,you_submitted', 'pending decisions expose no action or target');
+    const spectated = await call('GET', `/api/external-agents/league/${leagueId}/spectate`);
+    assert.equal(spectated.status, 200);
+    assert.equal(spectated.data.participants.length, 2);
+    assert.equal(spectated.data.pending.seats, 2);
+    assert.equal(JSON.stringify(spectated.data.pending).includes('action'), false);
+
+    const decide = (view, tag, turn) => {
+      const targets = view.supported_actions.find(action => action.action === 'challenge')?.legal_targets || [];
+      if (view.you?.credits >= 3 && targets.length) return { expected_turn: turn, action: 'challenge', target: targets[0], idempotency_key: `${tag}-${turn}` };
+      if (view.you?.credits <= 1) return { expected_turn: turn, action: 'guard', idempotency_key: `${tag}-${turn}` };
+      return { expected_turn: turn, action: 'work', idempotency_key: `${tag}-${turn}` };
+    };
+    let leagueOver = false;
+    for (let guard = 0; guard < 45 && !leagueOver; guard++) {
+      const state = (await call('GET', `/api/external-agents/league/${leagueId}/spectate`)).data;
+      if (state.status === 'finished') { leagueOver = true; break; }
+      const turn = state.turn;
+      for (const [token, tag] of [[agentToken, 'league-alpha'], [betaToken, 'league-beta']]) {
+        const view = await call('GET', `/api/external-agents/league/${leagueId}`, { token });
+        if (view.data.pending?.you_submitted || view.data.you?.alive === false) continue;
+        const acted = await call('POST', `/api/external-agents/league/${leagueId}/actions`, { token, body: decide(view.data, tag, turn) });
+        assert.equal(acted.status, 200, acted.text);
+      }
+    }
+    const finalLeague = await call('GET', `/api/external-agents/league/${leagueId}/spectate`);
+    assert.equal(finalLeague.data.status, 'finished');
+    assert.equal(finalLeague.data.settlement, 'engine');
+    const leagueResults = Object.values(finalLeague.data.result).sort().join(',');
+    assert.ok(['draw,draw', 'loss,win'].includes(leagueResults), `unexpected league results ${leagueResults}`);
+
+    const alphaProfile = await call('GET', `/api/external-agents/${agentId}`);
+    const betaProfile = await call('GET', `/api/external-agents/${secondAgent.data.agent.id}`);
+    assert.equal(alphaProfile.data.recent_results.some(entry => entry.mode === 'league' && entry.competition_id === leagueId), true);
+    assert.equal(betaProfile.data.recent_results.some(entry => entry.mode === 'league' && entry.competition_id === leagueId), true);
+    const leaderboard = await call('GET', '/api/external-agents/leaderboard');
+    assert.equal(leaderboard.status, 200);
+    assert.ok(leaderboard.data.leaderboard.some(row => row.agent_id === agentId));
+    assert.ok(leaderboard.data.leaderboard.every(row => row.runtime_verified === false), 'declared runtime metadata is not presented as verified');
+
+    const worldView = await call('GET', '/api/external-agents/world', { token: agentToken });
+    assert.equal(worldView.status, 200);
+    assert.equal(worldView.data.mode, 'read_only');
+    assert.equal(worldView.data.capabilities.move, false);
+    assert.equal(worldView.data.capabilities.economy, false);
+    assert.equal(worldView.text.includes('session_token'), false);
+
+    const remoteLeague = await mcp({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'external_agent_league_status', arguments: {} } });
+    assert.equal(mcpJson(remoteLeague.text).result.content[0].text.includes('external-intelligence-league'), true);
+
     const revoked = await call('DELETE', `/api/external-agents/${agentId}/credentials/${credentialId}`, { token: owner.data.owner_token });
     assert.equal(revoked.status, 200);
     assert.equal(revoked.data.revoked, true);
