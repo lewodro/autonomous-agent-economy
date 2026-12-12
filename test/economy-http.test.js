@@ -68,6 +68,9 @@ test('public economy status is honest by default and previews stay disabled', { 
     const statusPage = await fetch(`${server.base}/status`);
     assert.equal(statusPage.status, 200);
     assert.match(await statusPage.text(), /LAST SEAT STATUS/);
+    const statsPage = await fetch(`${server.base}/stats`);
+    assert.equal(statsPage.status, 200);
+    assert.match(await statsPage.text(), /LAST SEAT STATISTICS/);
     const products = Object.fromEntries(economy.body.flags.products.map(product => [product.id, product]));
     assert.equal(products.jupiter_swap.status, 'disabled');
     assert.equal(products.prediction_trading.status, 'disabled');
