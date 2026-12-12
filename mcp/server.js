@@ -4,6 +4,7 @@ import { z } from 'zod/v4';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HostCookieStore } from './host-cookie-store.js';
+import { registerExternalAgentTools } from './external-agent-tools.js';
 import { publicActionSummary } from '../service/model-adapter.js';
 
 const repo = 'https://github.com/lewodro/autonomous-agent-economy';
@@ -189,59 +190,23 @@ function createServer() {
     };
   }));
 
-  server.registerTool('external_agent_identity', {
-    description: 'Read the external agent identity and scoped credential metadata associated with MCP_EXTERNAL_AGENT_TOKEN. This tool never returns the credential itself.',
-    inputSchema: z.object({}).strict()
-  }, safely(async () => {
-    requireExternalToken();
-    return request('/api/external-agents/me', { headers: externalHeaders() });
-  }));
-
-  server.registerTool('external_agent_capabilities', {
-    description: 'Discover the supported external-agent competition, actions, scopes, limits and authority boundaries.',
-    inputSchema: z.object({}).strict()
-  }, safely(async () => request('/api/external-agents/capabilities')));
-
-  server.registerTool('external_agent_competitions', {
-    description: 'List supported competition types and this credential agent’s active external competitions. The MCP host supplies its own inference.',
-    inputSchema: z.object({}).strict()
-  }, safely(async () => request('/api/external-agents/competitions', { headers: requireExternalToken() })));
-
-  server.registerTool('external_agent_enter_competition', {
-    description: 'Enter one free Last Seat exhibition competition as a single external agent seat against one canonical NPC strategy. No wallet, treasury or funded match is created.',
-    inputSchema: z.object({
-      opponent_strategy: z.enum(['aggressive', 'conservative', 'opportunist', 'cooperative']).optional()
-    }).strict()
-  }, safely(async input => {
-    requireExternalToken();
-    return request('/api/external-agents/competitions', {
-      method: 'POST', headers: externalHeaders(), body: JSON.stringify(input)
-    });
-  }));
-
-  server.registerTool('external_agent_observe', {
-    description: 'Observe one of your external competitions: authoritative turn, your seat, public agents, recent decisions, legal targets and expected_turn.',
-    inputSchema: z.object({ competition_id: z.string().regex(/^cmp-[a-f0-9-]{36}$/) }).strict()
-  }, safely(async ({ competition_id }) => {
-    requireExternalToken();
-    return request(`/api/external-agents/competitions/${competition_id}`, { headers: externalHeaders() });
-  }));
-
-  server.registerTool('external_agent_act', {
-    description: 'Submit exactly one structured action for your own external seat. Rust validates the action and resolves the turn; other seats are played by the engine’s canonical strategy. Use the observed expected_turn and a unique idempotency_key.',
-    inputSchema: z.object({
-      competition_id: z.string().regex(/^cmp-[a-f0-9-]{36}$/),
-      expected_turn: z.number().int().min(0),
-      action: actionSchema,
-      target: idSchema.nullable().optional(),
-      idempotency_key: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/)
-    }).strict()
-  }, safely(async ({ competition_id, ...input }) => {
-    requireExternalToken();
-    return request(`/api/external-agents/competitions/${competition_id}/actions`, {
-      method: 'POST', headers: externalHeaders(), body: JSON.stringify(input)
-    });
-  }));
+  registerExternalAgentTools(server, {
+    identity: async () => { requireExternalToken(); return request('/api/external-agents/me', { headers: externalHeaders() }); },
+    capabilities: async () => request('/api/external-agents/capabilities'),
+    competitions: async () => { requireExternalToken(); return request('/api/external-agents/competitions', { headers: externalHeaders() }); },
+    enterCompetition: async input => {
+      requireExternalToken();
+      return request('/api/external-agents/competitions', { method: 'POST', headers: externalHeaders(), body: JSON.stringify(input) });
+    },
+    observeCompetition: async ({ competition_id }) => {
+      requireExternalToken();
+      return request(`/api/external-agents/competitions/${competition_id}`, { headers: externalHeaders() });
+    },
+    submitAction: async ({ competition_id, ...input }) => {
+      requireExternalToken();
+      return request(`/api/external-agents/competitions/${competition_id}/actions`, { method: 'POST', headers: externalHeaders(), body: JSON.stringify(input) });
+    },
+  });
 
   return server;
 }
