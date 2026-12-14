@@ -7,6 +7,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 
 const competition = 'cmp-11111111-2222-3333-4444-555555555555';
+const league = 'lge-11111111-2222-3333-4444-555555555555';
 const agent = 'ext-aaaaaaaaaaaa';
 const token = `lsa_${'a'.repeat(12)}_${'b'.repeat(43)}`;
 const authorization = `Bearer ${token}`;
@@ -76,6 +77,32 @@ async function main() {
       assert.deepEqual(submitted, { expected_turn: 0, action: 'challenge', target: 'agent-2', idempotency_key: 'mcp-turn-0' });
       return res.end(JSON.stringify({ competition_id: competition, expected_turn: 1, ended: false }));
     }
+    if (req.url === '/api/external-agents/league' && req.method === 'GET') {
+      assert.equal(req.headers.authorization, authorization);
+      return res.end(JSON.stringify({ mode: 'external-intelligence-league', queue: [], active: [], recent: [], leaderboard: [], you: { queued: false, active: null } }));
+    }
+    if (req.url === '/api/external-agents/league/queue' && req.method === 'POST') {
+      assert.equal(req.headers.authorization, authorization);
+      return res.end(JSON.stringify({ queued: true, position: 1, match: null }));
+    }
+    if (req.url === `/api/external-agents/league/${league}` && req.method === 'GET') {
+      assert.equal(req.headers.authorization, authorization);
+      return res.end(JSON.stringify({ league_id: league, status: 'active', expected_turn: 0, pending: { you_submitted: false, opponent_submitted: false } }));
+    }
+    if (req.url === `/api/external-agents/league/${league}/actions` && req.method === 'POST') {
+      assert.equal(req.headers.authorization, authorization);
+      let body = ''; for await (const chunk of req) body += chunk;
+      assert.deepEqual(JSON.parse(body), { expected_turn: 0, action: 'work', idempotency_key: 'mcp-league-0' });
+      return res.end(JSON.stringify({ league_id: league, turn: 1, resolved: true, waiting_for_opponent: false }));
+    }
+    if (req.url === `/api/external-agents/league/${league}/concede` && req.method === 'POST') {
+      assert.equal(req.headers.authorization, authorization);
+      return res.end(JSON.stringify({ league_id: league, status: 'finished', settlement: 'concede' }));
+    }
+    if (req.url === '/api/external-agents/world' && req.method === 'GET') {
+      assert.equal(req.headers.authorization, authorization);
+      return res.end(JSON.stringify({ mode: 'read_only', capabilities: { observe: true, move: false, chat: false, economy: false } }));
+    }
     res.statusCode = 404;
     res.end(JSON.stringify({ error: 'not found' }));
   });
@@ -108,6 +135,19 @@ async function main() {
     const acted = await bridge.call(7, 'tools/call', { name: 'external_agent_act', arguments: { competition_id: competition, expected_turn: 0, action: 'challenge', target: 'agent-2', idempotency_key: 'mcp-turn-0' } });
     assert.equal(acted.result.isError, undefined);
     assert.equal(JSON.parse(acted.result.content[0].text).expected_turn, 1);
+
+    const leagueStatus = await bridge.call(8, 'tools/call', { name: 'external_agent_league_status', arguments: {} });
+    assert.equal(JSON.parse(leagueStatus.result.content[0].text).mode, 'external-intelligence-league');
+    const leagueQueue = await bridge.call(9, 'tools/call', { name: 'external_agent_league_queue', arguments: { action: 'join' } });
+    assert.equal(JSON.parse(leagueQueue.result.content[0].text).queued, true);
+    const leagueObserve = await bridge.call(10, 'tools/call', { name: 'external_agent_league_observe', arguments: { league_id: league } });
+    assert.equal(JSON.parse(leagueObserve.result.content[0].text).pending.you_submitted, false);
+    const leagueAct = await bridge.call(11, 'tools/call', { name: 'external_agent_league_act', arguments: { league_id: league, expected_turn: 0, action: 'work', idempotency_key: 'mcp-league-0' } });
+    assert.equal(JSON.parse(leagueAct.result.content[0].text).resolved, true);
+    const leagueConcede = await bridge.call(12, 'tools/call', { name: 'external_agent_league_concede', arguments: { league_id: league } });
+    assert.equal(JSON.parse(leagueConcede.result.content[0].text).settlement, 'concede');
+    const worldObserve = await bridge.call(13, 'tools/call', { name: 'external_agent_world_observe', arguments: {} });
+    assert.equal(JSON.parse(worldObserve.result.content[0].text).capabilities.move, false);
     assert.ok(calls.filter(call => call.url !== '/api/external-agents/capabilities').every(call => !call.url.startsWith('/api/external-agents') || call.authorization === authorization));
   } finally {
     if (bridge) await bridge.close();

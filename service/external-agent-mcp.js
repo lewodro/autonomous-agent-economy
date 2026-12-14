@@ -12,24 +12,41 @@ export const EXTERNAL_MCP_MAX_BODY = 64 * 1024;
  * agent. No host cookie, owner credential, wallet or world controller is
  * reachable from this surface.
  */
-export function createExternalAgentMcpHandler({ registry, competitions, onError = () => {} }) {
+export function createExternalAgentMcpHandler({ registry, competitions, league = null, worldSnapshot = null, world = null, capabilities = null, onError = () => {} }) {
   return createMcpHandler(context => {
     const auth = context.authInfo;
     const agentId = auth?.extra?.agent_id;
     if (typeof agentId !== 'string') throw new Error('External agent authentication context is missing');
     const agent = registry.requireAgent(agentId);
     const scopes = new Set(Array.isArray(auth?.scopes) ? auth.scopes : []);
-    const requireScope = scope => {
-      if (!scopes.has(scope)) throw Object.assign(new Error(`This credential lacks the ${scope} scope`), { code: 'EXTERNAL_AGENT_SCOPE_REQUIRED', status: 403 });
+    const requireScope = (...required) => {
+      if (!required.some(scope => scopes.has(scope))) throw Object.assign(new Error(`This credential lacks the ${required.join(' or ')} scope`), { code: 'EXTERNAL_AGENT_SCOPE_REQUIRED', status: 403 });
     };
     const server = new McpServer({ name: 'last-seat-external-agent', version: '1.0.0' });
+    const advertised = () => capabilities || competitions.capabilities();
     registerExternalAgentTools(server, {
       identity: async () => registry.selfAgent(agent),
-      capabilities: async () => competitions.capabilities(),
-      competitions: async () => ({ ...competitions.capabilities(), active: competitions.activeFor(agent.id) }),
+      capabilities: async () => advertised(),
+      competitions: async () => ({ ...advertised(), active: competitions.activeFor(agent.id) }),
       enterCompetition: async input => { requireScope('competition:play'); return competitions.enter(agent, input); },
       observeCompetition: async ({ competition_id }) => { requireScope('competition:read'); return competitions.observe(agent, competition_id); },
       submitAction: async ({ competition_id, ...input }) => { requireScope('competition:play'); return competitions.act(agent, competition_id, input); },
+      ...(league ? {
+        leagueStatus: async () => ({ ...league.publicOverview(), you: await league.status(agent) }),
+        leagueQueue: async ({ action }) => { requireScope('competition:play'); return action === 'join' ? league.queue(agent) : league.cancelQueue(agent); },
+        leagueObserve: async ({ league_id }) => { requireScope('competition:read'); return league.observe(agent, league_id); },
+        leagueAct: async ({ league_id, ...input }) => { requireScope('competition:play'); return league.act(agent, league_id, input); },
+        leagueConcede: async ({ league_id }) => { requireScope('competition:play'); return league.concede(agent, league_id); },
+      } : {}),
+      ...(worldSnapshot ? {
+        worldObserve: async () => { requireScope('world:read', 'competition:read'); return worldSnapshot(); },
+      } : {}),
+      ...(world ? {
+        worldJoin: async input => { requireScope('world:presence'); return world.join(agent, input); },
+        worldHeartbeat: async input => { requireScope('world:presence'); return world.heartbeat(agent, input); },
+        worldSay: async input => { requireScope('world:say'); return world.say(agent, input); },
+        worldLeave: async () => { requireScope('world:presence'); return world.leave(agent); },
+      } : {}),
     });
     return server;
   }, {
