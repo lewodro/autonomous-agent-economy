@@ -7,7 +7,7 @@ const source=path.join(root,'docs/devlog');
 const files=(await readdir(source)).filter(name=>/^\d{4}-\d{2}-\d{2}-[a-z0-9-]+\.md$/.test(name)).sort();
 const entries=[];
 for(const name of files){
-  const markdown=await readFile(path.join(source,name),'utf8');
+  const markdown=(await readFile(path.join(source,name),'utf8')).replace(/\r\n/g,'\n');
   const match=markdown.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
   if(!match)throw new Error(`Missing devlog metadata: ${name}`);
   const fields=Object.fromEntries(match[1].split('\n').map(line=>{const index=line.indexOf(':');if(index<1)throw new Error(`Invalid devlog metadata: ${name}`);return [line.slice(0,index).trim(),line.slice(index+1).trim()];}));
