@@ -209,6 +209,8 @@ export class ExternalAgentPresenceService {
 
   viewFor(agentId) { return this.actor(agentId); }
 
+  #public(actor) { return this.#view(actor); }
+
   snapshot() {
     this.#expire();
     return [...this.actors.values()].map(actor => this.#view(actor));
@@ -328,16 +330,6 @@ export class ExternalAgentPresenceService {
     return { message };
   }
 
-  despawn(agentId, { reason = 'requested' } = {}) {
-    const actor = this.#drop(agentId, reason);
-    return actor ? { despawned: true, agent_id: agentId } : { despawned: false };
-  }
-
-  async leave(agent) {
-    const left = Boolean(this.#drop(agent.id, 'left'));
-    return { left };
-  }
-
   /** Advance every moving actor by a bounded time slice. Exposed for deterministic tests. */
   tick(seconds = this.tickMs / 1000) {
     const now = this.now();
@@ -374,10 +366,20 @@ export class ExternalAgentPresenceService {
       actor.updated_at = iso(now);
       if (arrived || now - actor.lastMoveEmitAt >= MOVE_EMIT_MS) {
         actor.lastMoveEmitAt = now;
-        this.emit('ExternalAgentMoved', { agent: this.#view(actor) });
+        this.emit('ExternalAgentMoved', { agent: this.#public(actor) });
       }
     }
-    if (now - this.lastSweepAt >= this.sweepMs) this.#expire();
+    if (now - this.lastSweepAt >= this.sweepMs) this.expire();
+  }
+
+  despawn(agentId, { reason = 'requested' } = {}) {
+    const actor = this.#drop(agentId, reason);
+    return actor ? { despawned: true, agent_id: agentId } : { despawned: false };
+  }
+
+  async leave(agent) {
+    const left = Boolean(this.#drop(agent.id, 'left'));
+    return { left };
   }
 
   health() {

@@ -79,3 +79,33 @@ test('world presence merges external actors without adding interaction', async (
   assert.equal(presence.health().movement, 'route-constrained');
   assert.equal(snapshot.external_agents[0].capabilities.interact, false);
 });
+
+test('movement follows the server route to a named destination and cannot teleport', async () => {
+  const { presence, clock } = fixture();
+  const spawned = await presence.spawn(agent());
+  assert.equal(spawned.actor.destination, null);
+  assert.equal(spawned.actor.movement.bounded, true);
+  assert.throws(() => presence.move(agent(), { destination: 'nowhere' }), error => error.code === 'EXTERNAL_PRESENCE_LOCATION_UNKNOWN');
+
+  const moved = presence.move(agent(), { destination: 'arena' });
+  assert.equal(moved.arrived, false);
+  assert.equal(moved.actor.destination, 'arena');
+  const start = moved.actor.position;
+  clock.value += 100;
+  presence.tick(0.1);
+  const next = presence.actor(agent().id);
+  assert.notDeepEqual(next.position, start);
+  assert.ok(Math.hypot(next.position.x - start.x, next.position.y - start.y) <= presence.speed * 0.1 + 1e-6, 'one tick cannot exceed the speed cap');
+
+  // A caller-supplied position is ignored; only the destination is accepted.
+  const before = next.position;
+  presence.move(agent(), { destination: 'arena', position: { x: 9999, y: 9999 } });
+  assert.deepEqual(presence.actor(agent().id).position, before);
+
+  for (let index = 0; index < 5000 && presence.actor(agent().id).destination; index++) { clock.value += 100; presence.tick(0.1); }
+  const arrived = presence.actor(agent().id);
+  assert.equal(arrived.destination, null);
+  assert.equal(arrived.location, 'arena');
+  assert.match(arrived.activity, /Arrived at The Arena/);
+  assert.equal(presence.stop(agent()).stopped, true);
+});

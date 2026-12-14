@@ -63,6 +63,8 @@ export function createExternalAgentMcpHandler({ registry, competitions, league =
       ...(presence ? {
         worldSpawn: async ({ activity }) => { requireScope('world:presence'); return presence.spawn(agent, { activity, driver: 'agent' }); },
         worldHeartbeat: async ({ activity }) => { requireScope('world:presence'); return presence.heartbeat(agent, { activity }); },
+        worldMove: async ({ destination }) => { requireScope('world:presence'); return presence.move(agent, { destination }); },
+        worldStop: async () => { requireScope('world:presence'); return presence.stop(agent); },
         worldDespawn: async () => { requireScope('world:presence'); return presence.despawn(agent.id); },
       } : {}),
     });

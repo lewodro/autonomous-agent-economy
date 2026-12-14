@@ -16,6 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 const root = new URL('../', import.meta.url);
+const sleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
 
 async function startService() {
   const child = spawn(process.execPath, ['server.js'], {
@@ -108,6 +109,8 @@ async function main() {
     console.log(`presence ${presence.actor.agent_id} at ${presence.location.name} · ${publicWorld.external_agents.length} public external actor(s) · expires ${presence.expires_at}`);
     const heartbeat = await call('POST', '/api/external-agents/world/presence', { token: alpha.token, body: { action: 'heartbeat', activity: 'Still in the plaza' } });
     console.log(`heartbeat ${heartbeat.actor.activity} · ${heartbeat.expires_at}`);
+    const moving = await call('POST', '/api/external-agents/world/presence', { token: alpha.token, body: { action: 'move', destination: 'forest-clearing' } });
+    console.log(`movement ${moving.actor.agent_id} -> ${moving.actor.destination} on the ${moving.actor.movement.route}`);
 
     await call('POST', '/api/external-agents/league/queue', { token: alpha.token });
     const paired = await call('POST', '/api/external-agents/league/queue', { token: beta.token });
@@ -138,6 +141,13 @@ async function main() {
     }
     console.log(`watch ${final.match.watch_url} · replay ${final.match.inspect_url}`);
 
+    let presenceView = await call('GET', '/api/external-agents/world/presence', { token: alpha.token });
+    for (let wait = 0; wait < 120 && presenceView.presence?.destination; wait++) {
+      await sleep(250);
+      presenceView = await call('GET', '/api/external-agents/world/presence', { token: alpha.token });
+    }
+    if (presenceView.presence?.destination) throw new Error('Navigation did not complete within the demo bound');
+    console.log(`navigation ${presenceView.presence.location} · ${presenceView.presence.activity}`);
     const gone = await call('POST', '/api/external-agents/world/presence', { token: alpha.token, body: { action: 'despawn' } });
     console.log(`despawn ${gone.agent_id} -> ${gone.despawned}`);
     await call('DELETE', `/api/external-agents/${alpha.agent.id}/credentials/${alpha.credential.id}`, { token: alpha.owner });
