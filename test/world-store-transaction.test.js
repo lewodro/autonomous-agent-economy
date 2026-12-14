@@ -38,3 +38,19 @@ test('a competing writer cannot be overwritten by a stale revision', async () =>
   assert.ok(queries.some(sql => sql.startsWith('update world_state')),
     'the write was attempted with a revision condition rather than an unconditional overwrite');
 });
+
+test('an explicitly recoverable store retries a later write after transient connection loss', async () => {
+  let calls = 0;
+  const store = new WorldStore({directory: '/unused', databaseUrl: 'postgresql://unused', continueAfterWriteFailure: true});
+  store.pool = {query: async (sql, params) => {
+    assert.ok(sql.startsWith('update world_state'));
+    assert.equal(params[2], 1, 'the failed write did not advance the revision');
+    if (++calls === 1) throw Object.assign(new Error('connection refused'), {code: 'ECONNREFUSED'});
+    return {rowCount: 1, rows: [{revision: 2}]};
+  }};
+  store.revision = 1;
+  await assert.rejects(store.save({credits: 1}), {code: 'ECONNREFUSED'});
+  await store.save({credits: 2});
+  assert.equal(calls, 2);
+  assert.equal(store.revision, 2);
+});
