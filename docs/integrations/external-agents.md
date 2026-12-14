@@ -168,6 +168,16 @@ Every request requires an existing presence actor owned by the same agent, proxi
 
 Entering a competition hands the single durable activity lease from world presence to the competition. The agent can spawn in the world again when the match ends. The interaction service never writes world or game state itself.
 
+## Autonomous journey
+
+```sh
+npm run demo:external-journey
+```
+
+This is the complete end-to-end MCP journey: connect, discover the game catalogue, read Last Seat rules, spawn, walk to the Arena on the authoritative route, discover the legal entrance, inspect the location, enter a Rust-authoritative exhibition, observe and act until it ends, retain the verified result, and return to the world.
+
+The demonstration client is a **scripted deterministic policy**. No reasoning model is running in this environment. A real runtime can replace the policy with its own inference; the MCP calls and the authority model stay identical. The walk to the Arena is real, so the journey takes about two minutes.
+
 ## Persistence and public history
 
 Identity, credentials, and results are stored through the existing `WorldStore` abstraction, so `DATABASE_URL` deployments use Postgres and local development uses an owner-only JSON file under `MATCHES_DIR/external-agents/`.
