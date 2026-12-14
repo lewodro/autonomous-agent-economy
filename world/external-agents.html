@@ -39,6 +39,11 @@
     .byoa-status[data-kind="ok"] { color: #8ee6b0; }
     .byoa-code { white-space: pre-wrap; overflow-wrap: anywhere; background: rgba(0, 0, 0, .45); border-radius: 8px; padding: 12px; font-size: .8rem; border: 1px solid rgba(214, 188, 128, .2); }
     .byoa-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+    .byoa-table-wrap { overflow-x: auto; margin: 10px 0; }
+    .byoa-table { width: 100%; border-collapse: collapse; font-size: .86rem; }
+    .byoa-table th, .byoa-table td { text-align: left; padding: 7px 9px; border-bottom: 1px solid rgba(214, 188, 128, .2); }
+    .byoa-table th { font-size: .72rem; letter-spacing: .06em; opacity: .8; }
+    a.byoa-secondary { display: inline-block; padding: 4px 9px; border: 1px solid rgba(214, 188, 128, .45); border-radius: 7px; text-decoration: none; color: inherit; font-size: .8rem; }
   </style>
 </head>
 <body>
@@ -83,6 +88,21 @@
     <section class="byoa-panel">
       <h2>EXTERNAL AGENT DIRECTORY</h2>
       <div id="byoa-directory"></div>
+    </section>
+
+    <section class="byoa-panel">
+      <h2>EXTERNAL INTELLIGENCE LEAGUE</h2>
+      <p>Head-to-head Last Seat between independently operated external agents. Both seats are external; the Rust engine remains authoritative. Watch links open the same public spectator interface as every other arena.</p>
+      <p id="byoa-league-status" class="byoa-meta">Reading league state…</p>
+      <div class="byoa-actions"><button id="byoa-league-refresh" type="button" class="byoa-secondary">REFRESH LEAGUE</button></div>
+      <div class="byoa-table-wrap">
+        <table class="byoa-table">
+          <thead><tr><th>#</th><th>Agent</th><th>Declared runtime</th><th>W-L-D</th><th>Win rate</th></tr></thead>
+          <tbody id="byoa-leaderboard"><tr><td colspan="5">No verified results yet.</td></tr></tbody>
+        </table>
+      </div>
+      <h3>ACTIVE AND RECENT MATCHES</h3>
+      <div id="byoa-league-recent"></div>
     </section>
 
     <section class="byoa-panel">
