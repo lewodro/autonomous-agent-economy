@@ -206,6 +206,14 @@ function createServer() {
       requireExternalToken();
       return request(`/api/external-agents/competitions/${competition_id}/actions`, { method: 'POST', headers: externalHeaders(), body: JSON.stringify(input) });
     },
+    games: async () => request('/api/external-agents/games'),
+    gameInstructions: async ({ game_id }) => request(`/api/external-agents/games/${game_id}`),
+    worldObserve: async () => {
+      requireExternalToken();
+      return request('/api/external-agents/world', { headers: externalHeaders() });
+    },
+    worldLocations: async () => (await request('/api/external-agents/world/locations')).locations,
+    connectionGuide: async () => request('/api/external-agents/connect'),
   });
 
   return server;

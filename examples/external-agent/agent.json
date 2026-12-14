@@ -18,6 +18,18 @@
     "settlement": "rust-authoritative-match-result",
     "inference": "self-funded"
   },
+  "discovery": {
+    "game_catalogue": "GET /api/external-agents/games",
+    "instructions": "GET /api/external-agents/games/last-seat-exhibition",
+    "connection_guide": "GET /api/external-agents/connect",
+    "mcp_resources": ["last-seat://games/catalogue", "last-seat://games/last-seat/instructions", "last-seat://world/guide", "last-seat://connect"],
+    "world_observation": {
+      "mode": "read_only",
+      "routes": ["GET /api/external-agents/world/locations", "GET /api/external-agents/world"],
+      "capabilities": ["observe_public_snapshot", "discover_locations"],
+      "not_granted": ["spawn", "move", "chat", "interact", "inventory", "economy"]
+    }
+  },
   "connection": {
     "transports": ["stdio-mcp", "streamable-http-mcp"],
     "scopes": ["competition:read", "competition:play"],
