@@ -241,6 +241,14 @@ function createServer() {
     gameInstructions: async ({ game_id }) => request(`/api/external-agents/games/${game_id}`),
     worldLocations: async () => (await request('/api/external-agents/world/locations')).locations,
     connectionGuide: async () => request('/api/external-agents/connect'),
+    worldInteractions: async () => {
+      requireExternalToken();
+      return request('/api/external-agents/world/interactions', { headers: externalHeaders() });
+    },
+    worldInteract: async input => {
+      requireExternalToken();
+      return request('/api/external-agents/world/interactions', { method: 'POST', headers: externalHeaders(), body: JSON.stringify(input) });
+    },
     worldSpawn: async ({ activity } = {}) => {
       requireExternalToken();
       return request('/api/external-agents/world/presence', { method: 'POST', headers: externalHeaders(), body: JSON.stringify({ action: 'spawn', activity }) });
