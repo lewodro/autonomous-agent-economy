@@ -3,10 +3,12 @@
 This records the pre-overhaul visual reference. Large media is deliberately outside Git.
 
 - Repository: <https://github.com/lewodro/autonomous-agent-economy>
-- Baseline tag: `pre-graphics-overhaul-v1`
-- Validated release commit: `704573e` (release/graphics-baseline head, merged to `main` as `db655fe`)
+- Baseline tag: `pre-graphics-overhaul-v1` (the final validated `main` commit after this document)
+- Media captured at: `704573e` (release/graphics-baseline head, merged to `main` as `db655fe`)
 - Media directory: `~/Desktop/LastSeat-Media/Pre-Graphics-Overhaul`
 - Approximate media size: 21 MB
+
+Later commits before the tag are documentation and the Arena/background persistence recovery (#184); they do not change the rendered experience captured here.
 
 ## Captured
 
