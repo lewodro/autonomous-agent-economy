@@ -108,16 +108,22 @@ export class ExternalCompetitionService {
       record.status = 'abandoned'; record.ended = true; record.updated_at = iso(nowMs);
       record.events.push({ at: record.updated_at, type: 'abandoned', reason: 'idle timeout' });
       if (record.events.length > MAX_EVENTS_PER_RECORD) record.events.splice(0, record.events.length - MAX_EVENTS_PER_RECORD);
-      dropped.push(record.session);
+      dropped.push({ session: record.session, agent_id: record.agent_id });
     }
     return dropped;
   }
 
-  async #dropSessions(sessions) {
-    for (const session of sessions) {
+  async #dropSessions(dropped) {
+    for (const { session, agent_id: agentId } of dropped) {
       try { await this.core.request({ command: 'drop', session }); }
       catch (error) { this.onError({ event: 'external_competition_abandoned_session_drop_failed', code: error?.code || error?.name || 'UNKNOWN' }); }
+      if (agentId) await this.#releaseLease(agentId);
     }
+  }
+
+  async #releaseLease(agentId) {
+    try { await this.registry.releaseActive(agentId, 'competition'); }
+    catch (error) { this.onError({ event: 'external_competition_lease_release_failed', agent_id: agentId, code: error?.code || error?.name || 'UNKNOWN' }); }
   }
 
   #requireOwned(records, agent, id) {
@@ -161,8 +167,12 @@ export class ExternalCompetitionService {
         ],
       };
       const resolved = await resolveConfig(this.core, config);
-      let created = null, record = null;
+      let created = null, record = null, leaseHeld = false;
       try {
+        // One durable activity lease per owner (operator-configurable). A
+        // silent match still expires through maxIdleMs and releases the slot.
+        await this.registry.acquireActive(agent.id, 'competition', this.maxIdleMs);
+        leaseHeld = true;
         created = await this.createSession('start', { config: resolved });
         const at = iso(this.now());
         record = {
@@ -177,8 +187,10 @@ export class ExternalCompetitionService {
         while (Object.keys(draft).length > this.maxRecords && finished.length) delete draft[finished.shift().id];
         await commit();
       } catch (error) {
-        // A failed checkpoint must not leave an unreachable arena session behind.
+        // A failed checkpoint must not leave an unreachable arena session behind
+        // or hold the owner's activity lease.
         if (created && record && !this.records[record.id]) await this.core.request({ command: 'drop', session: created.session }).catch(() => {});
+        if (leaseHeld) await this.#releaseLease(agent.id);
         throw error;
       }
       if (dropped.length) await this.#dropSessions(dropped);
@@ -316,15 +328,18 @@ export class ExternalCompetitionService {
   }
 
   async #recordHistory(record) {
-    if (record.status !== 'finished' || this.registry.hasResult(record.agent_id, record.id)) return;
-    try {
-      await this.registry.recordResult(record.agent_id, {
-        competition_id: record.id, session: record.session, match_id: record.match_id,
-        result: record.result, winner: record.winner, turns: record.turn, ended_at: record.updated_at,
-      });
-    } catch (error) {
-      this.onError({ event: 'external_competition_history_failed', code: error?.code || error?.name || 'UNKNOWN' });
+    if (record.status !== 'finished') return;
+    if (!this.registry.hasResult(record.agent_id, record.id)) {
+      try {
+        await this.registry.recordResult(record.agent_id, {
+          competition_id: record.id, session: record.session, match_id: record.match_id,
+          result: record.result, winner: record.winner, turns: record.turn, ended_at: record.updated_at,
+        });
+      } catch (error) {
+        this.onError({ event: 'external_competition_history_failed', code: error?.code || error?.name || 'UNKNOWN' });
+      }
     }
+    await this.#releaseLease(record.agent_id);
   }
 
   #summary(record) {

@@ -36,6 +36,7 @@ export const DISCOVERY_SITE_IDS = Object.freeze([
   'sunken-shrine', 'mossy-ruin', 'old-watchtower', 'whispering-grove',
   'shattered-ridge', 'rift-monolith', 'old-quarry', 'echo-cave', 'lantern-grove',
   'frostgate-pass', 'starfall-circle', 'ember-shrine', 'hollow-arch',
+  'colosseum-echo', 'garden-moth', 'shrine-keepsake',
   'frostgate-village', 'frozen-shrine', 'frozen-lake', 'ice-bridge',
   'high-pass', 'frost-watchtower', 'summit-beacon',
 ]);
