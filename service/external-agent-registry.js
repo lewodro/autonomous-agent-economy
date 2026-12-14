@@ -1,5 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { PROFILES } from '../src/economy.js';
+import { DEFAULT_EXTERNAL_AGENT_COSMETIC, EXTERNAL_AGENT_COSMETIC_IDS } from '../src/agent-cosmetics.js';
 
 const OWNER_ID = /^own-[a-f0-9]{12}$/;
 const AGENT_ID = /^ext-[a-f0-9]{12}$/;
@@ -29,23 +30,59 @@ function shortId(prefix) { return `${prefix}-${randomBytes(6).toString('hex')}`;
 function iso(now) { return new Date(now).toISOString(); }
 function within(value, maximum) { return typeof value === 'string' && value.length <= maximum; }
 
+function optionalText(value, field, maximum) {
+  if (value === undefined || value === null) return '';
+  if (typeof value !== 'string' || value.length > maximum) throw failure('INVALID_EXTERNAL_AGENT', `${field} must be at most ${maximum} characters`);
+  return value.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function validateAppearance(value) {
+  if (value === undefined) return DEFAULT_EXTERNAL_AGENT_COSMETIC;
+  if (typeof value !== 'string' || !EXTERNAL_AGENT_COSMETIC_IDS.includes(value)) throw failure('INVALID_EXTERNAL_AGENT', 'appearance is not an approved agent cosmetic');
+  return value;
+}
+
+function validateRuntime(runtime) {
+  if (runtime !== undefined && (runtime === null || typeof runtime !== 'object' || Array.isArray(runtime))) throw failure('INVALID_EXTERNAL_AGENT', 'runtime must be an object');
+  const runtimeName = runtime?.runtime ?? null;
+  const model = runtime?.model ?? null;
+  if (runtimeName !== null && (typeof runtimeName !== 'string' || !RUNTIME_LABEL.test(runtimeName))) throw failure('INVALID_EXTERNAL_AGENT', 'runtime.runtime is invalid');
+  if (model !== null && (typeof model !== 'string' || !MODEL_LABEL.test(model))) throw failure('INVALID_EXTERNAL_AGENT', 'runtime.model is invalid');
+  return { runtime: runtimeName, model };
+}
+
 export function validateAgentProfile(input = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw failure('INVALID_EXTERNAL_AGENT', 'Agent profile must be an object');
   const displayName = typeof input.display_name === 'string' ? input.display_name.trim() : '';
   if (!DISPLAY_NAME.test(displayName)) throw failure('INVALID_EXTERNAL_AGENT', 'display_name must be 2-28 letters, numbers, spaces, _ . or -');
   if (RESERVED_NAMES.has(displayName.toLowerCase())) throw failure('INVALID_EXTERNAL_AGENT', 'That display name belongs to a canonical identity');
   if (input.description !== undefined && !within(input.description, 280)) throw failure('INVALID_EXTERNAL_AGENT', 'description must be at most 280 characters');
-  const runtime = input.runtime;
-  if (runtime !== undefined && (runtime === null || typeof runtime !== 'object' || Array.isArray(runtime))) throw failure('INVALID_EXTERNAL_AGENT', 'runtime must be an object');
-  const runtimeName = runtime?.runtime ?? null;
-  const model = runtime?.model ?? null;
-  if (runtimeName !== null && (typeof runtimeName !== 'string' || !RUNTIME_LABEL.test(runtimeName))) throw failure('INVALID_EXTERNAL_AGENT', 'runtime.runtime is invalid');
-  if (model !== null && (typeof model !== 'string' || !MODEL_LABEL.test(model))) throw failure('INVALID_EXTERNAL_AGENT', 'runtime.model is invalid');
   return {
     display_name: displayName,
     description: typeof input.description === 'string' ? input.description.trim() : '',
-    runtime: { runtime: runtimeName, model },
+    personality: optionalText(input.personality, 'personality', 280),
+    objectives: optionalText(input.objectives, 'objectives', 280),
+    appearance: validateAppearance(input.appearance),
+    runtime: validateRuntime(input.runtime),
   };
+}
+
+/** Owner-editable profile fields. Identity, ownership and credentials are not editable here. */
+export function validateAgentUpdate(input = {}) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw failure('INVALID_EXTERNAL_AGENT', 'Agent update must be an object');
+  const allowed = new Set(['description', 'personality', 'objectives', 'appearance', 'runtime']);
+  for (const key of Object.keys(input)) if (!allowed.has(key)) throw failure('INVALID_EXTERNAL_AGENT', `${key} cannot be updated`);
+  const patch = {};
+  if (input.description !== undefined) {
+    if (typeof input.description !== 'string' || input.description.length > 280) throw failure('INVALID_EXTERNAL_AGENT', 'description must be at most 280 characters');
+    patch.description = input.description.trim();
+  }
+  if (input.personality !== undefined) patch.personality = optionalText(input.personality, 'personality', 280);
+  if (input.objectives !== undefined) patch.objectives = optionalText(input.objectives, 'objectives', 280);
+  if (input.appearance !== undefined) patch.appearance = validateAppearance(input.appearance);
+  if (input.runtime !== undefined) patch.runtime = validateRuntime(input.runtime);
+  if (!Object.keys(patch).length) throw failure('INVALID_EXTERNAL_AGENT', 'Agent update changed nothing');
+  return patch;
 }
 
 function validateScopes(scopes) {
@@ -94,7 +131,18 @@ export class ExternalAgentRegistry {
     this.state = emptyState(); this.tail = Promise.resolve();
   }
 
-  async restore() { this.state = validateState(await this.store.load(), this.limits); return this.state; }
+  async restore() {
+    this.state = validateState(await this.store.load(), this.limits);
+    // Older checkpoints predate appearance, personality, objectives and
+    // suspension. Normalize them in memory; the next mutation persists them.
+    for (const agent of Object.values(this.state.agents)) {
+      if (!EXTERNAL_AGENT_COSMETIC_IDS.includes(agent.appearance)) agent.appearance = DEFAULT_EXTERNAL_AGENT_COSMETIC;
+      if (typeof agent.personality !== 'string') agent.personality = '';
+      if (typeof agent.objectives !== 'string') agent.objectives = '';
+      if (agent.suspended_at === undefined) agent.suspended_at = null;
+    }
+    return this.state;
+  }
 
   #mutate(operation) {
     const task = this.tail.then(async () => {
@@ -188,8 +236,9 @@ export class ExternalAgentRegistry {
       while (draft.agents[id]) id = shortId('ext');
       const at = iso(this.now());
       const agent = {
-        id, owner_id: storedOwner.id, display_name: profile.display_name, description: profile.description, runtime: profile.runtime,
-        created_at: at, last_seen_at: null, credentials: [], history: [],
+        id, owner_id: storedOwner.id, display_name: profile.display_name, description: profile.description,
+        personality: profile.personality, objectives: profile.objectives, appearance: profile.appearance, runtime: profile.runtime,
+        created_at: at, last_seen_at: null, suspended_at: null, suspended_reason: null, credentials: [], history: [],
         stats: { competitions: 0, wins: 0, losses: 0, draws: 0 },
       };
       draft.agents[id] = agent;
@@ -229,6 +278,43 @@ export class ExternalAgentRegistry {
     });
   }
 
+  async updateAgent(owner, agentId, input = {}) {
+    const patch = validateAgentUpdate(input);
+    return this.#mutate(draft => {
+      if (!draft.owners[owner.id]) throw unauthorized('Owner authentication required');
+      const agent = this.#agentForOwner(draft, owner.id, agentId);
+      Object.assign(agent, patch);
+      this.#audit(draft, 'agent_updated', { owner_id: owner.id, agent_id: agent.id, fields: Object.keys(patch) });
+      return this.#ownerAgentView(agent);
+    });
+  }
+
+  async suspendAgent(owner, agentId, { reason = null } = {}) {
+    return this.#mutate(draft => {
+      if (!draft.owners[owner.id]) throw unauthorized('Owner authentication required');
+      const agent = this.#agentForOwner(draft, owner.id, agentId);
+      if (!agent.suspended_at) {
+        agent.suspended_at = iso(this.now());
+        agent.suspended_reason = typeof reason === 'string' && reason.trim() ? reason.trim().slice(0, 120) : null;
+        this.#audit(draft, 'agent_suspended', { owner_id: owner.id, agent_id: agent.id });
+      }
+      return this.#ownerAgentView(agent);
+    });
+  }
+
+  async resumeAgent(owner, agentId) {
+    return this.#mutate(draft => {
+      if (!draft.owners[owner.id]) throw unauthorized('Owner authentication required');
+      const agent = this.#agentForOwner(draft, owner.id, agentId);
+      if (agent.suspended_at) {
+        agent.suspended_at = null;
+        agent.suspended_reason = null;
+        this.#audit(draft, 'agent_resumed', { owner_id: owner.id, agent_id: agent.id });
+      }
+      return this.#ownerAgentView(agent);
+    });
+  }
+
   authenticate(authorization, scope = null) {
     const value = String(authorization || '');
     if (!value.startsWith('Bearer ')) throw unauthorized('External agent credential required');
@@ -238,6 +324,7 @@ export class ExternalAgentRegistry {
     if (!stored || stored.revoked_at || !equalHash(stored.hash, token)) throw unauthorized('External agent credential is invalid or revoked');
     const agent = this.state.agents[stored.agent_id];
     if (!agent || !this.state.owners[agent.owner_id]) throw unauthorized('External agent identity is unavailable');
+    if (agent.suspended_at) throw failure('EXTERNAL_AGENT_SUSPENDED', 'This external agent is suspended by its owner', 403);
     if (scope && !stored.scopes.includes(scope)) throw forbidden(`This credential lacks the ${scope} scope`);
     const now = this.now();
     stored.last_used_at = iso(now);
@@ -273,7 +360,10 @@ export class ExternalAgentRegistry {
   #publicAgent(agent, now = this.now()) {
     return {
       id: agent.id, kind: 'external_agent', display_name: agent.display_name, description: agent.description,
+      personality: agent.personality || '', objectives: agent.objectives || '',
+      appearance: agent.appearance || DEFAULT_EXTERNAL_AGENT_COSMETIC,
       runtime: agent.runtime, online: Boolean(agent.last_seen_at && now - Date.parse(agent.last_seen_at) < 5 * 60_000),
+      last_seen_at: agent.last_seen_at || null, suspended: Boolean(agent.suspended_at),
       created_at: agent.created_at, stats: { ...agent.stats },
       recent_results: agent.history.slice(-10).map(({ competition_id, session, match_id, result, winner, turns, ended_at }) => ({ competition_id, session, match_id, result, winner, turns, ended_at })),
     };
@@ -282,6 +372,7 @@ export class ExternalAgentRegistry {
   #ownerAgentView(agent) {
     return {
       ...this.#publicAgent(agent), owner_id: agent.owner_id,
+      suspended_at: agent.suspended_at || null, suspended_reason: agent.suspended_reason || null,
       credentials: agent.credentials.map(credential => this.#credentialView(credential)),
     };
   }

@@ -18,7 +18,7 @@ import { HttpArenaGateway, type AgentProfile, type MatchRecord } from './gateway
 import { liveMatchMessages } from './live-statistics.js';
 import { loadSurvivalSnapshot } from './survival.js';
 import { mountTable } from './table.js';
-import { WorldPresenceClient, type PresenceAgent, type PresenceChallenge, type PresenceChallengeAccepted, type PresenceChallengeUpdate, type PresencePlayer, type PresenceQuickChat, type PresenceSocialEvent, type PresenceSnapshot } from './presence-client.js';
+import { WorldPresenceClient, type PresenceAgent, type PresenceExternalAgent, type PresenceChallenge, type PresenceChallengeAccepted, type PresenceChallengeUpdate, type PresencePlayer, type PresenceQuickChat, type PresenceSocialEvent, type PresenceSnapshot } from './presence-client.js';
 import { QUICK_CHAT_BUBBLE_EXIT_MS, QUICK_CHAT_BUBBLE_MS, QUICK_CHAT_HOLD_MS, QUICK_CHAT_PAGE_LABEL, QUICK_CHAT_RADIUS, QUICK_CHAT_VISIBLE_RADIUS, nextQuickChatPage, quickChatForDirection, quickChatPhrase, quickChatPhrases, type QuickChatDirection, type QuickChatPage } from './quick-chat.js';
 import { withinFarmGuidance } from './scale.js';
 import { FarmClient, FarmHud, CROPS, connectAndSignWallet, createAuth, type FarmSnapshot, type FarmTile, type FarmAccount, type CropKind, type DiscoveryGroupView, type EquipmentItem } from './farm.js';
@@ -99,7 +99,7 @@ let discoveryToastTimer=0,regionLabelTimer=0;
 const discoveryToast=$<HTMLDivElement>('discovery-toast'),regionBadge=$<HTMLDivElement>('world-region');
 const touchFirst=matchMedia('(pointer: coarse)').matches;
 const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)').matches;
-const npcs:WorldActor[]=[];let profiles:AgentProfile[]=[];
+const npcs:WorldActor[]=[];const externalAgents:WorldActor[]=[];let profiles:AgentProfile[]=[];
 const agentTargets=new Map<string,{x:number;y:number}>();
 const labPinnedAgents=new Map<string,number>();
 const speechLimiter=new SpeechLimiter();
@@ -956,7 +956,7 @@ function scheduleSavedProfile():void{
 }
 function updateWorldLabel():void {
   const others=remotePlayers.size,visitorLabel=others===1?'other visitor':'other visitors';
-  canvas.setAttribute('aria-label',`Agent town with ${npcs.length} visiting agents in the plaza and ${others} ${visitorLabel} online. Agents fighting are inside the Arena. Use WASD or arrow keys, or click the ground to move. Press E to interact. Free table southwest; arena statistics south.`);
+  canvas.setAttribute('aria-label',`Agent town with ${npcs.length} visiting agents, ${externalAgents.length} external agents in the plaza and ${others} ${visitorLabel} online. Agents fighting are inside the Arena. Use WASD or arrow keys, or click the ground to move. Press E to interact. Free table southwest; arena statistics south.`);
 }
 function updateConnectionLabel():void {
   updateWorldLabel();
@@ -1002,6 +1002,7 @@ function syncRemotePlayers(snapshot:PresenceSnapshot):void {
   }
   for(const id of remotePlayers.keys())if(!next.has(id)){remotePlayers.delete(id);remoteRefs.delete(id);}
   syncCanonicalAgents(snapshot.agents);
+  syncExternalAgents(snapshot.external_agents||[]);
   updateConnectionLabel();
 }
 function syncCanonicalAgents(agents:PresenceAgent[]):void {
@@ -1024,6 +1025,20 @@ function syncCanonicalAgents(agents:PresenceAgent[]):void {
     const id=npcs[index]!.agentId;
     if(id&&!next.has(id)&&(labPinnedAgents.get(id)||0)<=performance.now()){agentTargets.delete(id);npcs.splice(index,1);}
   }
+}
+function syncExternalAgents(agents:PresenceExternalAgent[]):void {
+  const next=new Set<string>();
+  for(const value of agents){
+    next.add(value.agent_id);
+    const facing=value.direction==='up'||value.direction==='left'||value.direction==='right'?value.direction:'down';
+    const sprite=SPRITES.find(candidate=>candidate.sheet==='/'+value.sprite);
+    const movementState=value.animation_state==='walk'?'walking':'idle';
+    const name=`EXT · ${value.display_name}`;
+    const existing=externalAgents.find(actor=>actor.agentId===value.agent_id);
+    if(existing){existing.name=name;existing.position={...value.position};existing.facing=facing;existing.movementState=movementState;existing.spriteId=sprite?.id||existing.spriteId;existing.activity=value.activity;}
+    else externalAgents.push({id:'external-'+value.agent_id,type:'external_agent',agentId:value.agent_id,name,position:{...value.position},facing,movementState,spriteId:sprite?.id||'observer',activity:value.activity,activityState:'wander',recentWinner:false});
+  }
+  for(let index=externalAgents.length-1;index>=0;index--)if(!next.has(externalAgents[index]!.agentId!))externalAgents.splice(index,1);
 }
 function presenceError(client:WorldPresenceClient):void {
   if(stopped||presenceClient!==client)return;
@@ -2923,7 +2938,7 @@ function frame(time:number):void {
   if(canvas.dataset.plazaTour!==tourKey)canvas.dataset.plazaTour=tourKey;
   const markerKey=questGiver.questMarker||'';
   if(canvas.dataset.questMarker!==markerKey)canvas.dataset.questMarker=markerKey;
-  renderer.render({actors:[player,questGiver,...[...remotePlayers.values()].map(remote=>remote.actor),...npcs],camera,nearby,time,resources:worldResources,particles,farmTiles:farmSnapshot?.tiles||[],guide:farmGuideTarget??tourGuideTarget,moveTarget});raf=requestAnimationFrame(frame);
+  renderer.render({actors:[player,questGiver,...[...remotePlayers.values()].map(remote=>remote.actor),...npcs,...externalAgents],camera,nearby,time,resources:worldResources,particles,farmTiles:farmSnapshot?.tiles||[],guide:farmGuideTarget??tourGuideTarget,moveTarget});raf=requestAnimationFrame(frame);
 }
 window.addEventListener('pagehide',()=>{stopped=true;persist();cancelAnimationFrame(raf);keyboard.destroy();touch.destroy();renderer.destroy();
   if(presenceHeartbeat)window.clearInterval(presenceHeartbeat);if(presenceReconnect)window.clearTimeout(presenceReconnect);if(worldLiveTimer)window.clearInterval(worldLiveTimer);presenceClient?.close();presenceClient=undefined;});

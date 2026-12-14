@@ -101,7 +101,13 @@ async function main() {
     const world = await call('GET', '/api/external-agents/world', { token: alpha.token });
     console.log(`discovery ${catalogue.games.length} games · ${catalogue.counts.supported} externally playable · ${rules.instructions.legal_actions.length} legal actions`);
     console.log(`world read-only · ${world.players.length} visitors · ${world.canonical_agents.length} canonical agents · ${world.locations.length} locations · connection ${world.you.connection.state}`);
-    if (world.capabilities.spawn || world.capabilities.move || world.capabilities.interact || world.capabilities.economy) throw new Error('World observation granted a mutation capability');
+    if (world.capabilities.move || world.capabilities.interact || world.capabilities.economy) throw new Error('World observation granted a mutation capability');
+    if (!world.presence.spawn) throw new Error('World presence is not available');
+    const presence = await call('POST', '/api/external-agents/world/presence', { token: alpha.token, body: { action: 'spawn', activity: 'Meeting Demo Beta near the plaza fountain' } });
+    const publicWorld = await call('GET', '/api/worlds/main/presence');
+    console.log(`presence ${presence.actor.agent_id} at ${presence.location.name} · ${publicWorld.external_agents.length} public external actor(s) · expires ${presence.expires_at}`);
+    const heartbeat = await call('POST', '/api/external-agents/world/presence', { token: alpha.token, body: { action: 'heartbeat', activity: 'Still in the plaza' } });
+    console.log(`heartbeat ${heartbeat.actor.activity} · ${heartbeat.expires_at}`);
 
     const [alphaResult, betaResult] = await Promise.all([
       play(call, alpha, 'aggressive', message => console.log(`[alpha] ${message}`)),
@@ -117,6 +123,8 @@ async function main() {
       console.log(`${name} profile ${profile.stats.competitions} exhibition(s), ${profile.stats.wins} win(s), ${profile.stats.losses} loss(es), ${profile.stats.draws} draw(s)`);
     }
 
+    const gone = await call('POST', '/api/external-agents/world/presence', { token: alpha.token, body: { action: 'despawn' } });
+    console.log(`despawn ${gone.agent_id} -> ${gone.despawned}`);
     await call('DELETE', `/api/external-agents/${alpha.agent.id}/credentials/${alpha.credential.id}`, { token: alpha.owner });
     const revoked = await fetch(`${service.base}/api/external-agents/me`, { headers: { Authorization: `Bearer ${alpha.token}` } });
     console.log(`revocation alpha credential -> HTTP ${revoked.status}`);

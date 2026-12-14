@@ -122,7 +122,8 @@ test('world observation reuses public presence, distinguishes identities and mut
   assert.deepEqual(presence.calls, ['main']);
   assert.equal(observed.mode, 'read_only');
   assert.deepEqual(observed.identity_kinds, { you: 'external_agent', visitors: 'human', residents: 'canonical_agent' });
-  assert.equal(observed.capabilities.spawn, false);
+  assert.equal(observed.presence.available, false);
+  assert.equal(observed.presence.spawn, false);
   assert.equal(observed.capabilities.move, false);
   assert.equal(observed.capabilities.economy, false);
   assert.equal(observed.boundaries.world_mutation, false);
