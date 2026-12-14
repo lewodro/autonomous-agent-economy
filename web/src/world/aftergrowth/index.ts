@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { soundscape } from './audio.js';
 import { recordAt } from './records.js';
 import { instruments } from './instruments.js';
 import { atmosphere } from './atmosphere.js';
@@ -14,13 +15,14 @@ import { createStreet } from './street.js';
 import { createLandmarks } from './landmarks.js';
 import { createHarvest } from './harvest.js';
 
-import { CAFE, BODY_RADIUS, CITY_WALLS, Locomotion, safeCityPosition, relativeInput } from './navigation.js';
+import { CAFE, BODY_RADIUS, CITY_WALLS, Locomotion, followPatrol, safeCityPosition, relativeInput } from './navigation.js';
 export { CAFE };
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
 const element=(id:string)=>document.getElementById(id)!;
 
 export class CityView implements WorldRenderer {
   readonly safe=safeCityPosition;
+  readonly followPatrol=followPatrol;
   readonly recordAt=recordAt;
   readonly walls=CITY_WALLS;
   readonly radius=BODY_RADIUS;
@@ -36,12 +38,21 @@ export class CityView implements WorldRenderer {
   private direction=new T.Vector3(12,21,-62);
   private sun=new T.DirectionalLight(0xffda99,5.2);
   private lifetime=new AbortController();
+  readonly audio=soundscape(this.lifetime.signal);
   private drawInstruments=instruments(this.lifetime.signal);
   private keys=new Set<string>();
   private yaw=0;
   private pitch=0;
   private start=0;
-  private prepared=false;
+  private stage:'assets'|'compiling'|'street'|'seat'|'ready'|'playing'='assets';
+  private lastWarmFrame=0;
+  private warmFrames=0;
+  private lastShadow=-Infinity;
+  private loaded=false;
+  get loading(){return this.stage!=='playing';}
+  private boot=element('city-boot');
+  private bar=element('city-progress');
+  private status=element('city-stage');
   private readonly timeLimit=performance.now()+10000;
   private bob=0;
   private width=0;
@@ -51,17 +62,20 @@ export class CityView implements WorldRenderer {
   private district=element('district');
   intro:boolean;
 
-  constructor(private canvas:HTMLCanvasElement,fresh:boolean){
+  constructor(private canvas:HTMLCanvasElement,fresh:boolean,private waitForStart=false){
     this.intro=fresh&&!reduced;
+    // The opening click unlocks Web Audio in browsers that block autoplay.
+    this.waitForStart ||= this.intro;
     this.renderer=new T.WebGLRenderer({canvas,antialias:true,powerPreference:'high-performance'});
     const gpu=this.renderer,scene=this.scene,sun=this.sun;
     gpu.toneMapping=T.ACESFilmicToneMapping;
     gpu.toneMappingExposure=1.06;
     this.film=atmosphere(gpu,this.camera);
     gpu.shadowMap.enabled=true;
+    gpu.shadowMap.autoUpdate=false;
     gpu.shadowMap.type=T.PCFSoftShadowMap;
     scene.background=new T.Color(0xffe3c2);
-    scene.fog=new T.FogExp2(0xa5bcc0,.014);
+    scene.fog=new T.FogExp2(0x89afbc,.0125);
     scene.add(new T.HemisphereLight(0xd3ebff,0x716849,1.12),sun,sun.target);
     sun.castShadow=true;
     sun.shadow.mapSize.setScalar(innerWidth<800?1024:2048);
@@ -88,15 +102,42 @@ export class CityView implements WorldRenderer {
     createLandmarks(scene);
     this.people=createPeople(scene);
     this.harvest=createHarvest(scene);
-    T.DefaultLoadingManager.onLoad=()=>{this.prepared=true;};
+    let progress=0;
+    T.DefaultLoadingManager.onProgress=(_,done,total)=>{
+      if(this.stage!=='assets')return;
+      progress=Math.max(progress,.68*done/total);
+      this.bar.style.transform='scaleX('+progress+')';
+    };
+    T.DefaultLoadingManager.onLoad=()=>{this.loaded=true;};
+    const play=element('city-play');
+    play.addEventListener('click',()=>{
+      this.waitForStart=false;
+      play.hidden=true;
+      canvas.focus();
+    },{signal:this.lifetime.signal});
     this.bind();
     this.setIntro(this.intro);
     element('field-overlay').hidden=false;
   }
 
+  private async prepare(){
+    this.stage='compiling';
+    this.status.textContent='Preparing light and shadows';
+    this.bar.style.transform='scaleX(.76)';
+    try{
+      if(this.film)await this.film.compile(this.scene);
+      else await this.renderer.compileAsync(this.scene,this.camera);
+    }catch(error){
+      console.warn('Shader warm-up unavailable',error);
+    }
+    this.stage='street';
+  }
+
   private setIntro(active:boolean){
     this.intro=active;
-    document.body.classList.toggle('sipping',active);
+    // Let the browser lay out the HUD underneath the loading screen before
+    // hiding it for the shot. Its first paint needn't block the handoff.
+    document.body.classList.toggle('sipping',active&&!this.loading);
     this.skip.hidden=!active;
   }
   private bind(){
@@ -118,7 +159,7 @@ export class CityView implements WorldRenderer {
       if(!locked&&drag!==e.pointerId)return;
       const dx=locked?e.movementX:e.clientX-px,dy=locked?e.movementY:e.clientY-py;
       px=e.clientX;py=e.clientY;
-      if(this.intro)return;
+      if(this.loading||this.intro)return;
       this.yaw-=dx*(locked?.0023:.005);
       this.pitch=T.MathUtils.clamp(this.pitch-dy*(locked?.0023:.004),-1.38,1.38);
     },opts);
@@ -126,6 +167,7 @@ export class CityView implements WorldRenderer {
       if(!this.intro)canvas.requestPointerLock?.()?.catch(()=>{});
     },opts);
     canvas.addEventListener('keydown',e=>{
+      if(this.loading)return;
       this.keys.add(e.code);
       if(e.code==='KeyH'&&!e.repeat&&!this.intro)document.body.classList.toggle('clear-view');
       if(e.code==='Escape'||e.code==='KeyT')document.body.classList.remove('clear-view');
@@ -185,21 +227,58 @@ export class CityView implements WorldRenderer {
     }
     const player=frame.actors[0]!,p=player.position,t=frame.time/1000;
     const x=p.x/M,z=p.y/M;
-    if(!this.start||(!this.prepared&&frame.time<this.timeLimit))this.start=t;
+    if(this.stage==='compiling')return;
+    if(this.stage==='assets'&&!this.loaded&&frame.time<this.timeLimit)return;
+    if(this.stage==='ready'&&this.waitForStart){
+      const play=element('city-play');
+      if(play.hidden){
+        this.status.textContent='Daybreak Café';
+        play.hidden=false;
+        play.focus();
+      }
+      return;
+    }
+    if(this.stage==='ready'&&(frame.time-this.lastWarmFrame<65||++this.warmFrames>=3)){
+      this.start=t;
+      this.stage='playing';
+      this.setIntro(this.intro);
+      this.boot.classList.add('fade');
+      setTimeout(()=>{this.boot.hidden=true;},350);
+      performance.mark('city-ready');
+    }
+    if(this.loading){
+      this.start=t;
+      this.lastWarmFrame=frame.time;
+    }
     if(this.intro&&(t-this.start>=8||Math.hypot(p.x-CAFE.x,p.y-CAFE.y)>2))this.setIntro(false);
     const pose=this.cafe.pose(this.intro?t-this.start:8);
     this.bob+=((!reduced&&player.movementState==='walking'?1:0)-this.bob)*.14;
     camera.position.set(x,pose.height+this.motion.height+.026*this.bob*Math.sin(t*(this.speed>60?15:10)),z);
     camera.rotation.set(this.intro?pose.pitch:this.pitch,this.intro?pose.yaw:this.yaw,0,'YXZ');
+    // Cover both views before starting the clock. Upload street meshes now
+    // so looking up from the cup does not compile new shaders mid-shot.
+    if(this.stage==='street'&&this.intro){
+      camera.position.y=1.68;
+      camera.rotation.set(0,0,0,'YXZ');
+    }
     camera.updateMatrixWorld();
     // Re-centre the local shadow camera in steps to keep still surfaces stable.
     const sx=Math.round(x/4)*4,sz=Math.round(z/4)*4;
+    if(this.loading||t-this.lastShadow>=1/30||sun.target.position.x!==sx||sun.target.position.z!==sz){
+      renderer.shadowMap.needsUpdate=true;
+      this.lastShadow=t;
+    }
     sun.target.position.set(sx,0,sz);
     sun.position.copy(sun.target.position).add(this.direction);
     this.people(frame.actors.slice(1),t,camera);
-    this.street(x,z,t);
+    this.street(x,z,t,camera);
     this.harvest(frame);
-    this.drawInstruments(frame,this.yaw);
+    if(this.stage==='assets'){
+      void this.prepare();
+      return;
+    }
+    if(!this.loading)this.audio.update(frame.actors,this.yaw,t,this.intro?t-this.start:undefined,this.motion.inAir);
+    if(this.loading||!this.intro)this.drawInstruments(frame,this.yaw);
     const label=frame.guide;
     const delta=label?Math.atan2(label.target.x-p.x,p.y-label.target.y)+this.yaw:0;
     const arrow=['↑','↗','→','↘','↓','↙','←','↖'][((Math.round(delta*4/Math.PI)%8)+8)%8];
@@ -208,13 +287,22 @@ export class CityView implements WorldRenderer {
     if(this.compass.textContent!==needle)this.compass.textContent=needle;
     const where=isInside(x,z)?.name??(Math.abs(x-CAFE.x/M)<5.6&&Math.abs(z-CAFE.y/M+1)<4.2?'DAYBREAK CAFÉ':'LAST SEAT   /   '+heading);
     if(this.district.textContent!==where)this.district.textContent=where;
-    if(this.film)this.film.draw(this.scene,this.direction);
+    if(this.film)this.film.draw(this.scene,this.direction,this.intro?1-T.MathUtils.smoothstep(t-this.start,4.6,6.9):0);
     else renderer.render(this.scene,camera);
+    if(this.stage==='street'){
+      this.status.textContent='Entering the district';
+      this.bar.style.transform='scaleX(.94)';
+      this.stage='seat';
+    }else if(this.stage==='seat'){
+      this.bar.style.transform='scaleX(1)';
+      this.stage='ready';
+    }
   }
 
   destroy(){
     this.lifetime.abort();
     T.DefaultLoadingManager.onLoad=()=>{};
+    T.DefaultLoadingManager.onProgress=()=>{};
     const textures=new Set<T.Texture>();
     this.scene.traverse(node=>{
       if(node instanceof T.Mesh||node instanceof T.Points||node instanceof T.Sprite){

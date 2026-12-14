@@ -57,6 +57,7 @@ export class Locomotion {
   height=0;
   private velocity=0;
   private airborne=false;
+  get inAir(){return this.airborne;}
   jump(){
     if(this.airborne)return;
     this.airborne=true;
@@ -111,4 +112,20 @@ export function safeCityPosition(value:unknown):Position {
     }
   }
   return {...MAP.spawn};
+}
+
+// The simulation reports a patrol point about every 100 ms. Interpolate only
+// on a clear segment. After a long gap, re-anchor at the valid server point
+// rather than drawing a walk across the walls between two streets.
+export function followPatrol(p:Position,target:Position,alpha:number,canJump=false){
+  const dx=target.x-p.x,dy=target.y-p.y,d=Math.hypot(dx,dy);
+  if(d<.001||alpha<=0)return;
+  const blocked=(q:Position)=>cityBlocked(q,canJump?1:0)||collides(q,CITY_WALLS,BODY_RADIUS);
+  if(blocked(target))return;
+  let snap=d>24;
+  for(let step=2;!snap&&step<d;step+=2){
+    if(blocked({x:p.x+dx*step/d,y:p.y+dy*step/d}))snap=true;
+  }
+  const next={x:p.x+dx*alpha,y:p.y+dy*alpha};
+  Object.assign(p,snap||blocked(next)?target:next);
 }

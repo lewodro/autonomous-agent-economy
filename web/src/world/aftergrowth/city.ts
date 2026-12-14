@@ -149,25 +149,94 @@ export function cityTexture(scene:THREE.Scene,name:string) {
   return tex;
 }
 
+// A low-cost reflection probe for the curtain wall. Project the view ray
+// onto a distant cylindrical skyline. Individual surviving panes have a
+// slight cant, salt streaks and a much sharper finish than the broken bays.
+function curtainWall(scene:THREE.Scene,glazed:THREE.Texture,weathering:THREE.Texture) {
+  const reflection=cityTexture(scene,'reflection');
+  reflection.wrapT=THREE.ClampToEdgeWrapping;
+  const material=new THREE.MeshStandardMaterial({
+    map:glazed,vertexColors:true,roughness:.37,metalness:.28,
+  });
+  material.onBeforeCompile=shader=>{
+    shader.uniforms.cityProbe={value:reflection};
+    shader.uniforms.runoff={value:weathering};
+    shader.fragmentShader='uniform sampler2D cityProbe, runoff;\n'+shader.fragmentShader
+      .replace('#include <normal_fragment_maps>',`
+        #include <normal_fragment_maps>
+        vec2 bay=vMapUv*vec2(8.,4.);
+        float shift=fract(dot(floor(bay),vec2(.749,.417)))-.5;
+        float score=sampledDiffuseColor.g;
+        float surviving=smoothstep(.021,.102,score);
+        float etch=texture2D(runoff,vMapUv*vec2(3.2,.86)).g;
+        float clean=smoothstep(.055,.45,etch);
+        float rim=1.-max(dot(normal,normalize(vViewPosition)),0.);
+        vec3 direction=inverseTransformDirection(reflect(-normalize(vViewPosition),normal),viewMatrix);
+        vec3 surface=cameraPosition-inverseTransformDirection(normalize(vViewPosition),viewMatrix)*length(vViewPosition);
+        vec2 probe=vec2(atan(direction.x,direction.z)*.15915494+.5,.188+direction.y*1.08);
+        probe+=vec2(dot(surface.xz,vec2(.0037,.0028)),surface.y*.0044);
+        probe+=vec2(shift*.004,shift*.032)+(etch-.3)*.006;
+        vec3 city=texture2D(cityProbe,probe).rgb;
+        float shine=surviving*(.22+.78*clean);
+        diffuseColor.rgb*=.66+shift*.31;
+        totalEmissiveRadiance+=city*vec3(.46,.69,.77)*shine*(.56+.83*rim*rim);
+        // A few surviving office lights are visible under the reflections.
+        vec2 pane=fract(bay);
+        float powered=step(.424,shift)*smoothstep(.052,.16,score);
+        float strip=1.-smoothstep(.01,.033,abs(pane.y-.812));
+        totalEmissiveRadiance+=powered*vec3(.77,.36,.125)*(.29+strip*.74);
+        roughnessFactor=mix(.73,.19,shine);
+        metalnessFactor=.16+.29*shine;
+      `);
+  };
+  return material;
+}
+
+// Tint the lower edge of concrete with damp and lichen. Offset the second
+// grain layer to break up repeats without adding another texture to load.
+function weatheredConcrete(map:THREE.Texture) {
+  const material=new THREE.MeshStandardMaterial({
+    map,bumpMap:map,bumpScale:.036,vertexColors:true,roughness:.79,
+  });
+  material.onBeforeCompile=shader=>{
+    shader.vertexShader='varying vec3 castPosition;\n'+shader.vertexShader.replace('#include <begin_vertex>',`
+      #include <begin_vertex>
+      castPosition=position;
+    `);
+    shader.fragmentShader='varying vec3 castPosition;\n'+shader.fragmentShader.replace('#include <roughnessmap_fragment>',`
+      #include <roughnessmap_fragment>
+      vec2 lane=vec2(dot(castPosition.xz,vec2(.283,.313)),castPosition.y*.104);
+      float grain=texture2D(map,lane+.31).g;
+      float seepage=texture2D(map,lane*vec2(.31,1.8)).r;
+      float wet=1.-smoothstep(.08,1.58,castPosition.y+grain*.83-.36);
+      float moss=smoothstep(.42,.79,wet*.64+seepage*.56-grain*.31);
+      float rust=smoothstep(.62,.84,1.-grain*.83-seepage*.53);
+      vec3 surface=diffuseColor.rgb*(.79+grain*.36);
+      surface=mix(surface,surface*vec3(.75,.41,.22),rust*.64);
+      diffuseColor.rgb=mix(surface,vec3(.052,.076,.021)*(.61+grain),moss*.91)*(1.-wet*.44);
+      roughnessFactor=clamp(.62+.48*grain-.38*wet,.28,.97);
+    `);
+  };
+  return material;
+}
+
 export function createCity(scene: THREE.Scene): void {
   let state = 7028;
   const random = () => (state = (Math.imul(state,1664525) + 1013904223) >>> 0) / 4294967296;
   const map = (name:string) => cityTexture(scene,name);
   const wall = map('wall');
   const labels = lettering([...BUILDINGS.map(b => b.name), 'COLOSSEUM', 'NORTH LINE'], random);
-  const solid = new Surfaces(new THREE.MeshStandardMaterial({
-    map:wall, bumpMap:wall, bumpScale:.021, vertexColors:true, roughness:.84,
-  }), 6);
+  const solid = new Surfaces(weatheredConcrete(wall),6);
   const glazed = map('glass');
-  const panes = new Surfaces(new THREE.MeshStandardMaterial({
-    map:glazed, vertexColors:true, metalness:.38, roughness:.42,
-  }), 12);
+  const panes = new Surfaces(curtainWall(scene,glazed,wall),12);
   const steel = new Surfaces(new THREE.MeshStandardMaterial({
     map:wall, vertexColors:true, metalness:.46, roughness:.57,
   }));
   const neon = new Surfaces(new THREE.MeshBasicMaterial({vertexColors:true}), 4, false);
   const displays = new Surfaces(new THREE.MeshBasicMaterial({map:labels, vertexColors:true}), 4, false);
-  const paint = new Surfaces(new THREE.MeshLambertMaterial({map:labels, alphaTest:.4,vertexColors:true}), 4, false);
+  const paint = new Surfaces(new THREE.MeshLambertMaterial({
+    map:labels,alphaTest:.4,vertexColors:true,side:THREE.DoubleSide,
+  }),4,false);
   const ivy = new Surfaces(new THREE.MeshLambertMaterial({
     map:map('ivy'), side:THREE.DoubleSide, alphaTest:.36, vertexColors:true,
   }), 4, false);
@@ -210,6 +279,96 @@ export function createCity(scene: THREE.Scene): void {
           Math.hypot(length/20,b-a)+.015,.047,.047,dark,yaw,Math.atan2(b-a,length/20));
       }
     }
+  }
+
+  // Secondary structure around prominent station entrances. Kept within
+  // the width of the piers so the walkable aperture is always full height.
+  function portico(x:number,z:number,y:number,w:number,door:number,finish:number,
+                   trim:number,accent:number,facing:number,research:boolean) {
+    const canopy=y+.12;
+    const front=z+facing*.87;
+    // A stepped canopy, dark soffit and luminous reveal.
+    steel.box(x,canopy,z+facing*.49,door+1.82,.27,1.61,dark);
+    steel.box(x,canopy+.106,z+facing*.62,door+2.19,.089,1.48,finish);
+    steel.box(x,canopy-.032,z+facing*1.32,door+1.73,.124,.13,trim);
+    neon.box(x,canopy-.061,z+facing*1.395,door+1.44,.029,.034,accent);
+    for(let j=0;j<8;j++){
+      const dx=x+(j-3.5)*(door+1.47)/8;
+      steel.box(dx,canopy-.15,z+facing*.67,.037,.059,1.04,rail);
+    }
+    // The Research station retains its blue enamel and the eastern lobby
+    // uses copper. Glazed wayfinding bands sit between the entrance fins.
+    for(const side of [-1,1]) {
+      const column=x+side*(door/2+.35);
+      steel.box(column,y*.49,z+facing*.052,.39,y*.98,.19,trim);
+      steel.box(column+side*.18,y*.48,z+facing*.166,.039,y*.96,.093,rail);
+      for(const k of [.18,.76,2.39]) {
+        steel.box(column,k,z+facing*.153,.37,.038,.021,dark);
+      }
+      steel.box(column,1.43,z+facing*.164,.24,.43,.038,dark);
+      neon.box(column,1.56,z+facing*.188,.13,.044,.016,accent);
+      for(let k=0;k<3;k++)steel.box(column,1.36+.046*k,z+facing*.195,.138,.016,.021,rail);
+      // Broad concrete fins hold the canopy above each sprayed wall.
+      steel.box(column+side*.52,canopy+.058,front,.113,.18,1.2,trim);
+      steel.box(column+side*.52,canopy+.27,z+facing*.68,1.28,.052,.061,
+        rail,-facing*Math.PI/2,-.23);
+      const u=x+side*(w*.5-.73);
+      steel.box(u,1.63,z+facing*.116,.11,3.26,.16,rail);
+      for(let i=0;i<4;i++)steel.box(u,.33+.86*i,z+facing*.131,.168,.07,.207,trim);
+      // Recessed intake louvers beside the lightbox.
+      const louver=x+side*(w*.25+2.23);
+      const length=w*.5-5.84;
+      if(length>.42){
+        steel.box(louver,y+.86,z+facing*.065,length,.84,.11,dark);
+        for(let j=0;j<8;j++)steel.box(louver,y+.514+j*.098,z+facing*.16,length-.071,.03,.14,rail);
+      }
+      const span=(w-door)/2;
+      const wing=x+side*(door/2+span/2);
+      // Flashing, a mineral drip edge, and cracked skirt at the pavement.
+      steel.box(wing,.39,z+facing*.074,span,.084,.12,trim);
+      steel.box(wing,y-.07,z+facing*.119,span,.11,.28,rail);
+      for(let k=0;k<3;k++){
+        steel.box(wing+side*span*(k-1)*.264,.244,z+facing*.074,.037,.284,.062,dark);
+      }
+      if(research||side>0) {
+        const zone=wing+side*(research ? .94 : 1.18);
+        garden(zone,y+.211,z+facing*.51,1.48,facing===1?0:Math.PI,side===1?1.25:2.25);
+        if(side<0)garden(zone,5.63,z+facing*1.27,2.16,facing===1?0:Math.PI,1.17);
+      }
+    }
+    steel.box(x,4.74,z+facing*.25,10.6,.15,.61,rail);
+    for(const n of [-1,1])neon.box(x+n*3.39,4.649,z+facing*.412,2.19,.043,.12,amber);
+  }
+
+  // Loose cloth folds over the upper rail. Uneven strips at the foot expose
+  // the glass through tears. This is part of the existing printed batch.
+  function pennant(cx:number,top:number,cz:number,facing:number,column:number) {
+    const count=24,rows=7;
+    const offset=column*.25;
+    function edge(i:number,j:number):Point {
+      const u=i/count,v=j/rows;
+      const torn=(j===0 ? .08+.44*Math.pow(Math.sin(i*2.62),8)+(i===6||i===20 ? .64 : 0) : 0);
+      const draft=(1-v)*(.31*Math.cos(u*11+v*3.3)+.094*Math.sin(u*29+v*5.6));
+      const lift=(1-v)*.31*Math.sin(u*3+v*3.61);
+      return [cx+facing*((u-.5)*3.82+.28*(1-v)),top-9+9*v+torn+lift,
+        cz+facing*(.08+.36*(1-v)+draft)];
+    }
+    for(let i=0;i<count;i++) {
+      for(let j=0;j<rows;j++){
+        if(j===0&&(i===6||i===20||i===21))continue;
+        const tint=.86+.11*Math.sin(i*1.36)+.027*Math.cos(i+j*6.18);
+        paint.quad([edge(i,j),edge(i+1,j),edge(i+1,j+1),edge(i,j+1)],
+          new THREE.Color(tint,tint,tint*.92).getHex(),[offset+i*.249/count,j*.248/rows,.249/count,.248/rows]);
+      }
+      if(i%4===0)steel.box(cx+facing*(i/count-.5)*3.73,top,cz+facing*.055,.08,.38,.11,rail);
+      if(i%5===0||i===7||i===22){
+        const [x,y,z]=edge(i,0);
+        const len=.21+.29*Math.sin(i*10)**2;
+        paint.quad([[x+.08,y-len,z+.11*facing],[x+.086,y-len,z+.11*facing],
+          [x+.05,y+.09,z],[x,y+.09,z]],0x917453,[offset,.02,.004,.034]);
+      }
+    }
+    for(const s of [-1,1])steel.box(cx+s*2.03,top+.168,cz,.146,.36,.18,rust);
   }
 
   const graffiti = ['tags','scribbles','paint','mural'].map(name=>{
@@ -317,8 +476,8 @@ export function createCity(scene: THREE.Scene): void {
       if(stall)continue;
       const wing=(w-door)/2, px=x+s*(door+wing)/2;
       const art=s===-1?2+(building.custom?0:index%2):(building.custom?1:(index+1)%2);
-      const width=Math.min(wing-.87,s===1?2.77:5.4);
-      const height=Math.min(2.72,width/[1,1,2.2,1.6][art]!);
+      const width=Math.min(wing-(major?1.67:.87),s===1?2.37:4.18);
+      const height=Math.min(2.72,width/[1,1,1.48,1.32][art]!);
       const sheet=graffiti[art]!;
       const angle=.106*Math.sin(index*13.57+s);
       const decal=(u:number,v:number):Point=>[px+facing*(u*Math.cos(angle)-v*Math.sin(angle)),1.57+u*Math.sin(angle)+v*Math.cos(angle),front+facing*.018];
@@ -334,6 +493,12 @@ export function createCity(scene: THREE.Scene): void {
     steel.box(x,opening+.12,front,w*.98,.23,stall?1.82:1.35,trim);
     neon.box(x,opening-.018,front+facing*.43,door,.044,.14,accent);
     marquee(x,opening+(major ? .84 : .58),front+facing*.19,Math.min(10,w*.78),index,yaw);
+    if(major){
+      // Isolate these plantings from the skyline's seed sequence.
+      const seed=state;
+      portico(x,front,opening,w,door,finish,trim,accent,facing,index===1);
+      state=seed;
+    }
     rooms.furnish(room,index,base,trim,accent);
     if(stall){
       solid.box(x,base,z,w+.3,.36,d+.4,finish);
@@ -471,6 +636,27 @@ export function createCity(scene: THREE.Scene): void {
           const h=side===1?14:21;
           fin(x+side*w*.31,z,top,h,d*.67,1.17,side*.21,trim);
         }
+        // Former condenser plant overlooking the east road. The battered
+        // outer fins still catch light along the front of the mezzanine.
+        const px=x-w*.5-.94, pz=z+d*.28;
+        steel.box(px,8.76,pz,1.86,4.71,3.9,rail);
+        steel.box(px-.91,8.76,pz,.18,4.46,3.65,dark);
+        for(let k=0;k<18;k++){
+          steel.box(px-1.12,6.74+k*.234,pz,.39,.071,3.56,k%4===0?trim:concrete);
+        }
+        for(const side of [-1,1]){
+          steel.box(px-1.25,8.76,pz+side*1.23,.16,4.4,.089,trim);
+          steel.box(px,8.76,pz+side*1.86,1.91,4.66,.18,trim);
+        }
+        steel.box(px,6.37,pz,2.51,.22,4.5,trim);
+        neon.box(px-.73,6.34,pz+2.27,.74,.086,.083,amber);
+        for(let n=0;n<3;n++){
+          const end=6.16+n*.13;
+          steel.box(px-.44+n*.34,end,pz+1.28,.16,.47,.23,rail);
+        }
+        const gardenSeed=state;
+        garden(px-1.19,6.47,pz,2.63,-Math.PI/2,2.93);
+        state=gardenSeed;
         // Three exposed old utility runs terminate at a bank of vents.
         for(let k=0;k<3;k++){
           steel.box(x-width*.5-1.24,base+3.64,z+3.16+k*.38,.32,7.36,.21,trim);
@@ -552,7 +738,7 @@ export function createCity(scene: THREE.Scene): void {
     if(major&&!ledger&&!arena&&index!==3){
       const dx=x-wing*width*.30, dz=face+facing*1.13;
       steel.box(dx,base+10.27,dz-facing*.6,4,.18,1.61,rail);
-      panel(paint,dx,base+5.64,dz,3.82,9,[index%2===0 ? .25 : 0,0,.249,.25],yaw,0xffffff,.17);
+      pennant(dx,base+10.17,dz,facing,index%2===0?1:0);
       for (let k=0;k<3;k++) {
         const inset=1.5+k*1.15;
         steel.box(x,top+inset,back,width*(.9-k*.21),.36,2.2,rail,0,k*.025);

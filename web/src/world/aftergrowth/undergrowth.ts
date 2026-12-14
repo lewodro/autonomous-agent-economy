@@ -61,7 +61,21 @@ export function undergrowth(scene:T.Scene,random:()=>number){
     rubble.setColorAt(i,new T.Color(i%8===0?0xae6529:0x74756c).multiplyScalar(random()*.65+.25));
   }
   const tufts=new T.InstancedMesh(grass,coat,patches.length);
-  patches.forEach((mat,i)=>tufts.setMatrixAt(i,mat));
+  tufts.frustumCulled=false;
+  tufts.count=0;
   tufts.receiveShadow=rubble.receiveShadow=true;
   scene.add(tufts,rubble);
+  // The original single world-sized batch sent every blade to the GPU.
+  // Retain only close patches, with room at the edges for the next step.
+  const bounds=new T.Sphere(new T.Vector3(),2.5);
+  return (x:number,z:number,view:T.Frustum)=>{
+    tufts.count=0;
+    for(const mat of patches){
+      const p=bounds.center.setFromMatrixPosition(mat);
+      if((x-p.x)**2+(z-p.z)**2<34**2&&view.intersectsSphere(bounds)){
+        tufts.setMatrixAt(tufts.count++,mat);
+      }
+    }
+    tufts.instanceMatrix.needsUpdate=true;
+  };
 }

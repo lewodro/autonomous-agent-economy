@@ -3,7 +3,7 @@ import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {extname} from 'node:path';
 
-const types={'.css':'text/css','.html':'text/html','.js':'text/javascript','.webp':'image/webp','.jpg':'image/jpeg','.png':'image/png','.json':'application/json','.woff2':'font/woff2','.glb':'model/gltf-binary','.txt':'text/plain; charset=utf-8'};
+const types={'.css':'text/css','.html':'text/html','.js':'text/javascript','.webp':'image/webp','.jpg':'image/jpeg','.png':'image/png','.json':'application/json','.mp3':'audio/mpeg','.woff2':'font/woff2','.glb':'model/gltf-binary','.txt':'text/plain; charset=utf-8'};
 const port=Number(process.env.PORT||4339);
 createServer(async(req,res)=>{
   const url=new URL(req.url,'http://localhost');
@@ -12,7 +12,7 @@ createServer(async(req,res)=>{
     res.writeHead(503,{'Content-Type':'application/json'}).end(JSON.stringify({error:'Visual preview only. Start the full server to connect.'}));
     return;
   }
-  if(!/^\/(world\/(index\.html|styles\.css|aftergrowth\.css)|web\/dist\/[\w/-]+\.js|assets\/[\w/-]+\.(png|webp|glb|jpg|json|txt|hdr|ico|woff2)|(entry|motion)\.(js|css)|favicon\.ico|site\.webmanifest)$/.test(file)){
+  if(!/^\/(world\/(index\.html|styles\.css|aftergrowth\.css)|web\/dist\/[\w/-]+\.js|assets\/[\w/-]+\.(png|webp|glb|jpg|json|txt|hdr|ico|woff2|mp3)|(entry|motion)\.(js|css)|favicon\.ico|site\.webmanifest)$/.test(file)){
     res.writeHead(404).end();return;
   }
   try{
