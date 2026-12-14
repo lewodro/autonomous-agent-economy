@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { ArenaRoomPool } from '../service/arena-rooms.js';
@@ -105,6 +105,30 @@ test('room scheduler stops after its bounded retry budget',async()=>{
   assert.equal(health.failures[0].code,'EIO');
   assert.ok(Number.isFinite(Date.parse(health.failures[0].at)));
   pool.close();
+});
+test('room resumes after a longer storage outage without recording a duplicate match',async()=>{
+  const directory=await mkdtemp(path.join(os.tmpdir(),'arena-storage-recovery-'));
+  let writes=0,failedSettlements=0,saved=null;
+  const collection={get:async()=>saved,put:async(_id,state)=>{
+    writes++;
+    if(state.state.matches.some(match=>match.status==='settled')&&failedSettlements++<5)
+      throw Object.assign(new Error('temporary database outage'),{code:'ECONNREFUSED'});
+    saved=structuredClone(state);
+  }};
+  const pool=new ArenaRoomPool(directory,{stageMs:0,restMs:1000,retryMs:1,storageRecoveryMs:100,collection});
+  await pool.restore();
+  const initialRunId=pool.rooms.get('rps-1').saved.runId;
+  const running=pool.run('rps-1');
+  try{
+    for(let attempt=0;attempt<100&&pool.history().length===0;attempt++)await new Promise(resolve=>setTimeout(resolve,10));
+    assert.equal(failedSettlements,6,'the room retries the settlement beyond the short budget');
+    assert.ok(writes>5);
+    assert.equal(pool.health().status,'ok');
+    assert.equal(pool.history().length,1);
+    assert.equal(saved.runId,initialRunId,'storage recovery keeps the original run');
+    assert.equal(saved.previous.length,0,'storage recovery does not rotate away the match');
+    assert.equal(saved.state.matches.filter(match=>match.status==='settled').length,1);
+  }finally{await pool.close();await running;await rm(directory,{recursive:true,force:true});}
 });
 test('a room stuck after settlement failure rotates its run once and keeps the old run in history', async () => {
   const pool=new ArenaRoomPool(await mkdtemp(path.join(os.tmpdir(),'arena-rotate-')),{stageMs:0,restMs:0,retryMs:1});
