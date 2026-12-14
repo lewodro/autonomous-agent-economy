@@ -127,6 +127,8 @@ export class CityView implements WorldRenderer {
     },opts);
     canvas.addEventListener('keydown',e=>{
       this.keys.add(e.code);
+      if(e.code==='KeyH'&&!e.repeat&&!this.intro)document.body.classList.toggle('clear-view');
+      if(e.code==='Escape'||e.code==='KeyT')document.body.classList.remove('clear-view');
       if(e.code==='Space'){e.preventDefault();this.setIntro(false);}
     },opts);
     window.addEventListener('keyup',e=>this.keys.delete(e.code),opts);
@@ -149,6 +151,13 @@ export class CityView implements WorldRenderer {
     const turn=Number(this.keys.has('ArrowLeft'))-Number(this.keys.has('ArrowRight'));
     this.yaw+=turn*dt*1.85;
     return relativeInput(turn?{...input,x:0}:input,this.yaw);
+  }
+  // A nearby visitor can be inspected when in front of the camera. Keep
+  // gathering, venue entrances and quests reachable while other players pass.
+  facing(p:Position,from:Position){
+    const dx=p.x-from.x,dz=p.y-from.y;
+    const distance=Math.hypot(dx,dz);
+    return distance>5&&distance<64&&(-dx*Math.sin(this.yaw)-dz*Math.cos(this.yaw))>.94*distance;
   }
   readonly blocked=cityBlocked;
   viewport(){return {width:this.canvas.clientWidth,height:this.canvas.clientHeight};}
