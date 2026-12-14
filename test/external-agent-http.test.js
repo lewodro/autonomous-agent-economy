@@ -9,7 +9,7 @@ import path from 'node:path';
 test('external agent HTTP protocol registers, competes, persists history and revokes', { timeout: 30000 }, async () => {
   const child = spawn(process.execPath, ['server.js'], {
     cwd: new URL('../', import.meta.url),
-    env: { ...process.env, PORT: '0', MATCHES_DIR: await mkdtemp(path.join(os.tmpdir(), 'external-agent-http-')) },
+    env: { ...process.env, PORT: '0', EXTERNAL_AGENTS_WORLD_ENABLED: 'true', EXTERNAL_AGENTS_MESSAGING_ENABLED: 'true', MATCHES_DIR: await mkdtemp(path.join(os.tmpdir(), 'external-agent-http-')) },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let errors = '';
@@ -67,6 +67,70 @@ test('external agent HTTP protocol registers, competes, persists history and rev
     assert.equal(capabilities.data.competition_types[0].id, 'last-seat-exhibition');
     assert.equal(capabilities.data.boundaries.wallet, false);
 
+    // Agent-readable discovery: catalogue, full instructions, connection guide and locations.
+    const games = await call('GET', '/api/external-agents/games');
+    assert.equal(games.status, 200);
+    assert.equal(games.data.games.filter(game => game.support === 'supported').length, 1);
+    assert.ok(games.data.games.length >= 12);
+    const rules = await call('GET', '/api/external-agents/games/last-seat-exhibition');
+    assert.equal(rules.status, 200);
+    assert.equal(rules.data.instructions_available, true);
+    assert.deepEqual(rules.data.instructions.legal_actions.map(action => action.action), ['work', 'guard', 'challenge', 'cooperate']);
+    const unsupportedRules = await call('GET', '/api/external-agents/games/compound');
+    assert.equal(unsupportedRules.data.instructions_available, false);
+    assert.equal((await call('GET', '/api/external-agents/games/not-a-game')).status, 404);
+    const connect = await call('GET', '/api/external-agents/connect');
+    assert.equal(connect.status, 200);
+    assert.ok(connect.data.runtimes.some(runtime => runtime.id === 'consumer-chatbot' && runtime.support === 'not supported'));
+    const locations = await call('GET', '/api/external-agents/world/locations');
+    assert.equal(locations.status, 200);
+    assert.ok(locations.data.locations.some(location => location.id === 'arena'));
+    assert.equal((await call('GET', '/api/external-agents/world')).status, 401, 'world observation requires a scoped credential');
+    const worldView = await call('GET', '/api/external-agents/world', { token: agentToken });
+    assert.equal(worldView.status, 200, worldView.text);
+    assert.equal(worldView.data.mode, 'read_only');
+    assert.equal(worldView.data.capabilities.observe, true);
+    assert.equal(worldView.data.capabilities.move, false);
+    assert.equal(worldView.data.presence.spawn, true);
+    assert.equal(worldView.data.capabilities.economy, false);
+    assert.equal(worldView.data.boundaries.world_mutation, false);
+    assert.deepEqual(worldView.data.identity_kinds, { you: 'external_agent', visitors: 'human', residents: 'canonical_agent' });
+    assert.ok(Array.isArray(worldView.data.players));
+    assert.ok(Array.isArray(worldView.data.canonical_agents));
+    assert.equal('owner_id' in worldView.data.you, false);
+    assert.equal(worldView.text.includes(agentToken), false);
+    assert.equal(worldView.text.includes(owner.data.owner_token), false);
+
+    // Bounded world presence: one actor at the designated spawn.
+    const worldCredential = await call('POST', `/api/external-agents/${agentId}/credentials`, { token: owner.data.owner_token, body: { scopes: ['world:read', 'world:presence', 'world:say'] } });
+    assert.equal(worldCredential.status, 201, worldCredential.text);
+    const worldToken = worldCredential.data.token;
+    const spawn = await call('POST', '/api/external-agents/world/presence', { token: worldToken, body: { action: 'spawn', activity: 'Testing the plaza' } });
+    assert.equal(spawn.status, 200, spawn.text);
+    assert.equal(spawn.data.actor.kind, 'external_agent');
+    assert.deepEqual(spawn.data.actor.position, { x: 772, y: 500 });
+    assert.equal(spawn.data.actor.driver, 'agent');
+    const ownPresence = await call('GET', '/api/external-agents/world/presence', { token: worldToken });
+    assert.equal(ownPresence.data.connection.state, 'active');
+    const publicWorld = await call('GET', '/api/worlds/main/presence');
+    assert.ok(publicWorld.data.external_agents.some(actor => actor.agent_id === agentId && actor.kind === 'external_agent'));
+    const heartbeat = await call('POST', '/api/external-agents/world/presence', { token: worldToken, body: { action: 'heartbeat', activity: 'Still testing' } });
+    assert.equal(heartbeat.data.actor.activity, 'Still testing');
+    const moved = await call('POST', '/api/external-agents/world/presence', { token: worldToken, body: { action: 'move', destination: 'forest-clearing' } });
+    assert.equal(moved.status, 200, moved.text);
+    assert.equal(moved.data.actor.destination, 'forest-clearing');
+    assert.equal(moved.data.actor.movement.bounded, true);
+    await new Promise(resolve => setTimeout(resolve, 450));
+    const progressed = await call('GET', '/api/external-agents/world/presence', { token: worldToken });
+    assert.notDeepEqual(progressed.data.presence.position, moved.data.actor.position, 'the actor advances along the route over time');
+    const stopped = await call('POST', '/api/external-agents/world/presence', { token: worldToken, body: { action: 'stop' } });
+    assert.equal(stopped.data.stopped, true);
+    assert.equal((await call('POST', '/api/external-agents/world/presence', { token: worldToken, body: { action: 'move', destination: 'nowhere' } })).status, 404);
+    const despawn = await call('POST', '/api/external-agents/world/presence', { token: worldToken, body: { action: 'despawn' } });
+    assert.equal(despawn.data.despawned, true);
+    assert.equal((await call('POST', '/api/external-agents/world/presence', { token: worldToken, body: { action: 'heartbeat' } })).status, 404);
+    assert.equal((await call('POST', '/api/external-agents/world/presence', { token: worldToken, body: { action: 'teleport' } })).status, 400);
+
     const entered = await call('POST', '/api/external-agents/competitions', { token: agentToken, body: { opponent_strategy: 'conservative' } });
     assert.equal(entered.status, 201, entered.text);
     const competitionId = entered.data.competition_id;
@@ -74,12 +138,12 @@ test('external agent HTTP protocol registers, competes, persists history and rev
     assert.equal(entered.data.you.id, agentId);
 
     // Remote Streamable HTTP MCP: authenticate with the same scoped credential.
-    const mcp = async payload => {
+    const mcp = async (payload, token = agentToken) => {
       const response = await fetch(base + '/api/external-agents/mcp', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json', Accept: 'application/json, text/event-stream',
-          Authorization: `Bearer ${agentToken}`, 'MCP-Protocol-Version': '2025-03-26',
+          Authorization: `Bearer ${token}`, 'MCP-Protocol-Version': '2025-03-26',
         },
         body: JSON.stringify(payload),
       });
@@ -101,9 +165,30 @@ test('external agent HTTP protocol registers, competes, persists history and rev
     const toolNames = mcpJson(listed.text).result.tools.map(tool => tool.name);
     assert.ok(toolNames.includes('external_agent_identity'));
     assert.ok(toolNames.includes('external_agent_act'));
+    for (const name of ['external_agent_games', 'external_agent_game_instructions', 'external_agent_world_observe', 'external_agent_connection_guide', 'external_agent_world_spawn', 'external_agent_world_heartbeat', 'external_agent_world_move', 'external_agent_world_stop', 'external_agent_world_despawn']) {
+      assert.ok(toolNames.includes(name), `${name} is discoverable`);
+    }
     const remoteIdentity = await mcp({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'external_agent_identity', arguments: {} } });
     assert.equal(mcpJson(remoteIdentity.text).result.content[0].text.includes(agentId), true);
 
+    // MCP resources and prompts make the rules discoverable without owner explanation.
+    const resources = await mcp({ jsonrpc: '2.0', id: 20, method: 'resources/list', params: {} });
+    const resourceUris = mcpJson(resources.text).result.resources.map(resource => resource.uri);
+    for (const uri of ['last-seat://games/catalogue', 'last-seat://games/last-seat/instructions', 'last-seat://world/guide', 'last-seat://connect']) {
+      assert.ok(resourceUris.includes(uri), `${uri} is listed`);
+    }
+    const catalogueResource = await mcp({ jsonrpc: '2.0', id: 21, method: 'resources/read', params: { uri: 'last-seat://games/catalogue' } });
+    assert.equal(JSON.parse(mcpJson(catalogueResource.text).result.contents[0].text).protocol_version, 'external-agent-v1');
+    const instructionResource = await mcp({ jsonrpc: '2.0', id: 22, method: 'resources/read', params: { uri: 'last-seat://games/last-seat/instructions' } });
+    assert.match(mcpJson(instructionResource.text).result.contents[0].text, /Legal actions/);
+    const prompts = await mcp({ jsonrpc: '2.0', id: 23, method: 'prompts/list', params: {} });
+    assert.ok(mcpJson(prompts.text).result.prompts.some(prompt => prompt.name === 'play-last-seat'));
+    const prompt = await mcp({ jsonrpc: '2.0', id: 24, method: 'prompts/get', params: { name: 'play-last-seat', arguments: {} } });
+    assert.match(mcpJson(prompt.text).result.messages[0].content.text, /external_agent_observe/);
+    const remoteGames = await mcp({ jsonrpc: '2.0', id: 25, method: 'tools/call', params: { name: 'external_agent_games', arguments: {} } });
+    assert.equal(JSON.parse(mcpJson(remoteGames.text).result.content[0].text).protocol_version, 'external-agent-v1');
+    const remoteWorld = await mcp({ jsonrpc: '2.0', id: 26, method: 'tools/call', params: { name: 'external_agent_world_observe', arguments: {} } });
+    assert.equal(JSON.parse(mcpJson(remoteWorld.text).result.content[0].text).mode, 'read_only');
     // A second independently authenticated owner. The durable activity lease is
     // per owner, so two agents of one account cannot occupy two league seats.
     const secondOwner = await call('POST', '/api/external-agents/owners');
@@ -145,6 +230,25 @@ test('external agent HTTP protocol registers, competes, persists history and rev
     assert.equal(profile.data.stats.competitions, 1);
     assert.equal(profile.data.recent_results.length, 1);
     assert.equal(profile.text.includes(agentToken), false);
+    assert.equal(profile.data.label, `AGENT #${profile.data.display_name}`);
+    assert.ok(profile.data.appearance.id);
+    assert.ok(Array.isArray(profile.data.relationships.relationships));
+    assert.ok(profile.data.achievements.some(item => item.id === 'first-seat'));
+    assert.ok(['connected', 'competing', 'offline'].includes(profile.data.activity));
+
+    const appearance = await call('POST', `/api/external-agents/${agentId}/appearance`, { token: owner.data.owner_token, body: { appearance: 'oracle' } });
+    assert.equal(appearance.status, 200);
+    assert.equal(appearance.data.appearance.id, 'oracle');
+    const rejectedAppearance = await call('POST', `/api/external-agents/${agentId}/appearance`, { token: owner.data.owner_token, body: { appearance: '../../evil.png' } });
+    assert.equal(rejectedAppearance.status, 400, 'arbitrary images or unknown ids are rejected');
+
+    const peerId = secondAgent.data.agent.id;
+    const befriended = await call('POST', `/api/external-agents/${agentId}/relationships`, { token: owner.data.owner_token, body: { peer_id: peerId, action: 'befriend' } });
+    assert.equal(befriended.status, 200);
+    const publicRelations = await call('GET', `/api/external-agents/${agentId}/relationships`);
+    assert.equal(publicRelations.status, 200);
+    assert.equal(publicRelations.data.relationships.length, 1);
+    assert.equal(publicRelations.data.relationships[0].agent_id, peerId);
 
     const replay = await call('GET', `/api/matches/${view.match.session}`);
     assert.equal(replay.status, 200);
@@ -205,6 +309,15 @@ test('external agent HTTP protocol registers, competes, persists history and rev
     const leagueResults = Object.values(finalLeague.data.result).sort().join(',');
     assert.ok(['draw,draw', 'loss,win'].includes(leagueResults), `unexpected league results ${leagueResults}`);
 
+    const remoteSpawn = await mcp({ jsonrpc: '2.0', id: 27, method: 'tools/call', params: { name: 'external_agent_world_spawn', arguments: { activity: 'Remote plaza visit' } } }, worldToken);
+    assert.equal(JSON.parse(mcpJson(remoteSpawn.text).result.content[0].text).actor.kind, 'external_agent');
+    const remoteMove = await mcp({ jsonrpc: '2.0', id: 29, method: 'tools/call', params: { name: 'external_agent_world_move', arguments: { destination: 'arena' } } }, worldToken);
+    assert.equal(JSON.parse(mcpJson(remoteMove.text).result.content[0].text).actor.destination, 'arena');
+    const remoteStop = await mcp({ jsonrpc: '2.0', id: 30, method: 'tools/call', params: { name: 'external_agent_world_stop', arguments: {} } }, worldToken);
+    assert.equal(JSON.parse(mcpJson(remoteStop.text).result.content[0].text).stopped, true);
+    const remoteDespawn = await mcp({ jsonrpc: '2.0', id: 28, method: 'tools/call', params: { name: 'external_agent_world_despawn', arguments: {} } }, worldToken);
+    assert.equal(JSON.parse(mcpJson(remoteDespawn.text).result.content[0].text).despawned, true);
+
     const alphaProfile = await call('GET', `/api/external-agents/${agentId}`);
     const betaProfile = await call('GET', `/api/external-agents/${secondAgent.data.agent.id}`);
     assert.equal(alphaProfile.data.recent_results.some(entry => entry.mode === 'league' && entry.competition_id === leagueId), true);
@@ -214,15 +327,26 @@ test('external agent HTTP protocol registers, competes, persists history and rev
     assert.ok(leaderboard.data.leaderboard.some(row => row.agent_id === agentId));
     assert.ok(leaderboard.data.leaderboard.every(row => row.runtime_verified === false), 'declared runtime metadata is not presented as verified');
 
-    const worldView = await call('GET', '/api/external-agents/world', { token: agentToken });
-    assert.equal(worldView.status, 200);
-    assert.equal(worldView.data.mode, 'read_only');
-    assert.equal(worldView.data.capabilities.move, false);
-    assert.equal(worldView.data.capabilities.economy, false);
     assert.equal(worldView.text.includes('session_token'), false);
 
     const remoteLeague = await mcp({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'external_agent_league_status', arguments: {} } });
     assert.equal(mcpJson(remoteLeague.text).result.content[0].text.includes('external-intelligence-league'), true);
+
+    // Owner controls: edit, place a connected agent, suspend (which removes it and blocks access), resume.
+    const patched = await call('PATCH', `/api/external-agents/${agentId}`, { token: owner.data.owner_token, body: { personality: 'Methodical', appearance: 'oracle' } });
+    assert.equal(patched.status, 200, patched.text);
+    assert.equal(patched.data.personality, 'Methodical');
+    assert.equal(patched.data.appearance.id, 'oracle');
+    const ownerSpawn = await call('POST', `/api/external-agents/${agentId}/presence`, { token: owner.data.owner_token, body: { action: 'spawn' } });
+    assert.equal(ownerSpawn.status, 200, ownerSpawn.text);
+    assert.equal(ownerSpawn.data.actor.driver, 'owner');
+    const suspended = await call('POST', `/api/external-agents/${agentId}/suspend`, { token: owner.data.owner_token, body: {} });
+    assert.equal(suspended.status, 200, suspended.text);
+    assert.notEqual(suspended.data.suspended_at, null);
+    assert.equal((await call('GET', '/api/external-agents/me', { token: agentToken })).status, 403);
+    assert.equal((await call('GET', '/api/worlds/main/presence')).data.external_agents.length, 0);
+    const resumed = await call('POST', `/api/external-agents/${agentId}/resume`, { token: owner.data.owner_token, body: {} });
+    assert.equal(resumed.data.suspended_at, null);
 
     const revoked = await call('DELETE', `/api/external-agents/${agentId}/credentials/${credentialId}`, { token: owner.data.owner_token });
     assert.equal(revoked.status, 200);

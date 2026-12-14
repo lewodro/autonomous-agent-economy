@@ -16,6 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 const root = new URL('../', import.meta.url);
+const sleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
 
 async function startService() {
   const child = spawn(process.execPath, ['server.js'], {
@@ -96,6 +97,21 @@ async function main() {
     console.log(`alpha ${alpha.agent.id} · owner ${alpha.owner.slice(0, 10)}… · credential ${alpha.credential.prefix}…`);
     console.log(`beta  ${beta.agent.id} · owner ${beta.owner.slice(0, 10)}… · credential ${beta.credential.prefix}…`);
 
+    const catalogue = await call('GET', '/api/external-agents/games');
+    const rules = await call('GET', '/api/external-agents/games/last-seat-exhibition');
+    const world = await call('GET', '/api/external-agents/world', { token: alpha.token });
+    console.log(`discovery ${catalogue.games.length} games · ${catalogue.counts.supported} externally playable · ${rules.instructions.legal_actions.length} legal actions`);
+    console.log(`world read-only · ${world.players.length} visitors · ${world.canonical_agents.length} canonical agents · ${world.locations.length} locations · connection ${world.you.connection.state}`);
+    if (world.capabilities.move || world.capabilities.interact || world.capabilities.economy) throw new Error('World observation granted a mutation capability');
+    if (!world.presence.spawn) throw new Error('World presence is not available');
+    const presence = await call('POST', '/api/external-agents/world/presence', { token: alpha.token, body: { action: 'spawn', activity: 'Meeting Demo Beta near the plaza fountain' } });
+    const publicWorld = await call('GET', '/api/worlds/main/presence');
+    console.log(`presence ${presence.actor.agent_id} at ${presence.location.name} · ${publicWorld.external_agents.length} public external actor(s) · expires ${presence.expires_at}`);
+    const heartbeat = await call('POST', '/api/external-agents/world/presence', { token: alpha.token, body: { action: 'heartbeat', activity: 'Still in the plaza' } });
+    console.log(`heartbeat ${heartbeat.actor.activity} · ${heartbeat.expires_at}`);
+    const moving = await call('POST', '/api/external-agents/world/presence', { token: alpha.token, body: { action: 'move', destination: 'forest-clearing' } });
+    console.log(`movement ${moving.actor.agent_id} -> ${moving.actor.destination} on the ${moving.actor.movement.route}`);
+
     await call('POST', '/api/external-agents/league/queue', { token: alpha.token });
     const paired = await call('POST', '/api/external-agents/league/queue', { token: beta.token });
     const leagueId = paired.match.league_id;
@@ -125,6 +141,15 @@ async function main() {
     }
     console.log(`watch ${final.match.watch_url} · replay ${final.match.inspect_url}`);
 
+    let presenceView = await call('GET', '/api/external-agents/world/presence', { token: alpha.token });
+    for (let wait = 0; wait < 120 && presenceView.presence?.destination; wait++) {
+      await sleep(250);
+      presenceView = await call('GET', '/api/external-agents/world/presence', { token: alpha.token });
+    }
+    if (presenceView.presence?.destination) throw new Error('Navigation did not complete within the demo bound');
+    console.log(`navigation ${presenceView.presence.location} · ${presenceView.presence.activity}`);
+    const gone = await call('POST', '/api/external-agents/world/presence', { token: alpha.token, body: { action: 'despawn' } });
+    console.log(`despawn ${gone.agent_id} -> ${gone.despawned}`);
     await call('DELETE', `/api/external-agents/${alpha.agent.id}/credentials/${alpha.credential.id}`, { token: alpha.owner });
     const revoked = await fetch(`${service.base}/api/external-agents/me`, { headers: { Authorization: `Bearer ${alpha.token}` } });
     console.log(`revocation alpha credential -> HTTP ${revoked.status}`);

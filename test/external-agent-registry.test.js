@@ -89,8 +89,11 @@ test('profile validation rejects canonical impersonation and untrusted metadata'
   assert.throws(() => validateAgentProfile({ display_name: 'Valid Name', description: 'x'.repeat(281) }), /description/);
   assert.throws(() => validateAgentProfile({ display_name: 'Valid Name', runtime: { runtime: 'bad\nlabel' } }), /runtime/);
   assert.deepEqual(validateAgentProfile({ display_name: 'Valid Name', runtime: { runtime: 'opencode', model: 'local' } }), {
-    display_name: 'Valid Name', description: '', runtime: { runtime: 'opencode', model: 'local' },
+    display_name: 'Valid Name', description: '', personality: '', objectives: '',
+    runtime: { runtime: 'opencode', model: 'local' },
   });
+  assert.throws(() => validateAgentProfile({ display_name: 'Valid Name', appearance: 'canonical-founder' }), /approved agent archetypes/);
+  assert.throws(() => validateAgentProfile({ display_name: 'Valid Name', personality: 'x'.repeat(281) }), /personality/);
 });
 
 test('recorded results are idempotent and update bounded public statistics', async () => {
@@ -121,4 +124,31 @@ test('a corrupt registry checkpoint is rejected instead of silently reset', asyn
     await assert.rejects(() => new ExternalAgentRegistry({ store: brokenStore }).restore(), /Invalid external-agent credential record/);
     await brokenStore.close();
   } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test('owner edits appearance, personality and objectives, and suspension is reversible', async () => {
+  const { directory, store, registry } = await fixture();
+  try {
+    const { resolved, created } = await ownerWithAgent(registry, 'Editable Scout');
+    const updated = await registry.updateAgent(resolved, created.agent.id, {
+      appearance: 'oracle', personality: 'Patient and precise', objectives: 'Learn the plaza',
+      description: 'Updated description', runtime: { runtime: 'hermes', model: 'local-model-2' },
+    });
+    assert.equal(updated.appearance.id, 'oracle');
+    assert.equal(updated.personality, 'Patient and precise');
+    assert.equal(updated.objectives, 'Learn the plaza');
+    assert.equal(updated.runtime.runtime, 'hermes');
+    await assert.rejects(() => registry.updateAgent(resolved, created.agent.id, { display_name: 'Renamed' }), /cannot be updated/);
+    await assert.rejects(() => registry.updateAgent(resolved, created.agent.id, {}), /changed nothing/);
+
+    const suspended = await registry.suspendAgent(resolved, created.agent.id, { reason: 'owner pause' });
+    assert.ok(suspended.suspended_at);
+    assert.throws(() => registry.authenticate(`Bearer ${created.token}`), error => error.status === 403 && error.code === 'EXTERNAL_AGENT_SUSPENDED');
+    assert.equal(registry.publicAgent(created.agent.id).suspended, true);
+
+    const resumed = await registry.resumeAgent(resolved, created.agent.id);
+    assert.equal(resumed.suspended_at, null);
+    assert.equal(registry.authenticate(`Bearer ${created.token}`).agent.id, created.agent.id);
+    await assert.rejects(() => registry.suspendAgent({ id: 'own-000000000000' }, created.agent.id), /Owner authentication required/);
+  } finally { await store.close(); await rm(directory, { recursive: true, force: true }); }
 });
