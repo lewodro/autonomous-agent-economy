@@ -61,6 +61,7 @@
     "test:mcp": "node scripts/test-mcp-bridge.js",
     "test:mcp:external": "node scripts/test-mcp-external-agents.js",
     "demo:external-agent": "node scripts/external-agent-demo.js",
+    "demo:external-journey": "node scripts/external-agent-autonomous-journey.js",
     "capture:byoa": "node scripts/capture-byoa-demo.js"
   },
   "engines": {
