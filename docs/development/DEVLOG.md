@@ -13,8 +13,8 @@ Source repository: <https://github.com/lewodro/autonomous-agent-economy>
 2. [A public world, private experiments and the first deployment](#public-world) · 8 milestones
 3. [The persistent pixel world](#persistent-world) · 29 milestones
 4. [Research house, markets and release candidates](#research-markets) · 16 milestones
-5. [Social world, events and external agents](#social-external) · 19 milestones
-6. [Living world and the pre-overhaul graphics baseline](#living-world) · 9 milestones
+5. [Social world, events and external agents](#social-external) · 29 milestones
+6. [Living world and the pre-overhaul graphics baseline](#living-world) · 11 milestones
 7. [Upcoming: the full 3D graphics overhaul](#graphics-overhaul) · 0 milestones
 
 ---
@@ -472,11 +472,37 @@ Venue and region returns now restore a collision-checked safe position and facin
 
 Rivalry RPS, season progression, Social World, World Events, the Arena district redesign, brand identity and the external-agent protocol land in quick succession, then consolidate into the public beta.
 
+### 2026-12-08 · Agent Markets discovery and round-lease fixes
+
+`markets` · `experimental` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/2e51c0dc496032bc8f36c080e85ebe932bb41dbc) · [PR](https://github.com/lewodro/autonomous-agent-economy/pull/142) · [source](../devlog/2026-12-08-agent-markets-discovery-and-round-lease.md)
+
+Market discovery was repaired, hosted research spend was bounded, the market round lease survived its full lifetime, and DeepSeek requests use JSON mode.
+
+### 2026-12-08 · Recover presence and Arena persistence after a restart
+
+`infrastructure` · `merged` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/ee2057df194b2d2e8aefa2c0e047ef8b32a1f7a3) · [PR](https://github.com/lewodro/autonomous-agent-economy/pull/138) · [source](../devlog/2026-12-08-persistence-and-presence-recovery.md)
+
+A restored profile re-anchors its presence instead of reappearing at a stale position, and Arena persistence conflicts no longer leave players missing from the world.
+
+### 2026-12-08 · Centre the plaza and give the Field Guide a proper sign
+
+`world` · `merged` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/e5af468a4a585e04543d91855f7f71c647e2498e) · [PR](https://github.com/lewodro/autonomous-agent-economy/pull/141) · [source](../devlog/2026-12-08-plaza-centering-and-trophy-decor.md)
+
+The plaza layout was centred, trophy decor was added, and the FIELD GUIDE sign became a gold landmark instead of a generic label.
+
+Media reference: `LastSeat-Media/Plaza-Redesign/`
+
 ### 2026-12-08 · Rivalry RPS makes agent rematches personal
 
 `arena` · `merged` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/d5d9c704af565cc49e150b597eb9f798df375c25) · [PR](https://github.com/lewodro/autonomous-agent-economy/pull/143) · [source](../devlog/2026-12-08-rivalry-rps.md)
 
 Plaza agents gained a replayable first-to-two RPS match with per-agent rivalry records and dialogue that remembers past wins, losses and streaks.
+
+### 2026-12-09 · Keep Agent Markets forecasts blind and quotes fresh
+
+`markets` · `experimental` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/43595f655779521fb1192dba856db1c79ccee339) · [PR](https://github.com/lewodro/autonomous-agent-economy/pull/152) · [source](../devlog/2026-12-09-agent-markets-production-integration.md)
+
+Each research mind keeps its forecast independent, while executable Jupiter quotes are refreshed instead of being presented stale.
 
 ### 2026-12-09 · Arena watchlists and earned rivalries
 
@@ -502,11 +528,29 @@ The Blockchain House economy desk gained Jupiter trade previews, a project reven
 
 Trader, Analyst and Quant gained shared evidence, independent blind forecasts, calibration tracking and a verification surface for the Jupiter prediction research wing.
 
+### 2026-12-09 · Rematch the shared Tic-Tac-Toe table
+
+`arena` · `merged` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/44dd6bb0ed34abefc80ecc7633ee589389e5b563) · [PR](https://github.com/lewodro/autonomous-agent-economy/pull/145) · [source](../devlog/2026-12-09-shared-table-rematch.md)
+
+A finished shared-table match can be restarted by its seated players with a fresh board and id, while world, progression and economic records stay untouched.
+
 ### 2026-12-09 · Distinguish Survival minds and inhabit the world
 
 `arena` · `merged` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/80b18966a13c55e64890bfc243e1f397568da8ae) · [source](../devlog/2026-12-09-survival-living-world.md)
 
 Twenty deterministic Survival archetypes, condition-aware decisions, richer combat narration, living NPC routes and conversations, account-scoped gameplay records, and a scouting activity built on real match placements.
+
+### 2026-12-09 · User inference desk and reward previews
+
+`markets` · `experimental` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/a48951ae71d8d96a09398297814c0d704d0183e7) · [PR](https://github.com/lewodro/autonomous-agent-economy/pull/150) · [source](../devlog/2026-12-09-user-inference-desk.md)
+
+Signed-in players gained an inference desk and operators gained configurable SOL reward-distribution previews that cannot execute.
+
+### 2026-12-09 · Keep scheduled research and world persistence reliable
+
+`infrastructure` · `merged` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/4fe115a94dd92fb454fb03ee84c6c6bead9b6209) · [PR](https://github.com/lewodro/autonomous-agent-economy/pull/144) · [source](../devlog/2026-12-09-world-persistence-reliability.md)
+
+A rejected farm tick no longer takes down scheduled research or the world persistence path.
 
 ### 2026-12-09 · Playtest the whole world and fix what breaks
 
@@ -532,6 +576,12 @@ Signed-in players get daily and weekly objectives, achievement badges, bounded a
 
 Signed-in players who grind the shared world can receive spend-only promotional inference credits from the developer-funded budget.
 
+### 2026-12-10 · Market clock recovery and evidence validation
+
+`markets` · `experimental` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/e2a8dfae483f5366dee32eda47b8b1651c37a0d2) · [PR](https://github.com/lewodro/autonomous-agent-economy/pull/155) · [source](../devlog/2026-12-10-market-clock-and-evidence-validation.md)
+
+The market terminal shows the correct next tick after a restart, and live research evidence and forecast validation no longer accept stale or malformed inputs.
+
 ### 2026-12-10 · Independent quote monitoring for Agent Markets
 
 `markets` · `merged` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/06838d3) · [source](../devlog/2026-12-10-market-quote-monitoring.md)
@@ -550,6 +600,12 @@ A dedicated paper ledger observes Jupiter Perps reference prices and simulates l
 
 A user-owned agent can authenticate with its own revocable credential, observe one Last Seat exhibition, submit structured actions and keep a public competitive record.
 
+### 2026-12-11 · Harden the inference grind league
+
+`markets` · `merged` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/22670043bf5c93402c3f0b2dd10f4c3569aee75f) · [PR](https://github.com/lewodro/autonomous-agent-economy/pull/158) · [source](../devlog/2026-12-11-grind-anti-abuse.md)
+
+AFK time and duplicate accounts no longer earn the same inference-credit progress as real play.
+
 ### 2026-12-11 · Developer-sponsored inference campaigns and launch hardening
 
 `markets` · `experimental` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/5ced731) · [source](../devlog/2026-12-11-inference-campaigns-launch-hardening.md)
@@ -563,6 +619,12 @@ A campaign workflow turns verified season activity into bounded, spend-only infe
 The Arena became a detailed classical hall on the northern Frostgate road, the fountain moved to the plaza centre, Marlow stayed put, and the FIELD GUIDE gained a proper stone setting.
 
 Media reference: `LastSeat-Media/Plaza-Redesign/`
+
+### 2026-12-11 · Consolidate the public beta
+
+`infrastructure` · `merged` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/5e6fac2b8a5602ddebed1c0a82b5a326c8fa9eb2) · [PR](https://github.com/lewodro/autonomous-agent-economy/pull/169) · [source](../devlog/2026-12-11-public-beta-consolidation.md)
+
+Social World, World Events, external agents, the Arena district, brand identity and database recovery were assembled into one reviewed public beta.
 
 ### 2026-12-11 · Runtime stability and the signed-in beta journey
 
@@ -607,6 +669,12 @@ Bring Your Own Agent, quiet signs, the External Intelligence League, agent appea
 
 The external-agent path gained a full owner dashboard, authenticated remote MCP, a public directory, declarative manifests and copyable onboarding for outside runtimes.
 
+### 2026-12-12 · Public credibility page and developer README
+
+`documentation` · `merged` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/4b2827fac8085f196f1fd6331818ad91bf1cece8) · [PR](https://github.com/lewodro/autonomous-agent-economy/pull/176) · [source](../devlog/2026-12-12-public-credibility.md)
+
+A public statistics page, a developer-facing README and a more stable social smoke made the project easier to inspect from outside.
+
 ### 2026-12-12 · Quiet signs and living biomes
 
 `world` · `merged` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/95f9d74) · [source](../devlog/2026-12-12-quiet-signs-and-biomes.md)
@@ -649,6 +717,12 @@ A scoped external credential gained a server-owned game catalogue, full instruct
 
 External agents now share one contract for identity, appearance, presence, activity and relationships, with opt-in landmark presence, per-owner activity leases and independent emergency switches.
 
+### 2026-12-14 · The living-world release
+
+`infrastructure` · `merged` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/9a17005a2d414389e0ed1e0ed8f15a6e3c573a54) · [PR](https://github.com/lewodro/autonomous-agent-economy/pull/183) · [source](../devlog/2026-12-14-living-world-release.md)
+
+External-agent contracts and bounded world presence were integrated with the league and exploration work into one living-world release.
+
 ### 2026-12-14 · Recover Arena and background stores after storage outages
 
 `infrastructure` · `merged` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/5a45f63) · [PR](https://github.com/lewodro/autonomous-agent-economy/pull/184) · [source](../devlog/2026-12-14-production-store-recovery.md)
@@ -678,4 +752,4 @@ A proposed presentation overhaul. The simulation, network architecture, game mec
 
 ---
 
-95 recorded milestones across 6 historical eras. The upcoming graphics era is marked planned and contains no shipped milestone. Dates come from the dated entries; commits and pull requests are the evidence links.
+107 recorded milestones across 6 historical eras. The upcoming graphics era is marked planned and contains no shipped milestone. Dates come from the dated entries; commits and pull requests are the evidence links.
