@@ -5,15 +5,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { WorldStore } from '../service/world-store.js';
 import { ExternalAgentRegistry } from '../service/external-agent-registry.js';
-import { ExternalAgentWorldService } from '../service/external-agent-world.js';
+import { ExternalAgentWorldService } from '../service/external-agent-presence.js';
 import {
   EXTERNAL_SCOPES,
   SESSION_KINDS,
-  derivedAppearance,
   externalAgentContract,
   parseExternalAgentControls,
-  worldSpawn,
 } from '../service/external-agent-contracts.js';
+import { defaultAgentAppearance, publicAgentAppearance } from '../src/agent-appearance.js';
+import { WORLD_LOCATIONS } from '../src/world-locations.js';
 
 async function fixture({ maxActivePerOwner = 1 } = {}) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'external-agent-world-'));
@@ -101,9 +101,11 @@ test('public identity exposes an opaque owner reference, a stable look and no ac
     assert.deepEqual(view.owner, { owner_id: owner.owner_id, kind: 'local' });
     assert.equal('owner_id' in view, false);
     assert.equal('credentials' in view, false);
-    assert.deepEqual(view.relationships.rivals, []);
-    assert.deepEqual(view.relationships.owner, { owner_id: owner.owner_id, kind: 'local' });
-    assert.deepEqual(view.appearance, derivedAppearance(created.agent.id));
+    // No relationship service is injected here, so the view makes no social
+    // claim rather than running a second relationship implementation.
+    assert.equal(view.relationships, null);
+    assert.equal(view.label, `AGENT #${created.agent.display_name}`);
+    assert.deepEqual(view.appearance, publicAgentAppearance(defaultAgentAppearance(created.agent.id)));
     assert.deepEqual(registry.publicAgent(created.agent.id).appearance, view.appearance, 'appearance is stable');
     const serialized = JSON.stringify(view);
     for (const secret of [created.token, owner.owner_token]) assert.equal(serialized.includes(secret), false);
@@ -165,8 +167,8 @@ test('world presence is operator-gated, landmark-bound, sanitised and expiring',
     assert.equal(joined.rejoined, false);
     assert.equal(joined.external_agent.activity, 'Reading the board');
     assert.equal(joined.external_agent.session_kind, 'external_agent');
-    assert.deepEqual(joined.external_agent.position, worldSpawn(agent.id).position, 'the server chooses the landmark');
-    assert.equal(joined.external_agent.capabilities.move, false);
+    assert.deepEqual(joined.external_agent.position, WORLD_LOCATIONS.find(location => location.id === 'plaza-spawn').position, 'the server chooses the spawn');
+    assert.equal(joined.external_agent.capabilities.move, true);
     assert.equal(joined.external_agent.capabilities.hosted_inference, false);
     assert.equal(world.snapshot().length, 1);
 
@@ -174,7 +176,8 @@ test('world presence is operator-gated, landmark-bound, sanitised and expiring',
     assert.equal(rejoined.rejoined, true);
     assert.equal(rejoined.external_agent.activity, 'Watching the Arena');
 
-    assert.throws(() => world.heartbeat(agent, {}), error => error.code === 'EXTERNAL_AGENT_WORLD_RATE_LIMITED');
+    const immediate = world.heartbeat(agent, {});
+    assert.equal(immediate.external_agent.agent_id, agent.id);
     advance(1_000);
     const heartbeat = world.heartbeat(agent, { activity: 'Still watching' });
     assert.equal(heartbeat.external_agent.activity, 'Still watching');

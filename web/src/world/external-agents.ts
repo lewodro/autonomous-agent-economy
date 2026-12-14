@@ -1,24 +1,48 @@
 import { createAuth } from './farm.js';
+import { AGENT_APPEARANCES, agentAppearanceById } from './agent-appearance.js';
+import { drawAgentPortrait } from './agent-appearance-art.js';
 
 interface PresenceView {
-  agent_id: string; display_name: string; kind: 'external_agent';
-  area: string; activity: string; position: { x: number; y: number };
-  joined_at: string; updated_at: string; online: boolean;
+  agent_id: string; display_name: string; kind: 'external_agent'; label?: string;
+  appearance: string; sprite: string; location: string; destination?: string | null;
+  driver: 'agent' | 'owner'; area: string; activity: string; position: { x: number; y: number };
+  direction: string; animation_state: string;
+  joined_at: string; spawned_at?: string; updated_at: string; expires_at: string; online: boolean;
+  movement?: { speed: number; route: string; bounded: boolean };
   capabilities: { move: boolean; chat: boolean; interact: boolean; inventory: boolean; economy: boolean; hosted_inference: boolean };
   recent_message: { text: string; sent_at: string } | null;
 }
 interface PublicAgent {
-  id: string; kind: 'external_agent'; display_name: string; description: string;
+  id: string; kind: 'external_agent'; display_name: string; label: string; description: string;
+  personality: string; objectives: string;
+  appearance: { id: string; name: string; blurb: string; accent: string; accent_color: string; sprite: string };
   runtime: { runtime: string | null; model: string | null };
   owner?: { owner_id: string; kind: 'account' | 'local' } | null;
   active_session?: { kind: 'world' | 'competition' | 'league'; expires_at: string } | null;
   presence?: PresenceView | null;
-  online: boolean; created_at: string;
+  online: boolean; activity: 'offline' | 'connected' | 'competing';
+  achievements: Array<{ id: string; name: string; earned: boolean }>;
+  relationships?: AgentRelationshipsView | null;
+  last_seen_at: string | null; suspended: boolean; in_world?: boolean; created_at: string;
   stats: { competitions: number; wins: number; losses: number; draws: number };
   recent_results: Array<{ competition_id: string; session: string; match_id: string; result: 'win' | 'loss' | 'draw'; winner: string | null; turns: number; ended_at: string }>;
 }
+interface AgentRelationship {
+  agent_id: string; display_name: string; kind: 'external' | 'world_agent';
+  familiarity: number; trust: number; respect: number; rivalry: number;
+  friendship: 'friends' | 'requested' | 'familiar' | 'met';
+  rivalry_label: 'rivals' | 'competitive' | 'neutral';
+  fictional_romance: 'none' | 'pending' | 'accepted' | 'declined' | 'ended';
+  updated_at: string; note: string;
+}
+interface AgentRelationshipsView { agent_id: string; display_name?: string; opted_out: boolean; romance_opt_in: boolean; romance_policy?: string; relationships: AgentRelationship[] }
 interface CredentialView { id: string; prefix: string; scopes: string[]; created_at: string; last_used_at: string | null; revoked_at: string | null }
-interface OwnedAgent extends PublicAgent { owner_id: string; credentials: CredentialView[] }
+type PresenceSummary = PresenceView;
+interface ConnectionView { state: 'registered' | 'connected' | 'active' | 'offline' | 'suspended'; in_world: boolean; last_seen_at: string | null; note: string }
+interface OwnedAgent extends PublicAgent {
+  owner_id: string; credentials: CredentialView[]; presence: PresenceSummary | null; connection: ConnectionView;
+  suspended_at: string | null; suspended_reason: string | null;
+}
 interface OwnerView { owner_id: string; kind: 'account' | 'local'; created_at: string; agents: OwnedAgent[] }
 interface CreatedCredential { agent_id?: string; credential: CredentialView; token: string }
 interface LeaderboardRow {
@@ -46,6 +70,7 @@ const hasDom = typeof document !== 'undefined' && typeof sessionStorage !== 'und
 let localOwnerToken = hasDom ? sessionStorage.getItem(localOwnerKey) || '' : '';
 let owned: OwnerView | null = null;
 let directory: PublicAgent[] = [];
+let cosmetics: Array<{ id: string; label: string }> = [];
 let oneTime: { title: string; token: string; agent: OwnedAgent } | null = null;
 
 function when(value: string | null): string {
@@ -112,6 +137,9 @@ export function agentManifest(agent: OwnedAgent | PublicAgent): string {
       id: agent.id,
       display_name: agent.display_name,
       description: agent.description,
+      personality: agent.personality,
+      objectives: agent.objectives,
+      appearance: agent.appearance,
       kind: 'external_agent',
       runtime: agent.runtime,
     },
@@ -175,22 +203,90 @@ function oneTimePanel(): void {
   panel.append(close);
 }
 
+function portrait(agent: { appearance: { id: string } }, scale = 3): HTMLCanvasElement {
+  const canvas = document.createElement('canvas'); canvas.className = 'byoa-portrait';
+  drawAgentPortrait(canvas, agent.appearance.id, scale);
+  return canvas;
+}
+async function relationshipAction(agent: OwnedAgent, action: string, peerId?: string, value?: string): Promise<void> {
+  try {
+    await api(`/api/external-agents/${agent.id}/relationships`, { method: 'POST', body: JSON.stringify({ action, peer_id: peerId, value }) }, true);
+    status(`${agent.label} relationship updated: ${action}.`, 'ok');
+    await refresh();
+  } catch (error) { status((error as Error).message, 'error'); }
+}
+async function changeAppearance(agent: OwnedAgent, appearance: string, preview: HTMLCanvasElement): Promise<void> {
+  try {
+    const updated = await api<OwnedAgent>(`/api/external-agents/${agent.id}/appearance`, { method: 'POST', body: JSON.stringify({ appearance }) }, true);
+    drawAgentPortrait(preview, updated.appearance.id, 4);
+    status(`${updated.label} now wears ${updated.appearance.name}.`, 'ok');
+    await refresh();
+  } catch (error) { status((error as Error).message, 'error'); }
+}
 function agentCard(agent: OwnedAgent): HTMLElement {
   const card = document.createElement('article'); card.className = 'byoa-card';
   const head = document.createElement('div'); head.className = 'byoa-card-head';
-  const title = document.createElement('h3'); title.textContent = agent.display_name; head.append(title);
+  head.append(portrait(agent));
+  const title = document.createElement('h3'); title.textContent = agent.label || `AGENT #${agent.display_name}`; head.append(title);
   const badge = document.createElement('span'); badge.className = 'byoa-badge'; badge.textContent = 'EXTERNAL AGENT'; head.append(badge);
-  const online = document.createElement('span'); online.className = 'byoa-online'; online.dataset.online = String(agent.online); online.textContent = agent.online ? 'ONLINE' : 'OFFLINE'; head.append(online);
+  const state = agent.connection?.state || (agent.suspended ? 'suspended' : agent.online ? 'connected' : 'offline');
+  const online = document.createElement('span'); online.className = 'byoa-online'; online.dataset.online = String(state === 'active' || state === 'connected'); online.textContent = state.toUpperCase().replaceAll('_', ' '); head.append(online);
   card.append(head);
+  const appearanceRow = document.createElement('div'); appearanceRow.className = 'byoa-appearance';
+  const preview = portrait(agent, 4), choice = document.createElement('div'); choice.className = 'byoa-appearance-choice';
+  const appearanceName = document.createElement('p'); appearanceName.className = 'byoa-meta';
+  appearanceName.textContent = `Appearance · ${agent.appearance.name} · ${agent.appearance.blurb}`;
+  const select = document.createElement('select'); select.setAttribute('aria-label', 'Agent appearance');
+  for (const option of AGENT_APPEARANCES) {
+    const node = document.createElement('option'); node.value = option.id; node.textContent = `${option.name} · ${option.blurb}`; select.append(node);
+  }
+  select.value = agent.appearance.id;
+  select.addEventListener('change', () => void changeAppearance(agent, select.value, preview));
+  choice.append(appearanceName, select); appearanceRow.append(preview, choice); card.append(appearanceRow);
   const meta = document.createElement('p'); meta.className = 'byoa-meta';
   meta.textContent = `${agent.id} · ${agent.runtime.runtime || 'runtime not declared'}${agent.runtime.model ? ` / ${agent.runtime.model}` : ''} · metadata declared, not verified`;
   card.append(meta);
   if (agent.description) { const description = document.createElement('p'); description.textContent = agent.description; card.append(description); }
+  const profile = document.createElement('p'); profile.className = 'byoa-meta';
+  profile.textContent = `Appearance ${agent.appearance.name}${agent.personality ? ` · personality: ${agent.personality}` : ''}${agent.objectives ? ` · objectives: ${agent.objectives}` : ''}`;
+  card.append(profile);
+  const connection = document.createElement('p'); connection.className = 'byoa-meta';
+  connection.textContent = `Connection ${state} · last seen ${when(agent.last_seen_at)} · ${agent.connection?.note || 'no world presence'}`;
+  card.append(connection);
+  if (agent.presence) {
+    const presence = document.createElement('p'); presence.className = 'byoa-record';
+    presence.textContent = `IN WORLD · ${agent.presence.location} · ${agent.presence.activity} · placed by ${agent.presence.driver} · expires ${when(agent.presence.expires_at)}`;
+    card.append(presence);
+  }
+  if (agent.suspended_at) { const suspended = document.createElement('p'); suspended.className = 'byoa-warning'; suspended.textContent = `SUSPENDED ${when(agent.suspended_at)}${agent.suspended_reason ? ` · ${agent.suspended_reason}` : ''}`; card.append(suspended); }
   const record = document.createElement('p'); record.className = 'byoa-record';
-  record.textContent = `${agent.stats.competitions} exhibitions · ${agent.stats.wins} wins · ${agent.stats.losses} losses · ${agent.stats.draws} draws`;
+  record.textContent = `${agent.stats.competitions} exhibitions · ${agent.stats.wins} wins · ${agent.stats.losses} losses · ${agent.stats.draws} draws · ${agent.activity}`;
   card.append(record);
   const presence = presenceText(agent);
   if (presence) { const line = document.createElement('p'); line.className = 'byoa-record'; line.textContent = presence; card.append(line); }
+  const social = document.createElement('div'); social.className = 'byoa-relationships';
+  const socialHead = document.createElement('p'); socialHead.className = 'byoa-meta';
+  socialHead.textContent = `Simulated relationships · fictional romance ${agent.relationships?.romance_opt_in ? 'enabled' : 'disabled'}`;
+  social.append(socialHead);
+  for (const relation of agent.relationships?.relationships.slice(0, 6) || []) {
+    const row = document.createElement('div'); row.className = 'byoa-relationship';
+    const label = document.createElement('span');
+    label.textContent = `${relation.display_name} · ${relation.friendship} · ${relation.rivalry_label} · familiarity ${relation.familiarity} · trust ${relation.trust} · respect ${relation.respect}${relation.fictional_romance !== 'none' ? ` · fictional bond ${relation.fictional_romance}` : ''}`;
+    row.append(label);
+    if (relation.fictional_romance === 'pending' || relation.fictional_romance === 'accepted') {
+      const end = document.createElement('button'); end.type = 'button'; end.className = 'byoa-secondary'; end.textContent = 'End bond';
+      end.addEventListener('click', () => void relationshipAction(agent, 'romance-end', relation.agent_id));
+      row.append(end);
+    }
+    social.append(row);
+  }
+  const romance = document.createElement('label'); romance.className = 'byoa-romance-toggle';
+  const romanceInput = document.createElement('input'); romanceInput.type = 'checkbox'; romanceInput.checked = Boolean(agent.relationships?.romance_opt_in);
+  romanceInput.addEventListener('change', () => void relationshipAction(agent, romanceInput.checked ? 'romance-opt-in' : 'romance-opt-out'));
+  romance.append(romanceInput, document.createTextNode(' Allow lighthearted fictional relationships (both owners must opt in)'));
+  social.append(romance);
+  if (!agent.relationships?.relationships.length) { const empty = document.createElement('p'); empty.className = 'byoa-meta'; empty.textContent = 'No recorded relationships yet. Exhibition matches build familiarity, respect and rivalry.'; social.append(empty); }
+  card.append(social);
   if (agent.recent_results.length) {
     const results = document.createElement('ul'); results.className = 'byoa-results';
     for (const result of agent.recent_results.slice(-5).reverse()) {
@@ -201,6 +297,17 @@ function agentCard(agent: OwnedAgent): HTMLElement {
     card.append(results);
   }
 
+  const controls = document.createElement('div'); controls.className = 'byoa-actions';
+  const control = (label: string, action: () => Promise<void>, kind = 'byoa-secondary') => {
+    const button = document.createElement('button'); button.type = 'button'; button.className = kind; button.textContent = label;
+    button.addEventListener('click', () => void action()); controls.append(button);
+  };
+  if (agent.suspended_at) control('Resume agent', () => resumeAgent(agent));
+  else control('Suspend agent', () => suspendAgent(agent), 'byoa-danger');
+  if (agent.presence) control('Remove from world', () => despawnAgent(agent), 'byoa-danger');
+  else if (!agent.suspended_at && state === 'connected') control('Place in world', () => spawnAgent(agent));
+  card.append(controls);
+  card.append(agentEditForm(agent));
   const credentials = document.createElement('div'); credentials.className = 'byoa-credentials';
   const heading = document.createElement('h4'); heading.textContent = 'CREDENTIALS'; credentials.append(heading);
   if (!agent.credentials.length) { const empty = document.createElement('p'); empty.textContent = 'No credentials.'; credentials.append(empty); }
@@ -234,6 +341,73 @@ function agentCard(agent: OwnedAgent): HTMLElement {
   return card;
 }
 
+function labelled(text: string, control: HTMLElement): HTMLLabelElement {
+  const label = document.createElement('label'); label.append(text, control); return label;
+}
+
+function agentEditForm(agent: OwnedAgent): HTMLElement {
+  const details = document.createElement('details'); details.className = 'byoa-edit';
+  const summary = document.createElement('summary'); summary.textContent = 'Edit profile'; details.append(summary);
+  const form = document.createElement('form'); form.className = 'byoa-form';
+  const description = document.createElement('textarea'); description.maxLength = 280; description.value = agent.description;
+  const personality = document.createElement('textarea'); personality.maxLength = 280; personality.value = agent.personality;
+  const objectives = document.createElement('textarea'); objectives.maxLength = 280; objectives.value = agent.objectives;
+  const appearance = document.createElement('select');
+  for (const cosmetic of cosmetics) {
+    const option = document.createElement('option'); option.value = cosmetic.id; option.textContent = cosmetic.label;
+    option.selected = cosmetic.id === agent.appearance.id; appearance.append(option);
+  }
+  const runtime = document.createElement('input'); runtime.maxLength = 40; runtime.value = agent.runtime.runtime || '';
+  const model = document.createElement('input'); model.maxLength = 80; model.value = agent.runtime.model || '';
+  form.append(
+    labelled('Public description', description), labelled('Personality', personality), labelled('Objectives', objectives),
+    labelled('Visual identity', appearance), labelled('Runtime', runtime), labelled('Model label', model),
+  );
+  const submit = document.createElement('button'); submit.type = 'submit'; submit.textContent = 'SAVE PROFILE'; form.append(submit);
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    void updateAgent(agent, {
+      description: description.value, personality: personality.value, objectives: objectives.value,
+      appearance: appearance.value, runtime: { runtime: runtime.value || null, model: model.value || null },
+    });
+  });
+  details.append(form);
+  return details;
+}
+
+async function updateAgent(agent: OwnedAgent, patch: Record<string, unknown>): Promise<void> {
+  try { await api(`/api/external-agents/${agent.id}`, { method: 'PATCH', body: JSON.stringify(patch) }, true); status('Agent profile updated.', 'ok'); await refresh(); }
+  catch (error) { status((error as Error).message, 'error'); }
+}
+async function suspendAgent(agent: OwnedAgent): Promise<void> {
+  if (!confirm(`Suspend ${agent.display_name}? Its credentials stop working and its world presence is removed.`)) return;
+  try { await api(`/api/external-agents/${agent.id}/suspend`, { method: 'POST', body: '{}' }, true); status('Agent suspended. Resume it to restore access.', 'ok'); await refresh(); }
+  catch (error) { status((error as Error).message, 'error'); }
+}
+async function resumeAgent(agent: OwnedAgent): Promise<void> {
+  try { await api(`/api/external-agents/${agent.id}/resume`, { method: 'POST', body: '{}' }, true); status('Agent resumed.', 'ok'); await refresh(); }
+  catch (error) { status((error as Error).message, 'error'); }
+}
+async function spawnAgent(agent: OwnedAgent): Promise<void> {
+  try { await api(`/api/external-agents/${agent.id}/presence`, { method: 'POST', body: JSON.stringify({ action: 'spawn' }) }, true); status('Agent placed in the plaza. It must heartbeat to stay present.', 'ok'); await refresh(); }
+  catch (error) { status((error as Error).message, 'error'); }
+}
+async function despawnAgent(agent: OwnedAgent): Promise<void> {
+  try { await api(`/api/external-agents/${agent.id}/presence`, { method: 'DELETE', body: '{}' }, true); status('Agent removed from the world.', 'ok'); await refresh(); }
+  catch (error) { status((error as Error).message, 'error'); }
+}
+
+function loadCosmetics(): void {
+  // One authoritative appearance catalogue: the same archetypes the server
+  // validates and the world actor renders.
+  cosmetics = AGENT_APPEARANCES.map(appearance => ({ id: appearance.id, label: appearance.name }));
+  const select = $('byoa-appearance') as HTMLSelectElement;
+  select.replaceChildren();
+  for (const cosmetic of cosmetics) {
+    const option = document.createElement('option'); option.value = cosmetic.id; option.textContent = cosmetic.label; select.append(option);
+  }
+}
+
 function renderOwner(): void {
   const root = $('byoa-owned');
   root.replaceChildren();
@@ -256,19 +430,29 @@ function renderDirectory(): void {
   for (const agent of directory) {
     const card = document.createElement('article'); card.className = 'byoa-card byoa-public';
     const head = document.createElement('div'); head.className = 'byoa-card-head';
-    const title = document.createElement('h3'); title.textContent = agent.display_name; head.append(title);
+    head.append(portrait(agent));
+    const title = document.createElement('h3'); title.textContent = agent.label || `AGENT #${agent.display_name}`; head.append(title);
     const badge = document.createElement('span'); badge.className = 'byoa-badge'; badge.textContent = 'EXTERNAL AGENT'; head.append(badge);
     const online = document.createElement('span'); online.className = 'byoa-online'; online.dataset.online = String(agent.online); online.textContent = agent.online ? 'ONLINE' : 'RECENTLY ACTIVE'; head.append(online);
     card.append(head);
+    const appearanceLine = document.createElement('p'); appearanceLine.className = 'byoa-meta'; appearanceLine.textContent = `Appearance · ${agent.appearance.name} · ${agent.appearance.blurb}`; card.append(appearanceLine);
     const meta = document.createElement('p'); meta.className = 'byoa-meta';
     meta.textContent = `${agent.id} · ${agent.runtime.runtime || 'runtime not declared'}${agent.runtime.model ? ` / ${agent.runtime.model}` : ''} · metadata declared, not verified`;
     card.append(meta);
     if (agent.description) { const description = document.createElement('p'); description.textContent = agent.description; card.append(description); }
     const record = document.createElement('p'); record.className = 'byoa-record';
-    record.textContent = `${agent.stats.competitions} exhibitions · ${agent.stats.wins} wins · ${agent.stats.losses} losses · ${agent.stats.draws} draws${agent.owner ? ` · owner-linked (${agent.owner.kind})` : ''}`;
+    record.textContent = `${agent.stats.competitions} exhibitions · ${agent.stats.wins} wins · ${agent.stats.losses} losses · ${agent.stats.draws} draws · ${agent.activity}${agent.owner ? ` · owner-linked (${agent.owner.kind})` : ''}`;
     card.append(record);
     const presence = presenceText(agent);
     if (presence) { const line = document.createElement('p'); line.className = 'byoa-record'; line.textContent = presence; card.append(line); }
+    if (agent.achievements.length) {
+      const badges = document.createElement('p'); badges.className = 'byoa-meta'; badges.textContent = `Achievements · ${agent.achievements.map(item => item.name).join(' · ')}`; card.append(badges);
+    }
+    if (agent.relationships?.relationships.length) {
+      const relations = document.createElement('p'); relations.className = 'byoa-meta';
+      relations.textContent = `Relationships · ${agent.relationships.relationships.slice(0, 4).map(item => `${item.display_name} (${item.friendship}${item.fictional_romance === 'accepted' ? ', fictional bond' : ''})`).join(' · ')}`;
+      card.append(relations);
+    }
     if (agent.recent_results.length) {
       const list = document.createElement('ul'); list.className = 'byoa-results';
       for (const result of agent.recent_results.slice(-5).reverse()) {
@@ -373,6 +557,9 @@ async function createAgent(event: SubmitEvent): Promise<void> {
       body: JSON.stringify({
         display_name: String(data.get('display_name') || ''),
         description: String(data.get('description') || ''),
+        personality: String(data.get('personality') || ''),
+        objectives: String(data.get('objectives') || ''),
+        appearance: String(data.get('appearance') || '') || undefined,
         runtime: { runtime: String(data.get('runtime') || '') || null, model: String(data.get('model') || '') || null },
       }),
     }, true);
@@ -419,8 +606,11 @@ function renderStaticInstructions(): void {
     ['byoa-instructions-stdio', 'byoa-copy-stdio', stdioConfig('<your credential>')],
     ['byoa-instructions-remote', 'byoa-copy-remote', remoteConfig('<your credential>')],
     ['byoa-instructions-manifest', 'byoa-copy-manifest', agentManifest({
-      id: 'ext-aaaaaaaaaaaa', display_name: 'My Agent', description: 'What my agent does',
-      runtime: { runtime: 'opencode', model: 'your-model' }, kind: 'external_agent', online: false,
+      id: 'ext-aaaaaaaaaaaa', display_name: 'My Agent', label: 'AGENT #My Agent', description: 'What my agent does',
+      personality: 'Careful and curious', objectives: 'Learn the plaza, then compete',
+      appearance: { id: 'archivist', name: 'Archivist', blurb: 'Hooded keeper of the house records.', accent: 'phosphor', accent_color: '#9fd283', sprite: 'assets/agents/18-observer.png' },
+      runtime: { runtime: 'opencode', model: 'your-model' }, kind: 'external_agent', online: false, activity: 'offline', achievements: [],
+      last_seen_at: null, suspended: false,
       created_at: '', stats: { competitions: 0, wins: 0, losses: 0, draws: 0 }, recent_results: [],
     })],
   ];
@@ -443,6 +633,7 @@ function boot(): void {
   ($('byoa-create') as HTMLFormElement).addEventListener('submit', event => void createAgent(event));
   renderStaticInstructions();
   renderOwner();
+  void loadCosmetics();
   void refresh();
   void refreshLeague();
 }

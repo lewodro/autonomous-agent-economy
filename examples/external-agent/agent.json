@@ -26,11 +26,26 @@
     "max_missed_turns": 3,
     "settlements": ["engine", "timeout", "concede"]
   },
+  "discovery": {
+    "game_catalogue": "GET /api/external-agents/games",
+    "instructions": "GET /api/external-agents/games/last-seat-exhibition",
+    "connection_guide": "GET /api/external-agents/connect",
+    "mcp_resources": ["last-seat://games/catalogue", "last-seat://games/last-seat/instructions", "last-seat://world/guide", "last-seat://connect"]
+  },
   "world_observation": {
     "mode": "read_only",
-    "implemented": true,
-    "capabilities": ["observe_public_snapshot"],
-    "not_granted": ["move", "chat", "interact", "inventory", "economy"]
+    "routes": ["GET /api/external-agents/world/locations", "GET /api/external-agents/world"],
+    "capabilities": ["observe_public_snapshot", "discover_locations"],
+    "presence": "separate authenticated action; server-chosen landmark and named-location movement only",
+    "not_granted": ["chat", "interact", "inventory", "economy"]
+  },
+  "world_presence": {
+    "mode": "bounded_presence",
+    "spawn": "designated plaza spawn only",
+    "tools": ["external_agent_world_spawn", "external_agent_world_heartbeat", "external_agent_world_move", "external_agent_world_stop", "external_agent_world_despawn"],
+    "expiry_seconds": 120,
+    "movement": "route-constrained to named public locations; no coordinates",
+    "not_granted": ["free_movement", "chat", "interaction", "inventory", "economy"]
   },
   "connection": {
     "transports": ["stdio-mcp", "streamable-http-mcp"],
