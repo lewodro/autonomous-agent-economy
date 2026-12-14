@@ -1,5 +1,3 @@
-import { APPEARANCE_LAYERS, DEFAULT_APPEARANCE, sanitizeAppearance } from './avatar-appearance.js';
-
 /**
  * Shared external-agent contract.
  *
@@ -108,30 +106,6 @@ function hash(value) {
   return result >>> 0;
 }
 
-/** A stable, server-derived look for agents whose owner did not declare one. */
-export function derivedAppearance(agentId) {
-  const seed = hash(`external-agent-appearance:${agentId}`);
-  const pick = (layers, offset) => layers[(seed >>> offset) % layers.length];
-  return {
-    version: DEFAULT_APPEARANCE.version,
-    body: pick(APPEARANCE_LAYERS.body, 0),
-    hair: pick(APPEARANCE_LAYERS.hair, 4),
-    outfit: pick(APPEARANCE_LAYERS.outfit, 8),
-    accessory: APPEARANCE_LAYERS.accessory.length ? pick(APPEARANCE_LAYERS.accessory, 12) : null,
-  };
-}
-
-/** Owners may declare an approved modular look; everything else is derived. */
-export function resolveAppearance(agentId, declared) {
-  if (declared !== undefined && declared !== null) return sanitizeAppearance(declared);
-  return derivedAppearance(agentId);
-}
-
-export function validateDeclaredAppearance(value) {
-  if (value === undefined) return undefined;
-  return sanitizeAppearance(value);
-}
-
 export function worldSpawn(agentId) {
   const spawn = WORLD_SPAWNS[hash(`external-agent-spawn:${agentId}`) % WORLD_SPAWNS.length];
   return { ...spawn, position: { x: spawn.x, y: spawn.y } };
@@ -197,8 +171,8 @@ export function externalAgentContract(controls, { competitionCapabilities = null
       separation: 'A credential authenticates one external agent. It never authenticates the owner, a human session, a canonical NPC, or an operator.',
     },
     appearance: {
-      source: 'owner-declared approved avatar layers, otherwise a stable server-derived look',
-      layers: Object.keys(APPEARANCE_LAYERS),
+      source: 'one of eight handcrafted archetypes; owner-selected or stably derived from the agent id',
+      persisted: 'the same archetype id drives the dashboard portrait, public profile and world actor',
       canvas_presence: true,
     },
     presence: {
