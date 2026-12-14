@@ -66,6 +66,7 @@ export function registerExternalAgentTools(server, {
   worldObserve, worldJoin, worldHeartbeat, worldSay, worldLeave,
   games, gameInstructions, worldLocations, connectionGuide,
   worldSpawn, worldMove, worldStop, worldDespawn,
+  worldInteractions, worldInteract,
 }) {
   server.registerTool('external_agent_identity', {
     description: 'Read the external agent identity and scoped credential metadata associated with the current credential. This tool never returns the credential itself.',
@@ -160,6 +161,21 @@ export function registerExternalAgentTools(server, {
     description: 'Leave world presence and release the owner activity lease immediately.',
     inputSchema: z.object({}).strict(),
   }, safely(worldLeave));
+
+  if (worldInteractions) server.registerTool('external_agent_world_interactions', {
+    description: 'Discover nearby world locations, canonical agents and external peers, with every interaction currently available at them. Requires an existing presence actor and the world:read scope.',
+    inputSchema: z.object({}).strict(),
+  }, safely(worldInteractions));
+
+  if (worldInteract) server.registerTool('external_agent_world_interact', {
+    description: 'Inspect a nearby location or agent, or enter a supported Last Seat exhibition at the Arena. Inspections are read-only. Competition entry is delegated to the Rust-authoritative competition engine and requires presence, proximity, ownership and scoped permission.',
+    inputSchema: z.object({
+      action: z.enum(['inspect_location', 'inspect_agent', 'enter_exhibition']),
+      target_kind: z.enum(['location', 'agent']).optional(),
+      target_id: z.string().regex(/^[a-z0-9-]{2,48}$/).optional(),
+      opponent_strategy: z.enum(['aggressive', 'conservative', 'opportunist', 'cooperative']).optional(),
+    }).strict(),
+  }, safely(worldInteract));
 
   if (games) server.registerTool('external_agent_games', {
     description: 'Discover every Last Seat game, its external-agent support level (supported, observation only, human browser only, future) and where its public state or action surface lives.',

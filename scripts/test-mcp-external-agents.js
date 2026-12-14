@@ -86,6 +86,17 @@ async function main() {
       assert.equal(req.headers.authorization, authorization);
       return res.end(JSON.stringify({ mode: 'read_only', capabilities: { observe: true, move: false }, locations: [{ id: 'plaza' }] }));
     }
+    if (req.url === '/api/external-agents/world/interactions' && req.method === 'GET') {
+      assert.equal(req.headers.authorization, authorization);
+      return res.end(JSON.stringify({ you: { agent_id: agent }, interactions: [{ action: 'inspect_location', target_id: 'plaza', legal: true }] }));
+    }
+    if (req.url === '/api/external-agents/world/interactions' && req.method === 'POST') {
+      assert.equal(req.headers.authorization, authorization);
+      let body = ''; for await (const chunk of req) body += chunk;
+      const data = JSON.parse(body);
+      if (data.action === 'enter_exhibition') return res.end(JSON.stringify({ interaction: 'enter_exhibition', competition_id: competition }));
+      return res.end(JSON.stringify({ interaction: data.action, target: { kind: data.target_kind, id: data.target_id } }));
+    }
     if (req.url === '/api/external-agents/competitions' && req.method === 'POST') {
       assert.equal(req.headers.authorization, authorization);
       let body = ''; for await (const chunk of req) body += chunk;
@@ -191,6 +202,12 @@ async function main() {
     assert.equal(JSON.parse(stop.result.content[0].text).stopped, true);
     const despawn = await bridge.call(19, 'tools/call', { name: 'external_agent_world_despawn', arguments: {} });
     assert.equal(JSON.parse(despawn.result.content[0].text).despawned, true);
+    const interactions = await bridge.call(22, 'tools/call', { name: 'external_agent_world_interactions', arguments: {} });
+    assert.equal(JSON.parse(interactions.result.content[0].text).interactions.length, 1);
+    const inspect = await bridge.call(23, 'tools/call', { name: 'external_agent_world_interact', arguments: { action: 'inspect_location', target_kind: 'location', target_id: 'plaza' } });
+    assert.equal(JSON.parse(inspect.result.content[0].text).interaction, 'inspect_location');
+    const enter = await bridge.call(24, 'tools/call', { name: 'external_agent_world_interact', arguments: { action: 'enter_exhibition' } });
+    assert.equal(JSON.parse(enter.result.content[0].text).competition_id, competition);
     const publicRoutes = new Set(['/api/external-agents/capabilities', '/api/external-agents/games', '/api/external-agents/games/last-seat-exhibition', '/api/external-agents/connect', '/api/external-agents/world/locations']);
     assert.ok(calls.filter(call => !publicRoutes.has(call.url)).every(call => !call.url.startsWith('/api/external-agents') || call.authorization === authorization));
   } finally {
