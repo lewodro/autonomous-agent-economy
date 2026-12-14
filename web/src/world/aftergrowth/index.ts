@@ -172,6 +172,7 @@ export class CityView implements WorldRenderer {
   render(frame:WorldFrame){
     const {width,height}=this.viewport();
     if(!width||!height||document.hidden)return;
+    if(this.width&&document.querySelector('dialog[open]'))return;
     const {camera,renderer,sun}=this;
     if(width!==this.width||height!==this.height){
       this.width=width;this.height=height;

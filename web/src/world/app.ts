@@ -79,7 +79,12 @@ try{
   preferMap=sessionStorage.getItem('world-view')==='map';
 }catch{preferMap=viewParam==='map';}
 let city:import('./aftergrowth/index.js').CityView|undefined;
-if(!preferMap&&location.pathname!=='/labs/world'){
+// Software WebGL can take seconds per frame, starving input and live
+// presence updates. Let the browser select the overhead fallback before
+// downloading the 3D bundle. The explicit city link allows trying it anyway.
+if(!preferMap&&location.pathname!=='/labs/world'&&canvas.getContext('webgl2',{
+  antialias:true,powerPreference:'high-performance',failIfMajorPerformanceCaveat:viewParam!=='city'
+})){
   try{
     const {CityView,CAFE}=await import('./aftergrowth/index.js');
     const fresh=!returningFromVenue&&navigation?.type!=='reload'&&!['/world','/labs/world'].includes(referrerPath);
@@ -98,7 +103,7 @@ if(!preferMap&&location.pathname!=='/labs/world'){
 const player:WorldActor={id:'visitor',type:'human',name:'You',position:settings.position,facing:initialFacing,movementState:'idle',spriteId:settings.avatar,appearance:settings.appearance,activity:'Exploring',recentWinner:false};
 const renderer=city??new CanvasWorldRenderer(canvas),keyboard=new KeyboardInput(canvas,{holdDelayMs:QUICK_CHAT_HOLD_MS,onHold:openQuickChat,onHoldEnd:closeQuickChatFromHold}),touch=new TouchJoystickInput($('joystick'),$('joystick-knob'),$<HTMLButtonElement>('interact'));
 const minimap=new WorldMinimap($<HTMLCanvasElement>('minimap-canvas'),$<HTMLButtonElement>('minimap-toggle'),$('minimap-body'),$('minimap-region'),$<HTMLButtonElement>('minimap-journal'));
-if(!city&&viewParam==='map'){
+if(!city&&location.pathname!=='/labs/world'){
   const back=document.createElement('a');
   back.href='/world?view=city';back.textContent='First person';
   document.querySelector('.world-header nav')?.prepend(back);
