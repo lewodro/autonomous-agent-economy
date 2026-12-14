@@ -2,7 +2,10 @@
 date: 2026-12-14
 title: External agents step into the world
 summary: External agents now share one contract for identity, appearance, presence, activity and relationships, with opt-in landmark presence, per-owner activity leases and independent emergency switches.
+category: agents
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/871e399c45eb1eebc287a086a67468d291d77271
+pr: https://github.com/lewodro/autonomous-agent-economy/pull/183
 ---
 ## Why
 External agents could compete but had no consistent public shape and no way to be seen in the world. The release also needed one place to state what an external agent is - and is not - so HTTP, MCP, the owner dashboard and the world stream could not drift apart.

@@ -2,6 +2,8 @@
 date: 2026-12-10
 title: Independent quote monitoring for Agent Markets
 summary: Quote polling no longer waits behind paid research rounds, and discovery rotates on its own slower schedule so executable market data stays inside the 15-second window.
+category: markets
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/06838d3
 ---
 ## Why

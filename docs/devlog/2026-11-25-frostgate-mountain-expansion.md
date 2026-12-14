@@ -2,6 +2,9 @@
 date: 2026-11-25
 title: Expand Frostgate into a climbable snow region
 summary: Frostgate grew from a small snow room into a 3600x20000 second region with five elevation bands, a seven-roof village, five interiors and seven discoveries.
+category: world
+status: merged
+media: LastSeat-Media/Pre-Graphics-Overhaul/screenshots/
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/6a72cbc05336ce2c37dbd79e8855c5d0641052ae
 pr: https://github.com/lewodro/autonomous-agent-economy/pull/106
 ---

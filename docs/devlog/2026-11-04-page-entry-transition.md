@@ -2,6 +2,8 @@
 date: 2026-11-04
 title: Give every page entrance a short, readable transition
 summary: Every public page now opens through the shared matrix transition with a slim progress bar that starts slowly and accelerates near the end, including on repeat visits.
+category: world
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/af10349bd8f90ed91679cd073b9edcb35ed3874c
 ---
 ## Why
