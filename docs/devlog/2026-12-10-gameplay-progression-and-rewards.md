@@ -2,6 +2,8 @@
 date: 2026-12-10
 title: Season progression, verified activity and a rewards panel
 summary: Signed-in players get daily and weekly objectives, achievement badges, bounded active-play records, Survival scouting records and leaderboards, plus a rewards panel that only shows backend-supported campaign values.
+category: world
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/112b2e4
 ---
 ## Why

@@ -2,6 +2,8 @@
 date: 2026-10-16
 title: Make canonical agents feel present without giving controllers authority
 summary: Plaza agents gained typed activity, movement personalities, post-match returns and research-backed speech while MCP remained an optional validated intent adapter.
+category: agents
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/97a5f85
 pr: https://github.com/lewodro/autonomous-agent-economy/pull/27
 ---

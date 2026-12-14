@@ -2,6 +2,8 @@
 date: 2026-12-07
 title: Sharpen Frostgate art and brief Blockchain House visitors
 summary: Frostgate disables canvas smoothing so characters and equipment stay crisp, and Blockchain House gains a six-step research briefing lectern that explains blind agents and the paper-only boundary.
+category: world
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/0ed99169d84db2489888e114f9fd4995d39285e8
 pr: https://github.com/lewodro/autonomous-agent-economy/pull/135
 ---

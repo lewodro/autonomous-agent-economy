@@ -2,6 +2,8 @@
 date: 2026-11-10
 title: Make the outer world feel inhabited
 summary: Woodland edges, gravel camps and deliberate clearings gave the expanded map readable destinations without blocking farming or resource placement.
+category: world
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/9c44d19ba1e7326e64f19bdf8a875f9fe928bc62
 pr: https://github.com/lewodro/autonomous-agent-economy/pull/79
 ---

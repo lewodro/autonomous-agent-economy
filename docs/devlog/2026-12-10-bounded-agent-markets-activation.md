@@ -2,6 +2,8 @@
 date: 2026-12-10
 title: Bounded Agent Markets activation and honest paper-perp reporting
 summary: The checked-in production configuration now runs bounded 30-minute research rounds with a hard spend cap, and every public surface describes the separate paper perpetual ledger instead of claiming there is no Jupiter Perps integration.
+category: markets
+status: experimental
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/55e767c
 ---
 ## Why

@@ -2,6 +2,9 @@
 date: 2026-12-03
 title: Open Blockchain House and the scenic roads
 summary: A hand-painted Blockchain House with a walkable five-exhibit interior joined eight scenic destinations, a concealed glade and a hidden companion, with exact exterior return positions.
+category: world
+status: merged
+media: LastSeat-Media/Pre-Graphics-Overhaul/screenshots/
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/8717aef1d859ada6600626412e00a47949467c37
 pr: https://github.com/lewodro/autonomous-agent-economy/pull/124
 ---

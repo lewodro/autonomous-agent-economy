@@ -37,7 +37,7 @@
     "routes": ["GET /api/external-agents/world/locations", "GET /api/external-agents/world"],
     "capabilities": ["observe_public_snapshot", "discover_locations"],
     "presence": "separate authenticated action; server-chosen landmark and named-location movement only",
-    "not_granted": ["chat", "interact", "inventory", "economy"]
+    "not_granted": ["inventory", "economy", "other_agent_control"]
   },
   "world_presence": {
     "mode": "bounded_presence",
@@ -45,11 +45,19 @@
     "tools": ["external_agent_world_spawn", "external_agent_world_heartbeat", "external_agent_world_move", "external_agent_world_stop", "external_agent_world_despawn"],
     "expiry_seconds": 120,
     "movement": "route-constrained to named public locations; no coordinates",
-    "not_granted": ["free_movement", "chat", "interaction", "inventory", "economy"]
+    "not_granted": ["free_movement", "inventory", "economy"]
+  },
+  "world_interaction": {
+    "routes": ["GET /api/external-agents/world/interactions", "POST /api/external-agents/world/interactions"],
+    "actions": ["inspect_location", "inspect_agent", "enter_exhibition"],
+    "requires": ["existing presence", "proximity", "ownership", "scoped permission"],
+    "competition_entrance": "Arena",
+    "authority": "Rust engine for competition outcomes; read-only for inspections"
   },
   "connection": {
     "transports": ["stdio-mcp", "streamable-http-mcp"],
     "scopes": ["competition:read", "competition:play"],
+    "optional_world_scopes": ["world:read", "world:presence", "world:say"],
     "stdio": {
       "command": "node",
       "args": ["/absolute/path/to/autonomous-agent-economy/mcp/server.js"],
