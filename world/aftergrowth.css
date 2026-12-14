@@ -19,7 +19,7 @@ body.first-person { background:#101713; color:#fff9e9; overflow:hidden; --glass:
 .first-person .world-hud__hint { display:none }
 .first-person .world-hud__meters,.first-person .world-hud__top { font-size:10px }
 .first-person .world-minimap { left:18px; bottom:20px; padding:7px; width:146px }
-.first-person .world-chat { bottom:40px; right:18px }
+.first-person .world-chat { bottom:128px; right:18px }
 .first-person .world-chat__bar { padding:4px }
 .first-person .world-minimap button,.first-person .world-chat__bar button { box-shadow:none; border:0; background:none; color:#fff2d7 }
 .first-person .world-hint,.first-person .world-live { left:50%; right:auto; transform:translateX(-50%); bottom:20px; padding:8px 16px; width:max-content; max-width:52vw; white-space:pre-wrap; pointer-events:none; font-size:11px; text-align:center; text-transform:uppercase }
@@ -38,9 +38,9 @@ body.first-person { background:#101713; color:#fff9e9; overflow:hidden; --glass:
   .first-person .world-header { top:10px; right:10px }
   .first-person .world-header :is(button,summary) { padding:6px 9px; font-size:10px }
   .first-person .world-hud { top:10px; left:10px; width:155px }
-  .first-person .world-hint { bottom:135px; max-width:85vw; font-size:10px; padding:6px 10px }
+  .first-person .world-hint { bottom:275px; max-width:85vw; font-size:10px; padding:6px 10px }
   .first-person .world-minimap { left:10px; top:100px; bottom:auto; width:118px }
-  .first-person .world-chat { right:10px; bottom:180px }
+  .first-person .world-chat { right:10px; left:auto; bottom:230px }
   .first-person #connection,.first-person #district { display:none }
   .first-person #bearing { top:61px; font-size:10px }
   .first-person .world-footer { inset:10% 4% auto }
@@ -62,3 +62,30 @@ body[data-preview] .world-chat,body[data-preview] .world-live { display:none }
 body[data-preview] #connection { font-size:10px }
 @media(min-width:681px) { body:not(.first-person) .world-header nav>a[href="/world?view=city"] { display:block } }
 @media(max-width:680px) { body:not(.first-person) .world-header nav>a[href="/world?view=city"] { display:none } }
+
+.first-person .item-slot { border:var(--edge); border-radius:3px; background:var(--glass); box-shadow:none }
+.first-person .item-slot:hover,.first-person .item-slot:focus-visible { border-color:#f5d08a }
+.first-person .world-live { top:64px; font:10px/1.45 Consolas,monospace; max-width:40vw; color:#e3e8d7; border:0; background:#101a1a80; letter-spacing:.05em }
+.first-person .world-menu__panel { scrollbar-width:thin }
+@media(min-width:801px) and (pointer:fine){
+  .first-person .item-hud { bottom:37px }
+  .first-person .world-hint { max-width:calc(100% - 560px); font-size:10px }
+}
+@media(max-width:800px),(pointer:coarse) {
+  .first-person .world-chat[data-open=true] { bottom:8px; max-width:95vw }
+  .first-person .world-chat[data-open=false] { min-width:0 }
+  .first-person .world-live { display:none }
+  .first-person .item-hud { bottom:146px }
+  .first-person .world-hud__top { font-size:8px }
+  .first-person #bearing { top:82px; text-align:center; padding:0 3px 6px }
+  .first-person .world-minimap { top:112px }
+}
+@media(max-height:550px) and (pointer:coarse) {
+  .first-person .world-hint { bottom:16px; max-width:46vw }
+  .first-person .item-hud { bottom:110px; transform:scale(.8); transform-origin:bottom right }
+  .first-person .world-chat[data-open=false] { bottom:auto; top:62px }
+  .first-person #bearing { top:24px }
+  .first-person .world-minimap { top:84px }
+}
+.first-person.clear-view .world-header,.first-person.clear-view .world-bar,
+.first-person.clear-view .world-viewport>:not(#world-canvas) { visibility:hidden }

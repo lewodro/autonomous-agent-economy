@@ -1110,7 +1110,7 @@ function startPresence():Promise<void> {
   presenceHeartbeat=window.setInterval(()=>{
     if(presenceClient!==client)return;
     void client.heartbeat(player.activity).then(()=>{heartbeatFailures=0;},()=>{heartbeatFailures+=1;if(heartbeatFailures>=3)presenceError(client);});
-  },1_000);
+  },2_000); // Leave headroom above the server's 1 s heartbeat minimum.
   return joined;
 }
 async function leavePresence():Promise<void> {
@@ -2423,6 +2423,12 @@ async function interact(target:Interactable|undefined=nearby):Promise<void> {
   if(!target||dialog.open||character.open||quickChatOpen)return;
   if(target.id===justReturnedEntry&&performance.now()<suppressEntranceUntil)return;
   emit({type:'world:actor-interacted',actorId:player.id,targetId:target.id});
+  if(city&&target.type==='agent'&&remoteRefs.has(target.id)){
+    const ref=remoteRefs.get(target.id);
+    if(ref)await openProfile(ref);
+    else farmHud.notice('That visitor is not signed in','info');
+    return;
+  }
   if(target.type==='arena')portal(target);else if(target.type==='agent'){
     const actor=npcs.find(npc=>npc.agentId===target.id);
     if(actor?.speech&&actor.speech.expiresAt>performance.now()){
@@ -2943,6 +2949,11 @@ function frame(time:number):void {
     const plotTargets:Interactable[]=(farmSnapshot?.tiles||[]).map(tile=>({id:`plot:${tile.id}`,position:tile.position,radius:70,type:'zone' as const,
       label:tile.stage==='wild'?'Plant a crop':tile.mine?(tile.stage==='ready'?`Harvest ${cropLabel(tile.crop).toLowerCase()}`:`${cropLabel(tile.crop).toLowerCase()} growing`):`${cropLabel(tile.crop).toLowerCase()} field`}));
     const targets=[...LANDMARKS,...resourceTargets,...plotTargets,...npcs.map(a=>({id:a.agentId!,position:a.position,radius:72,type:'agent' as const,label:`${a.speech&&a.speech.expiresAt>time?'Talk to':'Inspect'} ${a.name}`}))];
+    if(city)for(const {actor} of remotePlayers.values()){
+      if(city.facing(actor.position,player.position)){
+        targets.push({id:actor.id,position:actor.position,radius:64,type:'agent',label:'View '+actor.name});
+      }
+    }
     nearby=nearestInteraction(player.position,targets);
     if(input.interact)void interact();
     if(!city?.intro)updatePlazaTour();
@@ -2971,7 +2982,7 @@ function frame(time:number):void {
     ? nearby.prompt
       ? `${touchFirst?'TAP':'E'} · ${nearby.prompt.toUpperCase()}`
       : `${touchFirst?'Tap Interact':'E / Interact'} · ${nearby.label}`
-    : city ? (touchFirst?'Drag to look · Joystick to walk':'WASD  Move     /     Drag  Look     /     Shift  Run     /     E  Interact')
+    : city ? (touchFirst?'Drag to look · Joystick to walk':'WASD  Move     /     Drag  Look     /     Shift  Run     /     E  Interact     /     H  Hide UI')
     : (touchFirst?'Tap the ground to walk · tap Interact near things':'WASD / arrows or click to move · E to interact');
   if(hint.textContent!==message)hint.textContent=message;
   $<HTMLButtonElement>('interact').disabled=!nearby;

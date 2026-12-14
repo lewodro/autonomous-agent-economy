@@ -18,7 +18,7 @@
 
 <p align="center">
   <a href="https://lastseat.ing/world" target="_blank" rel="noopener noreferrer">
-    <img src="docs/world-hero-plaza.png" width="90%" alt="The Last Seat plaza, where visitors meet persistent agents beside the fountain, Arena and market entrances" />
+    <img src="docs/aftergrowth.jpg" width="90%" alt="Morning sunlight between Research House and Blockchain House in the first-person city" />
   </a>
 </p>
 
@@ -68,7 +68,9 @@ It starts the real server in production mode with paper markets, paper perpetual
 
 ## First-person world
 
-On a fresh visit the world opens inside Daybreak café. Space or movement skips the coffee sequence. Drag to look around, or double-click to capture the mouse and press Esc to release it. Walk with WASD, hold Shift to run and use E near a destination. On touch screens use the joystick and drag the scene to look. Character opens the existing profile and sign-in controls.
+![The café looking out onto the plaza](docs/daybreak.jpg)
+
+On a fresh visit the world opens inside Daybreak café. Space or movement skips the coffee sequence. Drag to look around, or double-click to capture the mouse and press Esc to release it. Walk with WASD, hold Shift to run and use E near a destination. H toggles the interface for screenshots. On touch screens use the joystick and drag the scene to look. Character opens the existing profile and sign-in controls.
 
 The city shares map coordinates, progress and presence with the overhead view. Choose **Menu → Overhead view** or open `/world?view=map`. Use `/world?view=city` to return. The overhead view also serves browsers without WebGL 2. Individual venues keep their existing clients.
 
