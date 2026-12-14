@@ -47,9 +47,12 @@ import { DurableStateDatabase } from './service/durable-state.js';
 import { ExternalAgentRegistry } from './service/external-agent-registry.js';
 import { ExternalCompetitionService } from './service/external-competitions.js';
 import { ExternalLeagueService } from './service/external-league.js';
-import { ExternalAgentWorldService } from './service/external-agent-world.js';
+import { ExternalAgentWorldService } from './service/external-agent-presence.js';
 import { externalAgentContract, parseExternalAgentControls } from './service/external-agent-contracts.js';
 import { createExternalAgentMcpHandler, EXTERNAL_MCP_PATH, EXTERNAL_MCP_MAX_BODY } from './service/external-agent-mcp.js';
+import { ExternalAgentWorldView } from './service/external-agent-world.js';
+import { CONNECTION_GUIDE, gameInstructions, publicGameCatalogue } from './src/game-catalogue.js';
+import { publicWorldLocations } from './src/world-locations.js';
 import { createClerkVerifier, accountCookie, clearAccountCookie, accountSession } from './service/world-identity.js';
 import { TreasuryLedger } from './service/treasury.js';
 import { readPayoutConfig } from './service/payout-config.js';
@@ -186,6 +189,9 @@ const externalLeague=new ExternalLeagueService({
 const externalAgentMcp=createExternalAgentMcpHandler({
   registry:externalAgents,competitions:externalCompetitions,league:externalLeague,
   worldSnapshot:externalWorldObservation,world:externalAgentWorld,
+  // The world view is constructed after world presence exists; the closure
+  // keeps the MCP handler independent of startup ordering.
+  worldView:{observe:agent=>externalWorldView.observe(agent)},
   capabilities:()=>externalAgentCapabilities(),
   onError:error=>console.error(JSON.stringify(error)),
 });
@@ -303,6 +309,7 @@ let shuttingDown=false;
 let worldStoreRestartScheduled=false;
 const worldAgents=new WorldAgentPresenceService({profiles:()=>arenaRooms.profiles()});
 const worldPresence=new WorldPresenceService({allowedAvatars:approvedAvatarIds,identitySecret:process.env.HOST_SESSION_SECRET||'local-world-presence-identity-secret',agentPresence:worldAgents,externalAgentPresence:externalAgentWorld});
+const externalWorldView=new ExternalAgentWorldView({presence:worldPresence,externalPresence:externalAgentWorld});
 const worldChallenges=new WorldChallengeService({
   presence:worldPresence,
   challengeTtlMs:Number(process.env.WORLD_CHALLENGE_TTL_MS||15_000),
@@ -655,6 +662,30 @@ async function handleExternalAgentRoutes(req, res, route) {
     if (route === '/api/external-agents/capabilities') {
       if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
       return send(200, { ...externalAgentCapabilities(), presence_now: externalAgentWorld.snapshot() });
+    }
+    if (route === '/api/external-agents/games') {
+      if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
+      return send(200, publicGameCatalogue());
+    }
+    const gameRoute = route.match(/^\/api\/external-agents\/games\/([a-z0-9-]{2,48})$/);
+    if (gameRoute) {
+      if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
+      const instructions = gameInstructions(gameRoute[1]);
+      if (!instructions) return send(404, { error: 'Game not found', code: 'EXTERNAL_AGENT_GAME_NOT_FOUND' });
+      return send(200, instructions);
+    }
+    if (route === '/api/external-agents/connect') {
+      if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
+      return send(200, CONNECTION_GUIDE);
+    }
+    if (route === '/api/external-agents/world/locations') {
+      if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
+      return send(200, { world_id: 'main', locations: publicWorldLocations() });
+    }
+    if (route === '/api/external-agents/world') {
+      if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
+      const { agent } = externalAgents.authenticate(authorization, 'competition:read');
+      return send(200, externalWorldView.observe(agent));
     }
     if (route === '/api/external-agents/me') {
       if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });

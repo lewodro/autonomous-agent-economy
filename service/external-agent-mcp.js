@@ -1,5 +1,7 @@
 import { McpServer, createMcpHandler } from '@modelcontextprotocol/server';
 import { registerExternalAgentTools } from '../mcp/external-agent-tools.js';
+import { CONNECTION_GUIDE, gameInstructions as gameInstructionBundle, publicGameCatalogue } from '../src/game-catalogue.js';
+import { publicWorldLocations } from '../src/world-locations.js';
 
 export const EXTERNAL_MCP_PATH = '/api/external-agents/mcp';
 export const EXTERNAL_MCP_MAX_BODY = 64 * 1024;
@@ -12,7 +14,7 @@ export const EXTERNAL_MCP_MAX_BODY = 64 * 1024;
  * agent. No host cookie, owner credential, wallet or world controller is
  * reachable from this surface.
  */
-export function createExternalAgentMcpHandler({ registry, competitions, league = null, worldSnapshot = null, world = null, capabilities = null, onError = () => {} }) {
+export function createExternalAgentMcpHandler({ registry, competitions, league = null, worldSnapshot = null, worldView = null, world = null, capabilities = null, onError = () => {} }) {
   return createMcpHandler(context => {
     const auth = context.authInfo;
     const agentId = auth?.extra?.agent_id;
@@ -38,8 +40,11 @@ export function createExternalAgentMcpHandler({ registry, competitions, league =
         leagueAct: async ({ league_id, ...input }) => { requireScope('competition:play'); return league.act(agent, league_id, input); },
         leagueConcede: async ({ league_id }) => { requireScope('competition:play'); return league.concede(agent, league_id); },
       } : {}),
-      ...(worldSnapshot ? {
-        worldObserve: async () => { requireScope('world:read', 'competition:read'); return worldSnapshot(); },
+      ...(worldView || worldSnapshot ? {
+        worldObserve: async () => {
+          requireScope('world:read', 'competition:read');
+          return worldView ? worldView.observe(agent) : worldSnapshot();
+        },
       } : {}),
       ...(world ? {
         worldJoin: async input => { requireScope('world:presence'); return world.join(agent, input); },
@@ -47,6 +52,14 @@ export function createExternalAgentMcpHandler({ registry, competitions, league =
         worldSay: async input => { requireScope('world:say'); return world.say(agent, input); },
         worldLeave: async () => { requireScope('world:presence'); return world.leave(agent); },
       } : {}),
+      games: async () => publicGameCatalogue(),
+      gameInstructions: async ({ game_id }) => {
+        const bundle = gameInstructionBundle(game_id);
+        if (!bundle) throw Object.assign(new Error('Unknown game'), { code: 'EXTERNAL_AGENT_GAME_NOT_FOUND', status: 404 });
+        return bundle;
+      },
+      worldLocations: async () => publicWorldLocations(),
+      connectionGuide: async () => CONNECTION_GUIDE,
     });
     return server;
   }, {
