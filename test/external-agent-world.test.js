@@ -9,11 +9,11 @@ import { ExternalAgentWorldService } from '../service/external-agent-presence.js
 import {
   EXTERNAL_SCOPES,
   SESSION_KINDS,
-  derivedAppearance,
   externalAgentContract,
   parseExternalAgentControls,
   worldSpawn,
 } from '../service/external-agent-contracts.js';
+import { defaultAgentAppearance, publicAgentAppearance } from '../src/agent-appearance.js';
 
 async function fixture({ maxActivePerOwner = 1 } = {}) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'external-agent-world-'));
@@ -101,9 +101,11 @@ test('public identity exposes an opaque owner reference, a stable look and no ac
     assert.deepEqual(view.owner, { owner_id: owner.owner_id, kind: 'local' });
     assert.equal('owner_id' in view, false);
     assert.equal('credentials' in view, false);
-    assert.deepEqual(view.relationships.rivals, []);
-    assert.deepEqual(view.relationships.owner, { owner_id: owner.owner_id, kind: 'local' });
-    assert.deepEqual(view.appearance, derivedAppearance(created.agent.id));
+    // No relationship service is injected here, so the view makes no social
+    // claim rather than running a second relationship implementation.
+    assert.equal(view.relationships, null);
+    assert.equal(view.label, `AGENT #${created.agent.display_name}`);
+    assert.deepEqual(view.appearance, publicAgentAppearance(defaultAgentAppearance(created.agent.id)));
     assert.deepEqual(registry.publicAgent(created.agent.id).appearance, view.appearance, 'appearance is stable');
     const serialized = JSON.stringify(view);
     for (const secret of [created.token, owner.owner_token]) assert.equal(serialized.includes(secret), false);
