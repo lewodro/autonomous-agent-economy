@@ -5,7 +5,7 @@ import {CAFE,cityBlocked,relativeInput,wrecks,BODY_RADIUS,CITY_WALLS,Locomotion,
 import {moveActor} from '../web/dist/world/movement.js';
 import {recordAt} from '../web/dist/world/aftergrowth/records.js';
 import {FLOOR_PLANS} from '../web/dist/world/aftergrowth/buildings.js';
-import {benches} from '../web/dist/world/aftergrowth/district.js';
+import {benches,lamps,scenicSeats} from '../web/dist/world/aftergrowth/district.js';
 import {collides,LANDMARKS,FOUNTAIN} from '../web/dist/world/map.js';
 import {WORLD_UNITS_PER_METER as M} from '../web/dist/world/scale.js';
 
@@ -84,6 +84,21 @@ test('jump lands on furniture, then falls to the sidewalk without a double jump'
   for(let i=0;i<50;i++)motion.tick(CAFE,1/60);
   assert.equal(motion.height,0);
   assert.ok(motion.blocked(seat));
+});
+
+test('all 22 entrance paths are clear from the street to the interior',()=>{
+  assert.equal(FLOOR_PLANS.length,22);
+  for(const {building,entry,facing} of FLOOR_PLANS){
+    for(let d=-M;d<=4.5*M;d++){
+      const p={x:entry.x,y:entry.y+facing*d};
+      assert.ok(!cityBlocked(p)&&!collides(p,CITY_WALLS,BODY_RADIUS),building.name+' '+d);
+    }
+  }
+  for(const lamp of lamps)assert.ok(cityBlocked(lamp));
+  for(const seat of scenicSeats){
+    const p={x:seat.x+seat.width/2,y:seat.y+seat.height/2};
+    assert.ok(cityBlocked(p)&&!cityBlocked(p,1)&&!collides(p,CITY_WALLS,BODY_RADIUS));
+  }
 });
 
 test('indoor saves stay indoors and all fixtures block entry',()=>{

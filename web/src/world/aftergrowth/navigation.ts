@@ -1,9 +1,9 @@
 import type { Position, WorldInput, Rect } from '../model.js';
 import { WORLD_UNITS_PER_METER as M } from '../scale.js';
 
-import { BUILDINGS, FOUNTAIN, WALLS, TREES, treeTrunkRect, ROCKS, BUSHES, PLAZA_BENCHES, collides, MAP } from '../map.js';
+import { BUILDINGS, FOUNTAIN, WALLS, TREES, treeTrunkRect, PLAZA_LAMPS, ROCKS, BUSHES, PLAZA_BENCHES, collides, MAP } from '../map.js';
 import { BUILDING_WALLS } from './buildings.js';
-import { benches, picnic, parkTrees, buses, coupes, haulers, bikes, chargers, shelters, footprint, surfaceHeight } from './district.js';
+import { lamps, scenicSeats, benches, picnic, parkTrees, buses, coupes, haulers, bikes, chargers, shelters, footprint, surfaceHeight } from './district.js';
 
 export const CAFE={x:970,y:765};
 export type Instance=[x:number,z:number,size:number,yaw:number,y?:number];
@@ -17,7 +17,9 @@ export const plazaTrees:Instance[]=[[68.1,41.6,8,.6],[54,34,7.8,2],[32,33,9,3],[
 // accurate first-person geometry. Keep the fountain round and bushes soft.
 export const BODY_RADIUS=4.5;
 const same=(p:Rect,q:Rect)=>p.x===q.x&&p.y===q.y&&p.width===q.width&&p.height===q.height;
-const replacement:Rect[]=[FOUNTAIN,...TREES.map(treeTrunkRect),
+const replacement:Rect[]=[FOUNTAIN,...scenicSeats,
+  ...PLAZA_LAMPS.map(({x,y})=>({x:x-6,y:y-2,width:12,height:6})),
+  ...TREES.map(treeTrunkRect),
   ...PLAZA_BENCHES.map(({x,y,facing})=>({x:x-(facing==='down'?11:14),y:y-4,width:facing==='down'?22:28,height:12})),
   ...BUSHES.filter(b=>b.solid).map(({x,y,size})=>({x:x-size/2,y:y-size/3,width:size,height:size/2})),
   ...ROCKS.map(({x,y})=>({x:x-12,y:y-8,width:24,height:16}))];
@@ -33,6 +35,7 @@ export const BASIN_RADIUS=2.04;
 export function obstructedStreet(p:Position){
   const x=p.x/M,z=p.y/M;
   if((x-fountainX)**2+(z-fountainZ)**2<(BASIN_RADIUS+BODY_RADIUS/M)**2)return true;
+  if(lamps.some(l=>(l.x-p.x)**2+(l.y-p.y)**2<(BODY_RADIUS+.15*M)**2))return true;
   if(trunks.some(([u,v,h])=>(u-x)**2+(v-z)**2<(.22+h*.036)**2))return true;
   return wrecks.some(v=>footprint(x,z,v,1.87,v[2]*.94))||
     coupes.some(v=>footprint(x,z,v,1.94,v[2]))||haulers.some(v=>footprint(x,z,v,2.44,v[2]))||
