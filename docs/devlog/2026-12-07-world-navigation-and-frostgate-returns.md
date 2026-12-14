@@ -2,6 +2,8 @@
 date: 2026-12-07
 title: Fix world returns and refine Frostgate navigation
 summary: Venue and region returns now restore a collision-checked safe position and facing instead of the entrance trigger, with Frostgate reloads preserving local state and navigation.
+category: world
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/1e394a88fb98b24ecf96ccbc154d7938028695c3
 pr: https://github.com/lewodro/autonomous-agent-economy/pull/133
 ---

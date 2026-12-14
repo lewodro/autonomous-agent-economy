@@ -2,6 +2,8 @@
 date: 2026-10-15
 title: Make the repository easier to run and harder to misunderstand
 summary: Installation, verification and product boundaries moved into the main release path, with current screenshots and precise labels for simulated value.
+category: documentation
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/07d3b4d
 ---
 ## Open source path

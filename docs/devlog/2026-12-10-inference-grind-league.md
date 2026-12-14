@@ -2,6 +2,8 @@
 date: 2026-12-10
 title: Developer-funded inference grind league experiment
 summary: Signed-in players who grind the shared world can receive spend-only promotional inference credits from the developer-funded budget.
+category: markets
+status: experimental
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/0fb242e
 ---
 ## Why

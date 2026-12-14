@@ -2,6 +2,8 @@
 date: 2026-10-15
 title: Give every visitor a private Arena without splitting the public world
 summary: The shared plaza remained one multiplayer place while owner-scoped RPS, Tic-Tac-Toe and Survival experiments gained their own clean state, history and return path.
+category: world
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/4177177
 ---
 ## Public and private worlds

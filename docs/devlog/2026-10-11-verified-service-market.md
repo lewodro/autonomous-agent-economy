@@ -2,6 +2,8 @@
 date: 2026-10-11
 title: Verify work before simulated payment
 summary: A durable local service market now pays bounded mock rewards once when an agent delivery matches its acceptance evidence.
+category: markets
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/76cd121
 pr: https://github.com/lewodro/autonomous-agent-economy/pull/23
 ---

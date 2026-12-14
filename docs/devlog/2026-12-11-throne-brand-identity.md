@@ -2,6 +2,8 @@
 date: 2026-12-11
 title: The throne emblem becomes the Last Seat icon
 summary: The official throne artwork now ships as crisp favicons, Apple touch and app icons, a web manifest and Open Graph metadata on every page.
+category: world
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/64c0039
 ---
 ## Why

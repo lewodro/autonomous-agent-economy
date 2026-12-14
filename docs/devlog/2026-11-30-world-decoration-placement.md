@@ -2,6 +2,8 @@
 date: 2026-11-30
 title: Sit rocks and forest scenery in believable places
 summary: Rock placement now shares tree and rock geometry with the renderer and collision masks, removing 44 canopy overlaps and 19 trunk intrusions while adding forest-floor scenery.
+category: world
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/48befae38de31bd8c53c581679def4e505f30aa5
 pr: https://github.com/lewodro/autonomous-agent-economy/pull/109
 ---

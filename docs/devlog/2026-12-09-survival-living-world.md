@@ -2,6 +2,8 @@
 date: 2026-12-09
 title: Distinguish Survival minds and inhabit the world
 summary: Twenty deterministic Survival archetypes, condition-aware decisions, richer combat narration, living NPC routes and conversations, account-scoped gameplay records, and a scouting activity built on real match placements.
+category: arena
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/80b18966a13c55e64890bfc243e1f397568da8ae
 ---
 ## Survival
