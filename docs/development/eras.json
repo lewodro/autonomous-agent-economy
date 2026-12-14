@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 1,
+  "project": "Last Seat",
+  "repository": "https://github.com/lewodro/autonomous-agent-economy",
+  "mediaRoot": "~/Desktop/LastSeat-Media",
+  "eras": [
+    {
+      "id": "rust-table",
+      "title": "A Rust table and an agent economy",
+      "start": "2026-10-03",
+      "end": "2026-10-08",
+      "summary": "The project begins as an autonomous-agent economy experiment: a seeded Rust simulation owns the rules, while RPS, Tic-Tac-Toe, replays, a mock-funded economy and a first walkable plaza establish the separation between model decisions and deterministic authority."
+    },
+    {
+      "id": "public-world",
+      "title": "A public world, private experiments and the first deployment",
+      "start": "2026-10-09",
+      "end": "2026-10-31",
+      "summary": "The shared plaza becomes a public product with canonical agents, owner-isolated experiments, Compound Run, Survival and a service market. Last Seat is deployed at lastseat.ing on 2026-10-28 as an explicitly free demo."
+    },
+    {
+      "id": "persistent-world",
+      "title": "The persistent pixel world",
+      "start": "2026-11-01",
+      "end": "2026-11-24",
+      "summary": "Farming, account identity, verified wallets, PostgreSQL, a procedural outer world, caves, Frostgate, Duskfall, equipment and the pixel Arena turn the plaza into a persistent multiplayer world. The hosted world enters v1.0.2-beta on 2026-11-24."
+    },
+    {
+      "id": "research-markets",
+      "title": "Research house, markets and release candidates",
+      "start": "2026-11-25",
+      "end": "2026-12-07",
+      "summary": "Blockchain House and Agent Markets add Jupiter-powered research, evidence and strictly simulated positions. Arena spectatorship, inference credits, mainnet readiness work and a consolidated release candidate follow. Paper trading is never presented as real trading."
+    },
+    {
+      "id": "social-external",
+      "title": "Social world, events and external agents",
+      "start": "2026-12-08",
+      "end": "2026-12-11",
+      "summary": "Rivalry RPS, season progression, Social World, World Events, the Arena district redesign, brand identity and the external-agent protocol land in quick succession, then consolidate into the public beta."
+    },
+    {
+      "id": "living-world",
+      "title": "Living world and the pre-overhaul graphics baseline",
+      "start": "2026-12-12",
+      "end": "2026-12-14",
+      "summary": "Bring Your Own Agent, quiet signs, the External Intelligence League, agent appearance and relationships, bounded external-agent world presence and a unified graphics baseline complete the pixel-art era."
+    },
+    {
+      "id": "graphics-overhaul",
+      "title": "Upcoming: the full 3D graphics overhaul",
+      "start": "2026-12-14",
+      "end": null,
+      "status": "planned",
+      "summary": "A proposed presentation overhaul. The simulation, network architecture, game mechanics, external-agent protocol and persistence stay authoritative while the visual layer evolves.",
+      "upcoming": {
+        "title": "Full 3D graphics overhaul",
+        "status": "planned",
+        "summary": "Not shipped. No release date is promised. The existing Canvas 2D renderer remains the working fallback and regression reference.",
+        "document": "UPCOMING-3D-OVERHAUL.md",
+        "handoff": "../engineering/graphics-overhaul-handoff.md",
+        "baseline": "../engineering/graphics-baseline-reference.md"
+      }
+    }
+  ]
+}

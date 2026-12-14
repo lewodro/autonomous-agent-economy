@@ -2,6 +2,9 @@
 date: 2026-12-11
 title: World Events · the Scout's Table championship
 summary: Recurring community events with registration, live standings from verified Survival scouting, completed history, shareable result cards and reward evidence for the existing inference campaign.
+category: social
+status: merged
+media: LastSeat-Media/ (world-events captures)
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/fc764db
 ---
 ## Why

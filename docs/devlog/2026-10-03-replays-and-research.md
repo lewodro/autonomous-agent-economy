@@ -2,6 +2,8 @@
 date: 2026-10-03
 title: Replays became evidence
 summary: Versioned rule records, typed events, persistent sessions and bounded inference made results inspectable and recoverable.
+category: foundation
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/ed65d96
 ---
 ## What shipped

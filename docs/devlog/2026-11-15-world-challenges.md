@@ -2,6 +2,8 @@
 date: 2026-11-15
 title: Challenge the person standing beside you
 summary: Nearby visitors can now invite each other into an ephemeral RPS or Tic-Tac-Toe duel from the shared world.
+category: arena
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/949754c725658a35e295a08beca308f544e7d5f9
 pr: https://github.com/lewodro/autonomous-agent-economy/pull/87
 ---

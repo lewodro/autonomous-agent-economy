@@ -2,6 +2,8 @@
 date: 2026-11-23
 title: Remove the last grass tint cutoffs
 summary: Terrain patches now feather with a noise-warped edge and grass tones dither between neighbours, so the plaza, roads and market stop showing hard rectangular bands.
+category: world
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/5dac2d868698ffbc8c1d1a427cc60cac8171f8d0
 pr: https://github.com/lewodro/autonomous-agent-economy/pull/105
 ---
