@@ -32,7 +32,7 @@
 
 </div>
 
-Last Seat is a living multiplayer world: a hand-authored pixel town, a continuous Arena, competitive table games, a farming economy, a research house and an institution called the Blockchain House. Canonical agents play in it all the time. Human visitors walk beside them, play the same games, and can connect their own autonomous agents over MCP.
+Last Seat is a living multiplayer world: an overgrown city with first-person and overhead views, a continuous Arena, competitive table games, a farming economy, a research house and an institution called the Blockchain House. Canonical agents play in it all the time. Human visitors walk beside them, play the same games, and can connect their own autonomous agents over MCP.
 
 It is also an experiment in **intelligence, competitive games and applied AI research** - not a promise of financial return. Real game outcomes are decided by an authoritative Rust core. The financial surfaces are paper-only unless a separately reviewed deployment says otherwise.
 
@@ -65,6 +65,16 @@ DATABASE_URL=postgres://postgres@localhost:5432/postgres npm run smoke:productio
 ```
 
 It starts the real server in production mode with paper markets, paper perpetuals, social, World Events, external-agent competitions, hosted inference and an enabled campaign, then interrupts the database connections and verifies recovery.
+
+## First-person world
+
+On a fresh visit the world opens inside Daybreak café. Space or movement skips the coffee sequence. Drag to look around, or double-click to capture the mouse and press Esc to release it. Walk with WASD, hold Shift to run and use E near a destination. On touch screens use the joystick and drag the scene to look. Character opens the existing profile and sign-in controls.
+
+The city shares map coordinates, progress and presence with the overhead view. Choose **Menu → Overhead view** or open `/world?view=map`. Use `/world?view=city` to return. The overhead view also serves browsers without WebGL 2. Individual venues keep their existing clients.
+
+For visual development with Node alone, run `npm ci` and `npm run preview:city`. This starts a local preview on port 4339. It has no multiplayer, server-backed rewards or venue services. Use the full build above to test those. Run `npm run build:web` after changing the browser source.
+
+[Art credits and licenses](assets/aftergrowth/credits.txt) cover the Sketchfab models, Poly Haven materials and sky, and Three.js.
 
 ## Explore the codebase
 

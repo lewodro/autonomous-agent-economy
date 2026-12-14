@@ -1,0 +1,55 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {CAFE,cityBlocked,relativeInput,wrecks} from '../web/dist/world/aftergrowth/navigation.js';
+import {moveActor} from '../web/dist/world/movement.js';
+import {WALLS,collides,LANDMARKS} from '../web/dist/world/map.js';
+import {WORLD_UNITS_PER_METER as M} from '../web/dist/world/scale.js';
+
+test('first person movement preserves speed, facing and the interaction button',()=>{
+  const input={x:0,y:-1,interact:true};
+  const west=relativeInput(input,Math.PI/2);
+  assert.equal(west.x,-1);
+  assert.ok(Math.abs(west.y)<1e-6);
+  assert.ok(west.interact);
+  const diagonal=relativeInput({x:.3,y:.4,interact:false},1.3);
+  assert.ok(Math.abs(Math.hypot(diagonal.x,diagonal.y)-.5)<1e-6);
+});
+
+test('walk through the café door, stop at the counter, and collide with wrecks',()=>{
+  assert.ok(!collides(CAFE)&&!cityBlocked(CAFE));
+  const player={position:{...CAFE}};
+  for(let i=0;i<20;i++)moveActor(player,{x:0,y:-1},.1,54,WALLS,cityBlocked);
+  assert.ok(player.position.y<CAFE.y-6*M);
+  player.position={...CAFE};
+  for(let i=0;i<18;i++)moveActor(player,{x:1,y:0},.1,100,WALLS,cityBlocked);
+  assert.ok(player.position.x>CAFE.x&&player.position.x<=CAFE.x+1.3*M);
+  for(const [x,z] of wrecks)assert.ok(cityBlocked({x:x*M,y:z*M}));
+});
+
+test('first person scenery leaves a route to plaza interactions and venue doors',()=>{
+  const targets=LANDMARKS.filter(l=>['arena-door','plaza-fountain','quest-giver','plaza-table','archive','blockchain-house','south-market','treasury-house','compound-entrance','agent-agency','tutorial-sign'].includes(l.id));
+  assert.equal(targets.length,11);
+  const step=8,queue=[CAFE],seen=new Set();
+  for(let i=0;i<queue.length&&targets.length;i++){
+    const p=queue[i];
+    for(let j=targets.length-1;j>=0;j--){
+      const {position,radius}=targets[j];
+      if(Math.hypot(position.x-p.x,position.y-p.y)<=radius)targets.splice(j,1);
+    }
+    for(const [dx,dy] of [[step,0],[-step,0],[0,step],[0,-step]]){
+      const q={x:p.x+dx,y:p.y+dy},key=q.x*10000+q.y;
+      if(seen.has(key)||q.x< -500||q.x>1800||q.y< -750||q.y>1650)continue;
+      seen.add(key);
+      if(!cityBlocked(q)&&!collides(q))queue.push(q);
+    }
+  }
+  assert.deepEqual(targets.map(t=>t.id),[]);
+});
+
+test('browser entry resolves shared world modules and bundles Three locally',()=>{
+  const src=readFileSync(new URL('../web/dist/world/aftergrowth/index.js',import.meta.url),'utf8');
+  assert.doesNotMatch(src,/from\s*["'](?:three|.*node_modules\/|.*src\/world\/)/);
+  assert.match(src,/\.\.\/map\.js/);
+  assert.match(src,/\/assets\/aftergrowth\//);
+});
