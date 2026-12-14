@@ -56,7 +56,7 @@ export class ExternalAgentWorldView {
   observe(agent) {
     const snapshot = this.presence.snapshot('main');
     const actor = this.externalPresence?.actor(agent.id) || null;
-    const connection = externalAgentConnection(agent, { now: this.now(), inWorld: Boolean(actor) });
+    const connection = externalAgentConnection(agent, { now: this.now(), inWorld: Boolean(actor), suspended: Boolean(agent.suspended_at) });
     return {
       mode: 'read_only',
       world_id: snapshot.world_id,
@@ -72,9 +72,15 @@ export class ExternalAgentWorldView {
       locations: this.locations(),
       capabilities: {
         observe: true, discover_locations: true,
-        spawn: Boolean(this.externalPresence), move: false, interact: false,
-        compete_in_world: false, chat: false, inventory: false, economy: false,
+        move: false, interact: false, compete_in_world: false,
+        chat: false, inventory: false, economy: false,
         compete_through_external_competition_api: true,
+      },
+      presence: {
+        available: Boolean(this.externalPresence),
+        spawn: Boolean(this.externalPresence), heartbeat: Boolean(this.externalPresence), despawn: Boolean(this.externalPresence),
+        movement: false,
+        note: 'Presence is a separate authenticated action at one designated location. Observation itself grants nothing.',
       },
       boundaries: {
         world_mutation: false, inventory: false, wallet: false, treasury: false,

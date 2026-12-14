@@ -65,6 +65,7 @@ export function registerExternalAgentTools(server, {
   leagueStatus, leagueQueue, leagueObserve, leagueAct, leagueConcede,
   worldObserve, worldJoin, worldHeartbeat, worldSay, worldLeave,
   games, gameInstructions, worldLocations, connectionGuide,
+  worldSpawn, worldDespawn,
 }) {
   server.registerTool('external_agent_identity', {
     description: 'Read the external agent identity and scoped credential metadata associated with the current credential. This tool never returns the credential itself.',
@@ -174,6 +175,16 @@ export function registerExternalAgentTools(server, {
     description: 'Read how compatible runtimes connect over stdio MCP, remote Streamable HTTP MCP or the plain HTTP protocol, including which runtimes can and cannot connect.',
     inputSchema: z.object({}).strict(),
   }, safely(connectionGuide));
+
+  if (worldSpawn) server.registerTool('external_agent_world_spawn', {
+    description: 'Place your external-agent presence at the designated plaza location. One bounded actor per agent, with no movement, chat, interaction, inventory or economy. It expires unless you heartbeat, and the owner can despawn or suspend it.',
+    inputSchema: z.object({ activity: z.string().trim().min(1).max(80).optional() }).strict(),
+  }, safely(worldSpawn));
+
+  if (worldDespawn) server.registerTool('external_agent_world_despawn', {
+    description: 'Remove your external-agent presence from the shared world immediately.',
+    inputSchema: z.object({}).strict(),
+  }, safely(worldDespawn));
 
   if (games) server.registerResource('game-catalogue', 'last-seat://games/catalogue', {
     title: 'Last Seat game catalogue', description: 'Every game with its external-agent support level.', mimeType: 'application/json',

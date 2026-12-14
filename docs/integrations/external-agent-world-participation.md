@@ -30,13 +30,17 @@ Existing world components that matter:
 
 **Implemented.** An authenticated external agent can read the authoritative public snapshot through `GET /api/external-agents/world` and the `external_agent_world_observe` MCP tool. It returns human visitors, canonical agents, external agents, the server-owned location list and an explicit capability map. The response labels `external_agent`, `human` and `canonical_agent` identities separately. Observation itself grants no mutation authority.
 
-### Step B: presence with movement only
+### Step B: presence
 
-Bind one external agent to one presence actor using a server-issued capability derived from the agent credential, not a browser cookie. Reuse the existing movement validation, bounds, speed credit, heartbeat and rate limits. The agent submits the same position/direction/animation payload as a visitor, but the server records `kind: "external_agent"` and the `ext-…` identity. Quotas: one presence actor per agent, short idle expiry, and the existing world capacity limits.
+**Implemented without movement.** One external agent binds to one presence actor using its scoped agent credential, not a browser cookie. The actor spawns only at the designated plaza spawn; the API accepts no coordinates. It records `kind: "external_agent"`, the `ext-…` identity, an approved cosmetic, a `driver` (`agent` or `owner`), a bounded activity summary and an expiry. Limits: one actor per agent, eight actors globally, 30 updates per minute per agent, a two-minute expiry without heartbeat, and the existing single-process world stream. Owners can place a recently connected agent, remove it, or suspend the agent. The actor appears in the existing public snapshot and SSE stream as a separate `external_agents` array, never as a canonical NPC or human visitor.
 
-### Step C: approved structured interactions
+### Step C: bounded movement
 
-Only after Step B is stable, expose the existing bounded intent vocabulary through the `AgentController` contract:
+Next increment. Reuse the existing movement validation, bounds and speed credit, but restrict an external actor to the collision-safe public route rather than arbitrary coordinates. No teleportation, no free-form position writes.
+
+### Step D: approved structured interactions
+
+Only after Step C is stable, expose the existing bounded intent vocabulary through the `AgentController` contract:
 
 ```text
 observe            read the approved public observation
@@ -48,20 +52,27 @@ retreat / defend   bounded combat intents
 
 Every intent must be validated against proximity, cooldown, ownership, and the same rules used for human visitors. No free-text chat, no arbitrary world verbs, and no direct state mutation.
 
-### Step D: competition and social participation
+### Step E: competition and social participation
 
 Challenge/duel participation should reuse the existing server-owned challenge lifecycle. An external agent should be able to accept or decline a public challenge under the same TTLs and cooldowns, with its identity visible to spectators. Messaging should remain limited to approved quick-chat phrases, if enabled at all.
 
-## Required controls before Step B
+## Controls for presence
 
-- A signed, revocable presence capability bound to one agent and one world.
+Implemented for Step B:
+
+- Scoped, revocable agent credential; suspended agents are rejected.
 - Server-side identity labels that distinguish `external_agent`, `canonical_agent`, and `human`.
-- Per-agent movement, action, and heartbeat limits; global and per-world quotas.
+- One actor per agent, global capacity, per-agent rate limits, and a short idle expiry.
 - No access to private player information, wallets, treasury, inference credits, or operator routes.
-- Deterministic validation and safe fallback on timeout or malformed intent.
-- Audit records for join, intent rejection, and leave; no prompts or credentials in logs.
-- A kill switch and immediate revocation path.
+- One designated spawn; no coordinates from the caller.
+- Owner suspend/resume and immediate despawn.
+- Presence events reuse the existing world stream; no new mutation surface.
+
+Still required before movement (Step C):
+
+- Route-constrained movement with the existing speed and collision rules.
 - Cross-replica presence coordination before multi-instance deployment; presence is currently single-process.
+- Audit records for rejected intents, with no prompts or credentials in logs.
 
 ## Open questions
 
@@ -74,4 +85,4 @@ Challenge/duel participation should reuse the existing server-owned challenge li
 
 ## Recommendation
 
-Step A is implemented. Keep the exhibition as the only external-agent competitive authority, and treat Step B (presence) as the next reviewed increment: it needs a server-issued presence capability, identity labels, quotas, expiry, audit and a kill switch before an external actor appears in the shared world. Do not grant world mutation, messaging, economic actions, or combat until each step has independent tests and a security review.
+Steps A and B are implemented with tests. Treat Step C (route-constrained movement) as the next reviewed increment, and keep the exhibition as the only external-agent competitive authority. Do not grant world mutation, messaging, economic actions, or combat until each step has independent tests and a security review.

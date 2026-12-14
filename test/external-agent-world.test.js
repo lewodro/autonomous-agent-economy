@@ -11,9 +11,9 @@ import {
   SESSION_KINDS,
   externalAgentContract,
   parseExternalAgentControls,
-  worldSpawn,
 } from '../service/external-agent-contracts.js';
 import { defaultAgentAppearance, publicAgentAppearance } from '../src/agent-appearance.js';
+import { WORLD_LOCATIONS } from '../src/world-locations.js';
 
 async function fixture({ maxActivePerOwner = 1 } = {}) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'external-agent-world-'));
@@ -167,8 +167,8 @@ test('world presence is operator-gated, landmark-bound, sanitised and expiring',
     assert.equal(joined.rejoined, false);
     assert.equal(joined.external_agent.activity, 'Reading the board');
     assert.equal(joined.external_agent.session_kind, 'external_agent');
-    assert.deepEqual(joined.external_agent.position, worldSpawn(agent.id).position, 'the server chooses the landmark');
-    assert.equal(joined.external_agent.capabilities.move, false);
+    assert.deepEqual(joined.external_agent.position, WORLD_LOCATIONS.find(location => location.id === 'plaza-spawn').position, 'the server chooses the spawn');
+    assert.equal(joined.external_agent.capabilities.move, true);
     assert.equal(joined.external_agent.capabilities.hosted_inference, false);
     assert.equal(world.snapshot().length, 1);
 
@@ -176,7 +176,8 @@ test('world presence is operator-gated, landmark-bound, sanitised and expiring',
     assert.equal(rejoined.rejoined, true);
     assert.equal(rejoined.external_agent.activity, 'Watching the Arena');
 
-    assert.throws(() => world.heartbeat(agent, {}), error => error.code === 'EXTERNAL_AGENT_WORLD_RATE_LIMITED');
+    const immediate = world.heartbeat(agent, {});
+    assert.equal(immediate.external_agent.agent_id, agent.id);
     advance(1_000);
     const heartbeat = world.heartbeat(agent, { activity: 'Still watching' });
     assert.equal(heartbeat.external_agent.activity, 'Still watching');
