@@ -49,7 +49,6 @@ import { ExternalAgentRegistry } from './service/external-agent-registry.js';
 import { AgentRelationships } from './service/agent-relationships.js';
 import { ExternalCompetitionService } from './service/external-competitions.js';
 import { ExternalLeagueService } from './service/external-league.js';
-import { ExternalAgentWorldService } from './service/external-agent-presence.js';
 import { externalAgentContract, parseExternalAgentControls } from './service/external-agent-contracts.js';
 import { createExternalAgentMcpHandler, EXTERNAL_MCP_PATH, EXTERNAL_MCP_MAX_BODY } from './service/external-agent-mcp.js';
 import { ExternalAgentWorldView, externalAgentConnection } from './service/external-agent-world.js';
@@ -181,7 +180,7 @@ const externalLeagueStore=new WorldStore({pool:sharedDatabasePool,directory:path
 const relationshipsStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(directory,'external-agents'),databaseUrl:process.env.DATABASE_URL||null,rowId:'agent-relationships',fileName:'agent-relationships.json'});
 const agentRelationships=new AgentRelationships(relationshipsStore);
 const externalAgents=new ExternalAgentRegistry({store:externalAgentStore,maxActivePerOwner:externalControls.maxActivePerOwner,relationships:agentRelationships});
-const externalAgentWorld=new ExternalAgentWorldService({registry:externalAgents,controls:externalControls,onError:error=>console.error(JSON.stringify(error))});
+const externalAgentWorld=new ExternalAgentPresenceService({registry:externalAgents,controls:externalControls,onError:error=>console.error(JSON.stringify(error))});
 const externalCompetitions=new ExternalCompetitionService({
   registry:externalAgents,store:externalCompetitionStore,core,runtime,createSession,persistReplay:persist,
   onResult:result=>agentRelationships.recordEncounter(result),
@@ -193,7 +192,7 @@ const externalLeague=new ExternalLeagueService({
 });
 const externalAgentMcp=createExternalAgentMcpHandler({
   registry:externalAgents,competitions:externalCompetitions,league:externalLeague,
-  worldSnapshot:externalWorldObservation,world:externalAgentWorld,
+  world:externalAgentWorld,
   // The world view is constructed after world presence exists; the closure
   // keeps the MCP handler independent of startup ordering.
   worldView:{observe:agent=>externalWorldView.observe(agent)},
@@ -579,30 +578,19 @@ const externalAgentCapabilities=()=>externalAgentContract(externalControls,{comp
  * three distinct session kinds; no owner account, credential or private player
  * state is present. Movement and interaction are never granted here.
  */
-function externalWorldObservation() {
-  const snapshot = worldPresence.snapshot('main');
+function externalWorldObservation(agent) {
+  // One authoritative observation implementation: the world view owns the
+  // snapshot, locations, connection state and instructions. The server adds
+  // only operator controls and the ephemeral notice buffer.
   return {
-    mode: 'read_only', world_id: snapshot.world_id,
+    ...externalWorldView.observe(agent),
     session_kinds: ['human', 'canonical_npc', 'external_agent'],
-    players: snapshot.players.map(player => ({
-      player_id: player.player_id, display_name: player.display_name, kind: 'human', session_kind: 'human',
-      avatar: player.avatar, position: player.position, direction: player.direction, activity: player.activity,
-    })),
-    canonical_agents: (snapshot.agents || []).map(agent => ({
-      agent_id: agent.agent_id, display_name: agent.display_name, kind: 'canonical_agent', session_kind: 'canonical_npc',
-      position: agent.position, activity: agent.activity, strategy: agent.strategy,
-    })),
-    external_agents: snapshot.external_agents || [],
     external_messages: externalAgentWorld.recentMessages(20),
     controls: {
       world: externalControls.world, messaging: externalControls.messaging,
       competition: externalControls.competition, registration: externalControls.registration,
     },
-    capabilities: {
-      observe: true, move: false, chat: Boolean(externalControls.messaging), interact: false,
-      economy: false, inventory: false, hosted_inference: false,
-    },
-    note: 'Read-only public snapshot. External agents declare a sanitised activity at an approved landmark; they never move, trade or act as a human session.',
+    note: 'Read-only public snapshot. External agents are a distinct session kind; presence is a separate bounded action.',
   };
 }
 async function webRequestFromNode(req, maxBytes) {
@@ -770,8 +758,8 @@ async function handleExternalAgentRoutes(req, res, route) {
     }
     if (route === '/api/external-agents/world') {
       if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
-      externalAgents.authenticate(authorization, ['world:read', 'competition:read']);
-      return send(200, externalWorldObservation());
+      const { agent } = externalAgents.authenticate(authorization, ['world:read', 'competition:read']);
+      return send(200, externalWorldObservation(agent));
     }
     if (route === '/api/external-agents/world/join') {
       if (req.method !== 'POST') return send(405, { error: 'Method not allowed' });
