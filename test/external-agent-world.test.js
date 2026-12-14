@@ -204,7 +204,7 @@ test('world presence is operator-gated, landmark-bound, sanitised and expiring',
 
     advance(61_000);
     assert.equal(world.snapshot().length, 0, 'stale presence expires');
-    await new Promise(resolve => setTimeout(resolve, 10));
+    await registry.tail;
     assert.equal(registry.activeCounts().total, 0, 'expiry releases the owner lease');
   } finally { await store.close(); await rm(directory, { recursive: true, force: true }); }
 });
