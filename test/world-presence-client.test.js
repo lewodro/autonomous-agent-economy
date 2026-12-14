@@ -203,3 +203,14 @@ test('challenge events are validated, world-scoped and surfaced through one call
 });
 
 test('default fetcher is not invoked as a client method',async()=>{const original=globalThis.fetch,contexts=[];globalThis.fetch=function(){contexts.push(this);return Promise.resolve({ok:true,status:201,json:async()=>({world_id:'main',players:[],agents:[],player:player('visitor_self',100),presence_id:'visitor_self'})});};const stream=new EventStream();const client=new WorldPresenceClient({avatar:'visitor_ember',position:{x:100,y:100},eventSource:()=>stream});try{await client.connect();}finally{globalThis.fetch=original;client.close();}assert.ok(contexts.length>0);assert.ok(contexts.every(context=>context!==client),'the native fetch must not receive the client as this');});
+
+test('external agents are a distinct actor class, never canonical agents',async()=>{
+  const{client,streams}=setup();await client.connect();
+  const external={agent_id:'ext-aaaaaaaaaaaa',kind:'external_agent',display_name:'Presence Scout',appearance:'external-observer',sprite:'assets/agents/18-observer.png',position:{x:772,y:500},direction:'down',animation_state:'idle',activity:'Visiting the plaza',location:'plaza-spawn',driver:'agent',spawned_at:'a',updated_at:'b',expires_at:'c'};
+  streams[0].emit('WorldJoined',{world_id:'main',players:[player('visitor_server-owned',120)],agents:[],external_agents:[external]});
+  assert.deepEqual(client.snapshot().external_agents?.map(value=>value.agent_id),['ext-aaaaaaaaaaaa']);
+  assert.equal(client.snapshot().agents.length,0,'external agents do not masquerade as canonical agents');
+  streams[0].emit('ExternalAgentLeft',{world_id:'main',agent_id:'ext-aaaaaaaaaaaa'});
+  assert.equal(client.snapshot().external_agents?.length,0);
+  await client.leave();
+});

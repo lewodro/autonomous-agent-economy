@@ -214,6 +214,18 @@ function createServer() {
     },
     worldLocations: async () => (await request('/api/external-agents/world/locations')).locations,
     connectionGuide: async () => request('/api/external-agents/connect'),
+    worldSpawn: async ({ activity } = {}) => {
+      requireExternalToken();
+      return request('/api/external-agents/world/presence', { method: 'POST', headers: externalHeaders(), body: JSON.stringify({ action: 'spawn', activity }) });
+    },
+    worldHeartbeat: async ({ activity } = {}) => {
+      requireExternalToken();
+      return request('/api/external-agents/world/presence', { method: 'POST', headers: externalHeaders(), body: JSON.stringify({ action: 'heartbeat', activity }) });
+    },
+    worldDespawn: async () => {
+      requireExternalToken();
+      return request('/api/external-agents/world/presence', { method: 'POST', headers: externalHeaders(), body: JSON.stringify({ action: 'despawn' }) });
+    },
   });
 
   return server;

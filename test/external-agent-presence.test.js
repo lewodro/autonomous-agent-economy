@@ -1,0 +1,77 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { ExternalAgentPresenceService } from '../service/external-agent-presence.js';
+import { WorldPresenceService } from '../service/world-presence.js';
+
+const agent = (overrides = {}) => ({ id: 'ext-aaaaaaaaaaaa', display_name: 'Presence Scout', appearance: 'external-observer', ...overrides });
+
+function fixture({ maxAgents = 8, ttlMs = 120_000, now = 1_000_000 } = {}) {
+  const clock = { value: now };
+  const events = [];
+  const presence = new ExternalAgentPresenceService({ now: () => clock.value, maxAgents, ttlMs });
+  presence.setEmitter((type, payload) => events.push({ type, payload }));
+  return { presence, clock, events };
+}
+
+test('spawn creates one bounded actor at the designated plaza location', () => {
+  const { presence, events } = fixture();
+  const spawned = presence.spawn(agent(), { activity: 'Looking around', position: { x: 1, y: 1 } });
+  assert.equal(spawned.location.id, 'plaza-spawn');
+  assert.deepEqual(spawned.actor.position, { x: 772, y: 500 }, 'arbitrary coordinates are ignored');
+  assert.equal(spawned.actor.kind, 'external_agent');
+  assert.equal(spawned.actor.driver, 'agent');
+  assert.equal(spawned.actor.animation_state, 'idle');
+  assert.equal(presence.snapshot().length, 1);
+  assert.equal(events[0].type, 'ExternalAgentJoined');
+
+  presence.spawn(agent(), { activity: 'Still here' });
+  assert.equal(presence.snapshot().length, 1, 'one actor per agent');
+  assert.equal(events.at(-1).type, 'ExternalAgentUpdated');
+});
+
+test('capacity, activity validation and the rate limit are enforced', () => {
+  const { presence } = fixture({ maxAgents: 1 });
+  presence.spawn(agent());
+  assert.throws(() => presence.spawn(agent({ id: 'ext-bbbbbbbbbbbb' })), error => error.code === 'EXTERNAL_PRESENCE_CAPACITY' && error.status === 429);
+  assert.throws(() => presence.heartbeat(agent({ id: 'ext-bbbbbbbbbbbb' })), error => error.code === 'EXTERNAL_PRESENCE_NOT_FOUND');
+  assert.throws(() => presence.heartbeat(agent(), { activity: 'x'.repeat(81) }), error => error.code === 'INVALID_EXTERNAL_PRESENCE');
+  assert.equal(presence.heartbeat(agent(), { activity: 'bad\u0000activity' }).actor.activity, 'bad activity', 'control characters are stripped');
+
+  const limited = fixture().presence;
+  limited.spawn(agent());
+  for (let index = 0; index < 29; index++) limited.heartbeat(agent());
+  assert.throws(() => limited.heartbeat(agent()), error => error.code === 'EXTERNAL_PRESENCE_RATE_LIMITED' && error.status === 429);
+});
+
+test('heartbeats extend expiry and an idle actor expires with a public event', () => {
+  const { presence, clock, events } = fixture({ ttlMs: 2_000 });
+  const spawned = presence.spawn(agent(), { driver: 'owner' });
+  assert.equal(spawned.actor.driver, 'owner');
+  assert.match(spawned.actor.activity, /Placed by its owner/);
+  clock.value += 1_500;
+  const refreshed = presence.heartbeat(agent(), { activity: 'Walking the plaza' });
+  assert.equal(refreshed.actor.driver, 'agent');
+  assert.equal(refreshed.actor.activity, 'Walking the plaza');
+  clock.value += 1_500;
+  assert.equal(presence.snapshot().length, 1, 'the heartbeat extended the deadline');
+  clock.value += 600;
+  assert.equal(presence.snapshot().length, 0);
+  assert.ok(events.some(event => event.type === 'ExternalAgentLeft' && event.payload.reason === 'expired'));
+
+  presence.spawn(agent());
+  assert.equal(presence.despawn(agent().id).despawned, true);
+  assert.equal(presence.actor(agent().id), null);
+  assert.equal(events.at(-1).type, 'ExternalAgentLeft');
+});
+
+test('world presence merges external actors without adding movement or interaction', () => {
+  const { presence } = fixture();
+  presence.spawn(agent());
+  const world = new WorldPresenceService({ identitySecret: 'a'.repeat(32), externalPresence: presence });
+  const snapshot = world.snapshot('main');
+  assert.equal(snapshot.external_agents.length, 1);
+  assert.equal(snapshot.external_agents[0].kind, 'external_agent');
+  assert.equal(snapshot.external_agents[0].agent_id, agent().id);
+  assert.equal(world.health().active_external_agents, 1);
+  assert.equal(presence.health().movement, false);
+});

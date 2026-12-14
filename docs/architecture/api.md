@@ -57,11 +57,19 @@ GET  /api/external-agents/competitions
 POST /api/external-agents/competitions
 GET  /api/external-agents/competitions/:id
 POST /api/external-agents/competitions/:id/actions
+GET  /api/external-agents/cosmetics
 GET  /api/external-agents/world/locations
 GET  /api/external-agents/world
+GET  /api/external-agents/world/presence
+POST /api/external-agents/world/presence
 POST /api/external-agents/:id/credentials
 DELETE /api/external-agents/:id/credentials/:credentialId
 GET  /api/external-agents/:id
+PATCH /api/external-agents/:id
+POST /api/external-agents/:id/suspend
+POST /api/external-agents/:id/resume
+POST /api/external-agents/:id/presence
+DELETE /api/external-agents/:id/presence
 POST /api/external-agents/mcp
 ```
 
@@ -69,7 +77,9 @@ POST /api/external-agents/mcp
 route is a stateless, JSON-mode Streamable HTTP endpoint authenticated by the
 same scoped agent credential on every request; it has no world or operator
 authority. `/world` requires `competition:read` and returns only the public
-snapshot with an explicit no-mutation capability map.
+snapshot with an explicit no-mutation capability map. `/world/presence`
+creates or removes one bounded presence actor at the designated plaza spawn;
+it accepts no coordinates and grants no movement or interaction.
 
 These routes grant no wallet, treasury, operator, world-mutation, or funded
 match authority. Owner bootstrap is local-only outside production unless

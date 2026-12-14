@@ -33,6 +33,7 @@ import { WorldPresenceService } from './service/world-presence.js';
 import { WorldChallengeService } from './service/world-challenges.js';
 import { colosseumReady } from './src/colosseum.js';
 import { WorldAgentPresenceService } from './service/world-agent-presence.js';
+import { ExternalAgentPresenceService } from './service/external-agent-presence.js';
 import { RoomSpectators } from './service/room-spectators.js';
 import { ArenaSurvivalService } from './service/arena-survival.js';
 import { ensureProductionStorage } from './service/production-storage.js';
@@ -47,7 +48,8 @@ import { DurableStateDatabase } from './service/durable-state.js';
 import { ExternalAgentRegistry } from './service/external-agent-registry.js';
 import { ExternalCompetitionService } from './service/external-competitions.js';
 import { createExternalAgentMcpHandler, EXTERNAL_MCP_PATH, EXTERNAL_MCP_MAX_BODY } from './service/external-agent-mcp.js';
-import { ExternalAgentWorldView } from './service/external-agent-world.js';
+import { ExternalAgentWorldView, externalAgentConnection } from './service/external-agent-world.js';
+import { publicAgentCosmetics } from './src/agent-cosmetics.js';
 import { CONNECTION_GUIDE, gameInstructions, publicGameCatalogue } from './src/game-catalogue.js';
 import { publicWorldLocations } from './src/world-locations.js';
 import { createClerkVerifier, accountCookie, clearAccountCookie, accountSession } from './service/world-identity.js';
@@ -178,6 +180,11 @@ const externalAgentMcp=createExternalAgentMcpHandler({
   // The world view is constructed after world presence exists; the closure
   // keeps the MCP handler independent of startup ordering.
   worldView:{observe:agent=>externalWorldView.observe(agent)},
+  presence:{
+    spawn:(agent,input)=>externalPresence.spawn(agent,input),
+    heartbeat:(agent,input)=>externalPresence.heartbeat(agent,input),
+    despawn:agentId=>externalPresence.despawn(agentId),
+  },
   onError:error=>console.error(JSON.stringify(error)),
 });
 const externalOwnerBootstrapEnabled=!production||process.env.EXTERNAL_AGENTS_ALLOW_LOCAL_OWNER==='1';
@@ -293,15 +300,17 @@ const duelCommands=new SlidingWindowLimiter({limit:600,windowMs:60_000});
 let shuttingDown=false;
 let worldStoreRestartScheduled=false;
 const worldAgents=new WorldAgentPresenceService({profiles:()=>arenaRooms.profiles()});
-const worldPresence=new WorldPresenceService({allowedAvatars:approvedAvatarIds,identitySecret:process.env.HOST_SESSION_SECRET||'local-world-presence-identity-secret',agentPresence:worldAgents});
-const externalWorldView=new ExternalAgentWorldView({presence:worldPresence});
+const externalPresence=new ExternalAgentPresenceService({});
+const worldPresence=new WorldPresenceService({allowedAvatars:approvedAvatarIds,identitySecret:process.env.HOST_SESSION_SECRET||'local-world-presence-identity-secret',agentPresence:worldAgents,externalPresence});
+const externalWorldView=new ExternalAgentWorldView({presence:worldPresence,externalPresence});
 const worldChallenges=new WorldChallengeService({
   presence:worldPresence,
   challengeTtlMs:Number(process.env.WORLD_CHALLENGE_TTL_MS||15_000),
   challengeCooldownMs:Number(process.env.WORLD_CHALLENGE_COOLDOWN_MS||4_000),
 });
 worldAgents.setEmitter((type,payload)=>worldPresence.emit('main',type,payload));
-worldAgents.start();
+externalPresence.setEmitter((type,payload)=>worldPresence.emit('main',type,payload));
+worldAgents.start();externalPresence.start();
 const roomSpectators=new RoomSpectators();
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.json': 'application/json', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain; charset=utf-8' };
 const json = (res, status, data, headers = {}) => res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...headers }).end(JSON.stringify(data));
@@ -596,7 +605,7 @@ async function handleExternalAgentRoutes(req, res, route) {
       return true;
     }
     if (route === '/api/external-agents' || route === '/api/external-agents/') {
-      if (req.method === 'GET') return send(200, { agents: externalAgents.publicAgents() });
+      if (req.method === 'GET') return send(200, { agents: externalAgents.publicAgents().map(agent => ({ ...agent, in_world: externalPresence.has(agent.id) })) });
       if (req.method !== 'POST') return send(405, { error: 'Method not allowed' });
       const owner = await externalAgents.resolveOwner({ accountKey, authorization });
       return send(201, await externalAgents.createAgent(owner, await body(req, 8192)));
@@ -625,9 +634,29 @@ async function handleExternalAgentRoutes(req, res, route) {
       if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
       return send(200, CONNECTION_GUIDE);
     }
+    if (route === '/api/external-agents/cosmetics') {
+      if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
+      return send(200, { cosmetics: publicAgentCosmetics() });
+    }
     if (route === '/api/external-agents/world/locations') {
       if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
       return send(200, { world_id: 'main', locations: publicWorldLocations() });
+    }
+    if (route === '/api/external-agents/world/presence') {
+      if (req.method === 'GET') {
+        const { agent } = externalAgents.authenticate(authorization, 'competition:read');
+        return send(200, {
+          agent_id: agent.id, presence: externalPresence.actor(agent.id),
+          connection: externalAgentConnection(agent, { inWorld: externalPresence.has(agent.id), suspended: Boolean(agent.suspended_at) }),
+        });
+      }
+      if (req.method !== 'POST') return send(405, { error: 'Method not allowed' });
+      const { agent } = externalAgents.authenticate(authorization, 'competition:play');
+      const data = await body(req, 2048);
+      if (data.action === 'spawn') return send(200, externalPresence.spawn(agent, { activity: data.activity, driver: 'agent' }));
+      if (data.action === 'heartbeat') return send(200, externalPresence.heartbeat(agent, { activity: data.activity }));
+      if (data.action === 'despawn') return send(200, externalPresence.despawn(agent.id));
+      throw Object.assign(new Error('action must be spawn, heartbeat or despawn'), { code: 'INVALID_EXTERNAL_PRESENCE', status: 400 });
     }
     if (route === '/api/external-agents/world') {
       if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
@@ -642,7 +671,14 @@ async function handleExternalAgentRoutes(req, res, route) {
     if (route === '/api/external-agents/owned') {
       if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
       const owner = await externalAgents.resolveOwner({ accountKey, authorization });
-      return send(200, externalAgents.ownerView(owner));
+      const view = externalAgents.ownerView(owner);
+      return send(200, {
+        ...view,
+        agents: view.agents.map(agent => ({
+          ...agent, presence: externalPresence.actor(agent.id),
+          connection: externalAgentConnection(agent, { inWorld: externalPresence.has(agent.id), suspended: Boolean(agent.suspended_at) }),
+        })),
+      });
     }
     if (route === '/api/external-agents/competitions' || route === '/api/external-agents/competitions/') {
       if (req.method === 'GET') {
@@ -667,6 +703,34 @@ async function handleExternalAgentRoutes(req, res, route) {
       const { agent } = externalAgents.authenticate(authorization, 'competition:read');
       return send(200, await externalCompetitions.observe(agent, id));
     }
+    const controlRoute = route.match(/^\/api\/external-agents\/(ext-[a-f0-9]{12})\/(suspend|resume|presence)$/);
+    if (controlRoute) {
+      const [, agentId, control] = controlRoute;
+      const owner = await externalAgents.resolveOwner({ accountKey, authorization });
+      const owned = externalAgents.ownerView(owner).agents.find(agent => agent.id === agentId);
+      if (!owned) return send(404, { error: 'External agent resource not found', code: 'EXTERNAL_AGENT_NOT_FOUND' });
+      if (control === 'suspend') {
+        if (req.method !== 'POST') return send(405, { error: 'Method not allowed' });
+        const view = await externalAgents.suspendAgent(owner, agentId);
+        externalPresence.despawn(agentId, { reason: 'suspended' });
+        return send(200, view);
+      }
+      if (control === 'resume') {
+        if (req.method !== 'POST') return send(405, { error: 'Method not allowed' });
+        return send(200, await externalAgents.resumeAgent(owner, agentId));
+      }
+      if (req.method === 'POST') {
+        const data = await body(req, 1024);
+        if (data.action !== 'spawn') return send(400, { error: 'Owners may only spawn a connected agent', code: 'INVALID_EXTERNAL_PRESENCE' });
+        if (owned.suspended) return send(409, { error: 'Suspended agents cannot enter the world', code: 'EXTERNAL_AGENT_SUSPENDED' });
+        if (!owned.last_seen_at || Date.now() - Date.parse(owned.last_seen_at) >= 5 * 60_000) {
+          return send(409, { error: 'The agent must connect with its credential before its owner can place it in the world', code: 'EXTERNAL_AGENT_NOT_CONNECTED' });
+        }
+        return send(200, externalPresence.spawn(owned, { driver: 'owner', activity: data.activity }));
+      }
+      if (req.method === 'DELETE') return send(200, externalPresence.despawn(agentId, { reason: 'owner' }));
+      return send(405, { error: 'Method not allowed' });
+    }
     const credentialRoute = route.match(/^\/api\/external-agents\/(ext-[a-f0-9]{12})\/credentials(?:\/(cred-[a-f0-9]{12}))?$/);
     if (credentialRoute) {
       const [, agentId, credentialId] = credentialRoute;
@@ -680,8 +744,12 @@ async function handleExternalAgentRoutes(req, res, route) {
     }
     const profile = route.match(/^\/api\/external-agents\/(ext-[a-f0-9]{12})$/);
     if (profile) {
-      if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
-      return send(200, externalAgents.publicAgent(profile[1]));
+      if (req.method === 'GET') return send(200, externalAgents.publicAgent(profile[1]));
+      if (req.method === 'PATCH') {
+        const owner = await externalAgents.resolveOwner({ accountKey, authorization });
+        return send(200, await externalAgents.updateAgent(owner, profile[1], await body(req, 8192)));
+      }
+      return send(405, { error: 'Method not allowed' });
     }
     return send(404, { error: 'External agent route not found' });
   } catch (error) {
@@ -2079,7 +2147,7 @@ async function shutdown(signal){
     const httpDrained=new Promise(resolve=>server.close(resolve));
     server.closeIdleConnections?.();
     let timeout;
-    const drained=Promise.allSettled([httpDrained,worldPresence.close(),roomSpectators.close(),arenaRooms.close(),arenaSurvival.close(),privateArena.close(),compoundGame.close(),worldEconomy.close(),worldFarm.close(),marketResearch.close(),perpPaper.close(),treasury.close(),funded.close(),externalAgentMcp.close()]).then(async()=>{await arenaCumulativeStore.close();await gameplayStore.close();await progressStore.close();await socialStore.close();await eventsStore.close();await externalAgentStore.close();await externalCompetitionStore.close();await durableDatabase.close();await sharedDatabasePool?.end();return true;});
+    const drained=Promise.allSettled([httpDrained,worldPresence.close(),roomSpectators.close(),arenaRooms.close(),arenaSurvival.close(),privateArena.close(),compoundGame.close(),worldEconomy.close(),worldFarm.close(),marketResearch.close(),perpPaper.close(),treasury.close(),funded.close(),externalAgentMcp.close(),externalPresence.close()]).then(async()=>{await arenaCumulativeStore.close();await gameplayStore.close();await progressStore.close();await socialStore.close();await eventsStore.close();await externalAgentStore.close();await externalCompetitionStore.close();await durableDatabase.close();await sharedDatabasePool?.end();return true;});
     const completed=await Promise.race([drained,new Promise(resolve=>{timeout=setTimeout(()=>resolve(false),10_000);})]);
     clearTimeout(timeout);
     if(!completed){
