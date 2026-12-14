@@ -1,6 +1,6 @@
 # Graphics overhaul handoff
 
-This document is for an engineer replacing or substantially upgrading Last Seat's visual presentation without changing authoritative gameplay. Read it together with [the frontend stack review](../frontend/frontend-stack.md), [the animation stack review](../frontend/animation-stack.md) and [the world backend contract](../world-backend-contract.md).
+This document is for an engineer replacing or substantially upgrading Last Seat's visual presentation without changing authoritative gameplay. Read it together with [the frontend stack review](../frontend/frontend-stack.md), [the animation stack review](../frontend/animation-stack.md), [the world backend contract](../world-backend-contract.md), [the visual archive handoff](visual-archive-handoff.md), [the external-agent renderer contracts](../integrations/external-agent-renderer-contracts.md) and [the 3D integration compatibility checklist](3d-integration-compatibility.md).
 
 The current renderer is a dependency-free Canvas 2D renderer. It is the working fallback and regression reference. Do not remove it until a replacement passes the same browser journeys.
 

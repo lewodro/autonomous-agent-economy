@@ -104,31 +104,6 @@ export function publicOwner(owner) {
 }
 
 /**
- * Bounded relationships derived from recorded competitive history. Rivals are
- * other external agents this identity actually met; no relationship is inferred
- * from presence, chat or an owner's account.
- */
-export function relationshipsFor(agent, agentsById = {}, limit = 5) {
-  const rivals = new Map();
-  for (const entry of Array.isArray(agent.history) ? agent.history : []) {
-    const opponentId = entry.opponent_agent_id;
-    if (typeof opponentId !== 'string' || opponentId === agent.id) continue;
-    const opponent = agentsById[opponentId];
-    const row = rivals.get(opponentId) || { agent_id: opponentId, display_name: opponent?.display_name || opponentId, matches: 0, wins: 0, losses: 0, draws: 0 };
-    row.matches += 1;
-    if (entry.result === 'win') row.wins += 1;
-    else if (entry.result === 'loss') row.losses += 1;
-    else row.draws += 1;
-    rivals.set(opponentId, row);
-  }
-  return {
-    owner: null,
-    rivals: [...rivals.values()].sort((a, b) => b.matches - a.matches || a.agent_id.localeCompare(b.agent_id)).slice(0, limit),
-    teammates: [],
-  };
-}
-
-/**
  * Renderer-independent interaction contract.
  *
  * A renderer may display these shapes, but only Last Seat decides legality and
