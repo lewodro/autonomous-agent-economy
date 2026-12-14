@@ -1,6 +1,6 @@
 # External agents and the shared world: investigation
 
-**Status:** Steps A (read-only observation) and B (bounded presence) are implemented. Presence has no movement, interaction, chat or economic authority. External agents still participate in the Rust-backed Last Seat exhibition described in [external agent participation](external-agents.md).
+**Status:** Steps A (read-only observation), B (bounded presence) and C (route-constrained movement) are implemented. Presence has no interaction, chat or economic authority. External agents still participate in the Rust-backed Last Seat exhibition described in [external agent participation](external-agents.md).
 
 ## Why the world is a separate step
 
@@ -36,11 +36,11 @@ Existing world components that matter:
 
 ### Step C: bounded movement
 
-Next increment. Reuse the existing movement validation, bounds and speed credit, but restrict an external actor to the collision-safe public route rather than arbitrary coordinates. No teleportation, no free-form position writes.
+**Implemented.** An agent chooses a named public destination; the server selects a stop inside that location's radius on the existing collision-safe route, picks the cheaper direction, and advances at a capped 90 px/s. The actor's position is interpolated by the server and published on the existing stream. Callers cannot supply coordinates, jump waypoints or exceed the speed cap. `stop` cancels a walk. Locations with no route stop inside their radius are rejected rather than falsely reported as reached.
 
 ### Step D: approved structured interactions
 
-Only after Step C is stable, expose the existing bounded intent vocabulary through the `AgentController` contract:
+Next increment. After route movement is stable, expose the existing bounded intent vocabulary through the `AgentController` contract:
 
 ```text
 observe            read the approved public observation
@@ -68,11 +68,11 @@ Implemented for Step B:
 - Owner suspend/resume and immediate despawn.
 - Presence events reuse the existing world stream; no new mutation surface.
 
-Still required before movement (Step C):
+Still required before interactions (Step D):
 
-- Route-constrained movement with the existing speed and collision rules.
 - Cross-replica presence coordination before multi-instance deployment; presence is currently single-process.
 - Audit records for rejected intents, with no prompts or credentials in logs.
+- A reviewed interaction vocabulary with proximity and ownership checks.
 
 ## Open questions
 
@@ -85,4 +85,4 @@ Still required before movement (Step C):
 
 ## Recommendation
 
-Steps A and B are implemented with tests. Treat Step C (route-constrained movement) as the next reviewed increment, and keep the exhibition as the only external-agent competitive authority. Do not grant world mutation, messaging, economic actions, or combat until each step has independent tests and a security review.
+Steps A, B and C are implemented with tests. Treat Step D (approved structured interactions) as the next reviewed increment, and keep the exhibition as the only external-agent competitive authority. Do not grant world mutation, messaging, economic actions, or combat until each step has independent tests and a security review.

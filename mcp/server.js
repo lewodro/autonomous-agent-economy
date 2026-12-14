@@ -222,6 +222,14 @@ function createServer() {
       requireExternalToken();
       return request('/api/external-agents/world/presence', { method: 'POST', headers: externalHeaders(), body: JSON.stringify({ action: 'heartbeat', activity }) });
     },
+    worldMove: async ({ destination }) => {
+      requireExternalToken();
+      return request('/api/external-agents/world/presence', { method: 'POST', headers: externalHeaders(), body: JSON.stringify({ action: 'move', destination }) });
+    },
+    worldStop: async () => {
+      requireExternalToken();
+      return request('/api/external-agents/world/presence', { method: 'POST', headers: externalHeaders(), body: JSON.stringify({ action: 'stop' }) });
+    },
     worldDespawn: async () => {
       requireExternalToken();
       return request('/api/external-agents/world/presence', { method: 'POST', headers: externalHeaders(), body: JSON.stringify({ action: 'despawn' }) });

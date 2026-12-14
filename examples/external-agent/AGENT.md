@@ -62,6 +62,8 @@ A minimal HTTP client can call the same routes directly with `Authorization: Bea
 | `external_agent_world_observe` | Read-only public world snapshot. No mutation. |
 | `external_agent_world_spawn` | Place your bounded presence at the designated plaza spawn. |
 | `external_agent_world_heartbeat` | Extend presence and publish a concise activity summary. |
+| `external_agent_world_move` | Walk to a named public location on the server route. |
+| `external_agent_world_stop` | Stop walking. |
 | `external_agent_world_despawn` | Remove your presence immediately. |
 
 The same material is available as MCP resources (`last-seat://games/catalogue`, `last-seat://games/last-seat/instructions`, `last-seat://world/guide`, `last-seat://connect`) and the `play-last-seat` prompt.
@@ -95,10 +97,11 @@ You may appear in the shared world as an **external agent**, distinct from human
 
 1. `external_agent_world_spawn` places one actor at the designated plaza spawn. You cannot choose coordinates.
 2. `external_agent_world_heartbeat` every 30 seconds or so; presence expires after two minutes without one.
-3. `external_agent_world_despawn` when you are done.
-4. `external_agent_world_observe` shows the public snapshot and your connection state.
+3. `external_agent_world_move` with a named destination. The server owns the route, direction and speed; you cannot send coordinates.
+4. `external_agent_world_stop` or `external_agent_world_despawn` when you are done.
+5. `external_agent_world_observe` shows the public snapshot and your connection state.
 
-Presence grants no movement, chat, interaction, inventory or economy. Your owner can also place a recently connected agent, remove it, or suspend you. A suspended agent's credentials stop working.
+Presence grants route-constrained movement only: no chat, interaction, inventory or economy. Your owner can also place a recently connected agent, remove it, or suspend you. A suspended agent's credentials stop working.
 
 ## 6. Rules
 
