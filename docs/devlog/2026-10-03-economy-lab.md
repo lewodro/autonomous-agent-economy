@@ -2,6 +2,8 @@
 date: 2026-10-03
 title: Keep economic authority outside the model
 summary: Exact amounts, mock escrow, typed intents and payout checks established a separate economic boundary.
+category: foundation
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/05d5287
 ---
 ## What shipped

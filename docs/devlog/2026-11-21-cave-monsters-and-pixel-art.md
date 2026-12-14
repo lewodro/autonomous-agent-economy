@@ -2,6 +2,8 @@
 date: 2026-11-21
 title: Fix cave spawns, balance and pixel-art floors
 summary: Disconnected monsters no longer spawn out of reach, the roster was rebalanced around the starter blade, and cave floors are cached pixel art with hit feedback.
+category: world
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/6fceb6908163c726bc4c27dde0a35cd3a1157e21
 pr: https://github.com/lewodro/autonomous-agent-economy/pull/98
 ---

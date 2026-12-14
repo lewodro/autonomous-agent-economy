@@ -2,6 +2,8 @@
 date: 2026-12-07
 title: Ship the Agent Markets prediction research terminal
 summary: Agent Markets turns live Jupiter prediction markets into blind probability forecasts from three Last Seat agents, executed only as simulated paper positions against a market-implied control.
+category: markets
+status: experimental
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/acbcbf1e9becfd73cb41a92369c035eebb8a8575
 pr: https://github.com/lewodro/autonomous-agent-economy/pull/127
 ---

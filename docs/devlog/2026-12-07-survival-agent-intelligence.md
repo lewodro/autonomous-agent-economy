@@ -2,6 +2,8 @@
 date: 2026-12-07
 title: Give Survival agents sight, memory and steering
 summary: Survival agents now see only what is nearby, remember recent contact and choose bounded utility goals, replacing omniscient per-tick targeting with staggered decisions and cached steering.
+category: arena
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/067d4fd6b158ca091f94f13e6ac69f639c6f1080
 pr: https://github.com/lewodro/autonomous-agent-economy/pull/131
 ---

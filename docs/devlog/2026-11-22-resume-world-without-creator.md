@@ -2,6 +2,8 @@
 date: 2026-11-22
 title: Resume the world without the character creator
 summary: Returning from a cave no longer opens the creator modal, so a visitor who is already playing lands straight back in the world.
+category: world
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/f74b477d2191f289fbeef0870c6e601c781be552
 pr: https://github.com/lewodro/autonomous-agent-economy/pull/100
 ---

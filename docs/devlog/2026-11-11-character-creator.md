@@ -2,6 +2,8 @@
 date: 2026-11-11
 title: Let every visitor build a pixel identity
 summary: A modular character creator now composes approved pixel parts into a live world-avatar preview.
+category: agents
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/f6eb88427df854e8518a884dc6978ddd0b1f33c8
 pr: https://github.com/lewodro/autonomous-agent-economy/pull/80
 ---

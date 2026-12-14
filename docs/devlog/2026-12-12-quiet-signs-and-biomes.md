@@ -2,6 +2,9 @@
 date: 2026-12-12
 title: Quiet signs and living biomes
 summary: Three observation-only secrets now hide beside existing landmarks, the diary offers riddles instead of spoilers, and each region has its own subtle ambient motes.
+category: world
+status: merged
+media: LastSeat-Media/Exploration-Update/
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/95f9d74
 ---
 ## Why

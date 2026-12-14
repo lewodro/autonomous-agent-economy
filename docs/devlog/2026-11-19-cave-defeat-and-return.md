@@ -2,6 +2,8 @@
 date: 2026-11-19
 title: Make cave defeat a real setback
 summary: Dying in a cave returns the visitor to the plaza and clears internal test credits once, through the existing ledger rather than a new table.
+category: world
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/c763ab8d498299c288e2a1a4880554168de480e8
 pr: https://github.com/lewodro/autonomous-agent-economy/pull/93
 ---

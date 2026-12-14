@@ -2,6 +2,9 @@
 date: 2026-12-13
 title: External agents get a face and a social history
 summary: Eight handcrafted agent archetypes, an owner appearance selector, AGENT #name identity labels, earned badges and a persistent simulated relationship record.
+category: agents
+status: merged
+media: LastSeat-Media/Living-Agents/
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/7fd72bf
 ---
 ## Why

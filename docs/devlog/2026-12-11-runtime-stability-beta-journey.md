@@ -2,6 +2,8 @@
 date: 2026-12-11
 title: Runtime stability and the signed-in beta journey
 summary: Background game loops can no longer crash the service on a persistence error, and the full signed-in reward journey now runs against PostgreSQL in CI.
+category: infrastructure
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/b67fbdf
 ---
 ## Why
