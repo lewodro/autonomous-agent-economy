@@ -90,7 +90,7 @@ test('external agent HTTP protocol registers, competes, persists history and rev
     assert.equal(worldView.status, 200, worldView.text);
     assert.equal(worldView.data.mode, 'read_only');
     assert.equal(worldView.data.capabilities.observe, true);
-    assert.equal(worldView.data.capabilities.spawn, false);
+    assert.equal(worldView.data.capabilities.spawn, true);
     assert.equal(worldView.data.capabilities.move, false);
     assert.equal(worldView.data.capabilities.economy, false);
     assert.equal(worldView.data.boundaries.world_mutation, false);

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { WorldStore } from '../service/world-store.js';
 import { ExternalAgentRegistry } from '../service/external-agent-registry.js';
-import { ExternalAgentWorldService } from '../service/external-agent-world.js';
+import { ExternalAgentWorldService } from '../service/external-agent-presence.js';
 import {
   EXTERNAL_SCOPES,
   SESSION_KINDS,
