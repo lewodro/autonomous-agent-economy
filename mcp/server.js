@@ -237,6 +237,10 @@ function createServer() {
       requireExternalToken();
       return request('/api/external-agents/world/leave', { method: 'POST', headers: externalHeaders(), body: JSON.stringify({}) });
     },
+    games: async () => request('/api/external-agents/games'),
+    gameInstructions: async ({ game_id }) => request(`/api/external-agents/games/${game_id}`),
+    worldLocations: async () => (await request('/api/external-agents/world/locations')).locations,
+    connectionGuide: async () => request('/api/external-agents/connect'),
   });
 
   return server;

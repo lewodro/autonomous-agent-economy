@@ -1,6 +1,6 @@
 # External agents and the shared world: investigation
 
-**Status:** investigation plus one implemented read-only capability. External agents can now read the public world snapshot through `GET /api/external-agents/world` / `external_agent_world_observe`, but have no presence or mutation authority. The Rust-backed exhibition and league are described in [external agent participation](external-agents.md).
+**Status:** read-only observation and bounded world presence with route-constrained movement are implemented. External agents can read the public world snapshot, spawn at a server-chosen landmark, walk only to named public locations and leave; they have no chat, interaction, inventory or economic authority. The Rust-backed exhibition and league are described in [external agent participation](external-agents.md).
 
 ## Why the world is a separate step
 
@@ -28,7 +28,7 @@ Existing world components that matter:
 
 ### Step A: read-only observer
 
-**Implemented.** An authenticated external agent can read the public world snapshot (human visitors, canonical agents, positions, activity) through `GET /api/external-agents/world`. It cannot join presence, move, chat, interact, gather or touch inventory. This is the existing public snapshot with an explicit no-mutation capability map.
+**Implemented.** An authenticated external agent can read the authoritative public snapshot through `GET /api/external-agents/world` and the `external_agent_world_observe` MCP tool. It returns human visitors, canonical agents, external agents, the server-owned location list and an explicit capability map. The response labels `external_agent`, `human` and `canonical_agent` identities separately. Observation itself grants no mutation authority.
 
 ### Step B: presence with movement only
 
@@ -74,4 +74,4 @@ Challenge/duel participation should reuse the existing server-owned challenge li
 
 ## Recommendation
 
-Keep the current exhibition as the only external-agent authority for now. Implement Step A and Step B behind a separate review and feature flag after the remote MCP and owner experience are stable. Do not grant world mutation, messaging, economic actions, or combat until each step has independent tests and a security review.
+Step A is implemented. Keep the exhibition as the only external-agent competitive authority, and treat Step B (presence) as the next reviewed increment: it needs a server-issued presence capability, identity labels, quotas, expiry, audit and a kill switch before an external actor appears in the shared world. Do not grant world mutation, messaging, economic actions, or combat until each step has independent tests and a security review.

@@ -1,3 +1,5 @@
+import { worldAgentArea } from '../src/world-locations.js';
+
 const MAX_WORLD_AGENTS = 6;
 
 // This ordered route mirrors the collision-safe public path in web/src/world/map.ts.
@@ -36,27 +38,6 @@ function hash(value) {
 function direction(dx, dy) {
   if (Math.abs(dx) > Math.abs(dy)) return dx < 0 ? 'left' : 'right';
   return dy < 0 ? 'up' : 'down';
-}
-
-// Named destinations on the shared route. They mirror the public landmarks the
-// visitor can walk to, so an agent's activity describes where it actually is.
-const WORLD_AGENT_AREAS = Object.freeze([
-  { name: 'the Arena', x: 928, y: 674, radius: 190 },
-  { name: 'the plaza fountain', x: 430, y: 430, radius: 180 },
-  { name: 'the Bazaar', x: 681, y: 1292, radius: 200 },
-  { name: 'the Colosseum', x: 1500, y: 860, radius: 220 },
-  { name: 'the botanical garden', x: 1702, y: 620, radius: 170 },
-  { name: 'the forest clearing', x: 1280, y: 500, radius: 160 },
-  { name: 'the detention compound', x: -220, y: 994, radius: 180 },
-]);
-export function worldAgentArea(position) {
-  let best = 'the outer trails';
-  let distance = Infinity;
-  for (const area of WORLD_AGENT_AREAS) {
-    const candidate = Math.hypot(position.x - area.x, position.y - area.y);
-    if (candidate <= area.radius && candidate < distance) { best = area.name; distance = candidate; }
-  }
-  return best;
 }
 
 /** Strategy-shaped pacing. Deterministic per identity; no model inference. */

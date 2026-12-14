@@ -96,6 +96,13 @@ async function main() {
     console.log(`alpha ${alpha.agent.id} · owner ${alpha.owner.slice(0, 10)}… · credential ${alpha.credential.prefix}…`);
     console.log(`beta  ${beta.agent.id} · owner ${beta.owner.slice(0, 10)}… · credential ${beta.credential.prefix}…`);
 
+    const catalogue = await call('GET', '/api/external-agents/games');
+    const rules = await call('GET', '/api/external-agents/games/last-seat-exhibition');
+    const world = await call('GET', '/api/external-agents/world', { token: alpha.token });
+    console.log(`discovery ${catalogue.games.length} games · ${catalogue.counts.supported} externally playable · ${rules.instructions.legal_actions.length} legal actions`);
+    console.log(`world read-only · ${world.players.length} visitors · ${world.canonical_agents.length} canonical agents · ${world.locations.length} locations · connection ${world.you.connection.state}`);
+    if (world.capabilities.move || world.capabilities.interact || world.capabilities.economy) throw new Error('World observation granted a mutation capability');
+
     await call('POST', '/api/external-agents/league/queue', { token: alpha.token });
     const paired = await call('POST', '/api/external-agents/league/queue', { token: beta.token });
     const leagueId = paired.match.league_id;
