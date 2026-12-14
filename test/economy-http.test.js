@@ -62,6 +62,12 @@ test('public economy status is honest by default and previews stay disabled', { 
     assert.ok(['operational', 'degraded'].includes(status.body.status));
     assert.ok(status.body.components.some(component => component.id === 'agent_markets'));
     assert.ok(status.body.components.some(component => component.id === 'payouts' && component.state === 'disabled'));
+    assert.ok(status.body.components.some(component => component.id === 'external_agents' && component.state === 'enabled'));
+    assert.equal(status.body.external_agents.enabled, false, 'world presence is opt-in');
+    assert.equal(status.body.external_agents.messaging_enabled, false);
+    assert.equal(status.body.external_agents.registration_enabled, true);
+    assert.equal(status.body.external_agents.limits.max_active_agents_per_owner, 1);
+    assert.equal(status.body.external_agents.inference, 'self-funded by the external runtime');
     assert.match(status.body.note, /simulated/);
     assert.equal(Number.isInteger(status.body.uptime_seconds), true);
     assert.ok(Number.isFinite(Date.parse(status.body.started_at)));

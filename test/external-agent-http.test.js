@@ -104,7 +104,11 @@ test('external agent HTTP protocol registers, competes, persists history and rev
     const remoteIdentity = await mcp({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'external_agent_identity', arguments: {} } });
     assert.equal(mcpJson(remoteIdentity.text).result.content[0].text.includes(agentId), true);
 
-    const secondAgent = await call('POST', '/api/external-agents', { token: owner.data.owner_token, body: { display_name: 'Second Scout' } });
+    // A second independently authenticated owner. The durable activity lease is
+    // per owner, so two agents of one account cannot occupy two league seats.
+    const secondOwner = await call('POST', '/api/external-agents/owners');
+    assert.equal(secondOwner.status, 201);
+    const secondAgent = await call('POST', '/api/external-agents', { token: secondOwner.data.owner_token, body: { display_name: 'Second Scout' } });
     assert.equal(secondAgent.status, 201);
     const deniedPeer = await call('GET', `/api/external-agents/competitions/${competitionId}`, { token: secondAgent.data.token });
     assert.equal(deniedPeer.status, 404, 'another external agent cannot observe or address this competition');
@@ -117,7 +121,7 @@ test('external agent HTTP protocol registers, competes, persists history and rev
 
     const owned = await call('GET', '/api/external-agents/owned', { token: owner.data.owner_token });
     assert.equal(owned.status, 200);
-    assert.equal(owned.data.agents.length, 2);
+    assert.equal(owned.data.agents.length, 1);
     assert.ok(owned.data.agents.every(agent => Array.isArray(agent.credentials)));
 
     let view = entered.data;

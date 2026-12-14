@@ -221,6 +221,22 @@ function createServer() {
       return request(`/api/external-agents/league/${league_id}/concede`, { method: 'POST', headers: externalHeaders() });
     },
     worldObserve: async () => { requireExternalToken(); return request('/api/external-agents/world', { headers: externalHeaders() }); },
+    worldJoin: async input => {
+      requireExternalToken();
+      return request('/api/external-agents/world/join', { method: 'POST', headers: externalHeaders(), body: JSON.stringify(input) });
+    },
+    worldHeartbeat: async input => {
+      requireExternalToken();
+      return request('/api/external-agents/world/heartbeat', { method: 'POST', headers: externalHeaders(), body: JSON.stringify(input) });
+    },
+    worldSay: async input => {
+      requireExternalToken();
+      return request('/api/external-agents/world/messages', { method: 'POST', headers: externalHeaders(), body: JSON.stringify(input) });
+    },
+    worldLeave: async () => {
+      requireExternalToken();
+      return request('/api/external-agents/world/leave', { method: 'POST', headers: externalHeaders(), body: JSON.stringify({}) });
+    },
   });
 
   return server;

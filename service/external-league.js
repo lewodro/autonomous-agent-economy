@@ -79,6 +79,7 @@ export class ExternalLeagueService {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     await this.tail.catch(() => {});
+    for (const entry of this.state.queue) await this.#releaseLease(entry.agent_id);
   }
 
   #run(operation) {
@@ -210,13 +211,21 @@ export class ExternalLeagueService {
         return { queued: true, position: draft.queue.findIndex(entry => entry.agent_id === agent.id) + 1, match: null };
       }
       if (draft.queue.length >= MAX_QUEUE) throw failure('EXTERNAL_LEAGUE_QUEUE_FULL', 'League matchmaking queue is full', 429);
+      // Queueing and playing share the same durable owner activity lease.
+      await this.registry.acquireActive(agent.id, 'league', Math.max(QUEUE_TTL_MS, this.turnDeadlineMs * 4));
       draft.queue.push({ agent_id: agent.id, joined_at: iso(this.now()) });
       const waiting = draft.queue.filter(entry => entry.agent_id !== agent.id);
       if (waiting.length) {
         const opponentEntry = waiting[0];
         const opponent = this.registry.requireAgent(opponentEntry.agent_id);
         draft.queue = draft.queue.filter(entry => entry.agent_id !== agent.id && entry.agent_id !== opponent.id);
-        const record = await this.#createMatch(draft, opponent, agent);
+        let record;
+        try { record = await this.#createMatch(draft, opponent, agent); }
+        catch (error) {
+          await this.#releaseLease(agent.id);
+          await this.#releaseLease(opponent.id);
+          throw error;
+        }
         await commit();
         return { queued: false, position: 0, match: this.#publicMatch(record) };
       }
@@ -230,6 +239,7 @@ export class ExternalLeagueService {
       const before = draft.queue.length;
       draft.queue = draft.queue.filter(entry => entry.agent_id !== agent.id);
       if (draft.queue.length !== before) await commit();
+      if (draft.queue.length !== before && !this.#activeFor(draft, agent.id)) await this.#releaseLease(agent.id);
       return { queued: false, cancelled: draft.queue.length !== before };
     });
   }
@@ -263,6 +273,10 @@ export class ExternalLeagueService {
     const target = input?.target ?? null;
     if (target !== null && (typeof target !== 'string' || target.length > 96)) throw failure('INVALID_EXTERNAL_LEAGUE_ACTION', 'target is invalid');
     if (!Number.isSafeInteger(input?.expected_turn) || input.expected_turn < 0) throw failure('INVALID_EXTERNAL_LEAGUE_ACTION', 'expected_turn is required');
+
+    // Keep the owner slot while a long match is still being played.
+    const ttl = Math.max(QUEUE_TTL_MS, this.turnDeadlineMs * 4);
+    if (!this.registry.renewActive(agent.id, 'league', ttl)) await this.registry.acquireActive(agent.id, 'league', ttl);
 
     return this.#run(async (draft, commit) => {
       const record = this.#requireMatch(draft, agent, id);
@@ -361,18 +375,25 @@ export class ExternalLeagueService {
   async #recordHistories(record) {
     if (record.status !== 'finished') return;
     for (const participant of record.participants) {
-      if (this.registry.hasResult(participant.agent_id, record.id)) continue;
-      const opponent = this.#opponent(record, participant.agent_id);
-      try {
-        await this.registry.recordResult(participant.agent_id, {
-          competition_id: record.id, session: record.session, match_id: record.match_id, mode: 'league',
-          result: record.result[participant.agent_id], winner: record.winner, turns: record.turn,
-          ended_at: record.ended_at, opponent_agent_id: opponent?.agent_id || null, settlement: record.settlement,
-        });
-      } catch (error) {
-        this.onError({ event: 'external_league_history_failed', code: error?.code || error?.name || 'UNKNOWN' });
+      if (!this.registry.hasResult(participant.agent_id, record.id)) {
+        const opponent = this.#opponent(record, participant.agent_id);
+        try {
+          await this.registry.recordResult(participant.agent_id, {
+            competition_id: record.id, session: record.session, match_id: record.match_id, mode: 'league',
+            result: record.result[participant.agent_id], winner: record.winner, turns: record.turn,
+            ended_at: record.ended_at, opponent_agent_id: opponent?.agent_id || null, settlement: record.settlement,
+          });
+        } catch (error) {
+          this.onError({ event: 'external_league_history_failed', code: error?.code || error?.name || 'UNKNOWN' });
+        }
       }
+      await this.#releaseLease(participant.agent_id);
     }
+  }
+
+  async #releaseLease(agentId) {
+    try { await this.registry.releaseActive(agentId, 'league'); }
+    catch (error) { this.onError({ event: 'external_league_lease_release_failed', agent_id: agentId, code: error?.code || error?.name || 'UNKNOWN' }); }
   }
 
   async concede(agent, id) {
@@ -404,6 +425,9 @@ export class ExternalLeagueService {
         }
       }
       if (changed) await commit();
+      for (const entry of expiredQueue) {
+        if (!this.#activeFor(this.state, entry.agent_id)) await this.#releaseLease(entry.agent_id);
+      }
     });
     for (const record of Object.values(this.state.records)) if (record.status === 'finished') await this.#recordHistories(record);
   }

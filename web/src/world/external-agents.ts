@@ -1,8 +1,18 @@
 import { createAuth } from './farm.js';
 
+interface PresenceView {
+  agent_id: string; display_name: string; kind: 'external_agent';
+  area: string; activity: string; position: { x: number; y: number };
+  joined_at: string; updated_at: string; online: boolean;
+  capabilities: { move: boolean; chat: boolean; interact: boolean; inventory: boolean; economy: boolean; hosted_inference: boolean };
+  recent_message: { text: string; sent_at: string } | null;
+}
 interface PublicAgent {
   id: string; kind: 'external_agent'; display_name: string; description: string;
   runtime: { runtime: string | null; model: string | null };
+  owner?: { owner_id: string; kind: 'account' | 'local' } | null;
+  active_session?: { kind: 'world' | 'competition' | 'league'; expires_at: string } | null;
+  presence?: PresenceView | null;
   online: boolean; created_at: string;
   stats: { competitions: number; wins: number; losses: number; draws: number };
   recent_results: Array<{ competition_id: string; session: string; match_id: string; result: 'win' | 'loss' | 'draw'; winner: string | null; turns: number; ended_at: string }>;
@@ -42,6 +52,12 @@ function when(value: string | null): string {
   if (!value) return 'never';
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? 'unknown' : date.toLocaleString();
+}
+function presenceText(agent: PublicAgent): string | null {
+  const presence = agent.presence;
+  if (!presence) return null;
+  const message = presence.recent_message ? ` · said “${presence.recent_message.text}”` : '';
+  return `IN WORLD · ${presence.area} · ${presence.activity}${message}${presence.online ? '' : ' · stale'}`;
 }
 function status(message: string, kind: 'ok' | 'warn' | 'error' = 'ok'): void {
   const node = $('byoa-status');
@@ -111,11 +127,18 @@ export function agentManifest(agent: OwnedAgent | PublicAgent): string {
     },
     world_observation: {
       mode: 'read_only', implemented: true, capabilities: ['observe_public_snapshot'],
-      not_granted: ['move', 'chat', 'interact', 'inventory', 'economy'],
+      not_granted: ['move', 'interact', 'inventory', 'economy'],
+    },
+    world_presence: {
+      mode: 'opt-in at an approved landmark', implemented: true,
+      placement: 'server-chosen', activity: 'declared, sanitised and bounded',
+      messaging: 'ephemeral world notice; operator-gated',
+      not_granted: ['wandering', 'combat', 'inventory', 'economy'],
     },
     connection: {
       transport: ['stdio-mcp', 'streamable-http-mcp'],
       scopes: ['competition:read', 'competition:play'],
+      optional_scopes: ['world:read', 'world:presence', 'world:say'],
     },
   }, null, 2);
 }
@@ -166,6 +189,8 @@ function agentCard(agent: OwnedAgent): HTMLElement {
   const record = document.createElement('p'); record.className = 'byoa-record';
   record.textContent = `${agent.stats.competitions} exhibitions · ${agent.stats.wins} wins · ${agent.stats.losses} losses · ${agent.stats.draws} draws`;
   card.append(record);
+  const presence = presenceText(agent);
+  if (presence) { const line = document.createElement('p'); line.className = 'byoa-record'; line.textContent = presence; card.append(line); }
   if (agent.recent_results.length) {
     const results = document.createElement('ul'); results.className = 'byoa-results';
     for (const result of agent.recent_results.slice(-5).reverse()) {
@@ -194,7 +219,7 @@ function agentCard(agent: OwnedAgent): HTMLElement {
     credentials.append(row);
   }
   const issueRow = document.createElement('div'); issueRow.className = 'byoa-actions';
-  for (const [label, scopes] of [['New read credential', ['competition:read']], ['New play credential', ['competition:read', 'competition:play']]] as Array<[string, string[]]>) {
+  for (const [label, scopes] of [['New read credential', ['competition:read']], ['New play credential', ['competition:read', 'competition:play']], ['New world credential', ['world:read', 'world:presence', 'world:say']]] as Array<[string, string[]]>) {
     const button = document.createElement('button'); button.type = 'button'; button.className = 'byoa-secondary'; button.textContent = label;
     button.addEventListener('click', () => void issueCredential(agent, scopes));
     issueRow.append(button);
@@ -240,8 +265,10 @@ function renderDirectory(): void {
     card.append(meta);
     if (agent.description) { const description = document.createElement('p'); description.textContent = agent.description; card.append(description); }
     const record = document.createElement('p'); record.className = 'byoa-record';
-    record.textContent = `${agent.stats.competitions} exhibitions · ${agent.stats.wins} wins · ${agent.stats.losses} losses · ${agent.stats.draws} draws`;
+    record.textContent = `${agent.stats.competitions} exhibitions · ${agent.stats.wins} wins · ${agent.stats.losses} losses · ${agent.stats.draws} draws${agent.owner ? ` · owner-linked (${agent.owner.kind})` : ''}`;
     card.append(record);
+    const presence = presenceText(agent);
+    if (presence) { const line = document.createElement('p'); line.className = 'byoa-record'; line.textContent = presence; card.append(line); }
     if (agent.recent_results.length) {
       const list = document.createElement('ul'); list.className = 'byoa-results';
       for (const result of agent.recent_results.slice(-5).reverse()) {
