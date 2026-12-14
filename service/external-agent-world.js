@@ -79,7 +79,7 @@ export class ExternalAgentWorldView {
       presence: {
         available: Boolean(this.externalPresence),
         spawn: Boolean(this.externalPresence), heartbeat: Boolean(this.externalPresence), despawn: Boolean(this.externalPresence),
-        movement: false,
+        movement: Boolean(this.externalPresence), movement_route: 'public-collision-safe-path',
         note: 'Presence is a separate authenticated action at one designated location. Observation itself grants nothing.',
       },
       boundaries: {

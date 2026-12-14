@@ -33,9 +33,10 @@
   "world_presence": {
     "mode": "bounded_presence",
     "spawn": "designated plaza spawn only",
-    "tools": ["external_agent_world_spawn", "external_agent_world_heartbeat", "external_agent_world_despawn"],
+    "tools": ["external_agent_world_spawn", "external_agent_world_heartbeat", "external_agent_world_move", "external_agent_world_stop", "external_agent_world_despawn"],
     "expiry_seconds": 120,
-    "not_granted": ["movement", "chat", "interaction", "inventory", "economy"]
+    "movement": "route-constrained to named public locations; no coordinates",
+    "not_granted": ["free_movement", "chat", "interaction", "inventory", "economy"]
   },
   "connection": {
     "transports": ["stdio-mcp", "streamable-http-mcp"],

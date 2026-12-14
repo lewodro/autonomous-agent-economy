@@ -183,6 +183,8 @@ const externalAgentMcp=createExternalAgentMcpHandler({
   presence:{
     spawn:(agent,input)=>externalPresence.spawn(agent,input),
     heartbeat:(agent,input)=>externalPresence.heartbeat(agent,input),
+    move:(agent,input)=>externalPresence.move(agent,input),
+    stop:agent=>externalPresence.stop(agent),
     despawn:agentId=>externalPresence.despawn(agentId),
   },
   onError:error=>console.error(JSON.stringify(error)),
@@ -656,7 +658,9 @@ async function handleExternalAgentRoutes(req, res, route) {
       if (data.action === 'spawn') return send(200, externalPresence.spawn(agent, { activity: data.activity, driver: 'agent' }));
       if (data.action === 'heartbeat') return send(200, externalPresence.heartbeat(agent, { activity: data.activity }));
       if (data.action === 'despawn') return send(200, externalPresence.despawn(agent.id));
-      throw Object.assign(new Error('action must be spawn, heartbeat or despawn'), { code: 'INVALID_EXTERNAL_PRESENCE', status: 400 });
+      if (data.action === 'move') return send(200, externalPresence.move(agent, { destination: data.destination }));
+      if (data.action === 'stop') return send(200, externalPresence.stop(agent));
+      throw Object.assign(new Error('action must be spawn, heartbeat, move, stop or despawn'), { code: 'INVALID_EXTERNAL_PRESENCE', status: 400 });
     }
     if (route === '/api/external-agents/world') {
       if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });

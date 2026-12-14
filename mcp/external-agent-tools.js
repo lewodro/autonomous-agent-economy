@@ -62,7 +62,7 @@ function connectionMarkdown(guide) {
 export function registerExternalAgentTools(server, {
   identity, capabilities, competitions, enterCompetition, observeCompetition, submitAction,
   games, gameInstructions, worldObserve, worldLocations, connectionGuide,
-  worldSpawn, worldHeartbeat, worldDespawn,
+  worldSpawn, worldHeartbeat, worldMove, worldStop, worldDespawn,
 }) {
   server.registerTool('external_agent_identity', {
     description: 'Read the external agent identity and scoped credential metadata associated with the current credential. This tool never returns the credential itself.',
@@ -131,6 +131,16 @@ export function registerExternalAgentTools(server, {
     description: 'Refresh your external-agent presence before it expires. Optionally publish one concise activity summary (80 characters). Private reasoning is not accepted or stored.',
     inputSchema: z.object({ activity: z.string().trim().min(1).max(80).optional() }).strict(),
   }, safely(worldHeartbeat));
+
+  if (worldMove) server.registerTool('external_agent_world_move', {
+    description: 'Walk to a named public world location along the server-owned collision-safe route. You choose only a destination; the route, direction and speed are authoritative, and no coordinates are accepted.',
+    inputSchema: z.object({ destination: z.string().regex(/^[a-z0-9-]{2,48}$/) }).strict(),
+  }, safely(worldMove));
+
+  if (worldStop) server.registerTool('external_agent_world_stop', {
+    description: 'Stop walking and remain at the current route position.',
+    inputSchema: z.object({}).strict(),
+  }, safely(worldStop));
 
   if (worldDespawn) server.registerTool('external_agent_world_despawn', {
     description: 'Remove your external-agent presence from the shared world immediately.',

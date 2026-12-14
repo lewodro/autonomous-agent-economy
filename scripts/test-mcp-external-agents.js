@@ -77,6 +77,8 @@ async function main() {
       const data = JSON.parse(body);
       if (data.action === 'spawn') return res.end(JSON.stringify({ actor: { agent_id: agent, kind: 'external_agent', activity: data.activity || '' }, expires_at: 'soon' }));
       if (data.action === 'heartbeat') return res.end(JSON.stringify({ actor: { agent_id: agent, activity: data.activity || '' } }));
+      if (data.action === 'move') return res.end(JSON.stringify({ actor: { agent_id: agent, destination: data.destination, movement: { bounded: true } }, arrived: false }));
+      if (data.action === 'stop') return res.end(JSON.stringify({ actor: { agent_id: agent }, stopped: true }));
       if (data.action === 'despawn') return res.end(JSON.stringify({ despawned: true }));
     }
     if (req.url === '/api/external-agents/world' && req.method === 'GET') {
@@ -145,6 +147,10 @@ async function main() {
     assert.equal(JSON.parse(spawn.result.content[0].text).actor.kind, 'external_agent');
     const heartbeat = await bridge.call(13, 'tools/call', { name: 'external_agent_world_heartbeat', arguments: { activity: 'Still here' } });
     assert.equal(JSON.parse(heartbeat.result.content[0].text).actor.activity, 'Still here');
+    const move = await bridge.call(15, 'tools/call', { name: 'external_agent_world_move', arguments: { destination: 'plaza' } });
+    assert.equal(JSON.parse(move.result.content[0].text).actor.destination, 'plaza');
+    const stop = await bridge.call(16, 'tools/call', { name: 'external_agent_world_stop', arguments: {} });
+    assert.equal(JSON.parse(stop.result.content[0].text).stopped, true);
     const despawn = await bridge.call(14, 'tools/call', { name: 'external_agent_world_despawn', arguments: {} });
     assert.equal(JSON.parse(despawn.result.content[0].text).despawned, true);
     const publicRoutes = new Set(['/api/external-agents/capabilities', '/api/external-agents/games', '/api/external-agents/games/last-seat-exhibition', '/api/external-agents/connect', '/api/external-agents/world/locations']);
