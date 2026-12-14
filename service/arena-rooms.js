@@ -15,8 +15,8 @@ const fresh = () => configureRun({ seed: randomInt(1, 4294967296), rounds:64 });
 const completionTime = ({run,match}) => run.state.events.find(event=>event.type==='GAME_FINISHED'&&event.data.matchId===match.id)?.time||'';
 /** Bounded, free-to-watch simulations. Never calls the Rust/funded/wallet runtimes. */
 export class ArenaRoomPool {
-  constructor(directory, { stageMs=1000, restMs=2500, retryMs=500, agentOverride=null, onMatch=null, collection=null }={}) {
-    this.directory=directory;this.stageMs=stageMs;this.restMs=restMs;this.retryMs=retryMs;this.agentOverride=agentOverride;this.onMatch=onMatch;this.collection=collection;this.rooms=new Map();this.recentFinishes=new Map();this.closed=false;this.waiters=new Set();this.tasks=new Set();
+  constructor(directory, { stageMs=1000, restMs=2500, retryMs=500, storageRecoveryMs=30_000, agentOverride=null, onMatch=null, collection=null }={}) {
+    this.directory=directory;this.stageMs=stageMs;this.restMs=restMs;this.retryMs=retryMs;this.storageRecoveryMs=Math.max(100,Number(storageRecoveryMs)||30_000);this.agentOverride=agentOverride;this.onMatch=onMatch;this.collection=collection;this.rooms=new Map();this.recentFinishes=new Map();this.closed=false;this.waiters=new Set();this.tasks=new Set();
   }
   async restore() {
     await mkdir(this.directory,{recursive:true});
@@ -126,7 +126,7 @@ export class ArenaRoomPool {
     // A settled run that keeps failing at settlement would otherwise take the
     // room down until a manual deploy. Rotate it once per process into the
     // bounded `previous` history and start a clean run.
-    if(room.status==='failed'&&room.phase==='settle'&&!room.rotatedAfterFailure){
+    if(room.status==='failed'&&room.phase==='settle'&&room.lastError?.type!=='StorageError'&&!room.rotatedAfterFailure){
       room.rotatedAfterFailure=true;
       const previousRunId=room.saved.runId;
       room.saved={...room.saved,runId:randomUUID(),state:fresh(),previous:[{runId:previousRunId,state:room.saved.state},...room.saved.previous].slice(0,3)};
@@ -166,11 +166,16 @@ export class ArenaRoomPool {
       try{await this.step(id);failures=0;}
       catch(error){
         failures++;
-        const retrying=failures<=MAX_STEP_RETRIES;
+        // A database interruption must not permanently strand every room.
+        // Keep non-storage failures bounded, but probe storage again at a slow
+        // interval while preserving the last committed checkpoint.
+        const storageFailure=error?.name==='StorageError';
+        const retrying=failures<=MAX_STEP_RETRIES || storageFailure;
         const code=typeof error?.code==='string'&&/^[A-Z0-9_]{1,64}$/.test(error.code)?error.code:undefined;
         console.error(JSON.stringify({event:'arena_room_failed',roomId:id,attempt:failures,retrying,errorType:error instanceof Error?error.name:'UnknownError',...(code?{code}:{})}));
         if(!retrying)break;
-        await this.delay(Math.min(5000,this.retryMs*2**(failures-1)));
+        await this.delay(failures<=MAX_STEP_RETRIES
+          ?Math.min(5000,this.retryMs*2**(failures-1)):this.storageRecoveryMs);
         continue;
       }
       if(!this.closed)await this.delay(this.restMs);

@@ -64,6 +64,29 @@ terminates the server's database connections mid-run and verifies recovery.
 Failed-run rotation is **not** a fix for `ECONNREFUSED`; it only unsticks a room
 whose settlement failed for a non-connectivity reason.
 
+### December 14 read-only audit
+
+The live service was still running commit `506df5e` from the public-beta
+release, not the later main branch. Its one web instance was `1c-2g`; the
+PostgreSQL 18 instance was `0.1c-256mb` with 5 GB storage and no Render
+connection pooler. `/api/health` returned HTTP 200 but reported all four
+Arena rooms degraded. The research scheduler had not completed a round since
+December 11; the quote monitor was logging a failure about every 20 seconds.
+The spending ledger reported a $2 daily and $20 total limit with no pending
+reservation. The database dashboard said Available; its connection and
+transaction charts had no data for the selected 12-hour range. These
+observations do not establish the original cause of connection refusal.
+
+The current main branch uses one bounded pool, whereas the live `506df5e`
+commit still creates independent document pools. A later release must be
+verified as a whole before deployment. Once the storage-recovery correction
+is integrated, Arena rooms continue probing after a storage error at a slow
+interval while remaining degraded until a checkpoint succeeds. Research,
+social and paper-perpetual document stores may retry later writes after a
+failed attempt; the failed caller still receives the error and revision checks
+still prevent an older writer from replacing a newer row. Do not manually
+reset an Arena room or database document to clear this condition.
+
 ## Where to look
 
 1. Render dashboard → the `lastseat` web service → **Logs**. Filter for:

@@ -151,7 +151,7 @@ const gameplayStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(
 const gameplayProfile=new GameplayProfile(gameplayStore);
 const progressStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'gameplay-progress',fileName:'gameplay-progress.json'});
 const gameplayProgress=new GameplayProgress(progressStore);
-const socialStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'social',fileName:'social.json'});
+const socialStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'social',fileName:'social.json',continueAfterWriteFailure:true});
 const socialWorld=new SocialWorld(socialStore);
 const eventsStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'world-events',fileName:'world-events.json'});
 const worldEvents=new WorldEvents(eventsStore);
@@ -215,9 +215,9 @@ const treasury=new TreasuryLedger(treasuryStore,{
   network:process.env.SOLANA_NETWORK||null,
   payoutsEnabled:process.env.WORLD_SOL_PAYOUTS_ENABLED==='1',
 });
-const marketResearchStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'market-research',fileName:'market-research.json'});
+const marketResearchStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'market-research',fileName:'market-research.json',continueAfterWriteFailure:true});
 const marketSpendStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'market-inference-spend',fileName:'market-inference-spend.json'});
-const perpPaperStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'perp-paper',fileName:'perp-paper.json'});
+const perpPaperStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'perp-paper',fileName:'perp-paper.json',continueAfterWriteFailure:true});
 const perpPaper=new PerpPaperLedger({store:perpPaperStore,enabled:process.env.MARKET_PERP_PAPER_ENABLED==='1'});
 const marketDataClient=new JupiterMarketDataClient({apiKey:process.env.JUPITER_PREDICTION_API_KEY||''});
 const marketResearch=new MarketResearchService({
