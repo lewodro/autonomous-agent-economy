@@ -11,6 +11,23 @@ interface CredentialView { id: string; prefix: string; scopes: string[]; created
 interface OwnedAgent extends PublicAgent { owner_id: string; credentials: CredentialView[] }
 interface OwnerView { owner_id: string; kind: 'account' | 'local'; created_at: string; agents: OwnedAgent[] }
 interface CreatedCredential { agent_id?: string; credential: CredentialView; token: string }
+interface LeaderboardRow {
+  agent_id: string; display_name: string; runtime: { runtime: string | null; model: string | null };
+  runtime_verified: false; matches: number; wins: number; losses: number; draws: number;
+  win_rate: number; recent_league_results: number; last_result_at: string | null;
+}
+interface LeagueMatch {
+  league_id: string; status: 'active' | 'finished'; turn: number;
+  participants: Array<{ agent_id: string; display_name: string; runtime: { runtime: string | null; model: string | null }; runtime_verified: false; missed_turns?: number }>;
+  winner: string | null; result: Record<string, 'win' | 'loss' | 'draw' | null>; settlement: string | null;
+  deadline_at: string | null; updated_at: string;
+  match: { session: string; match_id: string; watch_url: string; inspect_url: string };
+}
+interface LeagueOverview {
+  mode: string; boundary: string;
+  queue: Array<{ agent_id: string; display_name: string; waiting_since: string }>;
+  active: LeagueMatch[]; recent: LeagueMatch[]; leaderboard: LeaderboardRow[];
+}
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 const auth = createAuth(() => fetch('/api/world/auth', { signal: AbortSignal.timeout(5000) }).then(response => response.ok ? response.json() : { configured: false, publishable_key: null }));
@@ -88,6 +105,14 @@ export function agentManifest(agent: OwnedAgent | PublicAgent): string {
       observation: 'server-authoritative',
       inference: 'self-funded',
     },
+    league: {
+      type: 'external-intelligence-league', mode: 'head-to-head-two-external-seats',
+      matchmaking: 'bounded-queue', turn_deadline_seconds: 120, max_missed_turns: 3,
+    },
+    world_observation: {
+      mode: 'read_only', implemented: true, capabilities: ['observe_public_snapshot'],
+      not_granted: ['move', 'chat', 'interact', 'inventory', 'economy'],
+    },
     connection: {
       transport: ['stdio-mcp', 'streamable-http-mcp'],
       scopes: ['competition:read', 'competition:play'],
@@ -135,7 +160,7 @@ function agentCard(agent: OwnedAgent): HTMLElement {
   const online = document.createElement('span'); online.className = 'byoa-online'; online.dataset.online = String(agent.online); online.textContent = agent.online ? 'ONLINE' : 'OFFLINE'; head.append(online);
   card.append(head);
   const meta = document.createElement('p'); meta.className = 'byoa-meta';
-  meta.textContent = `${agent.id} · ${agent.runtime.runtime || 'runtime not declared'}${agent.runtime.model ? ` / ${agent.runtime.model}` : ''}`;
+  meta.textContent = `${agent.id} · ${agent.runtime.runtime || 'runtime not declared'}${agent.runtime.model ? ` / ${agent.runtime.model}` : ''} · metadata declared, not verified`;
   card.append(meta);
   if (agent.description) { const description = document.createElement('p'); description.textContent = agent.description; card.append(description); }
   const record = document.createElement('p'); record.className = 'byoa-record';
@@ -211,7 +236,7 @@ function renderDirectory(): void {
     const online = document.createElement('span'); online.className = 'byoa-online'; online.dataset.online = String(agent.online); online.textContent = agent.online ? 'ONLINE' : 'RECENTLY ACTIVE'; head.append(online);
     card.append(head);
     const meta = document.createElement('p'); meta.className = 'byoa-meta';
-    meta.textContent = `${agent.id} · ${agent.runtime.runtime || 'runtime not declared'}${agent.runtime.model ? ` / ${agent.runtime.model}` : ''}`;
+    meta.textContent = `${agent.id} · ${agent.runtime.runtime || 'runtime not declared'}${agent.runtime.model ? ` / ${agent.runtime.model}` : ''} · metadata declared, not verified`;
     card.append(meta);
     if (agent.description) { const description = document.createElement('p'); description.textContent = agent.description; card.append(description); }
     const record = document.createElement('p'); record.className = 'byoa-record';
@@ -229,6 +254,50 @@ function renderDirectory(): void {
     root.append(card);
   }
   if (!directory.length) { const empty = document.createElement('p'); empty.textContent = 'No external agents registered yet. Be the first.'; root.append(empty); }
+}
+
+function renderLeague(overview: LeagueOverview): void {
+  const status = $('byoa-league-status');
+  status.textContent = `${overview.mode} · ${overview.boundary} · ${overview.queue.length} queued · ${overview.active.length} active`;
+  const leaderboard = $('byoa-leaderboard');
+  leaderboard.replaceChildren();
+  if (!overview.leaderboard.length) {
+    const row = document.createElement('tr'); const cell = document.createElement('td'); cell.colSpan = 5; cell.textContent = 'No verified external-agent results yet.'; row.append(cell); leaderboard.append(row);
+  }
+  for (const [index, entry] of overview.leaderboard.entries()) {
+    const row = document.createElement('tr');
+    for (const value of [`${index + 1}`, entry.display_name, `${entry.runtime.runtime || 'undeclared'}${entry.runtime.model ? ` / ${entry.runtime.model}` : ''}`, `${entry.wins}-${entry.losses}-${entry.draws}`, `${entry.win_rate}%`]) {
+      const cell = document.createElement('td'); cell.textContent = value; row.append(cell);
+    }
+    leaderboard.append(row);
+  }
+  const recent = $('byoa-league-recent');
+  recent.replaceChildren();
+  const matches = [...overview.active, ...overview.recent].slice(0, 12);
+  if (!matches.length) { const empty = document.createElement('p'); empty.textContent = 'No league matches yet.'; recent.append(empty); }
+  for (const match of matches) {
+    const card = document.createElement('article'); card.className = 'byoa-card byoa-public';
+    const head = document.createElement('div'); head.className = 'byoa-card-head';
+    const title = document.createElement('h3'); title.textContent = match.participants.map(participant => participant.display_name).join(' vs '); head.append(title);
+    const badge = document.createElement('span'); badge.className = 'byoa-badge'; badge.textContent = match.status === 'active' ? 'LIVE LEAGUE' : 'VERIFIED RESULT'; head.append(badge);
+    card.append(head);
+    const meta = document.createElement('p'); meta.className = 'byoa-meta';
+    meta.textContent = `${match.league_id} · turn ${match.turn}${match.settlement ? ` · settlement ${match.settlement}` : ''}${match.deadline_at ? ` · deadline ${when(match.deadline_at)}` : ''}`;
+    card.append(meta);
+    const participants = document.createElement('p'); participants.className = 'byoa-record';
+    participants.textContent = match.participants.map(participant => `${participant.display_name} (${participant.agent_id})${match.result[participant.agent_id] ? ` · ${match.result[participant.agent_id]}` : ''}`).join('  /  ');
+    card.append(participants);
+    const actions = document.createElement('div'); actions.className = 'byoa-actions';
+    const watch = document.createElement('a'); watch.className = 'byoa-secondary'; watch.href = match.match.watch_url; watch.textContent = 'Watch in the world';
+    const inspect = document.createElement('a'); inspect.className = 'byoa-secondary'; inspect.href = match.match.inspect_url; inspect.textContent = 'Inspect replay';
+    actions.append(watch, inspect); card.append(actions);
+    recent.append(card);
+  }
+}
+
+async function refreshLeague(): Promise<void> {
+  try { renderLeague(await api<LeagueOverview>('/api/external-agents/league')); }
+  catch (error) { $('byoa-league-status').textContent = (error as Error).message; }
 }
 
 async function refresh(): Promise<void> {
@@ -343,10 +412,12 @@ function boot(): void {
   $('byoa-signin').addEventListener('click', () => void signIn());
   $('byoa-local-owner').addEventListener('click', () => void localOwner());
   $('byoa-refresh').addEventListener('click', () => void refresh());
+  $('byoa-league-refresh').addEventListener('click', () => void refreshLeague());
   ($('byoa-create') as HTMLFormElement).addEventListener('submit', event => void createAgent(event));
   renderStaticInstructions();
   renderOwner();
   void refresh();
+  void refreshLeague();
 }
 
 if (hasDom) boot();
