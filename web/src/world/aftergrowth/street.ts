@@ -2,13 +2,13 @@ import * as T from 'three';
 import { undergrowth } from './undergrowth.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MAP, PATHS, WALLS, ROCKS, BUSHES, TREES, treeTrunkRect,
-  PLAZA_LAMPS, PLAZA_PLANTERS, PLAZA_TROPHIES, PLAZA_URNS } from '../map.js';
+  PLAZA_PLANTERS, PLAZA_TROPHIES, PLAZA_URNS } from '../map.js';
 import { WORLD_UNITS_PER_METER as M } from '../scale.js';
 import { wrecks, plazaTrees, type Instance } from './navigation.js';
 
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createPavement } from './pavement.js';
-import { parks, benches, picnic, shrubs, parkTrees, buses, shelters, haulers, bikes, coupes,
+import { lamps, parks, benches, picnic, shrubs, parkTrees, buses, shelters, haulers, bikes, coupes,
   waste, chargers, surfaceHeight } from './district.js';
 
 const base='/assets/aftergrowth/';
@@ -109,7 +109,7 @@ function plaza(scene:T.Scene){
     list.push(new T.Matrix4().makeScale(w,h,d).setPosition(x,y,z));
     inventory.set(m,list);
   }
-  for(const {x,y} of PLAZA_LAMPS){
+  for(const {x,y} of lamps){
     part(iron,x/M,2.5,y/M,.13,5,.13);
     part(iron,x/M,.53,y/M,.29,1.06,.29);
     part(iron,x/M+.44,4.9,y/M,1.2,.21,.34);

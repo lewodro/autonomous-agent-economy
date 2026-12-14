@@ -1,4 +1,4 @@
-import { BUILDINGS, PLAZA_BENCHES } from '../map.js';
+import { BUILDINGS, PLAZA_BENCHES, PLAZA_LAMPS } from '../map.js';
 import { WORLD_UNITS_PER_METER as M } from '../scale.js';
 import { SCENIC_OBSTACLES } from '../scenery.js';
 import type { Instance } from './navigation.js';
@@ -24,9 +24,12 @@ export const parks:Strip[]=[
   [71,-8,16,12],[112,8,19,13],[95,75,19,12],[-37,46.5,12,10],
   [17,-10,12,14],[124,55,18,11]
 ];
+// Set the Research House streetlight beside the entrance path. The overhead
+// view still uses the original lamp position and sprite footprint.
+export const lamps=PLAZA_LAMPS.map(p=>p.x===820&&p.y===354?{x:858,y:366}:p);
+export const scenicSeats=[SCENIC_OBSTACLES[17]!,SCENIC_OBSTACLES[20]!];
 export const benches:Instance[]=PLAZA_BENCHES.map(b=>[b.x/M,b.y/M,2.42,b.facing==='left'?-Math.PI/2:Math.PI/2]);
-for(const i of [17,20]){
-  const r=SCENIC_OBSTACLES[i]!;
+for(const r of scenicSeats){
   benches.push([(r.x+r.width/2)/M,(r.y+r.height/2)/M,r.width/M,0]);
 }
 export const picnic:Instance[]=[],parkTrees:Instance[]=[],shrubs:Instance[]=[];
