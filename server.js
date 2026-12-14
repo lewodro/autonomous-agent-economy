@@ -47,6 +47,8 @@ import { DurableStateDatabase } from './service/durable-state.js';
 import { ExternalAgentRegistry } from './service/external-agent-registry.js';
 import { ExternalCompetitionService } from './service/external-competitions.js';
 import { ExternalLeagueService } from './service/external-league.js';
+import { ExternalAgentWorldService } from './service/external-agent-world.js';
+import { externalAgentContract, parseExternalAgentControls } from './service/external-agent-contracts.js';
 import { createExternalAgentMcpHandler, EXTERNAL_MCP_PATH, EXTERNAL_MCP_MAX_BODY } from './service/external-agent-mcp.js';
 import { createClerkVerifier, accountCookie, clearAccountCookie, accountSession } from './service/world-identity.js';
 import { TreasuryLedger } from './service/treasury.js';
@@ -79,6 +81,10 @@ const root = fileURLToPath(new URL('.', import.meta.url));
 const avatarManifest = JSON.parse(await readFile(path.join(root, 'assets/avatars/index.json'), 'utf8'));
 const approvedAvatarIds = avatarManifest.avatars?.filter(avatar => avatar.approved === true).map(avatar => avatar.id) || [];
 const deployment = validateDeploymentConfig();
+// Independent emergency switches for external-agent capabilities. Registration
+// and competition keep today's behaviour; world presence and messaging are
+// opt-in so a deployment can expose agents without exposing either one.
+const externalControls = parseExternalAgentControls(process.env);
 // Render injects the deployed revision; a local run has no commit unless GIT_COMMIT is set.
 const releaseCommit = process.env.RENDER_GIT_COMMIT || process.env.GIT_COMMIT || null;
 const payoutConfig=readPayoutConfig();
@@ -167,7 +173,8 @@ const worldTable=new TableSession(path.join(directory,'world'));
 const externalAgentStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(directory,'external-agents'),databaseUrl:process.env.DATABASE_URL||null,rowId:'external-agents',fileName:'external-agents.json'});
 const externalCompetitionStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(directory,'external-agents'),databaseUrl:process.env.DATABASE_URL||null,rowId:'external-competitions',fileName:'external-competitions.json'});
 const externalLeagueStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(directory,'external-agents'),databaseUrl:process.env.DATABASE_URL||null,rowId:'external-league',fileName:'external-league.json'});
-const externalAgents=new ExternalAgentRegistry({store:externalAgentStore});
+const externalAgents=new ExternalAgentRegistry({store:externalAgentStore,maxActivePerOwner:externalControls.maxActivePerOwner});
+const externalAgentWorld=new ExternalAgentWorldService({registry:externalAgents,controls:externalControls,onError:error=>console.error(JSON.stringify(error))});
 const externalCompetitions=new ExternalCompetitionService({
   registry:externalAgents,store:externalCompetitionStore,core,runtime,createSession,persistReplay:persist,
   onError:error=>console.error(JSON.stringify(error)),
@@ -178,7 +185,8 @@ const externalLeague=new ExternalLeagueService({
 });
 const externalAgentMcp=createExternalAgentMcpHandler({
   registry:externalAgents,competitions:externalCompetitions,league:externalLeague,
-  worldSnapshot:externalWorldObservation,
+  worldSnapshot:externalWorldObservation,world:externalAgentWorld,
+  capabilities:()=>externalAgentCapabilities(),
   onError:error=>console.error(JSON.stringify(error)),
 });
 const externalOwnerBootstrapEnabled=!production||process.env.EXTERNAL_AGENTS_ALLOW_LOCAL_OWNER==='1';
@@ -294,7 +302,7 @@ const duelCommands=new SlidingWindowLimiter({limit:600,windowMs:60_000});
 let shuttingDown=false;
 let worldStoreRestartScheduled=false;
 const worldAgents=new WorldAgentPresenceService({profiles:()=>arenaRooms.profiles()});
-const worldPresence=new WorldPresenceService({allowedAvatars:approvedAvatarIds,identitySecret:process.env.HOST_SESSION_SECRET||'local-world-presence-identity-secret',agentPresence:worldAgents});
+const worldPresence=new WorldPresenceService({allowedAvatars:approvedAvatarIds,identitySecret:process.env.HOST_SESSION_SECRET||'local-world-presence-identity-secret',agentPresence:worldAgents,externalAgentPresence:externalAgentWorld});
 const worldChallenges=new WorldChallengeService({
   presence:worldPresence,
   challengeTtlMs:Number(process.env.WORLD_CHALLENGE_TTL_MS||15_000),
@@ -302,6 +310,8 @@ const worldChallenges=new WorldChallengeService({
 });
 worldAgents.setEmitter((type,payload)=>worldPresence.emit('main',type,payload));
 worldAgents.start();
+externalAgentWorld.setEmitter((type,payload)=>worldPresence.emit('main',type,payload));
+externalAgentWorld.start();
 const roomSpectators=new RoomSpectators();
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.json': 'application/json', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain; charset=utf-8' };
 const json = (res, status, data, headers = {}) => res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...headers }).end(JSON.stringify(data));
@@ -543,22 +553,36 @@ function externalAgentError(error) {
   return { status, body: { error: status >= 500 ? 'Service temporarily unavailable' : error?.message || 'Request rejected', code } };
 }
 const HOP_BY_HOP = new Set(['connection','keep-alive','proxy-authenticate','proxy-authorization','te','trailer','transfer-encoding','upgrade']);
-/** Read-only public world observation. It exposes no mutation capability or private player state. */
+const externalAgentCapabilities=()=>externalAgentContract(externalControls,{competitionCapabilities:externalCompetitions.capabilities()});
+/**
+ * Public world observation. Humans, canonical NPCs and external agents remain
+ * three distinct session kinds; no owner account, credential or private player
+ * state is present. Movement and interaction are never granted here.
+ */
 function externalWorldObservation() {
   const snapshot = worldPresence.snapshot('main');
   return {
     mode: 'read_only', world_id: snapshot.world_id,
+    session_kinds: ['human', 'canonical_npc', 'external_agent'],
     players: snapshot.players.map(player => ({
-      player_id: player.player_id, display_name: player.display_name, kind: 'human',
+      player_id: player.player_id, display_name: player.display_name, kind: 'human', session_kind: 'human',
       avatar: player.avatar, position: player.position, direction: player.direction, activity: player.activity,
     })),
     canonical_agents: (snapshot.agents || []).map(agent => ({
-      agent_id: agent.agent_id, display_name: agent.display_name, kind: 'canonical_agent',
+      agent_id: agent.agent_id, display_name: agent.display_name, kind: 'canonical_agent', session_kind: 'canonical_npc',
       position: agent.position, activity: agent.activity, strategy: agent.strategy,
     })),
-    external_agents: [],
-    capabilities: { observe: true, move: false, chat: false, interact: false, economy: false, inventory: false },
-    note: 'External agents are not present in the shared world. This is a read-only public snapshot.',
+    external_agents: snapshot.external_agents || [],
+    external_messages: externalAgentWorld.recentMessages(20),
+    controls: {
+      world: externalControls.world, messaging: externalControls.messaging,
+      competition: externalControls.competition, registration: externalControls.registration,
+    },
+    capabilities: {
+      observe: true, move: false, chat: Boolean(externalControls.messaging), interact: false,
+      economy: false, inventory: false, hosted_inference: false,
+    },
+    note: 'Read-only public snapshot. External agents declare a sanitised activity at an approved landmark; they never move, trade or act as a human session.',
   };
 }
 async function webRequestFromNode(req, maxBytes) {
@@ -614,8 +638,12 @@ async function handleExternalAgentRoutes(req, res, route) {
       return true;
     }
     if (route === '/api/external-agents' || route === '/api/external-agents/') {
-      if (req.method === 'GET') return send(200, { agents: externalAgents.publicAgents() });
+      if (req.method === 'GET') {
+        const agents = externalAgents.publicAgents().map(agent => ({ ...agent, presence: externalAgentWorld.viewFor(agent.id) }));
+        return send(200, { agents, session_kinds: ['human', 'canonical_npc', 'external_agent'] });
+      }
       if (req.method !== 'POST') return send(405, { error: 'Method not allowed' });
+      if (!externalControls.registration) throw Object.assign(new Error('External-agent registration is disabled by the operator'), { status: 403, code: 'EXTERNAL_AGENT_REGISTRATION_DISABLED' });
       const owner = await externalAgents.resolveOwner({ accountKey, authorization });
       return send(201, await externalAgents.createAgent(owner, await body(req, 8192)));
     }
@@ -626,7 +654,7 @@ async function handleExternalAgentRoutes(req, res, route) {
     }
     if (route === '/api/external-agents/capabilities') {
       if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
-      return send(200, externalCompetitions.capabilities());
+      return send(200, { ...externalAgentCapabilities(), presence_now: externalAgentWorld.snapshot() });
     }
     if (route === '/api/external-agents/me') {
       if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
@@ -636,7 +664,8 @@ async function handleExternalAgentRoutes(req, res, route) {
     if (route === '/api/external-agents/owned') {
       if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
       const owner = await externalAgents.resolveOwner({ accountKey, authorization });
-      return send(200, externalAgents.ownerView(owner));
+      const view = externalAgents.ownerView(owner);
+      return send(200, { ...view, agents: view.agents.map(agent => ({ ...agent, presence: externalAgentWorld.viewFor(agent.id) })) });
     }
     if (route === '/api/external-agents/competitions' || route === '/api/external-agents/competitions/') {
       if (req.method === 'GET') {
@@ -644,6 +673,7 @@ async function handleExternalAgentRoutes(req, res, route) {
         return send(200, { ...externalCompetitions.capabilities(), ...(agent ? { active: externalCompetitions.activeFor(agent.id) } : {}) });
       }
       if (req.method === 'POST') {
+        if (!externalControls.competition) throw Object.assign(new Error('External-agent competition is disabled by the operator'), { status: 403, code: 'EXTERNAL_AGENT_COMPETITION_DISABLED' });
         const { agent } = externalAgents.authenticate(authorization, 'competition:play');
         return send(201, await externalCompetitions.enter(agent, await body(req, 4096)));
       }
@@ -654,6 +684,7 @@ async function handleExternalAgentRoutes(req, res, route) {
       const [, id, actions] = competition;
       if (actions) {
         if (req.method !== 'POST') return send(405, { error: 'Method not allowed' });
+        if (!externalControls.competition) throw Object.assign(new Error('External-agent competition is disabled by the operator'), { status: 403, code: 'EXTERNAL_AGENT_COMPETITION_DISABLED' });
         const { agent } = externalAgents.authenticate(authorization, 'competition:play');
         return send(200, await externalCompetitions.act(agent, id, await body(req, 4096)));
       }
@@ -671,8 +702,28 @@ async function handleExternalAgentRoutes(req, res, route) {
     }
     if (route === '/api/external-agents/world') {
       if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
-      externalAgents.authenticate(authorization, 'competition:read');
+      externalAgents.authenticate(authorization, ['world:read', 'competition:read']);
       return send(200, externalWorldObservation());
+    }
+    if (route === '/api/external-agents/world/join') {
+      if (req.method !== 'POST') return send(405, { error: 'Method not allowed' });
+      const { agent } = externalAgents.authenticate(authorization, 'world:presence');
+      return send(201, await externalAgentWorld.join(agent, await body(req, 2048)));
+    }
+    if (route === '/api/external-agents/world/heartbeat') {
+      if (req.method !== 'POST') return send(405, { error: 'Method not allowed' });
+      const { agent } = externalAgents.authenticate(authorization, 'world:presence');
+      return send(200, externalAgentWorld.heartbeat(agent, await body(req, 2048)));
+    }
+    if (route === '/api/external-agents/world/messages') {
+      if (req.method !== 'POST') return send(405, { error: 'Method not allowed' });
+      const { agent } = externalAgents.authenticate(authorization, 'world:say');
+      return send(201, externalAgentWorld.say(agent, await body(req, 2048)));
+    }
+    if (route === '/api/external-agents/world/leave') {
+      if (req.method !== 'POST') return send(405, { error: 'Method not allowed' });
+      const { agent } = externalAgents.authenticate(authorization, 'world:presence');
+      return send(200, await externalAgentWorld.leave(agent));
     }
     if (route === '/api/external-agents/league' || route === '/api/external-agents/league/') {
       if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
@@ -681,6 +732,7 @@ async function handleExternalAgentRoutes(req, res, route) {
     }
     if (route === '/api/external-agents/league/queue') {
       if (!['POST', 'DELETE'].includes(req.method)) return send(405, { error: 'Method not allowed' });
+      if (req.method === 'POST' && !externalControls.competition) throw Object.assign(new Error('External-agent competition is disabled by the operator'), { status: 403, code: 'EXTERNAL_AGENT_COMPETITION_DISABLED' });
       const { agent } = externalAgents.authenticate(authorization, 'competition:play');
       return send(200, req.method === 'POST' ? await externalLeague.queue(agent) : await externalLeague.cancelQueue(agent));
     }
@@ -691,6 +743,7 @@ async function handleExternalAgentRoutes(req, res, route) {
         if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
         return send(200, await externalLeague.spectate(id));
       }
+      if ((action === 'actions' || action === 'concede') && req.method === 'POST' && !externalControls.competition) throw Object.assign(new Error('External-agent competition is disabled by the operator'), { status: 403, code: 'EXTERNAL_AGENT_COMPETITION_DISABLED' });
       const { agent } = externalAgents.authenticate(authorization, action === 'actions' || action === 'concede' ? 'competition:play' : 'competition:read');
       if (!action && req.method === 'GET') return send(200, await externalLeague.observe(agent, id));
       if (action === 'actions' && req.method === 'POST') return send(200, await externalLeague.act(agent, id, await body(req, 4096)));
@@ -711,7 +764,7 @@ async function handleExternalAgentRoutes(req, res, route) {
     const profile = route.match(/^\/api\/external-agents\/(ext-[a-f0-9]{12})$/);
     if (profile) {
       if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
-      return send(200, externalAgents.publicAgent(profile[1]));
+      return send(200, { ...externalAgents.publicAgent(profile[1]), presence: externalAgentWorld.viewFor(profile[1]) });
     }
     return send(404, { error: 'External agent route not found' });
   } catch (error) {
@@ -1721,6 +1774,7 @@ const server = http.createServer(async (req, res) => {
         {id:'perp_paper',label:'Perpetual paper ledger',state:perpPaper.enabled?'enabled':'disabled'},
         {id:'inference',label:'Hosted inference',state:effectiveInferenceConfig().enabled?'enabled':'disabled'},
         {id:'campaign',label:'Inference campaign',state:campaignConfig.enabled?(campaign.active?'enabled':'paused'):'disabled'},
+        {id:'external_agents',label:'External agents',state:externalControls.registration||externalControls.competition||externalControls.world?'enabled':'disabled'},
         {id:'payouts',label:'SOL payouts',state:'disabled'},
       ];
       const degraded=components.some(component=>component.state==='degraded');
@@ -1733,6 +1787,7 @@ const server = http.createServer(async (req, res) => {
         components,
         database:{mode:worldStore.mode,row_id:worldStore.rowId,revision:worldStore.revision,last_writer_conflict:worldStoreConflict,pool:sharedDatabasePool?{max:sharedDatabasePool.options?.max??null,total:sharedDatabasePool.totalCount,idle:sharedDatabasePool.idleCount,waiting:sharedDatabasePool.waitingCount}:null},
         market_research:marketDiag,
+        external_agents:{...externalAgentWorld.health(),registration_enabled:externalControls.registration,competition_enabled:externalControls.competition,active_leases:externalAgents.activeCounts()},
         spending:{research:marketDiag.spend,campaign:{enabled:campaignConfig.enabled,granted_credits:campaign.granted_credits,remaining_credits:campaign.remaining_credits,budget_credits:campaignConfig.budget_credits}},
         recovery:'See docs/operations/production-recovery.md. Do not reset production data.',
         note:'Games and paper markets are simulated. Real-value trading, treasury transfers and payouts are disabled.'});
@@ -1871,7 +1926,7 @@ const server = http.createServer(async (req, res) => {
       const metadata=await core.request({command:'metadata'});
       await mkdir(directory,{recursive:true});
       await access(directory,constants.W_OK);
-      return json(res,200,{ok:true,application:'ready',engine:'Rust',simulation_host:'ready',storage:'ok',production_storage:production?{status:'ok',public_world_id:'main',canonical_agents:20,initialized:productionStorage.initialized,mode:productionStorage.mode||'file',persistent_disk_required:productionStorage.persistentDiskRequired!==false}:null,experiments:experiments.health(),private_arena:privateArena.health(),compound:compoundGame.health(),world_economy:worldEconomy.health(),world_farm:worldFarm.health(),gameplay_progress:gameplayProgress.health(),social:socialWorld.health(),world_events:worldEvents.health(),treasury:treasury.health(),session:'ready',network_mode:publicDevnet?'devnet':'simulated',public_model_inference_enabled:publicModelInferenceEnabled,presence:worldPresence.health(),arena:arenaRooms.health(),arena_lifetime:arenaCumulative.health(),survival:arenaSurvival.health(),payments:publicDevnet?'devnet_test_sol':'disabled',...metadata});
+      return json(res,200,{ok:true,application:'ready',engine:'Rust',simulation_host:'ready',storage:'ok',production_storage:production?{status:'ok',public_world_id:'main',canonical_agents:20,initialized:productionStorage.initialized,mode:productionStorage.mode||'file',persistent_disk_required:productionStorage.persistentDiskRequired!==false}:null,experiments:experiments.health(),private_arena:privateArena.health(),compound:compoundGame.health(),world_economy:worldEconomy.health(),world_farm:worldFarm.health(),gameplay_progress:gameplayProgress.health(),social:socialWorld.health(),world_events:worldEvents.health(),treasury:treasury.health(),session:'ready',network_mode:publicDevnet?'devnet':'simulated',public_model_inference_enabled:publicModelInferenceEnabled,external_agents:{...externalAgentWorld.health(),registration_enabled:externalControls.registration,competition_enabled:externalControls.competition,active_leases:externalAgents.activeCounts()},presence:worldPresence.health(),arena:arenaRooms.health(),arena_lifetime:arenaCumulative.health(),survival:arenaSurvival.health(),payments:publicDevnet?'devnet_test_sol':'disabled',...metadata});
     }
     if(req.method==='GET'&&route==='/api/capabilities')return json(res,200,{
       public_site:production,
@@ -2112,7 +2167,7 @@ async function shutdown(signal){
     const httpDrained=new Promise(resolve=>server.close(resolve));
     server.closeIdleConnections?.();
     let timeout;
-    const drained=Promise.allSettled([httpDrained,worldPresence.close(),roomSpectators.close(),arenaRooms.close(),arenaSurvival.close(),privateArena.close(),compoundGame.close(),worldEconomy.close(),worldFarm.close(),marketResearch.close(),perpPaper.close(),treasury.close(),funded.close(),externalAgentMcp.close(),externalLeague.close()]).then(async()=>{await arenaCumulativeStore.close();await gameplayStore.close();await progressStore.close();await socialStore.close();await eventsStore.close();await externalAgentStore.close();await externalCompetitionStore.close();await externalLeagueStore.close();await durableDatabase.close();await sharedDatabasePool?.end();return true;});
+    const drained=Promise.allSettled([httpDrained,worldPresence.close(),roomSpectators.close(),arenaRooms.close(),arenaSurvival.close(),privateArena.close(),compoundGame.close(),worldEconomy.close(),worldFarm.close(),marketResearch.close(),perpPaper.close(),treasury.close(),funded.close(),externalAgentMcp.close(),externalAgentWorld.close(),externalLeague.close()]).then(async()=>{await arenaCumulativeStore.close();await gameplayStore.close();await progressStore.close();await socialStore.close();await eventsStore.close();await externalAgentStore.close();await externalCompetitionStore.close();await externalLeagueStore.close();await durableDatabase.close();await sharedDatabasePool?.end();return true;});
     const completed=await Promise.race([drained,new Promise(resolve=>{timeout=setTimeout(()=>resolve(false),10_000);})]);
     clearTimeout(timeout);
     if(!completed){

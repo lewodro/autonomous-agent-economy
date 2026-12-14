@@ -1,5 +1,13 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { PROFILES } from '../src/economy.js';
+import {
+  EXTERNAL_SCOPES,
+  EXTERNAL_SESSION_KIND,
+  publicOwner,
+  relationshipsFor,
+  resolveAppearance,
+  validateDeclaredAppearance,
+} from './external-agent-contracts.js';
 
 const OWNER_ID = /^own-[a-f0-9]{12}$/;
 const AGENT_ID = /^ext-[a-f0-9]{12}$/;
@@ -10,7 +18,8 @@ const AGENT_TOKEN = /^lsa_([a-f0-9]{12})_([A-Za-z0-9_-]{43})$/;
 const DISPLAY_NAME = /^[A-Za-z0-9][A-Za-z0-9 _.-]{1,27}$/;
 const RUNTIME_LABEL = /^[A-Za-z0-9][A-Za-z0-9 _./:+-]{0,39}$/;
 const MODEL_LABEL = /^[A-Za-z0-9][A-Za-z0-9 _./:+-]{0,79}$/;
-const SCOPES = new Set(['competition:read', 'competition:play']);
+const SCOPES = new Set(EXTERNAL_SCOPES);
+const ACTIVE_KINDS = new Set(['world', 'competition', 'league']);
 const RESERVED_NAMES = new Set([...PROFILES.map(([, name]) => name.toLowerCase()), 'last seat', 'system', 'npc', 'external agent']);
 
 function failure(code, message, status = 400) {
@@ -41,10 +50,14 @@ export function validateAgentProfile(input = {}) {
   const model = runtime?.model ?? null;
   if (runtimeName !== null && (typeof runtimeName !== 'string' || !RUNTIME_LABEL.test(runtimeName))) throw failure('INVALID_EXTERNAL_AGENT', 'runtime.runtime is invalid');
   if (model !== null && (typeof model !== 'string' || !MODEL_LABEL.test(model))) throw failure('INVALID_EXTERNAL_AGENT', 'runtime.model is invalid');
+  // Appearance is presentation only. It is validated against the same avatar
+  // layer catalog as human visitors and can never carry code or capability.
+  const appearance = validateDeclaredAppearance(input.appearance);
   return {
     display_name: displayName,
     description: typeof input.description === 'string' ? input.description.trim() : '',
     runtime: { runtime: runtimeName, model },
+    ...(appearance === undefined ? {} : { appearance }),
   };
 }
 
@@ -74,6 +87,7 @@ function validateState(saved, limits) {
   }
   for (const agent of agents) {
     if (!AGENT_ID.test(agent?.id || '') || !OWNER_ID.test(agent.owner_id || '') || !saved.owners[agent.owner_id] || !Array.isArray(agent.credentials) || !Array.isArray(agent.history)) throw new Error('Invalid external-agent identity record');
+    if (agent.active !== undefined && agent.active !== null && (!ACTIVE_KINDS.has(agent.active.kind) || typeof agent.active.expires_at !== 'string')) throw new Error('Invalid external-agent activity lease');
   }
   for (const credential of credentials) {
     if (!CREDENTIAL_ID.test(credential?.id || '') || !PREFIX.test(credential.prefix || '') || !saved.agents[credential.agent_id] || !/^[a-f0-9]{64}$/.test(credential.hash || '') || !Array.isArray(credential.scopes) || credential.scopes.some(scope => !SCOPES.has(scope))) throw new Error('Invalid external-agent credential record');
@@ -86,15 +100,26 @@ function validateState(saved, limits) {
  * It grants no wallet, treasury, operator, or world-mutation authority.
  */
 export class ExternalAgentRegistry {
-  constructor({ store, now = () => Date.now(), auditLimit = 2000, maxOwners = 200, maxAgents = 500, maxCredentials = 5000, maxCredentialsPerAgent = 8, maxAgentsPerOwner = 5, maxHistory = 50 } = {}) {
+  constructor({ store, now = () => Date.now(), auditLimit = 2000, maxOwners = 200, maxAgents = 500, maxCredentials = 5000, maxCredentialsPerAgent = 8, maxAgentsPerOwner = 5, maxActivePerOwner = 1, maxHistory = 50 } = {}) {
     if (!store || typeof store.load !== 'function' || typeof store.save !== 'function') throw new Error('External agents require a durable store');
     this.store = store; this.now = now;
     this.limits = { auditLimit, maxOwners, maxAgents, maxCredentials };
-    this.maxCredentialsPerAgent = maxCredentialsPerAgent; this.maxAgentsPerOwner = maxAgentsPerOwner; this.maxHistory = maxHistory;
+    this.maxCredentialsPerAgent = maxCredentialsPerAgent; this.maxAgentsPerOwner = maxAgentsPerOwner;
+    this.maxActivePerOwner = Math.max(1, Math.min(10, Number(maxActivePerOwner) || 1));
+    this.maxHistory = maxHistory;
     this.state = emptyState(); this.tail = Promise.resolve();
   }
 
-  async restore() { this.state = validateState(await this.store.load(), this.limits); return this.state; }
+  async restore() {
+    this.state = validateState(await this.store.load(), this.limits);
+    // Old checkpoints predate appearance and activity leases. Normalise in
+    // memory; the next mutation persists the new fields.
+    for (const agent of Object.values(this.state.agents)) {
+      if (agent.appearance === undefined) agent.appearance = null;
+      if (agent.active === undefined) agent.active = null;
+    }
+    return this.state;
+  }
 
   #mutate(operation) {
     const task = this.tail.then(async () => {
@@ -189,8 +214,8 @@ export class ExternalAgentRegistry {
       const at = iso(this.now());
       const agent = {
         id, owner_id: storedOwner.id, display_name: profile.display_name, description: profile.description, runtime: profile.runtime,
-        created_at: at, last_seen_at: null, credentials: [], history: [],
-        stats: { competitions: 0, wins: 0, losses: 0, draws: 0 },
+        appearance: profile.appearance ?? null, created_at: at, last_seen_at: null, active: null,
+        credentials: [], history: [], stats: { competitions: 0, wins: 0, losses: 0, draws: 0 },
       };
       draft.agents[id] = agent;
       storedOwner.agents.push(id);
@@ -229,6 +254,100 @@ export class ExternalAgentRegistry {
     });
   }
 
+  #expireLeases(draft) {
+    const now = this.now();
+    for (const agent of Object.values(draft.agents)) {
+      if (agent.active && Date.parse(agent.active.expires_at) <= now) {
+        this.#audit(draft, 'activity_expired', { agent_id: agent.id, owner_id: agent.owner_id, kind: agent.active.kind });
+        agent.active = null;
+      }
+    }
+  }
+
+  #leaseView(agent) {
+    const lease = agent.active;
+    if (!lease) return null;
+    return {
+      kind: lease.kind, owner_id: lease.owner_id, started_at: lease.started_at,
+      renewed_at: lease.renewed_at, expires_at: lease.expires_at,
+    };
+  }
+
+  /**
+   * One durable activity lease per owner (configurable). Presence, exhibition
+   * and league sessions all use the same lease, so one account cannot run a
+   * crowd of agents at once. A lease expires by itself if the runtime vanishes.
+   */
+  async acquireActive(agentId, kind, ttlMs) {
+    if (!ACTIVE_KINDS.has(kind)) throw failure('INVALID_EXTERNAL_AGENT', 'Activity kind is not approved');
+    const ttl = Math.max(5_000, Math.min(60 * 60_000, Number(ttlMs) || 60_000));
+    return this.#mutate(draft => {
+      this.#expireLeases(draft);
+      const agent = draft.agents[agentId];
+      if (!agent || !draft.owners[agent.owner_id]) throw unauthorized('External agent identity is unavailable');
+      const now = this.now(), at = iso(now), expires = iso(now + ttl);
+      if (agent.active) {
+        if (agent.active.kind !== kind) throw failure('EXTERNAL_AGENT_ALREADY_ACTIVE', 'This external agent already has an active session; leave it before starting another', 409);
+        agent.active.renewed_at = at;
+        agent.active.expires_at = expires;
+        return this.#leaseView(agent);
+      }
+      const activeForOwner = Object.values(draft.agents).filter(candidate => candidate.owner_id === agent.owner_id && candidate.active);
+      if (activeForOwner.length >= this.maxActivePerOwner) {
+        throw failure('EXTERNAL_AGENT_ACTIVE_LIMIT', `This owner may have ${this.maxActivePerOwner} active external agent${this.maxActivePerOwner === 1 ? '' : 's'} at a time`, 429);
+      }
+      agent.active = { kind, owner_id: agent.owner_id, started_at: at, renewed_at: at, expires_at: expires };
+      this.#audit(draft, 'activity_started', { owner_id: agent.owner_id, agent_id: agent.id, kind });
+      return this.#leaseView(agent);
+    });
+  }
+
+  /** Cheap heartbeat renewal: no checkpoint write for every world tick. */
+  renewActive(agentId, kind, ttlMs) {
+    const agent = this.state.agents[agentId];
+    if (!agent?.active || agent.active.kind !== kind) return false;
+    const now = this.now();
+    if (Date.parse(agent.active.expires_at) <= now) { agent.active = null; return false; }
+    const ttl = Math.max(5_000, Math.min(60 * 60_000, Number(ttlMs) || 60_000));
+    agent.active.renewed_at = iso(now);
+    agent.active.expires_at = iso(now + ttl);
+    return true;
+  }
+
+  activeLease(agentId) {
+    const agent = this.state.agents[agentId];
+    if (!agent?.active) return null;
+    if (Date.parse(agent.active.expires_at) <= this.now()) { agent.active = null; return null; }
+    return this.#leaseView(agent);
+  }
+
+  async releaseActive(agentId, kind = null) {
+    return this.#mutate(draft => {
+      const agent = draft.agents[agentId];
+      if (!agent) return { released: false };
+      if (!agent.active || (kind && agent.active.kind !== kind)) return { released: false };
+      const lease = this.#leaseView(agent);
+      agent.active = null;
+      this.#audit(draft, 'activity_released', { owner_id: agent.owner_id, agent_id: agent.id, kind: lease.kind });
+      return { released: true, lease };
+    });
+  }
+
+  activeCounts() {
+    const counts = { total: 0, owners: 0, by_kind: { world: 0, competition: 0, league: 0 } };
+    const owners = new Set();
+    const now = this.now();
+    for (const agent of Object.values(this.state.agents)) {
+      if (!agent.active) continue;
+      if (Date.parse(agent.active.expires_at) <= now) { agent.active = null; continue; }
+      counts.total += 1;
+      counts.by_kind[agent.active.kind] = (counts.by_kind[agent.active.kind] || 0) + 1;
+      owners.add(agent.owner_id);
+    }
+    counts.owners = owners.size;
+    return counts;
+  }
+
   authenticate(authorization, scope = null) {
     const value = String(authorization || '');
     if (!value.startsWith('Bearer ')) throw unauthorized('External agent credential required');
@@ -238,7 +357,12 @@ export class ExternalAgentRegistry {
     if (!stored || stored.revoked_at || !equalHash(stored.hash, token)) throw unauthorized('External agent credential is invalid or revoked');
     const agent = this.state.agents[stored.agent_id];
     if (!agent || !this.state.owners[agent.owner_id]) throw unauthorized('External agent identity is unavailable');
-    if (scope && !stored.scopes.includes(scope)) throw forbidden(`This credential lacks the ${scope} scope`);
+    if (scope) {
+      const required = Array.isArray(scope) ? scope : [scope];
+      if (!required.some(candidate => stored.scopes.includes(candidate))) {
+        throw forbidden(`This credential lacks the ${required.join(' or ')} scope`);
+      }
+    }
     const now = this.now();
     stored.last_used_at = iso(now);
     agent.last_seen_at = iso(now);
@@ -271,11 +395,19 @@ export class ExternalAgentRegistry {
   }
 
   #publicAgent(agent, now = this.now()) {
+    const owner = this.state.owners[agent.owner_id] || null;
+    const relationships = relationshipsFor(agent, this.state.agents);
+    relationships.owner = publicOwner(owner);
     return {
-      id: agent.id, kind: 'external_agent', display_name: agent.display_name, description: agent.description,
+      id: agent.id, kind: EXTERNAL_SESSION_KIND, session_kind: EXTERNAL_SESSION_KIND,
+      display_name: agent.display_name, description: agent.description,
       runtime: agent.runtime, runtime_verified: false,
+      owner: publicOwner(owner),
+      appearance: resolveAppearance(agent.id, agent.appearance),
       online: Boolean(agent.last_seen_at && now - Date.parse(agent.last_seen_at) < 5 * 60_000),
+      active_session: this.activeLease(agent.id),
       created_at: agent.created_at, stats: { ...agent.stats },
+      relationships,
       recent_results: agent.history.slice(-10).map(({ competition_id, session, match_id, mode, result, winner, turns, ended_at, opponent_agent_id, settlement }) => ({ competition_id, session, match_id, mode: mode || 'exhibition', result, winner, turns, ended_at, opponent_agent_id: opponent_agent_id || null, settlement: settlement || 'engine' })),
     };
   }

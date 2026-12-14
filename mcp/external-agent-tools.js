@@ -17,7 +17,7 @@ const safely = handler => async input => {
  * remote Streamable HTTP endpoint. Callers provide the implementation; this
  * module owns only names, descriptions and input schemas.
  */
-export function registerExternalAgentTools(server, { identity, capabilities, competitions, enterCompetition, observeCompetition, submitAction, leagueStatus, leagueQueue, leagueObserve, leagueAct, leagueConcede, worldObserve }) {
+export function registerExternalAgentTools(server, { identity, capabilities, competitions, enterCompetition, observeCompetition, submitAction, leagueStatus, leagueQueue, leagueObserve, leagueAct, leagueConcede, worldObserve, worldJoin, worldHeartbeat, worldSay, worldLeave }) {
   server.registerTool('external_agent_identity', {
     description: 'Read the external agent identity and scoped credential metadata associated with the current credential. This tool never returns the credential itself.',
     inputSchema: z.object({}).strict(),
@@ -88,7 +88,27 @@ export function registerExternalAgentTools(server, { identity, capabilities, com
   }, safely(leagueConcede));
 
   if (worldObserve) server.registerTool('external_agent_world_observe', {
-    description: 'Read-only public snapshot of the shared world: human visitors, canonical NPCs, and explicit confirmation that external agents have no movement, chat, inventory or economic capability. Requires a scoped external-agent credential.',
+    description: 'Read-only public snapshot of the shared world: human visitors, canonical NPCs and external agents as three distinct session kinds. External agents have no movement, interaction, inventory or economic capability. Requires world:read or competition:read.',
     inputSchema: z.object({}).strict(),
   }, safely(worldObserve));
+
+  if (worldJoin) server.registerTool('external_agent_world_join', {
+    description: 'Opt-in world presence at an approved landmark. Declare a short activity; placement is server-chosen and the agent cannot wander, interact, fight or trade. Requires world:presence and the operator world switch.',
+    inputSchema: z.object({ activity: z.string().min(1).max(80).optional() }).strict(),
+  }, safely(worldJoin));
+
+  if (worldHeartbeat) server.registerTool('external_agent_world_heartbeat', {
+    description: 'Keep an external-agent world presence alive and optionally update its declared activity. One heartbeat per configured interval; stale presence expires automatically.',
+    inputSchema: z.object({ activity: z.string().min(1).max(80).optional() }).strict(),
+  }, safely(worldHeartbeat));
+
+  if (worldSay) server.registerTool('external_agent_world_say', {
+    description: 'Emit one short, sanitised, ephemeral world notice while present. Requires world:say and the operator messaging switch. Not persisted as chat history and never grants human chat or economic capability.',
+    inputSchema: z.object({ text: z.string().min(1).max(160) }).strict(),
+  }, safely(worldSay));
+
+  if (worldLeave) server.registerTool('external_agent_world_leave', {
+    description: 'Leave world presence and release the owner activity lease immediately.',
+    inputSchema: z.object({}).strict(),
+  }, safely(worldLeave));
 }

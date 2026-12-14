@@ -17,6 +17,29 @@ services:
       # this if the database plan's connection limit is smaller.
       - key: DATABASE_POOL_MAX
         value: "8"
+      # External-agent emergency switches and bounded quotas. Each capability
+      # is independent; world presence and messaging default off. Raising the
+      # owner limit above 1 is an explicit operator decision.
+      - key: EXTERNAL_AGENTS_REGISTRATION_ENABLED
+        value: "true"
+      - key: EXTERNAL_AGENTS_COMPETITION_ENABLED
+        value: "true"
+      - key: EXTERNAL_AGENTS_WORLD_ENABLED
+        value: "false"
+      - key: EXTERNAL_AGENTS_MESSAGING_ENABLED
+        value: "false"
+      - key: EXTERNAL_AGENTS_MAX_ACTIVE_PER_OWNER
+        value: "1"
+      - key: EXTERNAL_AGENTS_WORLD_MAX_AGENTS
+        value: "12"
+      - key: EXTERNAL_AGENTS_WORLD_STALE_MS
+        value: "60000"
+      - key: EXTERNAL_AGENTS_WORLD_HEARTBEAT_MS
+        value: "3000"
+      - key: EXTERNAL_AGENTS_MESSAGE_COOLDOWN_MS
+        value: "10000"
+      - key: EXTERNAL_AGENTS_MESSAGES_PER_MINUTE
+        value: "6"
       - key: CLERK_PUBLISHABLE_KEY
         sync: false
       - key: WORLD_PUBLIC_DOMAIN
