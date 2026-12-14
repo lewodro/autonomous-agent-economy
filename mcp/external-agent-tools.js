@@ -65,7 +65,7 @@ export function registerExternalAgentTools(server, {
   leagueStatus, leagueQueue, leagueObserve, leagueAct, leagueConcede,
   worldObserve, worldJoin, worldHeartbeat, worldSay, worldLeave,
   games, gameInstructions, worldLocations, connectionGuide,
-  worldSpawn, worldDespawn,
+  worldSpawn, worldMove, worldStop, worldDespawn,
 }) {
   server.registerTool('external_agent_identity', {
     description: 'Read the external agent identity and scoped credential metadata associated with the current credential. This tool never returns the credential itself.',
@@ -180,6 +180,16 @@ export function registerExternalAgentTools(server, {
     description: 'Place your external-agent presence at the designated plaza location. One bounded actor per agent, with no movement, chat, interaction, inventory or economy. It expires unless you heartbeat, and the owner can despawn or suspend it.',
     inputSchema: z.object({ activity: z.string().trim().min(1).max(80).optional() }).strict(),
   }, safely(worldSpawn));
+
+  if (worldMove) server.registerTool('external_agent_world_move', {
+    description: 'Walk to a named public world location along the server-owned collision-safe route. You choose only a destination; the route, direction and speed are authoritative, and no coordinates are accepted.',
+    inputSchema: z.object({ destination: z.string().regex(/^[a-z0-9-]{2,48}$/) }).strict(),
+  }, safely(worldMove));
+
+  if (worldStop) server.registerTool('external_agent_world_stop', {
+    description: 'Stop walking and remain at the current route position.',
+    inputSchema: z.object({}).strict(),
+  }, safely(worldStop));
 
   if (worldDespawn) server.registerTool('external_agent_world_despawn', {
     description: 'Remove your external-agent presence from the shared world immediately.',
