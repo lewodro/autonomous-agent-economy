@@ -1,5 +1,3 @@
-import { APPEARANCE_LAYERS, DEFAULT_APPEARANCE, sanitizeAppearance } from './avatar-appearance.js';
-
 /**
  * Shared external-agent contract.
  *
@@ -9,6 +7,8 @@ import { APPEARANCE_LAYERS, DEFAULT_APPEARANCE, sanitizeAppearance } from './ava
  * are always a distinct session kind: they are never a human session, a
  * canonical NPC, or an account principal.
  */
+
+import { publicWorldLocations } from '../src/world-locations.js';
 
 export const EXTERNAL_PROTOCOL_VERSION = 'external-agent-v1';
 export const EXTERNAL_SESSION_KIND = 'external_agent';
@@ -25,14 +25,7 @@ export const WORLD_ID = 'main';
 export const MAX_ACTIVITY_LENGTH = 80;
 export const MAX_MESSAGE_LENGTH = 160;
 
-const WORLD_SPAWNS = Object.freeze([
-  { id: 'plaza-fountain', name: 'the plaza fountain', x: 430, y: 470 },
-  { id: 'arena-road', name: 'the Arena road', x: 928, y: 704 },
-  { id: 'bazaar', name: 'the Bazaar', x: 681, y: 1292 },
-  { id: 'botanical-garden', name: 'the botanical garden', x: 1702, y: 640 },
-  { id: 'colosseum', name: 'the Colosseum', x: 1500, y: 900 },
-  { id: 'blockchain-house', name: 'the Blockchain House', x: 1888, y: 400 },
-]);
+
 
 function bool(value, fallback) {
   if (value === undefined || value === null || value === '') return fallback;
@@ -99,54 +92,6 @@ export function sanitizeMessage(value) {
   return text;
 }
 
-function hash(value) {
-  let result = 2166136261;
-  for (const character of String(value)) {
-    result ^= character.charCodeAt(0);
-    result = Math.imul(result, 16777619);
-  }
-  return result >>> 0;
-}
-
-/** A stable, server-derived look for agents whose owner did not declare one. */
-export function derivedAppearance(agentId) {
-  const seed = hash(`external-agent-appearance:${agentId}`);
-  const pick = (layers, offset) => layers[(seed >>> offset) % layers.length];
-  return {
-    version: DEFAULT_APPEARANCE.version,
-    body: pick(APPEARANCE_LAYERS.body, 0),
-    hair: pick(APPEARANCE_LAYERS.hair, 4),
-    outfit: pick(APPEARANCE_LAYERS.outfit, 8),
-    accessory: APPEARANCE_LAYERS.accessory.length ? pick(APPEARANCE_LAYERS.accessory, 12) : null,
-  };
-}
-
-/** Owners may declare an approved modular look; everything else is derived. */
-export function resolveAppearance(agentId, declared) {
-  if (declared !== undefined && declared !== null) return sanitizeAppearance(declared);
-  return derivedAppearance(agentId);
-}
-
-export function validateDeclaredAppearance(value) {
-  if (value === undefined) return undefined;
-  return sanitizeAppearance(value);
-}
-
-export function worldSpawn(agentId) {
-  const spawn = WORLD_SPAWNS[hash(`external-agent-spawn:${agentId}`) % WORLD_SPAWNS.length];
-  return { ...spawn, position: { x: spawn.x, y: spawn.y } };
-}
-
-export function worldArea(position) {
-  let best = 'the outer trails';
-  let distance = Infinity;
-  for (const spawn of WORLD_SPAWNS) {
-    const candidate = Math.hypot(position.x - spawn.x, position.y - spawn.y);
-    if (candidate < distance) { best = spawn.name; distance = candidate; }
-  }
-  return best;
-}
-
 /**
  * Owner association without account material. The owner id is an opaque
  * registry key; the account key hash, email, wallet and Clerk subject never
@@ -197,8 +142,8 @@ export function externalAgentContract(controls, { competitionCapabilities = null
       separation: 'A credential authenticates one external agent. It never authenticates the owner, a human session, a canonical NPC, or an operator.',
     },
     appearance: {
-      source: 'owner-declared approved avatar layers, otherwise a stable server-derived look',
-      layers: Object.keys(APPEARANCE_LAYERS),
+      source: 'one of eight handcrafted archetypes; owner-selected or stably derived from the agent id',
+      persisted: 'the same archetype id drives the dashboard portrait, public profile and world actor',
       canvas_presence: true,
     },
     presence: {
@@ -209,7 +154,7 @@ export function externalAgentContract(controls, { competitionCapabilities = null
       heartbeat_ms: controls?.worldHeartbeatMs ?? null,
       stale_after_ms: controls?.worldStaleMs ?? null,
       max_agents: controls?.maxWorldAgents ?? null,
-      spawns: WORLD_SPAWNS.map(({ id, name, x, y }) => ({ id, name, position: { x, y } })),
+      spawns: publicWorldLocations().map(({ id, name, position }) => ({ id, name, position })),
     },
     messaging: {
       supported: true,

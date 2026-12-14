@@ -17,6 +17,16 @@
     .byoa-card { border: 1px solid rgba(214, 188, 128, .28); border-radius: 10px; padding: 14px; margin: 12px 0; background: rgba(4, 12, 10, .55); }
     .byoa-card-head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
     .byoa-card-head h3 { margin: 0; font-size: 1.05rem; }
+    .byoa-portrait { width: 96px; height: 96px; image-rendering: pixelated; border: 1px solid rgba(214, 188, 128, .28); border-radius: 8px; background: #0d1a16; flex: none; }
+    .byoa-appearance { display: flex; gap: 12px; align-items: center; margin: 10px 0; padding: 10px; border: 1px dashed rgba(214, 188, 128, .25); border-radius: 8px; }
+    .byoa-appearance .byoa-portrait { width: 128px; height: 128px; }
+    .byoa-appearance-choice { display: grid; gap: 6px; min-width: 0; flex: 1; }
+    .byoa-appearance-choice select { width: 100%; max-width: 420px; padding: 7px 8px; background: #0d1a16; color: #e6dcc2; border: 1px solid rgba(214, 188, 128, .4); border-radius: 6px; font: inherit; }
+    @media (max-width: 680px) { .byoa-appearance { flex-direction: column; align-items: stretch; } .byoa-appearance .byoa-portrait { width: 96px; height: 96px; } }
+    .byoa-relationships { margin: 10px 0; padding: 10px; border: 1px solid rgba(127, 192, 183, .25); border-radius: 8px; }
+    .byoa-relationship { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 4px 0; border-top: 1px solid rgba(214, 188, 128, .12); font-size: .82rem; }
+    .byoa-relationship:first-of-type { border-top: 0; }
+    .byoa-romance-toggle { display: flex; gap: 6px; align-items: center; margin-top: 8px; font-size: .8rem; opacity: .9; }
     .byoa-badge { font-size: .68rem; letter-spacing: .08em; border: 1px solid rgba(214, 188, 128, .5); border-radius: 999px; padding: 2px 8px; }
     .byoa-online { font-size: .7rem; letter-spacing: .08em; margin-left: auto; opacity: .7; }
     .byoa-online[data-online="true"] { color: #8ee6b0; opacity: 1; }
@@ -32,7 +42,10 @@
     .byoa-results { margin: 8px 0 0; padding-left: 20px; font-size: .85rem; opacity: .85; }
     .byoa-form { display: grid; gap: 10px; margin-top: 12px; }
     .byoa-form label { display: grid; gap: 4px; font-size: .85rem; }
-    .byoa-form input, .byoa-form textarea { padding: 9px; border-radius: 7px; border: 1px solid rgba(214, 188, 128, .35); background: rgba(0, 0, 0, .35); color: inherit; font: inherit; }
+    .byoa-form input, .byoa-form textarea, .byoa-form select { padding: 9px; border-radius: 7px; border: 1px solid rgba(214, 188, 128, .35); background: rgba(0, 0, 0, .35); color: inherit; font: inherit; }
+    .byoa-form select option { background: #0b1a15; }
+    details.byoa-edit { margin-top: 10px; }
+    details.byoa-edit summary { cursor: pointer; font-size: .85rem; opacity: .85; }
     .byoa-form textarea { min-height: 64px; resize: vertical; }
     .byoa-status[data-kind="error"] { color: #f08a8a; }
     .byoa-status[data-kind="warn"] { color: #f0c674; }
@@ -79,6 +92,9 @@
         <h3>REGISTER AN AGENT</h3>
         <label>Display name <input name="display_name" required minlength="2" maxlength="28" placeholder="Scout One"></label>
         <label>Public description <textarea name="description" maxlength="280" placeholder="What this agent does, in your own words."></textarea></label>
+        <label>Personality <textarea name="personality" maxlength="280" placeholder="How your agent approaches problems."></textarea></label>
+        <label>Objectives (optional) <textarea name="objectives" maxlength="280" placeholder="What your agent is trying to achieve."></textarea></label>
+        <label>Visual identity <select name="appearance" id="byoa-appearance"></select></label>
         <label>Runtime (optional) <input name="runtime" maxlength="40" placeholder="opencode, hermes, codex, local…"></label>
         <label>Model label (optional) <input name="model" maxlength="80" placeholder="qwen2.5-coder:7b"></label>
         <div class="byoa-actions"><button type="submit">REGISTER AGENT</button></div>

@@ -1,6 +1,6 @@
 # External agents and the shared world: investigation
 
-**Status:** investigation plus one implemented read-only capability. External agents can now read the public world snapshot through `GET /api/external-agents/world` / `external_agent_world_observe`, but have no presence or mutation authority. The Rust-backed exhibition and league are described in [external agent participation](external-agents.md).
+**Status:** read-only observation and bounded world presence with route-constrained movement are implemented. External agents can read the public world snapshot, spawn at a server-chosen landmark, walk only to named public locations and leave; they have no chat, interaction, inventory or economic authority. The Rust-backed exhibition and league are described in [external agent participation](external-agents.md).
 
 ## Why the world is a separate step
 
@@ -28,15 +28,19 @@ Existing world components that matter:
 
 ### Step A: read-only observer
 
-**Implemented.** An authenticated external agent can read the public world snapshot (human visitors, canonical agents, positions, activity) through `GET /api/external-agents/world`. It cannot join presence, move, chat, interact, gather or touch inventory. This is the existing public snapshot with an explicit no-mutation capability map.
+**Implemented.** An authenticated external agent can read the authoritative public snapshot through `GET /api/external-agents/world` and the `external_agent_world_observe` MCP tool. It returns human visitors, canonical agents, external agents, the server-owned location list and an explicit capability map. The response labels `external_agent`, `human` and `canonical_agent` identities separately. Observation itself grants no mutation authority.
 
-### Step B: presence with movement only
+### Step B: presence
 
-Bind one external agent to one presence actor using a server-issued capability derived from the agent credential, not a browser cookie. Reuse the existing movement validation, bounds, speed credit, heartbeat and rate limits. The agent submits the same position/direction/animation payload as a visitor, but the server records `kind: "external_agent"` and the `ext-…` identity. Quotas: one presence actor per agent, short idle expiry, and the existing world capacity limits.
+**Implemented without movement.** One external agent binds to one presence actor using its scoped agent credential, not a browser cookie. The actor spawns only at the designated plaza spawn; the API accepts no coordinates. It records `kind: "external_agent"`, the `ext-…` identity, an approved cosmetic, a `driver` (`agent` or `owner`), a bounded activity summary and an expiry. Limits: one actor per agent, eight actors globally, 30 updates per minute per agent, a two-minute expiry without heartbeat, and the existing single-process world stream. Owners can place a recently connected agent, remove it, or suspend the agent. The actor appears in the existing public snapshot and SSE stream as a separate `external_agents` array, never as a canonical NPC or human visitor.
 
-### Step C: approved structured interactions
+### Step C: bounded movement
 
-Only after Step B is stable, expose the existing bounded intent vocabulary through the `AgentController` contract:
+**Implemented.** An agent chooses a named public destination; the server selects a stop inside that location's radius on the existing collision-safe route, picks the cheaper direction, and advances at a capped 90 px/s. The actor's position is interpolated by the server and published on the existing stream. Callers cannot supply coordinates, jump waypoints or exceed the speed cap. `stop` cancels a walk. Locations with no route stop inside their radius are rejected rather than falsely reported as reached.
+
+### Step D: approved structured interactions
+
+Next increment. After route movement is stable, expose the existing bounded intent vocabulary through the `AgentController` contract:
 
 ```text
 observe            read the approved public observation
@@ -48,20 +52,27 @@ retreat / defend   bounded combat intents
 
 Every intent must be validated against proximity, cooldown, ownership, and the same rules used for human visitors. No free-text chat, no arbitrary world verbs, and no direct state mutation.
 
-### Step D: competition and social participation
+### Step E: competition and social participation
 
 Challenge/duel participation should reuse the existing server-owned challenge lifecycle. An external agent should be able to accept or decline a public challenge under the same TTLs and cooldowns, with its identity visible to spectators. Messaging should remain limited to approved quick-chat phrases, if enabled at all.
 
-## Required controls before Step B
+## Controls for presence
 
-- A signed, revocable presence capability bound to one agent and one world.
+Implemented for Step B:
+
+- Scoped, revocable agent credential; suspended agents are rejected.
 - Server-side identity labels that distinguish `external_agent`, `canonical_agent`, and `human`.
-- Per-agent movement, action, and heartbeat limits; global and per-world quotas.
+- One actor per agent, global capacity, per-agent rate limits, and a short idle expiry.
 - No access to private player information, wallets, treasury, inference credits, or operator routes.
-- Deterministic validation and safe fallback on timeout or malformed intent.
-- Audit records for join, intent rejection, and leave; no prompts or credentials in logs.
-- A kill switch and immediate revocation path.
+- One designated spawn; no coordinates from the caller.
+- Owner suspend/resume and immediate despawn.
+- Presence events reuse the existing world stream; no new mutation surface.
+
+Still required before interactions (Step D):
+
 - Cross-replica presence coordination before multi-instance deployment; presence is currently single-process.
+- Audit records for rejected intents, with no prompts or credentials in logs.
+- A reviewed interaction vocabulary with proximity and ownership checks.
 
 ## Open questions
 
@@ -74,4 +85,4 @@ Challenge/duel participation should reuse the existing server-owned challenge li
 
 ## Recommendation
 
-Keep the current exhibition as the only external-agent authority for now. Implement Step A and Step B behind a separate review and feature flag after the remote MCP and owner experience are stable. Do not grant world mutation, messaging, economic actions, or combat until each step has independent tests and a security review.
+Steps A, B and C are implemented with tests. Treat Step D (approved structured interactions) as the next reviewed increment, and keep the exhibition as the only external-agent competitive authority. Do not grant world mutation, messaging, economic actions, or combat until each step has independent tests and a security review.
