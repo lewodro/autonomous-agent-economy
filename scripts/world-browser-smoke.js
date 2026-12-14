@@ -36,7 +36,8 @@ try{
  await send('Runtime.enable');await send('Page.enable');await send('Page.bringToFront');
  await send('Page.addScriptToEvaluateOnNewDocument',{source:"window.__presenceRequests=[];const nativeFetch=window.fetch.bind(window);window.fetch=async(...args)=>{const response=await nativeFetch(...args);if(String(args[0]).includes('/presence/')){let body={};try{body=await response.clone().json()}catch{}window.__presenceRequests.push({path:String(args[0]),status:response.status,code:body.code,presence_id:body.presence_id})}return response}"});
  await send('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
- await send('Page.navigate',{url:base});await wait("document.querySelector('a[href=\"/world\"]')");
+ // This suite exercises the overhead creator, click-to-walk and map projection.
+ await send('Page.navigate',{url:base+'/?view=map'});await wait("document.querySelector('a[href=\"/world\"]')");
  // The plaza auto-joins the shared world on load and that join owns the
  // visitor cookie. Let it finish before the identity-refresh reload so the
  // visitor is not replaced by a second login on this first visit.
@@ -97,7 +98,7 @@ try{
  assert.ok(changedAppearance&&changedAppearance.version===1&&changedAppearance.body&&changedAppearance.hair&&changedAppearance.outfit,'appearance changes must reach the server immediately');
  await evaluate("document.getElementById('character-close').click()");
  secondBrowser=await connectSecondBrowser();await secondBrowser.send('Runtime.enable');await secondBrowser.send('Page.enable');
- await secondBrowser.send('Page.navigate',{url:base+'/world'});
+ await secondBrowser.send('Page.navigate',{url:base+'/world?view=map'});
  // The world joins on load. A manual second join races that first request and
  // can leave a ghost visitor, so inspect the independent browser's live actor.
  await secondBrowser.wait("document.getElementById('connection')?.textContent.includes('2 HERE')");

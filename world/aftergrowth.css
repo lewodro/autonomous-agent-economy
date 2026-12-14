@@ -1,0 +1,64 @@
+/* First person occupies the viewport. The original world and all its panels
+   remain usable on browsers that fall back to the overhead canvas. */
+body.first-person { background:#101713; color:#fff9e9; overflow:hidden; --glass:rgba(10,22,22,.72); --edge:1px solid #e6f5dd38; font-family:Arial,sans-serif }
+.first-person .world-shell,.first-person .world-viewport { position:fixed; inset:0; width:100%; height:100dvh; min-height:0; max-width:none; max-height:none; padding:0; margin:0; border:0; border-radius:0; box-shadow:none; background:#1e2d2b }
+.first-person #world-canvas { position:absolute; inset:0; width:100%; height:100%; display:block; image-rendering:auto; touch-action:none; cursor:grab; outline:none }
+.first-person #world-canvas:active { cursor:grabbing }
+.first-person .world-header { position:fixed; top:16px; right:18px; left:auto; width:auto; padding:0; min-height:0; background:none; border:0; z-index:25; box-shadow:none }
+.first-person .world-header .brand,.first-person .world-header .mode,.first-person .world-bar>div,.first-person .world-legend:not([open]),.first-person .world-footer:not(:has(details[open])) { display:none }
+.first-person .world-header nav { display:flex; gap:6px }
+.first-person .world-header :is(button,summary),.first-person .world-chat__bar,.first-person .world-minimap,.first-person .world-hint,.first-person .world-menu__panel,.first-person #skip-sip,.first-person dialog,.first-person .world-hud__top,.first-person .world-hud__meters,.first-person .world-footer { border:var(--edge); background:var(--glass); color:#f4efdf; border-radius:3px; box-shadow:none; backdrop-filter:blur(12px); font:500 11px/1.5 Consolas,monospace; letter-spacing:.07em }
+.first-person .world-footer { position:fixed; inset:15% 15% auto; max-height:65vh; overflow:auto; padding:22px; z-index:18 }
+.first-person .world-header :is(button,summary),.first-person #skip-sip { padding:9px 14px; text-transform:uppercase; min-height:36px }
+.first-person .world-header .world-menu__panel { max-height:80vh; overflow:auto; background:#111f1ff5 }
+.first-person .world-menu__panel :is(button,a) { background:none; border:0; text-align:left; font-size:11px; display:block; padding:9px; box-shadow:none }
+.first-person .world-header :is(button,summary,a):hover,.first-person #skip-sip:hover { background:#c5ddc736 }
+.first-person .world-bar { position:fixed; bottom:15px; right:17px; z-index:7; margin:0; padding:0; pointer-events:none }
+.first-person #connection { color:#e7eadb; text-shadow:1px 1px 4px black; font:10px Consolas,monospace; max-width:none; letter-spacing:.12em }
+.first-person .world-hud { top:57px; left:19px; width:228px }
+.first-person .world-hud__hint { display:none }
+.first-person .world-hud__meters,.first-person .world-hud__top { font-size:10px }
+.first-person .world-minimap { left:18px; bottom:20px; padding:7px; width:146px }
+.first-person .world-chat { bottom:40px; right:18px }
+.first-person .world-chat__bar { padding:4px }
+.first-person .world-minimap button,.first-person .world-chat__bar button { box-shadow:none; border:0; background:none; color:#fff2d7 }
+.first-person .world-hint,.first-person .world-live { left:50%; right:auto; transform:translateX(-50%); bottom:20px; padding:8px 16px; width:max-content; max-width:52vw; white-space:pre-wrap; pointer-events:none; font-size:11px; text-align:center; text-transform:uppercase }
+.first-person .world-live { bottom:auto; top:78px; background:var(--glass); border:var(--edge) }
+.first-person .world-live:after { display:none }
+.first-person dialog { font-size:14px; background:#132321f7; padding:24px }
+.first-person .world-viewport:after { content:''; pointer-events:none; position:absolute; inset:0; background:radial-gradient(ellipse at center,transparent 49%,#10161438 100%),linear-gradient(to bottom,#141a1a55,transparent 14%,transparent 78%,#08141166) }
+#field-overlay { position:absolute; inset:0; z-index:4; pointer-events:none; text-shadow:0 2px 6px #000c; font:600 12px Consolas,monospace; letter-spacing:.15em; color:#fffdeb; text-transform:uppercase }
+#sight { position:absolute; left:50%; top:50%; width:4px; height:4px; background:white; border-radius:50%; box-shadow:0 0 3px #000; transform:translate(-50%,-50%) }
+#bearing { position:absolute; left:50%; transform:translateX(-50%); top:23px; text-align:center; white-space:pre; border-bottom:1px solid #ffefbc82; padding:0 10px 8px }
+#district { position:absolute; left:21px; top:26px; white-space:pre }
+#skip-sip { position:absolute; right:24px; bottom:24px; pointer-events:auto }
+.sipping .world-viewport>:not(#field-overlay,#world-canvas),.sipping .world-header,.sipping .world-bar,.sipping #sight,.sipping #bearing { visibility:hidden }
+.sipping #district { top:auto; bottom:36px; left:32px; letter-spacing:.3em }
+@media(max-width:800px),(pointer:coarse){
+  .first-person .world-header { top:10px; right:10px }
+  .first-person .world-header :is(button,summary) { padding:6px 9px; font-size:10px }
+  .first-person .world-hud { top:10px; left:10px; width:155px }
+  .first-person .world-hint { bottom:135px; max-width:85vw; font-size:10px; padding:6px 10px }
+  .first-person .world-minimap { left:10px; top:100px; bottom:auto; width:118px }
+  .first-person .world-chat { right:10px; bottom:180px }
+  .first-person #connection,.first-person #district { display:none }
+  .first-person #bearing { top:61px; font-size:10px }
+  .first-person .world-footer { inset:10% 4% auto }
+}
+
+.first-person .world-menu { display:block; position:relative }
+.first-person .world-menu summary { list-style:none; cursor:pointer }
+.first-person .world-menu__panel { position:absolute; top:calc(100% + 6px); right:0; width:min(272px,90vw); padding:8px; display:grid }
+.first-person .world-chat[data-open=false] { width:auto; min-width:135px }
+.first-person .world-chat[data-open=false] .world-chat__bar { gap:9px }
+.first-person .world-menu:not([open])>.world-menu__panel { display:none }
+.first-person .world-legend[open] { position:absolute; top:72px; right:18px; bottom:auto; z-index:16 }
+.first-person .world-chat__bar { font-size:10px }
+.first-person .world-hud__meters { gap:2px }
+.first-person .world-minimap button { cursor:pointer }
+.first-person .world-header :focus-visible { outline:2px solid #fff9d6 }
+
+body[data-preview] .world-chat,body[data-preview] .world-live { display:none }
+body[data-preview] #connection { font-size:10px }
+@media(min-width:681px) { body:not(.first-person) .world-header nav>a[href="/world?view=city"] { display:block } }
+@media(max-width:680px) { body:not(.first-person) .world-header nav>a[href="/world?view=city"] { display:none } }

@@ -23,7 +23,7 @@ RUN npm ci --omit=dev
 COPY --from=build /app/rust/target/debug/table-core ./rust/target/debug/table-core
 COPY --from=build /app/rust/target/debug/wallet-demo ./rust/target/debug/wallet-demo
 COPY --from=build /app/web/dist ./web/dist
-COPY package.json server.js index.html styles.css entry.css entry.js ./
+COPY package.json server.js index.html styles.css entry.css entry.js motion.css motion.js favicon.ico site.webmanifest robots.txt ./
 COPY service ./service
 COPY src ./src
 COPY legacy ./legacy

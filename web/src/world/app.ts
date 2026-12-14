@@ -41,12 +41,14 @@ import { loadProgress, loadProgressLeaderboards, loadRewards, reportActive, type
 import { friendAction, inviteFriend, loadChatHistory, loadSocialMe, loadSocialProfile, markChatRead, relationAction, reportPlayer, sendChat, updateSocialSettings, type ChatChannel, type ChatMessage, type SocialMe, type SocialProfile } from './social.js';
 import { countdownLabel, loadEventBoard, registerForEvent, type WorldEventView } from './events.js';
 const $=<T extends HTMLElement>(id:string)=>document.getElementById(id) as T;
-const canvas=$<HTMLCanvasElement>('world-canvas'),dialog=$<HTMLDialogElement>('interaction-dialog'),character=$<HTMLDialogElement>('character-dialog');
+let canvas=$<HTMLCanvasElement>('world-canvas');
+const dialog=$<HTMLDialogElement>('interaction-dialog'),character=$<HTMLDialogElement>('character-dialog');
 const content=$('interaction-content'),hint=$('world-hint'),connection=$('connection'),liveNotice=$<HTMLDivElement>('world-live');
 const quickChatRoot=$<HTMLDivElement>('quick-chat'),quickChatWheel=$<HTMLDivElement>('quick-chat-wheel'),quickChatPrompt=$<HTMLDivElement>('quick-chat-prompt'),quickChatNotice=$<HTMLDivElement>('quick-chat-notice'),quickChatBubbles=$<HTMLDivElement>('quick-chat-bubbles'),quickChatOpenButton=$<HTMLButtonElement>('quick-chat-open'),quickChatNote=$('quick-chat-note'),quickChatOptions=$<HTMLDivElement>('quick-chat-options'),quickChatPageButton=$<HTMLButtonElement>('quick-chat-page');
 const challengePrompt=$<HTMLDivElement>('challenge-prompt'),challengeFrom=$<HTMLElement>('challenge-from'),challengeGame=$<HTMLElement>('challenge-game'),challengeAccept=$<HTMLButtonElement>('challenge-accept'),challengeDecline=$<HTMLButtonElement>('challenge-decline'),challengeTimerBar=$<HTMLElement>('challenge-timer'),challengeOutgoing=$<HTMLDivElement>('challenge-outgoing'),challengeOutgoingText=$<HTMLElement>('challenge-outgoing-text'),challengeNotice=$<HTMLDivElement>('challenge-notice');
 const challengeTimerFill=challengeTimerBar.querySelector<HTMLElement>('i')!;
 const settings=loadSettings(),gateway=new HttpArenaGateway();
+const preview=document.body.dataset.preview==='true';
 // Reloading the world keeps the saved position, and so does returning from a
 // world venue (Arena, Treasury, Compound): each venue persists the visitor on
 // the way out. A visit from Last Seat or any other external link starts in the
@@ -69,9 +71,39 @@ if(returningFromVenue&&savedReturn&&savedReturnMatches){
   saveSettings(settings);initialFacing=savedReturn.facing;
   suppressEntranceUntil=performance.now()+RETURN_RETRIGGER_SUPPRESS_MS;justReturnedEntry=savedReturn.entranceId;
 }
+// Both views use the same simulation, identity and venue returns.
+const viewParam=new URLSearchParams(location.search).get('view');
+let preferMap=false;
+try{
+  if(viewParam==='map'||viewParam==='city')sessionStorage.setItem('world-view',viewParam);
+  preferMap=sessionStorage.getItem('world-view')==='map';
+}catch{preferMap=viewParam==='map';}
+let city:import('./aftergrowth/index.js').CityView|undefined;
+if(!preferMap&&location.pathname!=='/labs/world'){
+  try{
+    const {CityView,CAFE}=await import('./aftergrowth/index.js');
+    const fresh=!returningFromVenue&&navigation?.type!=='reload'&&!['/world','/labs/world'].includes(referrerPath);
+    city=new CityView(canvas,fresh);
+    if(fresh){settings.position={...CAFE};initialFacing='up';saveSettings(settings);}
+    settings.position=city.safe(settings.position);
+    const toggle=$<HTMLAnchorElement>('switch-view');
+    toggle.href='/world?view=map';toggle.textContent='Overhead view';
+    document.body.classList.add('first-person');
+  }catch(error){
+    console.warn('First person unavailable. Using the overhead map.',error);
+    const replacement=canvas.cloneNode(false) as HTMLCanvasElement;
+    canvas.replaceWith(replacement);canvas=replacement;
+  }
+}
 const player:WorldActor={id:'visitor',type:'human',name:'You',position:settings.position,facing:initialFacing,movementState:'idle',spriteId:settings.avatar,appearance:settings.appearance,activity:'Exploring',recentWinner:false};
-const renderer=new CanvasWorldRenderer(canvas),keyboard=new KeyboardInput(canvas,{holdDelayMs:QUICK_CHAT_HOLD_MS,onHold:openQuickChat,onHoldEnd:closeQuickChatFromHold}),touch=new TouchJoystickInput($('joystick'),$('joystick-knob'),$<HTMLButtonElement>('interact'));
+const renderer=city??new CanvasWorldRenderer(canvas),keyboard=new KeyboardInput(canvas,{holdDelayMs:QUICK_CHAT_HOLD_MS,onHold:openQuickChat,onHoldEnd:closeQuickChatFromHold}),touch=new TouchJoystickInput($('joystick'),$('joystick-knob'),$<HTMLButtonElement>('interact'));
 const minimap=new WorldMinimap($<HTMLCanvasElement>('minimap-canvas'),$<HTMLButtonElement>('minimap-toggle'),$('minimap-body'),$('minimap-region'),$<HTMLButtonElement>('minimap-journal'));
+if(!city&&viewParam==='map'){
+  const back=document.createElement('a');
+  back.href='/world?view=city';back.textContent='First person';
+  document.querySelector('.world-header nav')?.prepend(back);
+}
+if(city&&matchMedia('(max-width: 800px)').matches)minimap.setCollapsed(true,true);
 const discoveries=new Set(loadDiscoveries());
 // Trophy progress is reconstructed from server discoveries plus the visitor's
 // own local expeditions. Nothing here can grant items, credits or an advantage.
@@ -969,7 +1001,7 @@ function scheduleSavedProfile():void{
 }
 function updateWorldLabel():void {
   const others=remotePlayers.size,visitorLabel=others===1?'other visitor':'other visitors';
-  canvas.setAttribute('aria-label',`Agent town with ${npcs.length} visiting agents in the plaza and ${others} ${visitorLabel} online. Agents fighting are inside the Arena. Use WASD or arrow keys, or click the ground to move. Press E to interact. Free table southwest; arena statistics south.`);
+  canvas.setAttribute('aria-label',`Agent town with ${npcs.length} visiting agents in the plaza and ${others} ${visitorLabel} online. Agents fighting are inside the Arena. ${city?'Use WASD to walk, drag or use left and right arrows to look.':'Use WASD or arrow keys, or click the ground to move.'} Press E to interact. Free table southwest; arena statistics south.`);
 }
 function updateConnectionLabel():void {
   updateWorldLabel();
@@ -978,6 +1010,7 @@ function updateConnectionLabel():void {
   setConnectionText(`WORLD ${presenceText} · ${remotePlayers.size+1} HERE`);
 }
 function setConnectionText(text:string):void {
+  if(preview)text='OFFLINE PREVIEW';
   if(connection.textContent!==text)connection.textContent=text;
 }
 function schedulePresenceReconnectLabel():void {
@@ -1056,14 +1089,14 @@ function connectPresence(client:WorldPresenceClient):Promise<void> {
     // so adopt it instead of sending rejected catch-up moves from stale state.
     const self=snapshot.players.find(value=>value.player_id===client.player_id);
     if(firstJoin&&self&&Math.hypot(self.position.x-player.position.x,self.position.y-player.position.y)>1){
-      player.position={...self.position};persist();
+      player.position=city?.safe(self.position)??{...self.position};persist();
     }
     settlePresenceState('connected');lastPresenceMoveState=`${player.position.x},${player.position.y},${player.facing},${player.movementState}`;
   })
     .catch(()=>presenceError(client)).finally(()=>{presenceConnecting=false;});
 }
 function startPresence():Promise<void> {
-  if(!entered||stopped||presenceClient)return Promise.resolve();
+  if(preview||!entered||stopped||presenceClient)return Promise.resolve();
   let client:WorldPresenceClient,heartbeatFailures=0;
   client=new WorldPresenceClient({avatar:player.spriteId,appearance:player.appearance??null,position:{...player.position},direction:player.facing,activity:player.activity,
     onPlayers:syncRemotePlayers,onQuickChat:receiveQuickChat,onChallenge:receiveChallengeUpdate,onSocial:receiveSocialEvent,onConnection:state=>{
@@ -1105,7 +1138,7 @@ function positionQuickChatWheel():void {
   const rect=canvas.getBoundingClientRect();
   if(!rect.width||!rect.height)return;
   const scale=Math.min(1.5,rect.width/400);
-  const x=(player.position.x-camera.x)*scale,y=(player.position.y-camera.y)*scale;
+  const x=city?rect.width/2:(player.position.x-camera.x)*scale,y=city?rect.height*.65:(player.position.y-camera.y)*scale;
   const width=quickChatWheel.offsetWidth||300,height=quickChatWheel.offsetHeight||220;
   quickChatWheel.style.left=`${Math.min(Math.max(8,x-width/2),Math.max(8,rect.width-width-8))}px`;
   quickChatWheel.style.top=`${Math.min(Math.max(8,y-height-22),Math.max(8,rect.height-height-8))}px`;
@@ -1164,6 +1197,12 @@ function quickChatName(playerId:string,own:boolean):string {
 function positionQuickChatBubble(element:HTMLDivElement,position:{x:number;y:number}):void {
   const rect=canvas.getBoundingClientRect();
   const scale=Math.min(1.5,rect.width/400);
+  if(city){
+    const p=city.project(position,rect);
+    element.hidden=!p;
+    if(p){element.style.left=p.x+'px';element.style.top=p.y+'px';}
+    return;
+  }
   element.style.left=`${(position.x-camera.x)*scale}px`;
   element.style.top=`${(position.y-camera.y)*scale-48}px`;
 }
@@ -1891,7 +1930,8 @@ function applySavedProfile(snapshot:FarmSnapshot):void{
     player.appearance=savedAppearance;settings.appearance=savedAppearance;appearanceChanged=true;
   }
   if(profile.position){
-    const next=safePosition(profile.position);
+    const saved=safePosition(profile.position);
+    const next=city?.safe(saved)??saved;
     if(Math.hypot(next.x-player.position.x,next.y-player.position.y)>2){player.position=next;positionChanged=true;}
   }
   if(!avatarChanged&&!appearanceChanged&&!positionChanged)return;
@@ -2730,7 +2770,7 @@ character.addEventListener('close',()=>{
 });
 canvas.addEventListener('pointerdown',event=>{
   noteInputBurst();
-  canvas.focus();if(dialog.open||character.open||stopped)return;
+  canvas.focus();if(dialog.open||character.open||stopped||city)return;
   const rect=canvas.getBoundingClientRect(),view=renderer.viewport();
   const point={x:camera.x+(event.clientX-rect.left)*view.width/rect.width,y:camera.y+(event.clientY-rect.top)*view.height/rect.height};
   const time=performance.now();
@@ -2787,7 +2827,7 @@ async function refreshWorldLive():Promise<void>{
   const [roomResult,survivalResult]=await Promise.allSettled([gateway.listRooms(),loadSurvivalSnapshot()]);
   const lines=liveMatchMessages(roomResult.status==='fulfilled'?roomResult.value:[],survivalResult.status==='fulfilled'?survivalResult.value:null);
   liveNotice.textContent=lines.length?`LIVE · ${lines[worldLiveIndex++%lines.length]}`:'LIVE · plaza open · the next public match is starting soon';
-  liveNotice.hidden=false;
+  liveNotice.hidden=!!city&&!lines.length;
 }
 function savePlazaTour():void{try{localStorage.setItem(TOUR_KEY,JSON.stringify({step:tourStep,done:tourDone}));}catch{}}
 /** Mirror the saved tour progress into the intro card without rebuilding it. */
@@ -2814,7 +2854,7 @@ function plazaTourGuide():{target:{x:number;y:number};label:string}|null{
 /** Advance when the visitor reaches the current stop. Nothing is awarded. */
 function updatePlazaTour():void{
   if(!entered||tourDone)return;
-  if(!tourAnnounced){tourAnnounced=true;syncPlazaTourCard();const first=PLAZA_TOUR[tourStep];if(first)farmHud.notice(first.notice,'info');}
+  if(!tourAnnounced){tourAnnounced=true;syncPlazaTourCard();const first=PLAZA_TOUR[tourStep];if(first&&!city)farmHud.notice(first.notice,'info');}
   const step=PLAZA_TOUR[tourStep];
   if(!step||Math.hypot(player.position.x-step.target.x,player.position.y-step.target.y)>step.radius)return;
   tourStep+=1;
@@ -2869,9 +2909,10 @@ function frame(time:number):void {
   const k=keyboard.read(),t=touch.read();
   if(k.x||k.y||k.interact||t.x||t.y||t.interact)noteInputBurst();
   if(entered&&!dialog.open&&!character.open&&!quickChatOpen&&!document.hidden){
-    const input=normalizeInput(k.x+t.x,k.y+t.y,k.interact||t.interact);
+    const raw=normalizeInput(k.x+t.x,k.y+t.y,k.interact||t.interact);
+    const input=city?.controls(raw,dt)??raw;
     if(input.x||input.y){moveTarget=null;targetStuckMs=0;}
-    if(input.x||input.y||!moveTarget)moveActor(player,input,dt,150,WALLS);
+    if(input.x||input.y||!moveTarget)moveActor(player,input,dt,city?.speed??150,WALLS,city?.blocked);
     else if(moveToward(player,moveTarget,dt,150,WALLS)){
       moveTarget=null;targetStuckMs=0;
       arrivalPuff(player.position,time);
@@ -2904,7 +2945,7 @@ function frame(time:number):void {
     const targets=[...LANDMARKS,...resourceTargets,...plotTargets,...npcs.map(a=>({id:a.agentId!,position:a.position,radius:72,type:'agent' as const,label:`${a.speech&&a.speech.expiresAt>time?'Talk to':'Inspect'} ${a.name}`}))];
     nearby=nearestInteraction(player.position,targets);
     if(input.interact)void interact();
-    updatePlazaTour();
+    if(!city?.intro)updatePlazaTour();
     if(player.movementState==='walking'&&time-lastMoveEvent>500){emit({type:'world:actor-moved',actorId:player.id,position:{...player.position}});lastMoveEvent=time;}
     if(time-lastSave>3000){persist();lastSave=time;}
   }else{player.movementState='idle';if(!entered||dialog.open||character.open)resetInput();}
@@ -2915,7 +2956,7 @@ function frame(time:number):void {
       void client.move({...player.position},player.facing,player.movementState==='walking'?'walk':'idle').then(sent=>{if(sent)lastPresenceMoveState=state;}).catch(()=>presenceError(client));
     }
   }
-  if(entered&&!document.hidden&&lastPlayTick&&Date.now()-lastPlayTick>=15_000){
+  if(!preview&&entered&&!document.hidden&&lastPlayTick&&Date.now()-lastPlayTick>=15_000){
     const seconds=Math.min(30,Math.round((Date.now()-lastPlayTick)/1000));lastPlayTick=Date.now();
     void farmClient.post('heartbeat',{seconds}).then(result=>mergeFarmAccount(result.account as FarmAccount|undefined)).catch(()=>{});
   }
@@ -2930,12 +2971,13 @@ function frame(time:number):void {
     ? nearby.prompt
       ? `${touchFirst?'TAP':'E'} · ${nearby.prompt.toUpperCase()}`
       : `${touchFirst?'Tap Interact':'E / Interact'} · ${nearby.label}`
+    : city ? (touchFirst?'Drag to look · Joystick to walk':'WASD  Move     /     Drag  Look     /     Shift  Run     /     E  Interact')
     : (touchFirst?'Tap the ground to walk · tap Interact near things':'WASD / arrows or click to move · E to interact');
   if(hint.textContent!==message)hint.textContent=message;
   $<HTMLButtonElement>('interact').disabled=!nearby;
   if(entered)syncRegion(!dialog.open&&!character.open);
   minimap.update({
-    player:player.position,facing:player.facing,markers:discoveryMarkers,
+    player:player.position,facing:city?.heading??player.facing,markers:discoveryMarkers,
     humans:nearbyHumans(player.position,[...remotePlayers.values()].map(remote=>remote.actor.position)),
   },time);
   camera=followCamera(camera,player.position,renderer.viewport().width,renderer.viewport().height,dt);
@@ -2989,8 +3031,8 @@ if(location.pathname==='/labs/world'){
 }
 try{entered=sessionStorage.getItem('agent-world-entered')==='1';}catch{}
 // The plaza is the landing page: agents, matches and presence start immediately.
-// The intro card is shown over the running world on every load; it never gates
-// simulation or network traffic, only movement until the visitor dismisses it.
+// In first person the café sequence replaces the blocking character card.
+// The same profile and sign-in controls stay available from Character.
 if(!entered){entered=true;try{sessionStorage.setItem('agent-world-entered','1');}catch{}}
 // entry.js exposes a gate that resolves when the shared page-entry animation
 // has finished. Wait for it so the character card does not cover the animation;
@@ -3001,10 +3043,15 @@ void setupCharacterCreator();canvas.focus();
 // way to change appearance later.
 let skipIntroOnce=false;
 try{skipIntroOnce=sessionStorage.getItem('agent-world-skip-intro')==='1';sessionStorage.removeItem('agent-world-skip-intro');}catch{}
-const afterEntry=()=>{if(!skipIntroOnce)openIntro();};
+const afterEntry=()=>{if(!city&&!skipIntroOnce)openIntro();};
 void (((window as Window & {entryGate?:Promise<unknown>}).entryGate)??Promise.resolve()).then(afterEntry,afterEntry);
 const joined=startPresence();lastPlayTick=Date.now();lastActiveReportAt=Date.now();
 // The presence join owns the anonymous visitor cookie. Wait for it before
 // loading other visitor-scoped state so a concurrent request cannot mint a
 // second identity and ghost this visitor on refresh.
-void refreshProfiles();void refreshWorldLive();void joined.then(()=>loadFarm());worldLiveTimer=window.setInterval(()=>void refreshWorldLive(),4000);raf=requestAnimationFrame(frame);
+if(preview)updateConnectionLabel();
+else{
+  void refreshProfiles();void refreshWorldLive();void joined.then(()=>loadFarm());
+  worldLiveTimer=window.setInterval(()=>void refreshWorldLive(),4000);
+}
+raf=requestAnimationFrame(frame);

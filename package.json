@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "preview:city": "npm run build:web && node scripts/preview-city.js",
     "start": "node server.js",
     "test": "node --test && node scripts/test-mcp-bridge.js && node scripts/test-mcp-external-agents.js",
     "test:postgres": "node --test --test-concurrency=1 scripts/postgres-persistence-ci.js scripts/postgres-payout-ci.js scripts/postgres-operator-preflight-ci.js scripts/postgres-market-spend-ci.js scripts/postgres-inference-ci.js scripts/postgres-rewards-ci.js scripts/postgres-revenue-ci.js scripts/postgres-economy-settings-ci.js scripts/postgres-grind-ci.js scripts/beta-journey-ci.js",
@@ -26,7 +27,7 @@
     "smoke:production-equivalent": "node scripts/production-equivalent-smoke.js",
     "test:browser:wallet:ci": "node scripts/world-browser-ci.js --wallet-only",
     "dev": "node scripts/dev.js",
-    "build": "cargo build --manifest-path rust/Cargo.toml --locked && tsc -p web/tsconfig.json && node scripts/build-devlog.js",
+    "build": "cargo build --manifest-path rust/Cargo.toml --locked && npm run build:web && node scripts/build-devlog.js",
     "typecheck": "tsc -p web/tsconfig.json --noEmit",
     "table:run": "cargo run --manifest-path rust/Cargo.toml --bin table-core --",
     "demo:wallet": "cargo run --manifest-path rust/Cargo.toml --bin wallet-demo --",
@@ -61,12 +62,15 @@
     "test:mcp": "node scripts/test-mcp-bridge.js",
     "test:mcp:external": "node scripts/test-mcp-external-agents.js",
     "demo:external-agent": "node scripts/external-agent-demo.js",
-    "capture:byoa": "node scripts/capture-byoa-demo.js"
+    "capture:byoa": "node scripts/capture-byoa-demo.js",
+    "build:web": "tsc -p web/tsconfig.json && esbuild web/dist/world/aftergrowth/index.js --allow-overwrite --bundle --format=esm --target=es2022 --external:./web/dist/world/map.js --external:./web/dist/world/scenery.js --external:./web/dist/world/duskfall.js --minify --outfile=web/dist/world/aftergrowth/index.js"
   },
   "engines": {
     "node": ">=22"
   },
   "devDependencies": {
+    "@types/three": "^0.180.0",
+    "esbuild": "^0.28.2",
     "typescript": "7.0.2"
   },
   "dependencies": {
@@ -75,6 +79,7 @@
     "@solana/signers": "8.6.0",
     "@solana/web3.js": "3.2.1",
     "pg": "^8.23.1",
+    "three": "^0.180.0",
     "zod": "^4.6.7"
   }
 }
