@@ -70,9 +70,9 @@ It starts the real server in production mode with paper markets, paper perpetual
 
 ![The café looking out onto the plaza](docs/daybreak.jpg)
 
-On a fresh visit the world opens inside Daybreak café. Space or movement skips the coffee sequence. Drag to look around, or double-click to capture the mouse and press Esc to release it. Walk with WASD, hold Shift to run and use E near a destination. H toggles the interface for screenshots. On touch screens use the joystick and drag the scene to look. Character opens the existing profile and sign-in controls.
+On a fresh visit the world opens inside Daybreak café. Space or movement skips the coffee sequence. Drag to look around, or double-click to capture the mouse and press Esc to release it. Walk with WASD, hold Shift to run, press Space to jump over low obstacles and use E near a destination. M switches between the local street display and the regional map. H toggles the interface for screenshots. On touch screens use the joystick and drag the scene to look. Character opens the existing profile and sign-in controls.
 
-The city shares map coordinates, progress and presence with the overhead view. Choose **Menu → Overhead view** or open `/world?view=map`. Use `/world?view=city` to return. The overhead view also serves browsers without WebGL 2 or with severe graphics performance limitations. Individual venues keep their existing clients.
+Follow the raised sidewalks from Daybreak to the plaza. Each of the 22 original buildings has a walkable ground floor. Approach the back display and press E to read a fragment of the district’s evacuation story. Nine pocket parks, derelict bus stops and charging stations break up the surrounding districts. The city shares map coordinates, progress and presence with the overhead view. Choose **Menu → Overhead view** or open `/world?view=map`. Use `/world?view=city` to return. The overhead view also serves browsers without WebGL 2 or with severe graphics performance limitations. Individual venues keep their existing clients.
 
 For visual development with Node alone, run `npm ci` and `npm run preview:city`. This starts a local preview on port 4339. It has no multiplayer, server-backed rewards or venue services. Use the full build above to test those. Run `npm run build:web` after changing the browser source.
 

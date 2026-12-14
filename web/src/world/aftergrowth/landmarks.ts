@@ -387,9 +387,7 @@ export function createLandmarks(scene: THREE.Scene): void {
       }
       case 'rest':
       case 'garden': {
-        const bench=scenery[site.kind==='rest'?17:20]!;
-        box(bench.x,.42,bench.z,bench.w,.18,bench.d,stone);
-        for(const side of [-1,1]) box(bench.x+side*.92,.18,bench.z,.26,.36,bench.d,basalt);
+        // Shared Sketchfab benches are instanced with the plaza furniture.
         if(site.kind==='rest'){
           const cairn=scenery[18]!,post=scenery[19]!;
           relic('stone',cairn.x,-.12,cairn.z,.58);

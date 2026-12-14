@@ -1,9 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {CAFE,cityBlocked,relativeInput,wrecks} from '../web/dist/world/aftergrowth/navigation.js';
+import {CAFE,cityBlocked,relativeInput,wrecks,BODY_RADIUS,CITY_WALLS,Locomotion,safeCityPosition} from '../web/dist/world/aftergrowth/navigation.js';
 import {moveActor} from '../web/dist/world/movement.js';
-import {WALLS,collides,LANDMARKS} from '../web/dist/world/map.js';
+import {recordAt} from '../web/dist/world/aftergrowth/records.js';
+import {FLOOR_PLANS} from '../web/dist/world/aftergrowth/buildings.js';
+import {benches} from '../web/dist/world/aftergrowth/district.js';
+import {collides,LANDMARKS,FOUNTAIN} from '../web/dist/world/map.js';
 import {WORLD_UNITS_PER_METER as M} from '../web/dist/world/scale.js';
 
 test('first person movement preserves speed, facing and the interaction button',()=>{
@@ -19,10 +22,10 @@ test('first person movement preserves speed, facing and the interaction button',
 test('walk through the café door, stop at the counter, and collide with wrecks',()=>{
   assert.ok(!collides(CAFE)&&!cityBlocked(CAFE));
   const player={position:{...CAFE}};
-  for(let i=0;i<20;i++)moveActor(player,{x:0,y:-1},.1,54,WALLS,cityBlocked);
+  for(let i=0;i<20;i++)moveActor(player,{x:0,y:-1},.1,54,CITY_WALLS,cityBlocked,BODY_RADIUS);
   assert.ok(player.position.y<CAFE.y-6*M);
   player.position={...CAFE};
-  for(let i=0;i<18;i++)moveActor(player,{x:1,y:0},.1,100,WALLS,cityBlocked);
+  for(let i=0;i<18;i++)moveActor(player,{x:1,y:0},.1,100,CITY_WALLS,cityBlocked,BODY_RADIUS);
   assert.ok(player.position.x>CAFE.x&&player.position.x<=CAFE.x+1.3*M);
   for(const [x,z] of wrecks)assert.ok(cityBlocked({x:x*M,y:z*M}));
 });
@@ -30,6 +33,9 @@ test('walk through the café door, stop at the counter, and collide with wrecks'
 test('first person scenery leaves a route to plaza interactions and venue doors',()=>{
   const targets=LANDMARKS.filter(l=>['arena-door','plaza-fountain','quest-giver','plaza-table','archive','blockchain-house','south-market','treasury-house','compound-entrance','agent-agency','tutorial-sign'].includes(l.id));
   assert.equal(targets.length,11);
+  for(const room of FLOOR_PLANS){
+    targets.push({id:room.building.name,position:{x:room.entry.x,y:room.entry.y-30*room.facing},radius:12});
+  }
   const step=8,queue=[CAFE],seen=new Set();
   for(let i=0;i<queue.length&&targets.length;i++){
     const p=queue[i];
@@ -39,9 +45,9 @@ test('first person scenery leaves a route to plaza interactions and venue doors'
     }
     for(const [dx,dy] of [[step,0],[-step,0],[0,step],[0,-step]]){
       const q={x:p.x+dx,y:p.y+dy},key=q.x*10000+q.y;
-      if(seen.has(key)||q.x< -500||q.x>1800||q.y< -750||q.y>1650)continue;
+      if(seen.has(key)||q.x< -850||q.x>2720||q.y< -960||q.y>1830)continue;
       seen.add(key);
-      if(!cityBlocked(q)&&!collides(q))queue.push(q);
+      if(!cityBlocked(q)&&!collides(q,CITY_WALLS,BODY_RADIUS))queue.push(q);
     }
   }
   assert.deepEqual(targets.map(t=>t.id),[]);
@@ -52,4 +58,48 @@ test('browser entry resolves shared world modules and bundles Three locally',()=
   assert.doesNotMatch(src,/from\s*["'](?:three|.*node_modules\/|.*src\/world\/)/);
   assert.match(src,/\.\.\/map\.js/);
   assert.match(src,/\/assets\/aftergrowth\//);
+});
+
+test('round basin leaves room to walk the rim from every direction',()=>{
+  const x=FOUNTAIN.x+FOUNTAIN.width/2,y=FOUNTAIN.y+FOUNTAIN.height/2;
+  for(let i=0;i<64;i++){
+    const at=r=>({x:x+M*r*Math.sin(i*Math.PI/32),y:y+M*r*Math.cos(i*Math.PI/32)});
+    assert.equal(cityBlocked(at(2)),true);
+    assert.equal(cityBlocked(at(2.45))||collides(at(2.45),CITY_WALLS,BODY_RADIUS),false);
+    assert.deepEqual(safeCityPosition(at(2.45)),at(2.45));
+  }
+});
+
+test('jump lands on furniture, then falls to the sidewalk without a double jump',()=>{
+  const motion=new Locomotion(),[x,z]=benches[0],seat={x:x*M,y:z*M};
+  motion.jump();
+  for(let i=0;i<20;i++)motion.tick(CAFE,1/60);
+  const v=motion.height;
+  motion.jump();
+  motion.tick(CAFE,.05);
+  assert.ok(motion.height-v<.08&&motion.height> .9);
+  assert.ok(!motion.blocked(seat));
+  for(let i=0;i<50;i++)motion.tick(seat,1/60);
+  assert.ok(motion.height>=.75);
+  for(let i=0;i<50;i++)motion.tick(CAFE,1/60);
+  assert.equal(motion.height,0);
+  assert.ok(motion.blocked(seat));
+});
+
+test('indoor saves stay indoors and all fixtures block entry',()=>{
+  for(const room of FLOOR_PLANS){
+    const p={x:room.entry.x,y:room.entry.y-room.facing*24};
+    assert.deepEqual(safeCityPosition(p),p,room.building.name);
+    for(const box of room.furniture)assert.ok(collides({x:box.x+box.width/2,y:box.y+box.height/2},CITY_WALLS,BODY_RADIUS));
+  }
+});
+
+test('each room has a readable record that can be reached from the central aisle',()=>{
+  assert.equal(recordAt(CAFE),undefined);
+  for(const {building,entry,facing,furniture} of FLOOR_PLANS){
+    const f=furniture[0];
+    const p={x:entry.x,y:f.y+f.height/2+facing*(f.height/2+12)};
+    assert.ok(!collides(p,CITY_WALLS,BODY_RADIUS)&&!cityBlocked(p),building.name);
+    assert.equal(recordAt(p)?.room,building.name);
+  }
 });
