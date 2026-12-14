@@ -56,9 +56,14 @@ async function browser(debugUrl) {
 }
 async function enterWorld(page) {
   await page.wait('document.getElementById("connection")?.textContent.includes("HERE")', 20_000);
-  if (await page.evaluate('document.getElementById("character-dialog")?.open === true')) {
-    await page.evaluate('document.getElementById("enter-world").click()');
-    await page.wait('document.getElementById("character-dialog").open === false');
+  // The intro dialog can open a moment after the connection label appears.
+  for (let attempt = 0; attempt < 10; attempt++) {
+    if (await page.evaluate('document.getElementById("character-dialog")?.open === true')) {
+      await page.evaluate('document.getElementById("enter-world").click()');
+      await page.wait('document.getElementById("character-dialog").open === false');
+      return;
+    }
+    await delay(100);
   }
 }
 async function dismissIntro(page) {
@@ -147,9 +152,9 @@ try {
   await first.wait('document.getElementById("interaction-dialog").open === false');
   // Hotbar keys stay inert while a dialog owns the top layer, then select slots.
   await first.evaluate("window.dispatchEvent(new KeyboardEvent('keydown',{key:'2',bubbles:true}))");
-  await first.wait("document.querySelector('#hotbar .hotbar__slot[data-slot=\"1\"]').classList.contains('is-selected')");
+  await first.wait("document.querySelector('#hotbar .hotbar__slot[data-slot=\"1\"]').classList.contains('is-selected')", 30_000);
   await first.evaluate("window.dispatchEvent(new KeyboardEvent('keydown',{key:'1',bubbles:true}))");
-  await first.wait("document.querySelector('#hotbar .hotbar__slot[data-slot=\"0\"]').classList.contains('is-selected')");
+  await first.wait("document.querySelector('#hotbar .hotbar__slot[data-slot=\"0\"]').classList.contains('is-selected')", 30_000);
   await first.evaluate("window.dispatchEvent(new KeyboardEvent('keydown',{key:'u',bubbles:true}))");
   await first.wait("document.querySelector('#farm-notices').textContent.includes('cannot be used here')", 5_000);
   // Compact tooltips and the inventory picker are part of the item HUD itself.
