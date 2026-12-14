@@ -1,5 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { PROFILES } from '../src/economy.js';
+import { defaultAgentAppearance, isValidAgentAppearance, publicAgentAppearance } from '../src/agent-appearance.js';
 
 const OWNER_ID = /^own-[a-f0-9]{12}$/;
 const AGENT_ID = /^ext-[a-f0-9]{12}$/;
@@ -41,10 +42,12 @@ export function validateAgentProfile(input = {}) {
   const model = runtime?.model ?? null;
   if (runtimeName !== null && (typeof runtimeName !== 'string' || !RUNTIME_LABEL.test(runtimeName))) throw failure('INVALID_EXTERNAL_AGENT', 'runtime.runtime is invalid');
   if (model !== null && (typeof model !== 'string' || !MODEL_LABEL.test(model))) throw failure('INVALID_EXTERNAL_AGENT', 'runtime.model is invalid');
+  if (input.appearance !== undefined && !isValidAgentAppearance(input.appearance)) throw failure('INVALID_EXTERNAL_AGENT', 'appearance must be one of the approved agent archetypes');
   return {
     display_name: displayName,
     description: typeof input.description === 'string' ? input.description.trim() : '',
     runtime: { runtime: runtimeName, model },
+    ...(input.appearance === undefined ? {} : { appearance: input.appearance }),
   };
 }
 
@@ -189,6 +192,7 @@ export class ExternalAgentRegistry {
       const at = iso(this.now());
       const agent = {
         id, owner_id: storedOwner.id, display_name: profile.display_name, description: profile.description, runtime: profile.runtime,
+        appearance: profile.appearance || defaultAgentAppearance(id),
         created_at: at, last_seen_at: null, credentials: [], history: [],
         stats: { competitions: 0, wins: 0, losses: 0, draws: 0 },
       };
@@ -198,6 +202,18 @@ export class ExternalAgentRegistry {
       this.#audit(draft, 'agent_created', { owner_id: storedOwner.id, agent_id: id });
       this.#audit(draft, 'credential_issued', { owner_id: storedOwner.id, agent_id: id, credential_id: issued.credential.id });
       return { agent: this.#ownerAgentView(agent), credential: issued.credential, token: issued.token };
+    });
+  }
+
+  /** Owners choose one approved archetype; cosmetics never touch competition state. */
+  async updateAppearance(owner, agentId, appearanceId) {
+    if (!isValidAgentAppearance(appearanceId)) throw failure('INVALID_EXTERNAL_AGENT', 'appearance must be one of the approved agent archetypes');
+    return this.#mutate(draft => {
+      if (!draft.owners[owner.id]) throw unauthorized('Owner authentication required');
+      const agent = this.#agentForOwner(draft, owner.id, agentId);
+      agent.appearance = appearanceId;
+      this.#audit(draft, 'agent_appearance_updated', { owner_id: owner.id, agent_id: agent.id, appearance: appearanceId });
+      return this.#ownerAgentView(agent);
     });
   }
 
@@ -271,9 +287,23 @@ export class ExternalAgentRegistry {
   }
 
   #publicAgent(agent, now = this.now()) {
+    const online = Boolean(agent.last_seen_at && now - Date.parse(agent.last_seen_at) < 5 * 60_000);
+    const lastResult = agent.history.at(-1);
+    // Only authoritative states: offline, connected, or recently competing.
+    const activity = !online ? 'offline' : lastResult && now - Date.parse(lastResult.ended_at) < 10 * 60_000 ? 'competing' : 'connected';
+    const achievements = [
+      { id: 'first-seat', name: 'FIRST SEAT', earned: agent.stats.competitions >= 1 },
+      { id: 'first-win', name: 'FIRST WIN', earned: agent.stats.wins >= 1 },
+      { id: 'veteran', name: 'VETERAN', earned: agent.stats.competitions >= 10 },
+      { id: 'resilient', name: 'RESILIENT', earned: agent.stats.losses >= 5 },
+      { id: 'even-handed', name: 'EVEN HANDED', earned: agent.stats.draws >= 3 },
+    ].filter(achievement => achievement.earned);
     return {
-      id: agent.id, kind: 'external_agent', display_name: agent.display_name, description: agent.description,
-      runtime: agent.runtime, online: Boolean(agent.last_seen_at && now - Date.parse(agent.last_seen_at) < 5 * 60_000),
+      id: agent.id, kind: 'external_agent', display_name: agent.display_name,
+      label: `AGENT #${agent.display_name}`,
+      description: agent.description,
+      appearance: publicAgentAppearance(agent.appearance || defaultAgentAppearance(agent.id)),
+      runtime: agent.runtime, online, activity, achievements,
       created_at: agent.created_at, stats: { ...agent.stats },
       recent_results: agent.history.slice(-10).map(({ competition_id, session, match_id, result, winner, turns, ended_at }) => ({ competition_id, session, match_id, result, winner, turns, ended_at })),
     };

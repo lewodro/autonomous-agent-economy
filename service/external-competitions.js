@@ -44,10 +44,10 @@ function validateRecords(saved) {
  * match directly and never receives host or wallet authority.
  */
 export class ExternalCompetitionService {
-  constructor({ registry, store, core, runtime, createSession, persistReplay = async () => {}, now = () => Date.now(), maxTurns = MAX_TURNS, maxActive = MAX_ACTIVE, maxRecords = MAX_RECORDS, maxIdleMs = 30 * 60_000, onError = () => {} } = {}) {
+  constructor({ registry, store, core, runtime, createSession, persistReplay = async () => {}, now = () => Date.now(), maxTurns = MAX_TURNS, maxActive = MAX_ACTIVE, maxRecords = MAX_RECORDS, maxIdleMs = 30 * 60_000, onError = () => {}, onResult = () => {} } = {}) {
     if (!registry || !store || !core || !runtime || typeof createSession !== 'function') throw new Error('External competitions require registry, store, core, runtime and a session creator');
     this.registry = registry; this.store = store; this.core = core; this.runtime = runtime; this.createSession = createSession;
-    this.persistReplay = persistReplay; this.now = now; this.maxTurns = maxTurns; this.maxActive = maxActive; this.maxRecords = maxRecords; this.maxIdleMs = Math.max(60_000, Number(maxIdleMs) || 30 * 60_000); this.onError = onError;
+    this.persistReplay = persistReplay; this.onResult = onResult; this.now = now; this.maxTurns = maxTurns; this.maxActive = maxActive; this.maxRecords = maxRecords; this.maxIdleMs = Math.max(60_000, Number(maxIdleMs) || 30 * 60_000); this.onError = onError;
     this.records = {}; this.tail = Promise.resolve();
     this.entries = new KeyedSlidingWindowLimiter({ limit: 6, windowMs: 10 * 60_000, now });
     this.actions = new KeyedSlidingWindowLimiter({ limit: 60, windowMs: 60_000, now });
@@ -322,6 +322,8 @@ export class ExternalCompetitionService {
         competition_id: record.id, session: record.session, match_id: record.match_id,
         result: record.result, winner: record.winner, turns: record.turn, ended_at: record.updated_at,
       });
+      try { await this.onResult({ agentId: record.agent_id, opponent: record.opponent, result: record.result, competitionId: record.id, at: record.updated_at }); }
+      catch (error) { this.onError({ event: 'external_competition_social_failed', code: error?.code || error?.name || 'UNKNOWN' }); }
     } catch (error) {
       this.onError({ event: 'external_competition_history_failed', code: error?.code || error?.name || 'UNKNOWN' });
     }
