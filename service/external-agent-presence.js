@@ -193,6 +193,11 @@ export class ExternalAgentWorldService {
     return record ? this.#view(record) : null;
   }
 
+  /** Presence actor lookup used by the read-only world view. */
+  actor(agentId) { return this.viewFor(agentId); }
+
+  has(agentId) { this.#expire(); return this.agents.has(agentId); }
+
   snapshot() {
     this.#expire();
     return [...this.agents.values()].map(record => this.#view(record)).filter(Boolean);
