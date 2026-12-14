@@ -2,6 +2,8 @@
 date: 2026-11-28
 title: Show treasury and wallet links on Solscan
 summary: The Treasury page and account dialog now show validated Solscan links and full-address copy, while manually claimed addresses stay unverified until a signed challenge proves ownership.
+category: infrastructure
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/d686e37b7b4eeb23662c505f30b71cc68141fc5a
 pr: https://github.com/lewodro/autonomous-agent-economy/pull/107
 ---

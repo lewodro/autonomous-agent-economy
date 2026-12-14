@@ -2,6 +2,8 @@
 date: 2026-10-07
 title: Put Survival on a tactical map
 summary: The existing world renderer now shows the authoritative fight as a compact arena.
+category: arena
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/a3820f5
 pr: https://github.com/lewodro/autonomous-agent-economy/pull/19
 ---

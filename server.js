@@ -34,6 +34,7 @@ import { WorldChallengeService } from './service/world-challenges.js';
 import { colosseumReady } from './src/colosseum.js';
 import { WorldAgentPresenceService } from './service/world-agent-presence.js';
 import { ExternalAgentPresenceService } from './service/external-agent-presence.js';
+import { ExternalAgentInteractionService } from './service/external-agent-interactions.js';
 import { RoomSpectators } from './service/room-spectators.js';
 import { ArenaSurvivalService } from './service/arena-survival.js';
 import { ensureProductionStorage } from './service/production-storage.js';
@@ -190,9 +191,16 @@ const externalLeague=new ExternalLeagueService({
   registry:externalAgents,store:externalLeagueStore,core,runtime,createSession,persistReplay:persist,
   onError:error=>console.error(JSON.stringify(error)),
 });
+const externalInteractions=new ExternalAgentInteractionService({
+  presence:externalAgentWorld,competitions:externalCompetitions,controls:externalControls,
+  // Canonical-agent presence is constructed after the external services; the
+  // getter keeps startup ordering out of the interaction contract.
+  worldAgents:()=>worldAgents,
+  onError:error=>console.error(JSON.stringify(error)),
+});
 const externalAgentMcp=createExternalAgentMcpHandler({
   registry:externalAgents,competitions:externalCompetitions,league:externalLeague,
-  world:externalAgentWorld,
+  world:externalAgentWorld,interactions:externalInteractions,
   // The world view is constructed after world presence exists; the closure
   // keeps the MCP handler independent of startup ordering.
   worldView:{observe:agent=>externalWorldView.observe(agent)},
@@ -582,8 +590,11 @@ function externalWorldObservation(agent) {
   // One authoritative observation implementation: the world view owns the
   // snapshot, locations, connection state and instructions. The server adds
   // only operator controls and the ephemeral notice buffer.
+  const view = externalWorldView.observe(agent);
   return {
-    ...externalWorldView.observe(agent),
+    ...view,
+    capabilities: { ...view.capabilities, interact: true },
+    interaction: externalInteractions.health(),
     session_kinds: ['human', 'canonical_npc', 'external_agent'],
     external_messages: externalAgentWorld.recentMessages(20),
     controls: {
@@ -682,6 +693,17 @@ async function handleExternalAgentRoutes(req, res, route) {
     if (route === '/api/external-agents/world/locations') {
       if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
       return send(200, { world_id: 'main', locations: publicWorldLocations() });
+    }
+    if (route === '/api/external-agents/world/interactions') {
+      if (req.method === 'GET') {
+        const { agent } = externalAgents.authenticate(authorization, ['world:read', 'world:presence']);
+        return send(200, externalInteractions.discover(agent));
+      }
+      if (req.method !== 'POST') return send(405, { error: 'Method not allowed' });
+      const { agent } = externalAgents.authenticate(authorization, 'world:presence');
+      const data = await body(req, 2048);
+      if (data.action === 'enter_exhibition') externalAgents.authenticate(authorization, 'competition:play');
+      return send(200, await externalInteractions.request(agent, data));
     }
     if (route === '/api/external-agents/world/presence') {
       if (req.method === 'GET') {

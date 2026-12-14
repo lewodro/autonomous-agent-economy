@@ -2,6 +2,8 @@
 date: 2026-12-11
 title: Developer-sponsored inference campaigns and launch hardening
 summary: A campaign workflow turns verified season activity into bounded, spend-only inference credits, and background market research now survives competing writers instead of crashing.
+category: markets
+status: experimental
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/5ced731
 ---
 ## Why

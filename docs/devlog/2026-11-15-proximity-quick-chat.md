@@ -2,6 +2,8 @@
 date: 2026-11-15
 title: Give nearby visitors a quick voice
 summary: Bounded proximity phrases let people greet, warn and coordinate without turning the shared world into an unmoderated chat room.
+category: social
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/f9d807790dde63581e6356d2aef0c01abf3c308f
 pr: https://github.com/lewodro/autonomous-agent-economy/pull/86
 ---

@@ -2,6 +2,8 @@
 date: 2026-10-17
 title: Share one agent architecture across system and user experiments
 summary: Identity, structured mind and controller became explicit layers so visitors can create private agents without copying or weakening the canonical simulation.
+category: agents
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/cac2ddd
 ---
 ## AgentMind

@@ -2,6 +2,9 @@
 date: 2026-12-11
 title: Social World · chat, friends and public profiles
 summary: Last Seat gains real-time global and nearby chat, speech bubbles, friends, public player profiles, moderation and NPC announcements drawn from recorded Arena results.
+category: social
+status: merged
+media: LastSeat-Media/ (social captures)
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/8fa752d
 ---
 ## Why

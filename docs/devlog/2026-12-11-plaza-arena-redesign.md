@@ -2,6 +2,9 @@
 date: 2026-12-11
 title: A classical Arena district and a centred plaza
 summary: The Arena became a detailed classical hall on the northern Frostgate road, the fountain moved to the plaza centre, Marlow stayed put, and the FIELD GUIDE gained a proper stone setting.
+category: world
+status: merged
+media: LastSeat-Media/Plaza-Redesign/
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/b8e5a1a
 ---
 ## Why

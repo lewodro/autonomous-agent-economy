@@ -2,6 +2,8 @@
 date: 2026-11-12
 title: Turn exploration into a remembered journey
 summary: A compact minimap, discovery journal and region feedback now help visitors understand and revisit the larger world.
+category: world
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/34af9053a12f662f18f0a2ff3936f663d1350d27
 pr: https://github.com/lewodro/autonomous-agent-economy/pull/83
 ---

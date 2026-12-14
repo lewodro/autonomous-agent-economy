@@ -2,6 +2,8 @@
 date: 2026-11-22
 title: Bring the overworld grass back to one palette
 summary: Every normal terrain band now shares close green shades and clustered world-space variation, so the outer wilderness stops reading as generated colour blocks.
+category: world
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/1befaf2c851b930311c9a96579af6d767621077a
 pr: https://github.com/lewodro/autonomous-agent-economy/pull/100
 ---

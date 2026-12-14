@@ -52,6 +52,8 @@
     "assets:check": "node scripts/validate-avatar-assets.js",
     "assets:world:check": "node scripts/validate-world-assets.js",
     "docs:check": "node scripts/check-docs.js",
+    "devlog:timeline": "node scripts/build-development-timeline.js",
+    "devlog:check": "node scripts/check-development-history.js",
     "release:check": "node scripts/check-public-release.js",
     "verify:production": "node scripts/verify-production.js",
     "verify:deployment": "node scripts/verify-deployment.js",
@@ -61,6 +63,7 @@
     "test:mcp": "node scripts/test-mcp-bridge.js",
     "test:mcp:external": "node scripts/test-mcp-external-agents.js",
     "demo:external-agent": "node scripts/external-agent-demo.js",
+    "demo:external-journey": "node scripts/external-agent-autonomous-journey.js",
     "capture:byoa": "node scripts/capture-byoa-demo.js"
   },
   "engines": {
