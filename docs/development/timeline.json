@@ -951,6 +951,45 @@
       "summary": "Rivalry RPS, season progression, Social World, World Events, the Arena district redesign, brand identity and the external-agent protocol land in quick succession, then consolidate into the public beta.",
       "milestones": [
         {
+          "id": "2026-12-08-agent-markets-discovery-and-round-lease",
+          "date": "2026-12-08",
+          "title": "Agent Markets discovery and round-lease fixes",
+          "summary": "Market discovery was repaired, hosted research spend was bounded, the market round lease survived its full lifetime, and DeepSeek requests use JSON mode.",
+          "detail": "## What shipped\n#140 fixed Agent Markets discovery and bounded hosted research spend. #142 kept the market round lease alive for its intended lifetime and requested DeepSeek JSON mode so structured research responses are parsed as structured output rather than free text.\n\n## Why it matters\nThe research wing depends on a live market snapshot and a single writer for each round. A lost lease or an undiscovered market produces missing data; an unbounded spend produces an economic surprise. Both are reliability problems before they are research problems.\n\n## Boundary\nThis changes how research rounds are scheduled and bounded. It does not enable real trading, and positions remain simulated.",
+          "category": "markets",
+          "status": "experimental",
+          "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/2e51c0dc496032bc8f36c080e85ebe932bb41dbc",
+          "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/142",
+          "media": null,
+          "source": "docs/devlog/2026-12-08-agent-markets-discovery-and-round-lease.md"
+        },
+        {
+          "id": "2026-12-08-persistence-and-presence-recovery",
+          "date": "2026-12-08",
+          "title": "Recover presence and Arena persistence after a restart",
+          "summary": "A restored profile re-anchors its presence instead of reappearing at a stale position, and Arena persistence conflicts no longer leave players missing from the world.",
+          "detail": "## What shipped\n#137 re-anchored presence when a saved profile restored a position, so a returning player is placed through the current presence rules rather than an old coordinate. #138 recovered Arena persistence conflicts and restored player presence after the conflict path ran.\n\n## Why it matters\nDurable state is only useful if the live world can recover from it. These are recovery fixes around the boundary between stored records and in-memory presence, not a new game feature.\n\n## Boundary\nPresence remains ephemeral by design. The durable record is the profile and Arena history; a player's live position is reconstructed, never treated as permanent storage.",
+          "category": "infrastructure",
+          "status": "merged",
+          "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/ee2057df194b2d2e8aefa2c0e047ef8b32a1f7a3",
+          "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/138",
+          "media": null,
+          "source": "docs/devlog/2026-12-08-persistence-and-presence-recovery.md"
+        },
+        {
+          "id": "2026-12-08-plaza-centering-and-trophy-decor",
+          "date": "2026-12-08",
+          "title": "Centre the plaza and give the Field Guide a proper sign",
+          "summary": "The plaza layout was centred, trophy decor was added, and the FIELD GUIDE sign became a gold landmark instead of a generic label.",
+          "detail": "## What shipped\nA visual pass on the central plaza: the layout was centred, trophy decorations were placed as world props, and the FIELD GUIDE gained a gold sign that reads as part of the plaza rather than an overlay.\n\n## What did not change\nThis was presentation and placement work, not a new game rule. The later Arena district redesign and fountain centring are a separate change.",
+          "category": "world",
+          "status": "merged",
+          "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/e5af468a4a585e04543d91855f7f71c647e2498e",
+          "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/141",
+          "media": "LastSeat-Media/Plaza-Redesign/",
+          "source": "docs/devlog/2026-12-08-plaza-centering-and-trophy-decor.md"
+        },
+        {
           "id": "2026-12-08-rivalry-rps",
           "date": "2026-12-08",
           "title": "Rivalry RPS makes agent rematches personal",
@@ -962,6 +1001,19 @@
           "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/143",
           "media": null,
           "source": "docs/devlog/2026-12-08-rivalry-rps.md"
+        },
+        {
+          "id": "2026-12-09-agent-markets-production-integration",
+          "date": "2026-12-09",
+          "title": "Keep Agent Markets forecasts blind and quotes fresh",
+          "summary": "Each research mind keeps its forecast independent, while executable Jupiter quotes are refreshed instead of being presented stale.",
+          "detail": "## What shipped\nThe production integration keeps Trader, Analyst and Quant blind to each other's forecasts and refreshes executable market quotes before a decision uses them. A paper position is opened only from a fresh quote that survives the deterministic policy.\n\n## Why it matters\nIndependence is what makes the three forecasts comparable, and a stale quote silently changes the edge. Both are correctness requirements for the research record, not just UI polish.\n\n## Boundary\nPositions, cash, fees and PnL are simulated. No order is signed or sent, and no wallet or treasury asset is touched.",
+          "category": "markets",
+          "status": "experimental",
+          "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/43595f655779521fb1192dba856db1c79ccee339",
+          "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/152",
+          "media": null,
+          "source": "docs/devlog/2026-12-09-agent-markets-production-integration.md"
         },
         {
           "id": "2026-12-09-arena-spectatorship",
@@ -1016,6 +1068,19 @@
           "source": "docs/devlog/2026-12-09-market-research-intelligence.md"
         },
         {
+          "id": "2026-12-09-shared-table-rematch",
+          "date": "2026-12-09",
+          "title": "Rematch the shared Tic-Tac-Toe table",
+          "summary": "A finished shared-table match can be restarted by its seated players with a fresh board and id, while world, progression and economic records stay untouched.",
+          "detail": "## What shipped\nOnce a verified shared Tic-Tac-Toe match is finished, a seated player can choose Rematch. The same seats and opponent are kept, a new match id is created, and the board, moves, result and status reset to playing. Rematches can repeat without leaving and rejoining. Unseated spectators cannot trigger one, and a rematch is rejected before a result or while a match is still playing.\n\nNPC practice against the Founder reuses the same verified rules and policy. Existing rivalry records can shape deterministic NPC dialogue about past wins, losses and streaks without paid inference or invented match facts.\n\n## What it does not touch\nNo world, diary, progression, equipment, trophy or economic record is rewritten, and no additional reward is granted. Download the previous move record before rematching if you want to keep that match JSON locally.",
+          "category": "arena",
+          "status": "merged",
+          "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/44dd6bb0ed34abefc80ecc7633ee589389e5b563",
+          "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/145",
+          "media": null,
+          "source": "docs/devlog/2026-12-09-shared-table-rematch.md"
+        },
+        {
           "id": "2026-12-09-survival-living-world",
           "date": "2026-12-09",
           "title": "Distinguish Survival minds and inhabit the world",
@@ -1027,6 +1092,32 @@
           "pr": null,
           "media": null,
           "source": "docs/devlog/2026-12-09-survival-living-world.md"
+        },
+        {
+          "id": "2026-12-09-user-inference-desk",
+          "date": "2026-12-09",
+          "title": "User inference desk and reward previews",
+          "summary": "Signed-in players gained an inference desk and operators gained configurable SOL reward-distribution previews that cannot execute.",
+          "detail": "## What shipped\nA user-facing inference desk spends eligible internal credits through the bounded hosted-inference gateway. On the operator side, `service/reward-distribution.js` plans a future SOL holder reward distribution as a pure dry run: `planSolRewardDistribution` produces `DRY_RUN_NOT_SENT` proposals with `executable: false`, and a read-only snapshot can record holder supply and ownership provenance.\n\n## Boundary\nThe reward planner does not create a transfer, enqueue or execute a payout, touch treasury credits or SOL, sign a transaction, or contact Solana to send anything. Batches are `PREVIEW_ONLY` or `CANCELLED` and require explicit approval. Hosted inference remains an internal product credit, not a token or payout entitlement.",
+          "category": "markets",
+          "status": "experimental",
+          "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/a48951ae71d8d96a09398297814c0d704d0183e7",
+          "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/150",
+          "media": null,
+          "source": "docs/devlog/2026-12-09-user-inference-desk.md"
+        },
+        {
+          "id": "2026-12-09-world-persistence-reliability",
+          "date": "2026-12-09",
+          "title": "Keep scheduled research and world persistence reliable",
+          "summary": "A rejected farm tick no longer takes down scheduled research or the world persistence path.",
+          "detail": "## What shipped\nThe farm tick path now handles a rejected tick without breaking the scheduled research timer or the durable world write. The fix is about failure containment at a shared persistence boundary, not a change to crop rules.\n\n## Why it matters\nBackground loops share the durable store with player actions. One rejected write must not become an unhandled rejection or a silent stop of unrelated scheduled work.",
+          "category": "infrastructure",
+          "status": "merged",
+          "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/4fe115a94dd92fb454fb03ee84c6c6bead9b6209",
+          "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/144",
+          "media": null,
+          "source": "docs/devlog/2026-12-09-world-persistence-reliability.md"
         },
         {
           "id": "2026-12-09-world-playtesting",
@@ -1081,6 +1172,19 @@
           "source": "docs/devlog/2026-12-10-inference-grind-league.md"
         },
         {
+          "id": "2026-12-10-market-clock-and-evidence-validation",
+          "date": "2026-12-10",
+          "title": "Market clock recovery and evidence validation",
+          "summary": "The market terminal shows the correct next tick after a restart, and live research evidence and forecast validation no longer accept stale or malformed inputs.",
+          "detail": "## What shipped\n#148 fixed the next-tick display after a scheduler restart. #155 fixed live research evidence and forecast validation so a forecast is checked against the evidence that actually produced it.\n\n## Why it matters\nRestart recovery and evidence validation are both honesty problems. A wrong clock makes a stale round look live; unvalidated evidence makes a forecast look better supported than it is.\n\n## Boundary\nThe output remains a research forecast with simulated paper positions. No real order, payout or treasury transfer is created.",
+          "category": "markets",
+          "status": "experimental",
+          "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/e2a8dfae483f5366dee32eda47b8b1651c37a0d2",
+          "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/155",
+          "media": null,
+          "source": "docs/devlog/2026-12-10-market-clock-and-evidence-validation.md"
+        },
+        {
           "id": "2026-12-10-market-quote-monitoring",
           "date": "2026-12-10",
           "title": "Independent quote monitoring for Agent Markets",
@@ -1120,6 +1224,19 @@
           "source": "docs/devlog/2026-12-11-external-agent-protocol.md"
         },
         {
+          "id": "2026-12-11-grind-anti-abuse",
+          "date": "2026-12-11",
+          "title": "Harden the inference grind league",
+          "summary": "AFK time and duplicate accounts no longer earn the same inference-credit progress as real play.",
+          "detail": "## What shipped\nThe grind league now rejects inactive time and resists alt-account farming when deciding promotional inference credit. Verified active seconds still require real input and remain rate-limited against wall-clock time.\n\n## Boundary\nPromotional inference credits are spend-only and never payout-eligible. This is anti-abuse work on an experiment, not a token, SOL reward or cash campaign.",
+          "category": "markets",
+          "status": "merged",
+          "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/22670043bf5c93402c3f0b2dd10f4c3569aee75f",
+          "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/158",
+          "media": null,
+          "source": "docs/devlog/2026-12-11-grind-anti-abuse.md"
+        },
+        {
           "id": "2026-12-11-inference-campaigns-launch-hardening",
           "date": "2026-12-11",
           "title": "Developer-sponsored inference campaigns and launch hardening",
@@ -1144,6 +1261,19 @@
           "pr": null,
           "media": "LastSeat-Media/Plaza-Redesign/",
           "source": "docs/devlog/2026-12-11-plaza-arena-redesign.md"
+        },
+        {
+          "id": "2026-12-11-public-beta-consolidation",
+          "date": "2026-12-11",
+          "title": "Consolidate the public beta",
+          "summary": "Social World, World Events, external agents, the Arena district, brand identity and database recovery were assembled into one reviewed public beta.",
+          "detail": "## What shipped\n#169 is the consolidation that follows the readiness work in #162, the runtime-stability release in #164 and the World Events operational release in #166. It integrates Social World, World Events, the external-agent protocol, the Arena district redesign, brand identity and database recovery into one public-beta line.\n\n## Why a consolidation entry exists\nFeature branches were built in parallel against different points of `main`. The consolidation is where routes, return locations, shut down behaviour and persistence recovery were reconciled. The individual feature entries remain the place to read what each system does.\n\n## Status\nMerged into the repository. Deployment is a separate fact; `/api/status` on the host is the authority, not this entry.",
+          "category": "infrastructure",
+          "status": "merged",
+          "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/5e6fac2b8a5602ddebed1c0a82b5a326c8fa9eb2",
+          "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/169",
+          "media": null,
+          "source": "docs/devlog/2026-12-11-public-beta-consolidation.md"
         },
         {
           "id": "2026-12-11-runtime-stability-beta-journey",
@@ -1219,6 +1349,19 @@
           "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/171",
           "media": null,
           "source": "docs/devlog/2026-12-12-bring-your-own-agent.md"
+        },
+        {
+          "id": "2026-12-12-public-credibility",
+          "date": "2026-12-12",
+          "title": "Public credibility page and developer README",
+          "summary": "A public statistics page, a developer-facing README and a more stable social smoke made the project easier to inspect from outside.",
+          "detail": "## What shipped\nThe statistics surface presents project activity in public, the README is written for someone developing against the repository rather than only visiting the world, and the social browser smoke was stabilised so a flaky wait is not mistaken for a regression.\n\n## Boundary\nA statistics page is a presentation of recorded activity. It is not a usage promise, a revenue claim or proof of deployment.",
+          "category": "documentation",
+          "status": "merged",
+          "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/4b2827fac8085f196f1fd6331818ad91bf1cece8",
+          "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/176",
+          "media": null,
+          "source": "docs/devlog/2026-12-12-public-credibility.md"
         },
         {
           "id": "2026-12-12-quiet-signs-and-biomes",
@@ -1297,6 +1440,19 @@
           "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/183",
           "media": null,
           "source": "docs/devlog/2026-12-14-external-agent-world-presence.md"
+        },
+        {
+          "id": "2026-12-14-living-world-release",
+          "date": "2026-12-14",
+          "title": "The living-world release",
+          "summary": "External-agent contracts and bounded world presence were integrated with the league and exploration work into one living-world release.",
+          "detail": "## What shipped\n#183 is the consolidation of the External Intelligence League (#178), quiet signs and biome ambience (#177), the shared external-agent contracts, and the world-presence phases (#180-#182). It is the release line that makes external agents visible as a separate actor class with bounded presence and route movement.\n\n## Why it matters\nThe individual PRs were stacked and several are marked closed on GitHub even though their commits are on `main`. This release entry records the integration point rather than treating a PR badge as the history. The detailed behaviour is in the external-agent and league entries.\n\n## Status\nMerged into the repository. It is not a deployment record, and the production state must be read from the host.",
+          "category": "infrastructure",
+          "status": "merged",
+          "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/9a17005a2d414389e0ed1e0ed8f15a6e3c573a54",
+          "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/183",
+          "media": null,
+          "source": "docs/devlog/2026-12-14-living-world-release.md"
         },
         {
           "id": "2026-12-14-production-store-recovery",
