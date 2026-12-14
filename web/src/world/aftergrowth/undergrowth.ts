@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {surfaceHeight} from './district.js';
 import {BUILDINGS,PATHS,PLAZA_FLOOR} from '../map.js';
 import {WORLD_UNITS_PER_METER as M} from '../scale.js';
 
@@ -10,7 +11,7 @@ export function undergrowth(scene:T.Scene,random:()=>number){
   for(let i=0;i<70;i++){
     const a=random()*Math.PI*2,r=Math.sqrt(random())*.7;
     const x=r*Math.cos(a),z=r*Math.sin(a),h=(random()*.38+.14)*(1-r);
-    const b=a+random()*1.8,dx=Math.cos(b),dz=Math.sin(b),w=.004+random()*.011;
+    const b=a+random()*1.8,dx=Math.cos(b),dz=Math.sin(b),w=.004+random()*.007;
     const stem=new T.Color(palette[i%palette.length]!),root=stem.clone().multiplyScalar(.15);
     const left=[x-w*dz,0,z+w*dx],right=[x+w*dz,0,z-w*dx];
     const mid=[x+.24*h*dx-w*.58*dz,h*.67,z+.24*h*dz+w*.58*dx];
@@ -25,8 +26,9 @@ export function undergrowth(scene:T.Scene,random:()=>number){
   const coat=new T.MeshLambertMaterial({side:T.DoubleSide,vertexColors:true,emissive:0x080c02});
   const patches:T.Matrix4[]=[];
   const tuft=(x:number,z:number,k:number)=>{
+    if(surfaceHeight(x,z)>0&&random()<.9)return;
     patches.push(new T.Matrix4().makeRotationY(random()*6.28)
-      .scale(new T.Vector3(k,k*(.63+random()),k)).setPosition(x,-.026,z));
+      .scale(new T.Vector3(k,k*(.46+random()*.63),k)).setPosition(x,-.026,z));
   };
   for(const b of BUILDINGS){
     for(let i=0;i<44;i++){

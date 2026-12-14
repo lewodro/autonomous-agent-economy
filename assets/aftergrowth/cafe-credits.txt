@@ -3,3 +3,9 @@ https://sketchfab.com/3d-models/realistic-beech-fern-plant-games-film-adf1e8832c
 https://sketchfab.com/3d-artist-shop
 CC BY 4.0 https://creativecommons.org/licenses/by/4.0/
 Optimized GLB from Wield. Scaled, rotated, shaded and instanced for Last Seat.
+
+Hand With Gloves by JUST
+https://sketchfab.com/3d-models/hand-with-gloves-a55a1444b87a4e23a9f43db29df8c51f
+CC BY 4.0 https://creativecommons.org/licenses/by/4.0/
+Extracted right arm and sleeve, optimized PBR textures, rebuilt the skin in
+wrist coordinates, and authored a new grip and release for the coffee cup.

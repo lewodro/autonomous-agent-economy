@@ -1,8 +1,10 @@
 import * as T from 'three';
+import { recordAt } from './records.js';
+import { instruments } from './instruments.js';
 import { atmosphere } from './atmosphere.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import type { WorldFrame, WorldRenderer } from '../renderer.js';
-import { collides } from '../map.js';
+import { isInside } from './district.js';
 import type { Facing, Position, WorldInput } from '../model.js';
 import { WORLD_UNITS_PER_METER as M } from '../scale.js';
 import { createCafe } from './cafe.js';
@@ -12,24 +14,17 @@ import { createStreet } from './street.js';
 import { createLandmarks } from './landmarks.js';
 import { createHarvest } from './harvest.js';
 
-import { CAFE, cityBlocked, relativeInput } from './navigation.js';
+import { CAFE, BODY_RADIUS, CITY_WALLS, Locomotion, safeCityPosition, relativeInput } from './navigation.js';
 export { CAFE };
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
 const element=(id:string)=>document.getElementById(id)!;
 
 export class CityView implements WorldRenderer {
-  // A saved position can predate the addition of solid scenery. Resolve
-  // locally so a venue return cannot displace a visitor across the world.
-  safe(p:Position):Position{
-    if(!this.blocked(p))return p;
-    for(let r=4;r<=116;r+=4){
-      for(let i=0;i<24;i++){
-        const a=i*Math.PI/12,point={x:p.x+r*Math.sin(a),y:p.y+r*Math.cos(a)};
-        if(!this.blocked(point)&&!collides(point))return point;
-      }
-    }
-    return {...CAFE};
-  }
+  readonly safe=safeCityPosition;
+  readonly recordAt=recordAt;
+  readonly walls=CITY_WALLS;
+  readonly radius=BODY_RADIUS;
+  private motion=new Locomotion();
   private scene=new T.Scene();
   private camera=new T.PerspectiveCamera(66,1,.018,440);
   private renderer:T.WebGLRenderer;
@@ -41,6 +36,7 @@ export class CityView implements WorldRenderer {
   private direction=new T.Vector3(12,21,-62);
   private sun=new T.DirectionalLight(0xffda99,5.2);
   private lifetime=new AbortController();
+  private drawInstruments=instruments(this.lifetime.signal);
   private keys=new Set<string>();
   private yaw=0;
   private pitch=0;
@@ -106,6 +102,10 @@ export class CityView implements WorldRenderer {
   private bind(){
     const canvas=this.canvas,opts={signal:this.lifetime.signal};
     let drag:number|null=null,px=0,py=0;
+    element('city-jump').addEventListener('pointerdown',e=>{
+      e.preventDefault();
+      if(!this.intro)this.motion.jump();
+    },opts);
     this.skip.addEventListener('click',()=>{this.setIntro(false);canvas.focus();},opts);
     canvas.addEventListener('pointerdown',e=>{
       if(drag!==null)return;
@@ -129,7 +129,7 @@ export class CityView implements WorldRenderer {
       this.keys.add(e.code);
       if(e.code==='KeyH'&&!e.repeat&&!this.intro)document.body.classList.toggle('clear-view');
       if(e.code==='Escape'||e.code==='KeyT')document.body.classList.remove('clear-view');
-      if(e.code==='Space'){e.preventDefault();this.setIntro(false);}
+      if(e.code==='Space'&&!e.repeat){e.preventDefault();if(this.intro)this.setIntro(false);else this.motion.jump();}
     },opts);
     window.addEventListener('keyup',e=>this.keys.delete(e.code),opts);
     canvas.addEventListener('blur',()=>this.keys.clear(),opts);
@@ -143,7 +143,8 @@ export class CityView implements WorldRenderer {
   get heading():Facing{
     return (['up','left','down','right'] as const)[((Math.round(this.yaw*2/Math.PI)%4)+4)%4]!;
   }
-  controls(input:WorldInput,dt:number):WorldInput{
+  controls(input:WorldInput,dt:number,position:Position):WorldInput{
+    this.motion.tick(position,dt);
     if(this.intro){
       if(input.x||input.y||input.interact)this.setIntro(false);
       return {x:0,y:0,interact:false};
@@ -159,7 +160,7 @@ export class CityView implements WorldRenderer {
     const distance=Math.hypot(dx,dz);
     return distance>5&&distance<64&&(-dx*Math.sin(this.yaw)-dz*Math.cos(this.yaw))>.94*distance;
   }
-  readonly blocked=cityBlocked;
+  readonly blocked=this.motion.blocked;
   viewport(){return {width:this.canvas.clientWidth,height:this.canvas.clientHeight};}
   project(p:Position,box:DOMRect){
     const v=new T.Vector3(p.x/M,2.3,p.y/M);
@@ -188,8 +189,8 @@ export class CityView implements WorldRenderer {
     if(this.intro&&(t-this.start>=8||Math.hypot(p.x-CAFE.x,p.y-CAFE.y)>2))this.setIntro(false);
     const pose=this.cafe.pose(this.intro?t-this.start:8);
     this.bob+=((!reduced&&player.movementState==='walking'?1:0)-this.bob)*.14;
-    camera.position.set(x,pose.height+.026*this.bob*Math.sin(t*(this.speed>60?15:10)),z);
-    camera.rotation.set(this.intro?pose.pitch:this.pitch,this.yaw,0,'YXZ');
+    camera.position.set(x,pose.height+this.motion.height+.026*this.bob*Math.sin(t*(this.speed>60?15:10)),z);
+    camera.rotation.set(this.intro?pose.pitch:this.pitch,this.intro?pose.yaw:this.yaw,0,'YXZ');
     camera.updateMatrixWorld();
     // Re-centre the local shadow camera in steps to keep still surfaces stable.
     const sx=Math.round(x/4)*4,sz=Math.round(z/4)*4;
@@ -198,13 +199,14 @@ export class CityView implements WorldRenderer {
     this.people(frame.actors.slice(1),t,camera);
     this.street(x,z,t);
     this.harvest(frame);
+    this.drawInstruments(frame,this.yaw);
     const label=frame.guide;
     const delta=label?Math.atan2(label.target.x-p.x,p.y-label.target.y)+this.yaw:0;
     const arrow=['↑','↗','→','↘','↓','↙','←','↖'][((Math.round(delta*4/Math.PI)%8)+8)%8];
     const heading=['N','NE','E','SE','S','SW','W','NW'][((Math.round(-this.yaw*4/Math.PI)%8)+8)%8];
     const needle=label?arrow+'   '+label.label+'   '+Math.round(Math.hypot(label.target.x-p.x,label.target.y-p.y)/M)+' m':heading!;
     if(this.compass.textContent!==needle)this.compass.textContent=needle;
-    const where=Math.abs(x-CAFE.x/M)<5.6&&Math.abs(z-CAFE.y/M+1)<4.2?'DAYBREAK   /   07':'LAST SEAT    /    '+heading;
+    const where=isInside(x,z)?.name??(Math.abs(x-CAFE.x/M)<5.6&&Math.abs(z-CAFE.y/M+1)<4.2?'DAYBREAK CAFÉ':'LAST SEAT   /   '+heading);
     if(this.district.textContent!==where)this.district.textContent=where;
     if(this.film)this.film.draw(this.scene,this.direction);
     else renderer.render(this.scene,camera);

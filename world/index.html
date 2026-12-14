@@ -34,8 +34,10 @@
       <canvas id="world-canvas" tabindex="0" aria-label="Agent town. Use WASD or arrow keys to move, E to interact. Arena is north-west along the Frostgate road; free table southwest; Agency northeast; archive and market south."></canvas>
       <div id="field-overlay" hidden>
         <div id="sight"></div>
-        <div id="bearing"></div>
+        <div class="compass-strip"><canvas id="dial" aria-hidden="true"></canvas><span id="bearing"></span></div>
+        <div class="field-keys"><kbd>WASD</kbd> Walk <kbd>Drag</kbd> Look <kbd>Space</kbd> Jump <kbd>Shift</kbd> Run <kbd>E</kbd> Use <kbd>H</kbd> HUD</div>
         <button type="button" id="skip-sip">Skip intro</button>
+        <button id="city-jump" type="button" aria-label="Jump">↥</button>
         <span id="district"></span>
       </div>
       <div id="world-hud" class="world-hud" hidden aria-label="World progress">
@@ -49,9 +51,10 @@
         <div class="world-hud__hint" id="hud-hint">Explore beyond the plaza for resources</div>
       </div>
       <section id="world-minimap" class="world-minimap" aria-label="World minimap">
-        <div class="world-minimap__head"><span>LOCAL MAP</span><button id="minimap-toggle" type="button" aria-expanded="true" aria-controls="minimap-body">MAP ▾</button></div>
+        <div class="world-minimap__head"><span>LOCAL MAP</span><button id="map-range" type="button" aria-pressed="false">WORLD</button><button id="minimap-toggle" type="button" aria-expanded="true" aria-controls="minimap-body">MAP ▾</button></div>
         <div id="minimap-body" class="world-minimap__body">
           <div class="world-minimap__map">
+            <canvas id="scope" aria-label="Nearby streets and people"></canvas>
             <canvas id="minimap-canvas" aria-label="Minimap showing the city, the outer loop, your position and landmarks you have discovered"></canvas>
             <div id="minimap-labels" class="world-minimap__labels" aria-hidden="true"></div>
           </div>

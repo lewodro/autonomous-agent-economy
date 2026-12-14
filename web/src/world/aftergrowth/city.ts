@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { FLOOR_PLANS } from './buildings.js';
+import { createInteriors } from './city-interiors.js';
 import { BUILDINGS, COLOSSEUM_WALLS, MAP } from '../map.js';
 import { WORLD_UNITS_PER_METER as M } from '../scale.js';
 
@@ -65,21 +67,6 @@ function lettering(names: string[], random: () => number) {
     for (let j = 0; j < 37; j++) ctx.fillRect(256 * random(), 512 - random() * 87, 2, 97);
     ctx.restore();
   }
-  ['stay', 'NO SIGNAL', 'still here', 'grow'].forEach((word, i) => {
-    ctx.save();
-    ctx.translate(528, 1536 + i * 128 + 100);
-    ctx.transform(1, -.055, -.24, 1, 0, 0);
-    ctx.font = '900 italic 86px Arial';
-    ctx.lineJoin = 'round';
-    ctx.strokeStyle = '#10191a';
-    ctx.lineWidth = 16;
-    ctx.strokeText(word, 0, 0, 446);
-    ctx.fillStyle = ['#e7ce9b','#e89946','#88d7c2','#f6ede5'][i]!;
-    ctx.fillText(word, 0, 0, 446);
-    ctx.fillRect(2, 8, 360, 3);
-    for (let n = 0; n < 60; n++) ctx.fillRect(random() * 356, 8, random() * 4, random() ** 4 * 15);
-    ctx.restore();
-  });
   for (let i = 0; i < 17000; i++) {
     ctx.fillStyle = 'rgba(17,21,16,.32)';
     ctx.fillRect(random() * 1024, random() * 2048, 1 + random() * 4, random() ** 4 * 28);
@@ -101,6 +88,7 @@ export class Surfaces {
 
   constructor(private material: THREE.Material, private repeat = 4, private shadow = true) {}
 
+  get metres(){ return this.repeat; }
   quad(points: Point[], color: number, [u, v, w, h]: UV, bottom = 1) {
     const idx = this.positions.length / 3;
     this.indices.push(idx, idx+1, idx+2, idx, idx+2, idx+3);
@@ -224,54 +212,141 @@ export function createCity(scene: THREE.Scene): void {
     }
   }
 
-  BUILDINGS.forEach((building,index) => {
+  const graffiti = ['tags','scribbles','paint','mural'].map(name=>{
+    const image = new THREE.TextureLoader().load('/assets/aftergrowth/'+name+'.webp');
+    image.colorSpace=THREE.SRGBColorSpace;
+    image.anisotropy=4;
+    return new Surfaces(new THREE.MeshLambertMaterial({
+      map:image,alphaTest:.28,vertexColors:true,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1,
+    }),4,false);
+  });
+  const windows = new Surfaces(new THREE.MeshStandardMaterial({
+    color:0x86b9bb,transparent:true,opacity:.29,depthWrite:false,
+    roughness:.11,metalness:.53,side:THREE.DoubleSide,
+  }),4,false);
+  const paving = new Surfaces(new THREE.MeshStandardMaterial({
+    map:wall,bumpMap:wall,bumpScale:.013,roughness:.57,vertexColors:true,
+  }),4.1);
+  const designs = [
+    // Finish, glass, structural rail and wayfinding light.
+    [0xc3966a,0xf7cb92,0x704332,0xffbf83],
+    [0xedebda,0x8becef,0x36717d,0x8affeb],
+    [0x933d29,0xf79768,0xe68e47,0xff9345],
+    [0x988fa4,0xbbc9ff,0x52496c,0xbcbbff],
+    [0x99a49b,0x9eb0ad,0xc8994a,0xffba66],
+    [0x597e70,0xc4eb93,0xb9ba89,0xc8ffac],
+    [0x8f6438,0xf5bc8f,0xa97544,0xffcc87],
+    [0xaaa99b,0xb7d9f3,0x576374,0x91ccff],
+    [0x47616c,0xffd8b8,0xd67238,0xeec29a],
+    [0x87a78b,0xa6cac2,0x556961,0xa5ffdf],
+    [0xb68d5c,0xefeba2,0x68473c,0xffcd78],
+    [0xbe765a,0xebccb4,0x855345,0xff9476],
+    [0xa68865,0x9a8980,0x40696c,0xc1e5cf],
+    [0xaeae99,0xd4a1c7,0x73607f,0xf9beff],
+    [0x507064,0x8da689,0x877d5e,0xcadbad],
+    [0xc9a87c,0xc68c7c,0x885142,0xffb998],
+    [0xde984b,0xdb9176,0xa44329,0xffb76b],
+    [0x678e79,0x9ebfae,0x496157,0xb8ffc9],
+    [0x51636b,0xcfc9a2,0xc2974f,0xffde9a],
+    [0x81898a,0xbda387,0xbf6130,0xffad67],
+    [0x9b7368,0xfcdbcb,0x634039,0xffcf84],
+    [0x608597,0x9eb6fc,0xc18b54,0x94f6ff],
+  ] as const;
+  const heights=[19,24,11,19,8,4,8,9,21,7,10,13,9,8,4,7,0,0,0,0,0,17];
+  const rooms=createInteriors(scene,Surfaces,wall,ivy);
+  FLOOR_PLANS.forEach((room,index) => {
+    const {building,entry,door:doorUnits,facing,shell}=room;
     const w=building.width/M, d=building.height/M;
-    const x=building.x/M+w/2, z=building.y/M+d/2;
+    const x=entry.x/M, front=entry.y/M, z=front-facing*d/2, back=front-facing*d;
     const stall=building.kind==='stall', major=building.kind==='major';
-    const arena=building.name==='ARENA', reverse=building.name==='DETENTION COMPOUND';
-    const facing=reverse?-1:1, yaw=reverse?Math.PI:0;
-    const front=z+facing*d/2, back=z-facing*d/2;
-    const accent=index%3===0?ice:amber;
-    const base=stall?3.6:5.4;
-    const finish=[bone,concrete,0xadb7ae,0xb6aba0][index%4]!;
-    // The lower arcade follows the original collision footprint. Entrances
-    // face their actual interaction side, including the north compound gate.
-    solid.box(x,base/2,z,w,base,d,finish);
-    steel.box(x,.32,z,w+.09,.64,d+.09,rail);
-    const door=arena?6.2:stall?w*.76:3.75;
-    steel.box(x,1.66,front,door+.56,3.32,.29,dark);
-    for(const side of [-1,1]){
-      const dx=x+side*door*.25;
-      steel.box(dx,1.52,front+facing*.16,door*.49,3.04,.06,rail);
-      panes.box(dx,1.86,front+facing*.2,door*.48,1.81,.05,0xc6d8d3);
-      neon.box(x+side*(door/2+.15),1.68,front+facing*.18,.045,2.94,.05,accent);
-      steel.box(dx,.87,front+facing*.24,door*.46,.12,.11,dark);
-      if(!stall){
-        const col=x+(w/2-.4)*side;
-        solid.box(col,base/2,front,.83,base,.54,bone);
-        steel.box(col+side*.15,2.4,front+facing*.35,.13,4.8,.13,rail);
-        for(let k=0;k<5;k++) steel.box(col+side*.15,k+.3,front+facing*.35,.18,.09,.18,rust);
-        if(side>0){
-          for(let k=0;k<12;k++) steel.box(x+(w+door)/4,1+k*.12,front+facing*.07,
-            (w-door)/2-1.38,.093,.14,rail,0,-.012);
-        } else {
-          panel(paint,x-(w+door)/4,1.59,front+facing*.016,
-            Math.min(4,(w-door)/2-1.15),1.21,[.5,(3-(building.custom?2:index%4))/16+.001,.5,.0605],yaw);
+    const arena=building.name==='ARENA', yaw=facing===1?0:Math.PI;
+    const base=stall?4.2:major?5.6:4.62, door=doorUnits/M;
+    const [finish,tint,trim,accent]=designs[index]??designs[0];
+    const opening=stall?2.8:3.21;
+    const thickness=shell[0]!.height/M;
+
+    // Every solid side is cut from the same floor plan as player collision.
+    // A waist-high sill and a clerestory keep sightlines into the abandoned rooms.
+    for(const [i,segment] of shell.entries()){
+      const cx=(segment.x+segment.width/2)/M,cz=(segment.y+segment.height/2)/M;
+      const sw=segment.width/M,sd=segment.height/M;
+      if(i===1||i===2){
+        const sill=.89, head=base-1.18;
+        const windowLength=sd*.61;
+        solid.box(cx,sill/2,cz,sw,sill,sd,finish);
+        solid.box(cx,(head+base)/2,cz,sw,base-head,sd,finish);
+        const columns=major?6:4;
+        for(const s of [-1,1]){
+          const post=(sd-windowLength)/2;
+          solid.box(cx,(head+sill)/2,cz+s*(sd-post)/2,sw,head-sill,post,finish);
+          const graphic=(index+i+(s===1?1:0))%2;
+          const h=Math.min(2.47,post*.92);
+          panel(graffiti[graphic]!,cx+(i===1?-1:1)*(sw/2+.017),h/2+.33,cz+s*(sd-post)/2,
+            h,h,[0,0,1,1],i===1?-Math.PI/2:Math.PI/2);
         }
+        for(const y of [sill,head]) steel.box(cx,y,cz,sw+.12,.13,windowLength,trim);
+        for(let k=0;k<=columns;k++){
+          const step=windowLength/columns, start=cz-windowLength/2+k*step;
+          steel.box(cx,(sill+head)/2,start,.18,head-sill,.078,dark);
+          if(k===columns || (index+i+k)%4===0)continue;
+          const top=head-.03,bottom=sill+.04;
+          // A few missing panes and a jagged edge left on the broken ones.
+          const cut=(index+k)%3===0?1:0;
+          for(let j=0;j<5;j++){
+            const lower=(n:number)=>bottom+cut*(.46+.37*Math.sin(35.7*n))*(head-sill)*.69;
+            const a=start+step*j/5,b=a+step/5;
+            windows.quad([[cx,lower(j),a],[cx,lower(j+1),b],[cx,top,b],[cx,top,a]],0xffffff,[0,0,1,1]);
+          }
+        }
+      }else{
+        solid.box(cx,base/2,cz,sw,base,sd,finish);
+        steel.box(cx,.16,cz,sw,.32,sd+.06,trim);
       }
     }
-    solid.box(x,3.29,front,w+.23,.23,stall?2.4:1.78,finish);
-    neon.box(x,3.16,front+facing*.53,door,.044,.14,amber);
-    marquee(x,stall?3.65:4.06,front+facing*.43,Math.min(10,w*.88),index,yaw);
+    paving.box(x,.013,z,w,.052,d,0x898e86);
+    solid.box(x,base-.18,z,w,.36,d,rail);
+    solid.box(x,(base+opening)/2,front-facing*thickness/2,door,base-opening,thickness,finish);
+    for(const s of [-1,1]){
+      const dx=x+(door/2+.115)*s;
+      steel.box(dx,opening*.5,front-facing*.17,.22,opening,.49,dark);
+      neon.box(dx,opening*.53,front+facing*.09,.052,opening*.87,.041,accent);
+      const col=x+(w/2-.39)*s;
+      steel.box(col,base/2,front,.56,base,.24,trim);
+      steel.box(col+s*.12,base/2,front+facing*.15,.115,base,.1,rail);
+      for(let k=0;k<4;k++) steel.box(col+s*.12,k+.3,front+facing*.15,.17,.09,.13,rust);
+      if(stall)continue;
+      const wing=(w-door)/2, px=x+s*(door+wing)/2;
+      const art=s===-1?2+(building.custom?0:index%2):(building.custom?1:(index+1)%2);
+      const width=Math.min(wing-.87,s===1?2.77:5.4);
+      const height=Math.min(2.72,width/[1,1,2.2,1.6][art]!);
+      const sheet=graffiti[art]!;
+      const angle=.106*Math.sin(index*13.57+s);
+      const decal=(u:number,v:number):Point=>[px+facing*(u*Math.cos(angle)-v*Math.sin(angle)),1.57+u*Math.sin(angle)+v*Math.cos(angle),front+facing*.018];
+      sheet.quad([decal(-width/2,-height/2),decal(width/2,-height/2),decal(width/2,height/2),decal(-width/2,height/2)],
+        0xffffff,[0,0,1,1]);
+      if(s===-1&&major)panel(graffiti[index%2]!,px-1.4,1.18,front+facing*.026,1.8,1.8,[0,0,1,1],yaw);
+    }
+    if(!stall){
+      const h=Math.min(4.17,base-.66);
+      panel(graffiti[index%2]!,x-w*.26,h*.5+.21,back-facing*.02,h,h,[0,0,1,1],yaw+Math.PI);
+      for(let k=0;k<4;k++) steel.box(x+w*.37+k*.16,base/2,back-facing*.09,.12,base,.16,trim);
+    }
+    steel.box(x,opening+.12,front,w*.98,.23,stall?1.82:1.35,trim);
+    neon.box(x,opening-.018,front+facing*.43,door,.044,.14,accent);
+    marquee(x,opening+(major ? .84 : .58),front+facing*.19,Math.min(10,w*.78),index,yaw);
+    rooms.furnish(room,index,base,trim,accent);
     if(stall){
-      steel.box(x+2,4,z,1.9,.9,1.5,rail);
-      steel.box(x-2,4.9,z,.07,3.6,.07,rust);
-      garden(x-w*.36,3.5,front+1.2,1.8,0,1.72);
+      solid.box(x,base,z,w+.3,.36,d+.4,finish);
+      for(let i=0;i<14;i++){
+        steel.box(x+w*(i/14-.463),base-.21,front+.53,w/14-.016,.27,1.91,i%2===0?bone:trim,0,.025);
+      }
+      steel.box(x+2,base+.55,z,1.9,.9,1.5,rail);
+      steel.box(x-2,base+1.17,z,.07,3.6,.07,rust);
+      garden(x-w*.36,base-.16,front+1.19,1.8,0,1.18);
       return;
     }
-    const floors=major ? (arena?8:index===1?15:index===0?11:index===3?14:9) : 2+Math.floor(random()*8);
+    const floors=heights[index]??8;
     const top=base+floors*3;
-    const tint=index%3===1?0xe4f5ff:0xf5f1dc;
     const overhang=major?1.4:.55;
     const width=w+overhang, depth=d+overhang;
     const face=front+facing*overhang/2;
@@ -292,6 +367,150 @@ export function createCity(scene: THREE.Scene): void {
       garden(x+(random()-.5)*w*.63,y+.25,face+facing*.68,w*(.45+random()*.42),yaw,i?5.8:1.28);
       if(i%2===0) garden(x+width/2+.68,y+.25,z,d*.75,Math.PI/2,4.8);
       if(i%3===0) garden(x-width/2-.68,y+.27,z,d*.83,-Math.PI/2);
+    }
+    // A curved outer skin. Separate strips allow a cantilevered slab to
+    // change radius or lean without stretching the window module.
+    function drum(cx:number,cz:number,y:number,h:number,r:number,upper:number,
+                  material:Surfaces,color:number,segments=22){
+      const arc=tau/segments;
+      const point=(a:number,radius:number,level:number):Point=>
+        [cx+Math.sin(a)*radius,level,cz+Math.cos(a)*radius];
+      for(let k=0;k<segments;k++){
+        const a=arc*k,b=arc*(k+1),u=r*arc/material.metres;
+        const p=point(a,r,y),q=point(b,r,y),s=point(a,upper,y+h),t=point(b,upper,y+h);
+        material.quad([p,q,t,s],color,[k*u,0,u,h/material.metres],.78);
+        if(material!==steel&&material!==solid) continue;
+        const edge=Math.min(r,upper)*.21;
+        material.quad([s,t,point(b,edge,y+h),point(a,edge,y+h)],color,[0,0,u,.25]);
+        material.quad([q,p,point(a,edge,y),point(b,edge,y)],dark,[0,0,u,.25]);
+      }
+    }
+    function fin(px:number,pz:number,start:number,h:number,span:number,breadth:number,lean:number,color:number) {
+      steel.box(px,start+h/2,pz,breadth,h,span,color,0,lean);
+      neon.box(px,start+h/2,pz+span/2+.012,.052,h-.22,.024,accent,0,lean);
+    }
+    const research=building.name==='RESEARCH HOUSE', ledger=building.custom==='blockchain-house';
+    if(research||arena||index===8){
+      // Research's round laboratory pods grow out of a white service spine.
+      // The stadium uses the same construction around its entire perimeter.
+      const cx=arena?x:x-w*.23,cz=arena?z:face-1.68;
+      const radius=arena?Math.hypot(w,d)*.49:width*.331;
+      const tiers=arena?5:research?7:4;
+      const rise=arena?6:9;
+      for(let j=0;j<tiers;j++){
+        const y=base+.34+j*rise;
+        const r=radius+(arena?j*.47:Math.sin(j*1.28)*.91);
+        drum(cx,cz,y,rise-.37,r-.36,r,panes,tint);
+        drum(cx,cz,y-.55,.64,r-.14,r+.55,solid,finish);
+        drum(cx,cz,y+.087,.17,r+.57,r+.49,steel,trim);
+        drum(cx,cz,y-.37,.068,r+.12,r+.21,neon,accent);
+        const count=arena?24:11;
+        for(let i=0;i<count;i++){
+          const a=tau*i/count;
+          const dx=Math.sin(a),dz=Math.cos(a);
+          const bracing=arena?(i%2===0 ? .23 : -.23):.02;
+          steel.box(cx+dx*(r-.14),y+rise*.49,cz+dz*(r-.14),.19,rise-.13,.34,arena?trim:bone,a,bracing);
+          if(i%3===0 && j%2===1)garden(cx+dx*(r+.47),y+.07,cz+dz*(r+.47),2.45,a,3.8);
+          if(j===0&&i%2===0) garden(cx+dx*(r+.45),y+.19,cz+dz*(r+.45),1.42,a,1.18);
+        }
+      }
+      const deck=base+tiers*rise;
+      drum(cx,cz,deck-.34,.82,radius+.3,radius+.72,solid,concrete);
+      drum(cx,cz,deck+.48,2,radius-.6,radius-.73,steel,rail);
+      if(research){
+        // A broken observatory crown, visible through the avenue to the west.
+        const opticX=x-1.72;
+        drum(opticX,z,top+.41,8.7,6.73,3.23,panes,tint);
+        drum(opticX,z,top+8.9,1.44,3.39,3.41,steel,trim);
+        for(let n=0;n<31;n++){
+          const a=n*tau/34;
+          const dx=Math.sin(a),dz=Math.cos(a);
+          const y=top+11.9+2.5*dx;
+          steel.box(opticX+7.5*dx,y,z+7.5*dz,1.45,.61,.86,finish,a,.32*dz);
+          neon.box(opticX+7.5*dx,y-.31,z+7.5*dz,1.45,.07,.88,accent,a,.32*dz);
+          if(n%5===0){
+            const rise=y-(top+9.7);
+            steel.box(opticX+4.9*dx,y-rise*.5,z+4.9*dz,Math.hypot(5.4,rise),.42,.55,
+              trim,a-Math.PI/2,Math.atan2(rise,5.4));
+          }
+        }
+        for(let i=0;i<4;i++){
+          const u=x+w*.21+i*.73,dh=top+8-1.75*i;
+          fin(u,face-3,top-1,dh-top+1,5,.44,.04,finish);
+        }
+      }
+    } else if(ledger||index===3||index===13){
+      // Diagonal copper buttresses and alternating banks of shaded glass.
+      const bays=ledger?4:3;
+      const step=(top-base)/bays;
+      for(let j=0;j<bays;j++){
+        const py=base+j*step,side=j%2===0?1:-1;
+        const cx=x+side*w*.19;
+        panes.box(cx,py+step/2,z,w*.91,step-.2,depth+1.47,tint);
+        steel.box(cx,py+.26,z,w*.93,.43,depth+1.99,trim);
+        neon.box(cx,py+.52,face+.99,w*.88,.052,.076,accent);
+        const dx=side*(w*.5-1.24);
+        fin(x+dx,face+1.21,py+.34,step-.28,1.47,.74,side*.21,trim);
+        for(let i=1;i<=4;i++){
+          steel.box(cx,py+i*step*.178,face+.95,w*.89,.18,.53,trim);
+        }
+        const end=cx+side*w*.455;
+        for(let k=0;k<6;k++){
+          const pz=z+(k-2.5)*d*.177;
+          steel.box(end,py+.5*step,pz,.67,step,.21,trim,side*Math.PI/5);
+        }
+        garden(end+side*.26,py+.53,z,d*.71,side*Math.PI/2,4.8);
+      }
+      for(let i=0;i<3;i++){
+        const h=(3-i)*(ledger?5.84:3.24);
+        panes.box(x,top+h/2,z,w*(.44+i*.14),h,d*(.47+i*.16),tint);
+        steel.box(x,top+h,z,w*(.46+i*.14),.31,d*(.49+i*.16),trim);
+      }
+      if(ledger){
+        for(const side of [-1,1]){
+          const h=side===1?14:21;
+          fin(x+side*w*.31,z,top,h,d*.67,1.17,side*.21,trim);
+        }
+        // Three exposed old utility runs terminate at a bank of vents.
+        for(let k=0;k<3;k++){
+          steel.box(x-width*.5-1.24,base+3.64,z+3.16+k*.38,.32,7.36,.21,trim);
+        }
+      }
+    } else if(index===0||index===4||index===11||index===12){
+      // A recessed grating on the prison, twin set-back atria elsewhere.
+      const prison=index===4;
+      for(const sign of [-1,1]){
+        const cx=x+sign*w*.29;
+        const h=top-base+(sign<0?1:8);
+        panes.box(cx,base+h*.5,z,w*.43,h,depth+2.47,tint);
+        for(let k=0;k<(prison?11:4);k++){
+          const px=cx+w*.39*(k/(prison?10:3)-.5);
+          steel.box(px,base+h*.5,face+facing*1.32,prison ? .093 : .32,h,.37,trim);
+        }
+        for(let k=0;k<h-1;k+=prison?2:7){
+          const y=base+k;
+          solid.box(cx,y+.31,z,w*.49,.58,depth+3,finish);
+          if(k>0&&k%2===0)garden(cx,y+.59,face+facing*1.5,w*.45,yaw,3.3);
+        }
+        solid.box(cx,base+h,z,w*.46,1.12,depth+2.79,trim);
+      }
+    } else {
+      // Residential towers retain lower, broken-open balcony ribbons.
+      const depthOffset=1.16+random();
+      for(let i=0;i<floors;i+=2){
+        const y=base+.24+i*3;
+        const off=(i%4===0?1:-1)*w*.143;
+        solid.box(x+off,y,face+.33,w*.62,.23,depthOffset,finish);
+        for(let k=0;k<6;k++){
+          const px=x+off+(k-2.5)*w*.115;
+          steel.box(px,y+.58,face+.33+depthOffset/2,.06,1.12,.074,trim);
+        }
+        steel.box(x+off,y+1.16,face+.33+depthOffset/2,w*.61,.054,.11,trim);
+        if(i%4===0)garden(x+off,y+.22,face+.42+depthOffset/2,w*.43,0,2.73);
+      }
+      if(index%2===1){
+        for(const sign of [-1,1])steel.box(x+sign*w*.27,top+2.24,z,w*.65,.16,d+.62,trim,0,-sign*.35);
+      }
     }
     // Service spines, roof decks and broken equipment give each block an
     // asymmetric silhouette even from the far side of the valley.
@@ -330,7 +549,7 @@ export function createCity(scene: THREE.Scene): void {
       steel.box(dx,top+h*.82,z,.52,.08,.12,rail);
       neon.box(dx,top+h,z,.13,.18,.13,amber);
     }
-    if(major){
+    if(major&&!ledger&&!arena&&index!==3){
       const dx=x-wing*width*.30, dz=face+facing*1.13;
       steel.box(dx,base+10.27,dz-facing*.6,4,.18,1.61,rail);
       panel(paint,dx,base+5.64,dz,3.82,9,[index%2===0 ? .25 : 0,0,.249,.25],yaw,0xffffff,.17);
@@ -340,6 +559,8 @@ export function createCity(scene: THREE.Scene): void {
       }
     }
   });
+
+  rooms.finish();
 
   // The elevated line has sheared off between Research and Blockchain
   // House. Nothing new touches the collision plane under its spans.
@@ -415,9 +636,19 @@ export function createCity(scene: THREE.Scene): void {
 
   // Past the traversal boundary, the urban fabric continues into haze.
   // Keep the silhouette off the trails, even when standing at the edge.
-  const distant = new Surfaces(new THREE.MeshLambertMaterial({map:wall,vertexColors:true}), 12, false);
-  const curtain = new Surfaces(new THREE.MeshLambertMaterial({map:glazed,vertexColors:true}), 13, false);
-  for(let i=0;i<112;i++){
+  const distant = new Surfaces(highRiseMaterial(wall), 12, false);
+  const curtain = new Surfaces(highRiseMaterial(glazed), 13, false);
+  // High-altitude haze is thinner than street fog. Keep far silhouettes
+  // legible from the central plaza while leaving foreground fog untouched.
+  function highRiseMaterial(map: THREE.Texture){
+    const material=new THREE.MeshLambertMaterial({map,vertexColors:true});
+    material.onBeforeCompile=shader=>{
+      const haze=THREE.ShaderChunk.fog_fragment.replaceAll('fogDensity','(fogDensity * 0.52)');
+      shader.fragmentShader=shader.fragmentShader.replace('#include <fog_fragment>',haze);
+    };
+    return material;
+  }
+  for(let i=0;i<136;i++){
     const side=i%4;
     const gap=22+random()*94;
     const x=(side===0?MAP.minX/M-gap:side===1?MAP.maxX/M+gap:(MAP.minX+MAP.width*random())/M);
@@ -429,6 +660,32 @@ export function createCity(scene: THREE.Scene): void {
     distant.box(x-w*.42,h*.47,z,w*.14,h*.98,w*.91,tint);
     distant.box(x+w*.22,h*.55,z,w*.28,h*1.12,w*.74,dark);
     if (i%3===0) distant.box(x,h*1.07,z,w*.043,h*.29,w*.044,rail);
+    if(i%4===1){
+      curtain.box(x-w*.18,h*1.07,z,w*.53,h*.29,w*.52,0xa18b78);
+      distant.box(x-w*.18,h*1.22,z,w*.59,2.43,w*.58,rail);
+    }
+    if(i%7===0){
+      const tip=h+32;
+      for(let n=0;n<4;n++)distant.box(x-w*.31+n*w*.21,tip-22,z,.88,47-n*5.2,w*.44,rail,0,.18);
+      distant.box(x-w*.17,h*1.1,z,w*1.28,2.66,w*.71,tint);
+    }
   }
-  for(const batch of [solid,panes,steel,neon,displays,paint,ivy,distant,curtain]) batch.mount(scene);
+  // Four large orbital elevators beyond the playable rectangle.
+  for(const [cx,cz] of [[-193,102],[305,-36],[82,-226],[-73,242]] as const){
+    const crown=136+random()*58;
+    for(let j=0;j<3;j++){
+      const dx=(j-1)*16.2,h=crown-29+Math.sin(j*4.5)*14;
+      curtain.box(cx+dx,h/2,cz,16.34,h,31,0x779291);
+      distant.box(cx+dx,h+4,cz,6.8,11,12,0x738888);
+      for(let k=0;k<3;k++) distant.box(cx+dx-7+k*4.12,h*.56,cz,.87,h*1.13,32,0x455966);
+    }
+    for(let k=0;k<27;k++){
+      const a=k*tau/27;
+      distant.box(cx+33*Math.sin(a),crown-78,cz+33*Math.cos(a),7.83,8,14,0xa18b7b,a);
+      if(k%3===0)distant.box(cx+22*Math.sin(a),crown-84,cz+22*Math.cos(a),3.21,5,25,dark,a);
+    }
+    distant.box(cx,crown-32,cz,17.2,137,14.2,0x5b7373);
+    distant.box(cx,crown+13,cz,3.7,139,3.7,0xb1b7aa);
+  }
+  for(const batch of [solid,panes,steel,neon,displays,paint,ivy,distant,curtain,paving,windows,...graffiti]) batch.mount(scene);
 }

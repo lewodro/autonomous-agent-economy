@@ -90,6 +90,7 @@ if(!preferMap&&location.pathname!=='/labs/world'&&canvas.getContext('webgl2',{
     const fresh=!returningFromVenue&&navigation?.type!=='reload'&&!['/world','/labs/world'].includes(referrerPath);
     city=new CityView(canvas,fresh);
     if(fresh){settings.position={...CAFE};initialFacing='up';saveSettings(settings);}
+    if(!fresh&&!returningFromVenue)settings.position=loadSettings(city.safe).position;
     settings.position=city.safe(settings.position);
     const toggle=$<HTMLAnchorElement>('switch-view');
     toggle.href='/world?view=map';toggle.textContent='Overhead view';
@@ -185,8 +186,8 @@ async function signInAbove(source:HTMLDialogElement):Promise<boolean>{
   finally{if(restore&&!source.open)source.showModal();}
 }
 function emit(event:WorldEvent):void {events.push(event);if(events.length>20)events.shift();}
-function persist():void {saveSettings({...settings,avatar:player.spriteId,appearance:player.appearance??null,position:player.position});savedProfileDirty=true;scheduleSavedProfile();}
-function persistAt(position:Position):void {saveSettings({...settings,avatar:player.spriteId,appearance:player.appearance??null,position});savedProfileDirty=true;scheduleSavedProfile();}
+function persist():void {saveSettings({...settings,avatar:player.spriteId,appearance:player.appearance??null,position:player.position},city?.safe);savedProfileDirty=true;scheduleSavedProfile();}
+function persistAt(position:Position):void {saveSettings({...settings,avatar:player.spriteId,appearance:player.appearance??null,position},city?.safe);savedProfileDirty=true;scheduleSavedProfile();}
 /** Enter a venue: remember a safe spot just outside `entrance` and persist it. */
 function enterVenue(entranceId:string,entrance:Position,returnUrl:string,opts?:{avoidRadius?:number;entranceFacing?:Facing;outward?:Facing}):void {
   const location=buildReturnLocation({entranceId,entrance,originRegion:currentRegion,originPosition:{...player.position},avoidRadius:opts?.avoidRadius,entranceFacing:opts?.entranceFacing,outward:opts?.outward,returnUrl});
@@ -1935,12 +1936,11 @@ function applySavedProfile(snapshot:FarmSnapshot):void{
     player.appearance=savedAppearance;settings.appearance=savedAppearance;appearanceChanged=true;
   }
   if(profile.position){
-    const saved=safePosition(profile.position);
-    const next=city?.safe(saved)??saved;
+    const next=city?.safe(profile.position)??safePosition(profile.position);
     if(Math.hypot(next.x-player.position.x,next.y-player.position.y)>2){player.position=next;positionChanged=true;}
   }
   if(!avatarChanged&&!appearanceChanged&&!positionChanged)return;
-  saveSettings({...settings,avatar:player.spriteId,appearance:player.appearance??null,position:player.position});
+  saveSettings({...settings,avatar:player.spriteId,appearance:player.appearance??null,position:player.position},city?.safe);
   const client=presenceClient;
   if(client){
     // A saved profile restore is a server-authorised teleport. The presence
@@ -2428,6 +2428,15 @@ async function interact(target:Interactable|undefined=nearby):Promise<void> {
   if(!target||dialog.open||character.open||quickChatOpen)return;
   if(target.id===justReturnedEntry&&performance.now()<suppressEntranceUntil)return;
   emit({type:'world:actor-interacted',actorId:player.id,targetId:target.id});
+  if(city&&target.id.startsWith('record:')){
+    const entry=city.recordAt(player.position);
+    if(entry?.target.id===target.id){
+      show(entry.title);
+      text('p',entry.room).className='eyebrow';
+      text('p',entry.body).className='field-record';
+    }
+    return;
+  }
   if(city&&target.type==='agent'&&remoteRefs.has(target.id)){
     const ref=remoteRefs.get(target.id);
     if(ref)await openProfile(ref);
@@ -2921,9 +2930,9 @@ function frame(time:number):void {
   if(k.x||k.y||k.interact||t.x||t.y||t.interact)noteInputBurst();
   if(entered&&!dialog.open&&!character.open&&!quickChatOpen&&!document.hidden){
     const raw=normalizeInput(k.x+t.x,k.y+t.y,k.interact||t.interact);
-    const input=city?.controls(raw,dt)??raw;
+    const input=city?.controls(raw,dt,player.position)??raw;
     if(input.x||input.y){moveTarget=null;targetStuckMs=0;}
-    if(input.x||input.y||!moveTarget)moveActor(player,input,dt,city?.speed??150,WALLS,city?.blocked);
+    if(input.x||input.y||!moveTarget)moveActor(player,input,dt,city?.speed??150,city?.walls??WALLS,city?.blocked,city?.radius);
     else if(moveToward(player,moveTarget,dt,150,WALLS)){
       moveTarget=null;targetStuckMs=0;
       arrivalPuff(player.position,time);
@@ -2959,7 +2968,7 @@ function frame(time:number):void {
         targets.push({id:actor.id,position:actor.position,radius:64,type:'agent',label:'View '+actor.name});
       }
     }
-    nearby=nearestInteraction(player.position,targets);
+    nearby=city?.recordAt(player.position)?.target??nearestInteraction(player.position,targets);
     if(input.interact)void interact();
     if(!city?.intro)updatePlazaTour();
     if(player.movementState==='walking'&&time-lastMoveEvent>500){emit({type:'world:actor-moved',actorId:player.id,position:{...player.position}});lastMoveEvent=time;}
@@ -2987,8 +2996,12 @@ function frame(time:number):void {
     ? nearby.prompt
       ? `${touchFirst?'TAP':'E'} · ${nearby.prompt.toUpperCase()}`
       : `${touchFirst?'Tap Interact':'E / Interact'} · ${nearby.label}`
-    : city ? (touchFirst?'Drag to look · Joystick to walk':'WASD  Move     /     Drag  Look     /     Shift  Run     /     E  Interact     /     H  Hide UI')
+    : city ? (touchFirst?'Drag to look · Joystick to walk':'WASD  Move     /     Drag  Look     /     Shift  Run     /     Space  Jump     /     E  Interact     /     H  Hide UI')
     : (touchFirst?'Tap the ground to walk · tap Interact near things':'WASD / arrows or click to move · E to interact');
+  if(city){
+    hint.hidden=!nearby&&!touchFirst;
+    document.body.classList.toggle('has-action',Boolean(nearby));
+  }
   if(hint.textContent!==message)hint.textContent=message;
   $<HTMLButtonElement>('interact').disabled=!nearby;
   if(entered)syncRegion(!dialog.open&&!character.open);

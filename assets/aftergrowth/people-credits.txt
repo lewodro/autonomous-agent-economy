@@ -1,10 +1,23 @@
-Marlow's face and flight cap use the following two models under CC BY 4.0
+Plaza characters and animations   /   Sketchfab, CC BY 4.0
 https://creativecommons.org/licenses/by/4.0/
 
-"Eric Rigged 001 - Rigged 3D Business Man" by Renderpeople
-https://sketchfab.com/3d-models/eric-rigged-001-rigged-3d-business-man-a46bc9f67aaa415bb4f3241eef900e7f
+Marlow and the forager   /   Background People for Blender promo | Animated by Jungle Jim
+https://sketchfab.com/3d-models/background-people-for-blender-promo-animated-ee74d352e49347658dd8675ffebf13eb
 
-"Aviator Helmet With Goggles" by Enaphets
-https://sketchfab.com/3d-models/aviator-helmet-with-goggles-1e32e931ffc34fd5a4e839cb6131347c
+Courier   /   Cool Man by ardhanaputra
+https://sketchfab.com/3d-models/cool-man-ad14b71697dd4ea7836c1f06c75e5f72
 
-The meshes were cropped, resized and combined, materials adjusted, and textures compressed. The resulting head is attached to an original animated outfit.
+Worker   /   Mapontes - Animated Worker / Rigged Character by Marcelo-Apontes
+https://sketchfab.com/3d-models/mapontes-animated-worker-rigged-character-41dd5a856d454c8aa5834541971cb87e
+
+Kana   /   Free 018 Kana Walk by ddd
+https://sketchfab.com/3d-models/free-018-kana-walk-f465652729944a66aed790cd88fa0b0f
+
+Shun   /   Walk-japanese-man by ddd
+https://sketchfab.com/3d-models/walk-japanese-man-76b94edd6770459b8ae144ba11135775
+
+Traveller   /   Nathan Animated 003 - Walking 3D Man by Renderpeople
+https://sketchfab.com/3d-models/nathan-animated-003-walking-3d-man-143a2b1ea5eb4385ae90a73657aca3bc
+
+Adapted for Last Seat. Characters were isolated and resized, textures optimized, garments recolored and animations trimmed, resampled and converted to in-place loops with ground contact and idle poses.
+The Mapontes running take was also adapted and retargeted to the other walkers for the faster movement cycle.

@@ -215,59 +215,124 @@ export function createCafe(scene:T.Scene) {
   disc(glaze,0,.031,0,.049,.011,.046,cup,64);
   ring(gold,0,.037,0,.0491,.0007,cup);
   ring(ceramic,0,.005,0,.033,.002,cup);
-  pipe(ceramic,[[.05,.067,0],[.074,.066,0],[.078,.05,0],[.064,.027,0],[.041,.024,0]],.006,cup);
+  cup.scale.y=1.16;
+  pipe(ceramic,[[.05,.068,0],[.08,.069,0],[.094,.059,0],[.093,.035,0],[.072,.021,0],[.043,.021,0]],.0052,cup);
   const coffee=solid(0xc5b7a3,.37,0,latte(r)); coffee.emissiveMap=coffee.map; coffee.emissive.set(0x1d0b05);
-  const drink=disc(coffee,0,.069,0,.0502,.002,.049,cup,72);
-  const meniscus=ring(solid(0xbc7438,.4),0,.07,0,.0491,.001,cup);
+  // The surface stays level as the cup rotates. Follow the tapered inner
+  // wall and lower the fill level once the coffee has touched the lip.
+  const surface=new T.CircleGeometry(1,72).rotateX(-pi/2);
+  const rim=surface.getAttribute('position') as T.BufferAttribute;
+  const outline=rim.clone();
+  const drink=mesh(surface,coffee,0,0,0,cup);
+  drink.castShadow=false;
+  let lastPour=-1;
+  function pour(tilt:number,t:number) {
+    if(t===lastPour)return;
+    lastPour=t;
+    const slope=Math.tan(cup.rotation.x)/cup.scale.y;
+    const slosh=t>5.32 ? Math.sin((t-5.32)*21)*Math.exp(-(t-5.32)*5)*.017 : 0;
+    const dx=-slope*Math.sin(cup.rotation.y)+slosh, dz=slope*Math.cos(cup.rotation.y);
+    const maxSlope=Math.tan(.364*(t>2.81?1:tilt))/cup.scale.y;
+    const center=Math.min(.069,.0776-maxSlope*.0505);
+    for(let i=0;i<rim.count;i++){
+      const a=outline.getX(i), b=outline.getZ(i);
+      const slopeAtEdge=dx*a+dz*b;
+      const y=center+.049*slopeAtEdge;
+      const radius=y<.05 ? .0484+(y-.05)/3 : y<.067 ? .0484+(y-.05)/17 : .0494+(y-.067)/11;
+      rim.setXYZ(i,a*radius,center+radius*slopeAtEdge,b*radius);
+    }
+    rim.needsUpdate=true;
+    surface.computeVertexNormals();
+  }
+
+  // A battered watch links the forearm to the same warm metal and green
+  // enamel as the coffee bar. Mount it on the sleeve joint, clear of the wrist.
+  let secondHand:T.Group|undefined;
+  function fieldWatch() {
+    const watch=new T.Group();
+    const rubber=worn(0x211f1b,.93), brass=solid(0xc18542,.34,.73);
+    const bezel=solid(0x3b4340,.35,.65);
+    const band=disc(rubber,-.004,0,.041,.048,.024,.048,watch,52);
+    band.rotation.x=pi/2;
+    band.scale.x=.85;
+    for(const s of [-1,1]) {
+      const edge=ring(bezel,-.004,0,.041+s*.011,.048,.00085,watch);
+      edge.rotation.x=0;
+      edge.scale.x=.85;
+    }
+    const dial=new T.Group();
+    dial.rotation.z=.57;
+    dial.position.set(-.004,.002,.041);
+    watch.add(dial);
+    const face=canvas(c=>{
+      c.fillStyle='#102424'; c.fillRect(0,0,512,512);
+      c.save();
+      c.translate(256,256);
+      for(let i=0;i<60;i++){
+        c.fillStyle=i%5 ? '#789786':'#f4e7bb';
+        c.fillRect(i%5?-3:-10,-234,i%5?6:20,i%5?19:44);
+        c.rotate(pi/30);
+      }
+      c.font='bold 52px Arial'; c.textAlign='center'; c.fillText('07',0,138);
+      c.rotate(.92); c.fillStyle='#e2d3ae';
+      c.fillRect(-11,-166,22,200);
+      c.rotate(-1.85); c.fillRect(-14,-106,28,125);
+      c.restore();
+      c.fillStyle='#e56726';
+      c.beginPath(); c.arc(256,256,19,0,2*pi); c.fill();
+    },256);
+    const glass=solid(0xffffff,.24,.15,face);
+    glass.emissive.set(0x928662); glass.emissiveMap=face;
+    disc(bezel,0,.053,0,.024,.012,.023,dial,54);
+    ring(brass,0,.058,0,.023,.0013,dial);
+    ring(bezel,0,.058,0,.0205,.001,dial);
+    mesh(new T.CircleGeometry(.0205,56),glass,0,.0593,0,dial).rotation.x=-pi/2;
+    for(const side of [-1,1]) {
+      disc(brass,0,.054,side*.024,.0028,.004,.0028,dial,12).rotation.x=pi/2;
+      for(const offset of [-1,1])box(bezel,.021*side,.048,offset*.013,.012,.009,.004,dial);
+    }
+    dial.scale.set(.89,.89,.89);
+    batch(watch);
+    secondHand=new T.Group();
+    secondHand.position.set(0,.0596,0);
+    box(lit(0xff7432,1.18),-.0055,0,0,.018,.00024,.00058,secondHand);
+    dial.clear().add(secondHand);
+    watch.add(dial);
+    return watch;
+  }
+  // Adapted from JUST's Hand With Gloves. The index and middle fingers
+  // wrap through the ceramic loop. The thumb rests over its top edge.
   const grip=new T.Group();
-  const leather=worn(0x423a2d,.53), jacket=worn(0x556059,.85), seam=worn(0x1f2322);
-  function pad(m:Material,x:number,y:number,z:number,w:number,h:number,d:number,parent:T.Group=grip){
-    const o=mesh(new T.SphereGeometry(1,16,10),m,x,y,z,parent);
-    o.scale.set(w,h,d); return o;
-  }
-  pad(leather,.102,.038,.026,.036,.049,.055).rotation.y=.42;
-  pad(seam,.13,.024,.057,.037,.042,.043);
-  // Separate the knuckles and thumb so they open around the porcelain handle.
-  const fingers=new T.Group(),thumb=new T.Group();
-  for(let j=0;j<4;j++){
-    const y=.057-j*.019;
-    const tip=.057+j*.006;
-    pipe(leather,[[.103,y,.015],[.093,y,-.021],[tip+.008,y,-.028],[tip,y,.003]],.0092,fingers);
-    pad(seam,tip,y,.002,.009,.009,.012,fingers);
-    pad(seam,.096,y,-.015,.011,.0098,.011,fingers);
-    pad(leather,.087,y,-.024,.014,.009,.012,fingers);
-  }
-  pipe(leather,[[.108,.046,.053],[.085,.067,.05],[.068,.078,.032],[.063,.078,.006]],.0135,thumb);
-  pad(seam,.064,.078,.006,.0138,.013,.018,thumb);
-  pad(leather,.067,.087,.021,.012,.006,.016,thumb);
-  const sleeve=new T.Group(); grip.add(sleeve);
-  sleeve.position.set(.134,.019,.073);
-  sleeve.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),new T.Vector3(.65,-.42,.72).normalize());
-  disc(jacket,0,.29,0,.098,.5,.057,sleeve);
-  disc(seam,0,.031,0,.059,.073,.046,sleeve);
-  disc(leather,0,.029,0,.057,.048,.051,sleeve);
-  for(let i=0;i<3;i++) ring(seam,0,.074+i*.013,0,.057+.001*i,.003,sleeve);
-  ring(copper,0,.099,0,.061,.001,sleeve);
-  ring(leather,0,.172,0,.069,.004,sleeve);
-  box(ink,-.034,.03,-.035,.058,.047,.014,sleeve).rotation.y=.72;
-  box(mint,-.04,.03,-.042,.037,.003,.001,sleeve).rotation.y=.72;
-  for(let i=0;i<7;i++){
-    const d=(i-3)*.005;
-    box(i>4?dark:amber,-.041+d*.75,.019,-.043-d*.66,.002,.012,.001,sleeve).rotation.y=.72;
-  }
-  for(let i=0;i<6;i++) {
-    pad(gold,.071+i*.0035,.092-i*.001,.026+i*.003,.0014,.00068,.001,thumb);
-  }
-  pipe(seam,[[.106,.053,.068],[.099,.068,.061],[.079,.079,.049],[.066,.087,.036]],.0019,thumb);
+  grip.name='Right arm';
+  let mixer:T.AnimationMixer|undefined, sleeve:T.Object3D|undefined, elbow:T.Object3D|undefined;
+  new GLTFLoader().load('/assets/aftergrowth/cafe-sleeve.glb',({scene:arm,animations})=>{
+    sleeve=arm.getObjectByName('Sleeve');
+    elbow=arm.getObjectByName('Elbow');
+    arm.traverse(part=>{
+      if(!(part instanceof T.SkinnedMesh))return;
+      part.frustumCulled=false;
+      const fabric=part.material as T.MeshStandardMaterial;
+      if(fabric.normalMap)fabric.normalMap.anisotropy=4;
+      if(fabric.name==='textile')fabric.color.setRGB(1.26,1.61,1.52);
+      else fabric.color.setRGB(1.56,1.58,1.49);
+      part.castShadow=part.receiveShadow=true;
+    });
+    sleeve?.add(fieldWatch());
+    grip.add(arm);
+    mixer=new T.AnimationMixer(arm);
+    const open=mixer.clipAction(animations[0]!);
+    open.setLoop(T.LoopOnce,1);
+    open.clampWhenFinished=true;
+    open.play();
+  });
+  const forearm=new T.Vector3(),forward=new T.Vector3(0,0,1);
+  const inverseWrist=new T.Quaternion();
+  const elbowAngles=new T.Euler();
   const steam=Array.from({length:9},()=>{
     const s=new T.Sprite(new T.SpriteMaterial({map:fade,transparent:true,opacity:.15,depthWrite:false}));
     cup.add(s); return s;
   });
 
-  batch(grip);
-  batch(fingers);
-  batch(thumb);
-  grip.add(fingers,thumb);
   function closeDetail(object:T.Object3D,distance:number){
     const detail=new T.LOD();
     detail.addLevel(object,0);
@@ -587,6 +652,50 @@ export function createCafe(scene:T.Scene) {
   }
   for(const z of [-2.12,.25,2.24])fernSites.push([-4.08,.547,z]);
   fernSites.push([2.37,1.104,-3.47],[4.9,2.69,-1.52],[4.8,2.69,.59]);
+  // The garden path looks directly at the service elevation. Carry the
+  // counter's oxidised cladding around the sides and up to the roof plant.
+  for(let i=-5;i<=5;i++){
+    box(i%4===1?verdigris:concrete,i,1.81,3.146,.978,3.16,.046);
+    box(ink,i,.47,3.18,.987,.89,.055);
+    if(i%2)box(copper,i-.49,1.79,3.21,.05,3.36,.072);
+    fernSites.push([i,.06,3.32+r()*.47]);
+  }
+  box(ink,0,3.45,3.16,11.28,.27,.56);
+  box(copper,0,3.34,3.445,11.23,.035,.024);
+  box(ink,-.44,2.71,3.24,3.93,1.12,.28);
+  poster(sign,-.44,2.71,3.385,3.82,1.07,0,.82);
+  for(const a of [-1,1]){
+    for(let j=0;j<8;j++){
+      const z=j-4.5;
+      box(j%3?verdigris:concrete,5.54*a,1.66,z,.048,3.18,.982);
+      box(ink,5.62*a,1.58,z-.48,.16,3.24,.071);
+      for(let k=0;k<4;k++)box(ink,5.585*a,2.4+.108*k,z,.075,.061,.81);
+      if(j%2)fernSites.push([5.76*a,.028,z]);
+    }
+    box(ink,5.55*a,3.44,-1,.5,.29,8.42);
+    box(copper,5.8*a,3.46,-1,.05,.071,8.43);
+    for(let k=0;k<2;k++){
+      const x=a*(3.21+1.02*k);
+      box(ink,x,1.96,3.26,.98,1.2,.21);
+      for(let j=0;j<12;j++)box(steel,x,1.47+j*.089,3.39,.89,.044,.06).rotation.x=.32;
+      box(copper,x,1.31,3.34,.91,.061,.14);
+      box(ink,x,3.97,1.96,.98,1.02,1.46);
+      for(let j=0;j<6;j++)box(steel,x,3.68+.103*j,2.69,.79,.054,.035);
+      pipe(k?copper:steel,[[x,3.87,2.29],[x,3.82,3.33],[x+.17,3.4,3.48],[x+.17,2.64,3.46]],.065);
+    }
+    for(let j=0;j<3;j++)pipe(j===1?copper:steel,[[4.95*a,.05,3.34],[4.95*a,1.21,3.4+j*.08],[4.96*a,2.86,3.42+j*.08],[4.23*a,3.02+j*.11,3.42],[2.62*a,3.02+j*.11,3.42]],.042);
+    box(amber,2.66*a,2.94,3.415,.76,.04,.08);
+  }
+  for(const [asset,x,y,z,w,h,angle] of [
+    ['paint',-.53,1.19,3.293,3.64,1.65,0],
+    ['tags',5.738,1.43,-.27,3.86,2.29,pi/2],
+    ['scribbles',-5.738,1.52,-1.82,3.15,2.24,-pi/2],
+  ] as const){
+    const tex=new T.TextureLoader().load('/assets/aftergrowth/'+asset+'.webp');
+    tex.colorSpace=T.SRGBColorSpace;
+    const inkLayer=poster(tex,x,y,z,w,h,angle);
+    inkLayer.material.alphaTest=.27;
+  }
   const garden=new T.Group();
   batch(shop);
   scene.add(shop);
@@ -604,7 +713,9 @@ export function createCafe(scene:T.Scene) {
       [1.55,2.91,-4.91,.939,1.21,0],
       [4.65,2.23,.84,2.73,.86,-pi/2],
       [-2.7,3.02,-5.18,3.42,.84,0],
-      [4.66,2.44,-5.18,1.45,2,0]
+      [4.66,2.44,-5.18,1.45,2,0],
+      [-4.2,2.9,3.61,2.87,1.77,0],[3.21,2.5,3.65,3.97,2.41,0],
+      [-5.79,2.59,.81,3.94,2.03,-pi/2],[5.79,2.67,-2.21,4.52,2.16,pi/2]
     ] as const) mesh(new T.PlaneGeometry(w,h),ivy,x,y,z,clusters).rotation.y=yaw;
     batch(clusters);
     garden.add(clusters);
@@ -631,35 +742,43 @@ export function createCafe(scene:T.Scene) {
   });
 
   function pose(seconds:number) {
+    // Keep the cup grounded during asset streaming, including a failed load.
     const t=seconds;
-    const lift=ease(.67,2.44,t)-ease(2.91,4.49,t);
-    const tilt=ease(1.82,2.81,t)-ease(2.92,3.75,t);
-    const lower=ease(3.76,5.32,t);
-    const release=ease(5.32,6.19,t);
+    const drinkTime=mixer?t:8;
+    const lift=ease(.67,2.44,drinkTime)-ease(2.91,4.49,drinkTime);
+    const tilt=ease(1.99,2.81,drinkTime)-ease(2.92,3.70,drinkTime);
+    const lower=ease(3.76,5.32,drinkTime);
+    const release=ease(5.60,6.32,t);
     const stand=ease(6.36,7.96,t);
     const breathe=.004*Math.sin(t*2.84)*(1-lower);
     cup.position.set(
-      .022-.02*lift+.306*lower,
-      .961+.101*lift+.035*tilt-.195*lower+breathe,
-      -.222+.125*lift-.31*lower
+      -.032+.034*lift+.36*lower-.009*Math.sin(pi*lower)+.006*Math.sin(pi*lift),
+      .961+.101*lift+.035*tilt-.195*lower+breathe+.019*Math.sin(pi*lower),
+      -.245+.144*lift-.287*lower
     );
-    cup.rotation.x=.48*tilt;
-    cup.rotation.y=-.13-.11*lower;
-    drink.position.y=.069-.005*ease(2.48,3.67,t);
-    drink.rotation.x=-.14*tilt;
-    meniscus.position.y=drink.position.y+.001;
-    meniscus.rotation.x=drink.rotation.x+pi/2;
+    cup.rotation.x=.364*tilt;
+    cup.rotation.y=-.24+.14*lift+.078*Math.sin(t*1.9)*(1-lower)*(1-lift);
+    pour(tilt,t);
     grip.position.copy(cup.position);
     grip.rotation.copy(cup.rotation);
-    const relax=ease(5.27,5.55,t);
-    fingers.rotation.y=-.65*relax;
-    fingers.position.set(.028*relax,0,-.081*relax);
-    thumb.rotation.x=.26*relax;
-    thumb.position.y=.014*relax;
-    grip.position.x+=.14*ease(5.36,5.75,t);
-    grip.position.y-=.27*ease(5.79,6.23,t);
-    grip.position.z+=.72*release;
-    grip.visible=release<.98;
+    const relax=ease(5.27,5.63,t);
+    grip.position.x+=.147*ease(5.38,5.94,t);
+    grip.position.y+=.024*ease(5.48,5.85,t)-.27*ease(5.92,6.34,t);
+    grip.position.z+=.65*release;
+    grip.visible=drinkTime<6.25;
+    if(grip.visible&&sleeve&&mixer){
+      mixer.setTime(Math.min(.999,relax));
+      if(secondHand)secondHand.rotation.y=-t*pi/30;
+      // Wrist and cup travel together. The elbow stays lower during the sip,
+      // then rises to clear the edge of the table when the hand sets it down.
+      forearm.set(.41+.09*lift-.48*lower,-.46-.21*lift+.6*lower,.78+.21*lower);
+      inverseWrist.copy(grip.quaternion).invert();
+      forearm.applyQuaternion(inverseWrist).normalize();
+      sleeve.quaternion.setFromUnitVectors(forward,forearm);
+      // Bend the upper arm back toward the shoulder as the wrist reaches
+      // the tabletop. Its own skin weights preserve the folds at the elbow.
+      elbow?.quaternion.setFromEuler(elbowAngles.set(-.19*lower,-.45*lower,.08*lower));
+    }
     steam.forEach((s,j)=>{
       const u=(t*.53+j/steam.length)%1;
       s.position.set(Math.sin(u*7+j)*.011,.071+u*.144,Math.cos(j)*.017);
@@ -668,8 +787,10 @@ export function createCafe(scene:T.Scene) {
       s.visible=s.material.opacity>.005;
     });
     return {
+      // Follow the cup to the table so the release stays visible on narrow displays.
+      yaw:-.48*(ease(3.78,5.28,t)-ease(5.66,7.58,t)),
       height:1.22+.46*stand-.039*ease(6,6.43,t)*(1-stand),
-      pitch:-.8+.412*lift+.54*ease(4.31,5.98,t)+.26*ease(5.37,7.26,t)-.042*Math.sin(stand*pi)
+      pitch:-.904+.516*lift+.644*ease(4.31,5.98,t)+.26*ease(5.37,7.26,t)-.042*Math.sin(stand*pi)
     };
   }
 
