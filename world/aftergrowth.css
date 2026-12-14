@@ -164,6 +164,6 @@ body.first-person{
 #city-play:not([hidden]){display:block;margin-top:24px;border:0;border-radius:0;background:#ffd189;color:#221b0e;font:600 14px Plex,monospace;padding:15px 22px;text-transform:uppercase;cursor:pointer}
 #city-play:focus-visible{outline:1px solid #ffd189;outline-offset:4px}
 #city-audio:not([hidden]){display:grid;gap:7px;color:var(--amber);text-transform:uppercase}
-#city-audio label{display:grid;grid-template-columns:70px 1fr;align-items:center;padding:0 10px;letter-spacing:.08em}
+#city-audio label{display:grid;grid-template-columns:88px minmax(0,1fr);align-items:center;padding:0 10px;letter-spacing:.08em}
 #city-audio input{accent-color:var(--amber);width:100%;margin:0;cursor:pointer;min-height:23px}
 #city-audio #city-mute{color:var(--amber);border-top:0}

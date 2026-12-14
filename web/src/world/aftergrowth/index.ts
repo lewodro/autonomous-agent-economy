@@ -252,8 +252,9 @@ export class CityView implements WorldRenderer {
     }
     if(this.intro&&(t-this.start>=8||Math.hypot(p.x-CAFE.x,p.y-CAFE.y)>2))this.setIntro(false);
     const pose=this.cafe.pose(this.intro?t-this.start:8);
-    this.bob+=((!reduced&&player.movementState==='walking'?1:0)-this.bob)*.14;
-    camera.position.set(x,pose.height+this.motion.height+.026*this.bob*Math.sin(t*(this.speed>60?15:10)),z);
+    if(!this.loading)this.audio.update(frame.actors,this.yaw,t,this.intro?t-this.start:undefined,this.motion.inAir);
+    this.bob+=((!reduced&&!this.motion.inAir&&player.movementState==='walking'?1:0)-this.bob)*.14;
+    camera.position.set(x,pose.height+this.motion.height-.019*this.bob*Math.cos(this.audio.phase*Math.PI*2),z);
     camera.rotation.set(this.intro?pose.pitch:this.pitch,this.intro?pose.yaw:this.yaw,0,'YXZ');
     // Cover both views before starting the clock. Upload street meshes now
     // so looking up from the cup does not compile new shaders mid-shot.
@@ -277,7 +278,6 @@ export class CityView implements WorldRenderer {
       void this.prepare();
       return;
     }
-    if(!this.loading)this.audio.update(frame.actors,this.yaw,t,this.intro?t-this.start:undefined,this.motion.inAir);
     if(this.loading||!this.intro)this.drawInstruments(frame,this.yaw);
     const label=frame.guide;
     const delta=label?Math.atan2(label.target.x-p.x,p.y-label.target.y)+this.yaw:0;
