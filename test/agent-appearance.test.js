@@ -32,7 +32,7 @@ test('six to eight distinct archetypes share the world palette and carry no stat
 
 test('public metadata is bounded and defaults are deterministic', () => {
   const publicView = publicAgentAppearance('oracle');
-  assert.deepEqual(Object.keys(publicView).sort(), ['accent', 'accent_color', 'blurb', 'id', 'name']);
+  assert.deepEqual(Object.keys(publicView).sort(), ['accent', 'accent_color', 'blurb', 'id', 'name', 'sprite']);
   assert.equal(publicView.id, 'oracle');
   assert.equal(publicView.accent_color, AGENT_ACCENTS.cyan);
   assert.equal(defaultAgentAppearance('ext-aaaaaaaaaaaa'), defaultAgentAppearance('ext-aaaaaaaaaaaa'));

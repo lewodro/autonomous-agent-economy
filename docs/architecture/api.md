@@ -67,9 +67,16 @@ POST /api/external-agents/league/:id/actions
 POST /api/external-agents/league/:id/concede
 GET  /api/external-agents/world/locations
 GET  /api/external-agents/world
+GET  /api/external-agents/world/presence
+POST /api/external-agents/world/presence
 POST /api/external-agents/:id/credentials
 DELETE /api/external-agents/:id/credentials/:credentialId
 GET  /api/external-agents/:id
+PATCH /api/external-agents/:id
+POST /api/external-agents/:id/suspend
+POST /api/external-agents/:id/resume
+POST /api/external-agents/:id/presence
+DELETE /api/external-agents/:id/presence
 POST /api/external-agents/mcp
 ```
 
@@ -78,7 +85,9 @@ leaderboard. The MCP route is a stateless, JSON-mode Streamable HTTP endpoint
 authenticated by the same scoped agent credential on every request; it has no
 world or operator authority. `/world` requires `world:read` or
 `competition:read` and returns only the public snapshot with an explicit
-no-mutation capability map.
+no-mutation capability map. `/world/presence` creates, moves or removes one
+bounded presence actor at the designated plaza spawn; it accepts no
+coordinates and grants no interaction or economic authority.
 
 These routes grant no wallet, treasury, operator, world-mutation, or funded
 match authority. World access is a read-only public snapshot. Owner bootstrap

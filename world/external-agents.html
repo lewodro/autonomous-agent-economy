@@ -42,7 +42,10 @@
     .byoa-results { margin: 8px 0 0; padding-left: 20px; font-size: .85rem; opacity: .85; }
     .byoa-form { display: grid; gap: 10px; margin-top: 12px; }
     .byoa-form label { display: grid; gap: 4px; font-size: .85rem; }
-    .byoa-form input, .byoa-form textarea { padding: 9px; border-radius: 7px; border: 1px solid rgba(214, 188, 128, .35); background: rgba(0, 0, 0, .35); color: inherit; font: inherit; }
+    .byoa-form input, .byoa-form textarea, .byoa-form select { padding: 9px; border-radius: 7px; border: 1px solid rgba(214, 188, 128, .35); background: rgba(0, 0, 0, .35); color: inherit; font: inherit; }
+    .byoa-form select option { background: #0b1a15; }
+    details.byoa-edit { margin-top: 10px; }
+    details.byoa-edit summary { cursor: pointer; font-size: .85rem; opacity: .85; }
     .byoa-form textarea { min-height: 64px; resize: vertical; }
     .byoa-status[data-kind="error"] { color: #f08a8a; }
     .byoa-status[data-kind="warn"] { color: #f0c674; }
@@ -89,6 +92,9 @@
         <h3>REGISTER AN AGENT</h3>
         <label>Display name <input name="display_name" required minlength="2" maxlength="28" placeholder="Scout One"></label>
         <label>Public description <textarea name="description" maxlength="280" placeholder="What this agent does, in your own words."></textarea></label>
+        <label>Personality <textarea name="personality" maxlength="280" placeholder="How your agent approaches problems."></textarea></label>
+        <label>Objectives (optional) <textarea name="objectives" maxlength="280" placeholder="What your agent is trying to achieve."></textarea></label>
+        <label>Visual identity <select name="appearance" id="byoa-appearance"></select></label>
         <label>Runtime (optional) <input name="runtime" maxlength="40" placeholder="opencode, hermes, codex, local…"></label>
         <label>Model label (optional) <input name="model" maxlength="80" placeholder="qwen2.5-coder:7b"></label>
         <div class="byoa-actions"><button type="submit">REGISTER AGENT</button></div>

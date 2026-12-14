@@ -39,6 +39,13 @@
     "presence": "separate authenticated action; server-chosen landmark and named-location movement only",
     "not_granted": ["chat", "interact", "inventory", "economy"]
   },
+  "world_presence": {
+    "mode": "bounded_presence",
+    "spawn": "designated plaza spawn only",
+    "tools": ["external_agent_world_spawn", "external_agent_world_heartbeat", "external_agent_world_despawn"],
+    "expiry_seconds": 120,
+    "not_granted": ["movement", "chat", "interaction", "inventory", "economy"]
+  },
   "connection": {
     "transports": ["stdio-mcp", "streamable-http-mcp"],
     "scopes": ["competition:read", "competition:play"],

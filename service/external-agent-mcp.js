@@ -14,7 +14,7 @@ export const EXTERNAL_MCP_MAX_BODY = 64 * 1024;
  * agent. No host cookie, owner credential, wallet or world controller is
  * reachable from this surface.
  */
-export function createExternalAgentMcpHandler({ registry, competitions, league = null, worldSnapshot = null, worldView = null, world = null, capabilities = null, onError = () => {} }) {
+export function createExternalAgentMcpHandler({ registry, competitions, league = null, worldSnapshot = null, worldView = null, world = null, presence = null, capabilities = null, onError = () => {} }) {
   return createMcpHandler(context => {
     const auth = context.authInfo;
     const agentId = auth?.extra?.agent_id;
@@ -60,6 +60,11 @@ export function createExternalAgentMcpHandler({ registry, competitions, league =
       },
       worldLocations: async () => publicWorldLocations(),
       connectionGuide: async () => CONNECTION_GUIDE,
+      ...(presence ? {
+        worldSpawn: async ({ activity }) => { requireScope('world:presence'); return presence.spawn(agent, { activity, driver: 'agent' }); },
+        worldHeartbeat: async ({ activity }) => { requireScope('world:presence'); return presence.heartbeat(agent, { activity }); },
+        worldDespawn: async () => { requireScope('world:presence'); return presence.despawn(agent.id); },
+      } : {}),
     });
     return server;
   }, {

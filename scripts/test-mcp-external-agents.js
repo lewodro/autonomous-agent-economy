@@ -72,6 +72,14 @@ async function main() {
     if (req.url === '/api/external-agents/world/locations' && req.method === 'GET') {
       return res.end(JSON.stringify({ world_id: 'main', locations: [{ id: 'plaza', name: 'The Plaza' }] }));
     }
+    if (req.url === '/api/external-agents/world/presence' && req.method === 'POST') {
+      assert.equal(req.headers.authorization, authorization);
+      let body = ''; for await (const chunk of req) body += chunk;
+      const data = JSON.parse(body);
+      if (data.action === 'spawn') return res.end(JSON.stringify({ actor: { agent_id: agent, kind: 'external_agent', activity: data.activity || '' }, expires_at: 'soon' }));
+      if (data.action === 'heartbeat') return res.end(JSON.stringify({ actor: { agent_id: agent, activity: data.activity || '' } }));
+      if (data.action === 'despawn') return res.end(JSON.stringify({ despawned: true }));
+    }
     if (req.url === '/api/external-agents/world' && req.method === 'GET') {
       assert.equal(req.headers.authorization, authorization);
       return res.end(JSON.stringify({ mode: 'read_only', capabilities: { observe: true, move: false }, locations: [{ id: 'plaza' }] }));
@@ -171,6 +179,12 @@ async function main() {
     const world = await bridge.call(16, 'tools/call', { name: 'external_agent_world_observe', arguments: {} });
     assert.equal(JSON.parse(world.result.content[0].text).mode, 'read_only');
     assert.equal(JSON.parse(world.result.content[0].text).capabilities.move, false);
+    const spawn = await bridge.call(17, 'tools/call', { name: 'external_agent_world_spawn', arguments: { activity: 'Plaza visit' } });
+    assert.equal(JSON.parse(spawn.result.content[0].text).actor.kind, 'external_agent');
+    const heartbeat = await bridge.call(18, 'tools/call', { name: 'external_agent_world_heartbeat', arguments: { activity: 'Still here' } });
+    assert.equal(JSON.parse(heartbeat.result.content[0].text).actor.activity, 'Still here');
+    const despawn = await bridge.call(19, 'tools/call', { name: 'external_agent_world_despawn', arguments: {} });
+    assert.equal(JSON.parse(despawn.result.content[0].text).despawned, true);
     const publicRoutes = new Set(['/api/external-agents/capabilities', '/api/external-agents/games', '/api/external-agents/games/last-seat-exhibition', '/api/external-agents/connect', '/api/external-agents/world/locations']);
     assert.ok(calls.filter(call => !publicRoutes.has(call.url)).every(call => !call.url.startsWith('/api/external-agents') || call.authorization === authorization));
   } finally {
