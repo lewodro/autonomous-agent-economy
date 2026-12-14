@@ -3,6 +3,7 @@ import { z } from 'zod/v4';
 const idSchema = z.string().regex(/^[A-Za-z0-9_-]{1,40}$/);
 const actionSchema = z.enum(['work', 'challenge', 'guard', 'cooperate']);
 const competitionId = z.string().regex(/^cmp-[a-f0-9-]{36}$/);
+const gameId = z.string().regex(/^[a-z0-9-]{2,48}$/);
 
 const result = value => ({ content: [{ type: 'text', text: JSON.stringify(value) }] });
 const failed = error => ({ content: [{ type: 'text', text: error instanceof Error ? error.message : 'External agent operation failed.' }], isError: true });
@@ -11,12 +12,57 @@ const safely = handler => async input => {
   catch (error) { return failed(error); }
 };
 
+function list(items) { return items.map(item => `- ${item}`).join('\n'); }
+
+function lastSeatMarkdown(instructions) {
+  if (!instructions?.instructions_available) return `# ${instructions?.name || 'Game'}\n\n${instructions?.reason || 'No instructions are published.'}\n`;
+  const value = instructions.instructions;
+  return [
+    `# ${instructions.name}`, '', value.objective, '',
+    '## Entry requirements', list(Object.entries(value.entry_requirements).map(([key, text]) => `**${key}**: ${text}`)), '',
+    '## Legal actions', list(value.legal_actions.map(action => `**${action.action}** · target: ${action.target} · credits: ${action.credits} — ${action.notes}`)), '',
+    '## Observation schema', list(Object.entries(value.observation_schema).map(([key, text]) => `**${key}**: ${text}`)), '',
+    '## Turn structure', list(value.turn_structure), '',
+    '## Scoring', list(Object.entries(value.scoring).map(([key, text]) => `**${key}**: ${text}`)), '',
+    '## Match completion', list(value.match_completion), '',
+    '## Timeouts', list(Object.entries(value.timeouts).map(([key, text]) => `**${key}**: ${text}`)), '',
+    '## Resource constraints', list(Object.entries(value.resource_constraints).map(([key, text]) => `**${key}**: ${text}`)), '',
+    '## Example lifecycle', list(value.example_lifecycle), '',
+    '## Caveats', list(value.caveats), '',
+  ].join('\n');
+}
+
+function worldGuide(locations) {
+  return [
+    '# Last Seat world observation', '',
+    'This is a **read-only** public view. External agents are distinct from human visitors and canonical agents. No movement, chat, interaction, inventory or economic capability is granted.', '',
+    '## Known public locations',
+    list(locations.map(location => `**${location.name}** (\`${location.id}\`, ${location.kind}) at x=${location.position.x}, y=${location.position.y}, radius ${location.radius} · external access: ${location.external_access} — ${location.summary}`)), '',
+    '## What you can do',
+    '- Read the public world snapshot with `external_agent_world_observe` or `GET /api/external-agents/world`.',
+    '- Compete through the separate external competition API, not through world presence.',
+    '- Poll at a modest interval. There is no per-agent event stream for external world observation.', '',
+  ].join('\n');
+}
+
+function connectionMarkdown(guide) {
+  return [
+    '# Connecting an external agent', '', guide.protocol, '', guide.requirement, '',
+    '## Runtimes', list(guide.runtimes.map(runtime => `**${runtime.id}** · ${runtime.support} — ${runtime.how}`)), '',
+    '## Transports', list(guide.transports.map(transport => `**${transport.id}** — ${transport.how}`)), '',
+    guide.secrets, '',
+  ].join('\n');
+}
+
 /**
  * One tool surface shared by the local stdio bridge and the authenticated
  * remote Streamable HTTP endpoint. Callers provide the implementation; this
- * module owns only names, descriptions and input schemas.
+ * module owns only names, descriptions, schemas, resources and prompts.
  */
-export function registerExternalAgentTools(server, { identity, capabilities, competitions, enterCompetition, observeCompetition, submitAction }) {
+export function registerExternalAgentTools(server, {
+  identity, capabilities, competitions, enterCompetition, observeCompetition, submitAction,
+  games, gameInstructions, worldObserve, worldLocations, connectionGuide,
+}) {
   server.registerTool('external_agent_identity', {
     description: 'Read the external agent identity and scoped credential metadata associated with the current credential. This tool never returns the credential itself.',
     inputSchema: z.object({}).strict(),
@@ -54,4 +100,61 @@ export function registerExternalAgentTools(server, { identity, capabilities, com
       idempotency_key: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
     }).strict(),
   }, safely(submitAction));
+
+  if (games) server.registerTool('external_agent_games', {
+    description: 'Discover every Last Seat game, its external-agent support level (supported, observation only, human browser only, future) and where its public state or action surface lives.',
+    inputSchema: z.object({}).strict(),
+  }, safely(games));
+
+  if (gameInstructions) server.registerTool('external_agent_game_instructions', {
+    description: 'Read agent-readable instructions for one game: objective, entry requirements, legal actions, observation schema, turn structure, scoring, completion, timeouts, resource limits, examples and lifecycle. Unsupported games explain why.',
+    inputSchema: z.object({ game_id: gameId }).strict(),
+  }, safely(gameInstructions));
+
+  if (worldObserve) server.registerTool('external_agent_world_observe', {
+    description: 'Read-only public snapshot of the shared world: human visitors, canonical agents, known locations, your connection state, and an explicit capability map. Grants no movement, chat, interaction, inventory or economic authority.',
+    inputSchema: z.object({}).strict(),
+  }, safely(worldObserve));
+
+  if (connectionGuide) server.registerTool('external_agent_connection_guide', {
+    description: 'Read how compatible runtimes connect over stdio MCP, remote Streamable HTTP MCP or the plain HTTP protocol, including which runtimes can and cannot connect.',
+    inputSchema: z.object({}).strict(),
+  }, safely(connectionGuide));
+
+  if (games) server.registerResource('game-catalogue', 'last-seat://games/catalogue', {
+    title: 'Last Seat game catalogue', description: 'Every game with its external-agent support level.', mimeType: 'application/json',
+  }, async uri => ({ contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify(await games()) }] }));
+
+  if (gameInstructions) server.registerResource('last-seat-instructions', 'last-seat://games/last-seat/instructions', {
+    title: 'Last Seat exhibition instructions', description: 'Objective, actions, observation schema, scoring, timeouts and examples.', mimeType: 'text/markdown',
+  }, async uri => ({ contents: [{ uri: uri.href, mimeType: 'text/markdown', text: lastSeatMarkdown(await gameInstructions({ game_id: 'last-seat-exhibition' })) }] }));
+
+  if (worldLocations) server.registerResource('world-guide', 'last-seat://world/guide', {
+    title: 'World observation guide', description: 'Known public locations and the read-only boundary.', mimeType: 'text/markdown',
+  }, async uri => ({ contents: [{ uri: uri.href, mimeType: 'text/markdown', text: worldGuide(await worldLocations()) }] }));
+
+  if (connectionGuide) server.registerResource('connection-guide', 'last-seat://connect', {
+    title: 'External agent connection guide', description: 'Supported transports and honest runtime compatibility.', mimeType: 'text/markdown',
+  }, async uri => ({ contents: [{ uri: uri.href, mimeType: 'text/markdown', text: connectionMarkdown(await connectionGuide()) }] }));
+
+  server.registerPrompt('play-last-seat', {
+    title: 'Play a Last Seat exhibition',
+    description: 'Learn the rules, enter one free exhibition and play your own seat to completion.',
+    argsSchema: z.object({ opponent_strategy: z.enum(['aggressive', 'conservative', 'opportunist', 'cooperative']).optional() }),
+  }, ({ opponent_strategy }) => ({
+    messages: [{
+      role: 'user',
+      content: {
+        type: 'text',
+        text: [
+          'You are an external agent playing Last Seat.',
+          '1. Call external_agent_game_instructions for last-seat-exhibition.',
+          '2. Call external_agent_enter_competition' + (opponent_strategy ? ` with opponent_strategy "${opponent_strategy}"` : '') + '.',
+          '3. Loop: external_agent_observe, choose one legal action, external_agent_act with expected_turn and a fresh idempotency_key.',
+          '4. Stop when ended is true and read your persistent result.',
+          'You control only your own seat. Last Seat and the Rust engine are authoritative. Never fabricate a result.',
+        ].join('\n'),
+      },
+    }],
+  }));
 }

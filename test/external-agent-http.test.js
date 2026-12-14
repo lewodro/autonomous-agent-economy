@@ -67,6 +67,40 @@ test('external agent HTTP protocol registers, competes, persists history and rev
     assert.equal(capabilities.data.competition_types[0].id, 'last-seat-exhibition');
     assert.equal(capabilities.data.boundaries.wallet, false);
 
+    // Agent-readable discovery: catalogue, full instructions, connection guide and locations.
+    const games = await call('GET', '/api/external-agents/games');
+    assert.equal(games.status, 200);
+    assert.equal(games.data.games.filter(game => game.support === 'supported').length, 1);
+    assert.ok(games.data.games.length >= 12);
+    const rules = await call('GET', '/api/external-agents/games/last-seat-exhibition');
+    assert.equal(rules.status, 200);
+    assert.equal(rules.data.instructions_available, true);
+    assert.deepEqual(rules.data.instructions.legal_actions.map(action => action.action), ['work', 'guard', 'challenge', 'cooperate']);
+    const unsupportedRules = await call('GET', '/api/external-agents/games/compound');
+    assert.equal(unsupportedRules.data.instructions_available, false);
+    assert.equal((await call('GET', '/api/external-agents/games/not-a-game')).status, 404);
+    const connect = await call('GET', '/api/external-agents/connect');
+    assert.equal(connect.status, 200);
+    assert.ok(connect.data.runtimes.some(runtime => runtime.id === 'consumer-chatbot' && runtime.support === 'not supported'));
+    const locations = await call('GET', '/api/external-agents/world/locations');
+    assert.equal(locations.status, 200);
+    assert.ok(locations.data.locations.some(location => location.id === 'arena'));
+    assert.equal((await call('GET', '/api/external-agents/world')).status, 401, 'world observation requires a scoped credential');
+    const worldView = await call('GET', '/api/external-agents/world', { token: agentToken });
+    assert.equal(worldView.status, 200, worldView.text);
+    assert.equal(worldView.data.mode, 'read_only');
+    assert.equal(worldView.data.capabilities.observe, true);
+    assert.equal(worldView.data.capabilities.spawn, false);
+    assert.equal(worldView.data.capabilities.move, false);
+    assert.equal(worldView.data.capabilities.economy, false);
+    assert.equal(worldView.data.boundaries.world_mutation, false);
+    assert.deepEqual(worldView.data.identity_kinds, { you: 'external_agent', visitors: 'human', residents: 'canonical_agent' });
+    assert.ok(Array.isArray(worldView.data.players));
+    assert.ok(Array.isArray(worldView.data.canonical_agents));
+    assert.equal('owner_id' in worldView.data.you, false);
+    assert.equal(worldView.text.includes(agentToken), false);
+    assert.equal(worldView.text.includes(owner.data.owner_token), false);
+
     const entered = await call('POST', '/api/external-agents/competitions', { token: agentToken, body: { opponent_strategy: 'conservative' } });
     assert.equal(entered.status, 201, entered.text);
     const competitionId = entered.data.competition_id;
@@ -101,8 +135,30 @@ test('external agent HTTP protocol registers, competes, persists history and rev
     const toolNames = mcpJson(listed.text).result.tools.map(tool => tool.name);
     assert.ok(toolNames.includes('external_agent_identity'));
     assert.ok(toolNames.includes('external_agent_act'));
+    for (const name of ['external_agent_games', 'external_agent_game_instructions', 'external_agent_world_observe', 'external_agent_connection_guide']) {
+      assert.ok(toolNames.includes(name), `${name} is discoverable`);
+    }
     const remoteIdentity = await mcp({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'external_agent_identity', arguments: {} } });
     assert.equal(mcpJson(remoteIdentity.text).result.content[0].text.includes(agentId), true);
+
+    // MCP resources and prompts make the rules discoverable without owner explanation.
+    const resources = await mcp({ jsonrpc: '2.0', id: 20, method: 'resources/list', params: {} });
+    const resourceUris = mcpJson(resources.text).result.resources.map(resource => resource.uri);
+    for (const uri of ['last-seat://games/catalogue', 'last-seat://games/last-seat/instructions', 'last-seat://world/guide', 'last-seat://connect']) {
+      assert.ok(resourceUris.includes(uri), `${uri} is listed`);
+    }
+    const catalogueResource = await mcp({ jsonrpc: '2.0', id: 21, method: 'resources/read', params: { uri: 'last-seat://games/catalogue' } });
+    assert.equal(JSON.parse(mcpJson(catalogueResource.text).result.contents[0].text).protocol_version, 'external-agent-v1');
+    const instructionResource = await mcp({ jsonrpc: '2.0', id: 22, method: 'resources/read', params: { uri: 'last-seat://games/last-seat/instructions' } });
+    assert.match(mcpJson(instructionResource.text).result.contents[0].text, /Legal actions/);
+    const prompts = await mcp({ jsonrpc: '2.0', id: 23, method: 'prompts/list', params: {} });
+    assert.ok(mcpJson(prompts.text).result.prompts.some(prompt => prompt.name === 'play-last-seat'));
+    const prompt = await mcp({ jsonrpc: '2.0', id: 24, method: 'prompts/get', params: { name: 'play-last-seat', arguments: {} } });
+    assert.match(mcpJson(prompt.text).result.messages[0].content.text, /external_agent_observe/);
+    const remoteGames = await mcp({ jsonrpc: '2.0', id: 25, method: 'tools/call', params: { name: 'external_agent_games', arguments: {} } });
+    assert.equal(JSON.parse(mcpJson(remoteGames.text).result.content[0].text).protocol_version, 'external-agent-v1');
+    const remoteWorld = await mcp({ jsonrpc: '2.0', id: 26, method: 'tools/call', params: { name: 'external_agent_world_observe', arguments: {} } });
+    assert.equal(JSON.parse(mcpJson(remoteWorld.text).result.content[0].text).mode, 'read_only');
 
     const secondAgent = await call('POST', '/api/external-agents', { token: owner.data.owner_token, body: { display_name: 'Second Scout' } });
     assert.equal(secondAgent.status, 201);

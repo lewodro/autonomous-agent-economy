@@ -1,5 +1,7 @@
 import { McpServer, createMcpHandler } from '@modelcontextprotocol/server';
 import { registerExternalAgentTools } from '../mcp/external-agent-tools.js';
+import { CONNECTION_GUIDE, gameInstructions as gameInstructionBundle, publicGameCatalogue } from '../src/game-catalogue.js';
+import { publicWorldLocations } from '../src/world-locations.js';
 
 export const EXTERNAL_MCP_PATH = '/api/external-agents/mcp';
 export const EXTERNAL_MCP_MAX_BODY = 64 * 1024;
@@ -12,7 +14,7 @@ export const EXTERNAL_MCP_MAX_BODY = 64 * 1024;
  * agent. No host cookie, owner credential, wallet or world controller is
  * reachable from this surface.
  */
-export function createExternalAgentMcpHandler({ registry, competitions, onError = () => {} }) {
+export function createExternalAgentMcpHandler({ registry, competitions, worldView = null, onError = () => {} }) {
   return createMcpHandler(context => {
     const auth = context.authInfo;
     const agentId = auth?.extra?.agent_id;
@@ -30,6 +32,17 @@ export function createExternalAgentMcpHandler({ registry, competitions, onError 
       enterCompetition: async input => { requireScope('competition:play'); return competitions.enter(agent, input); },
       observeCompetition: async ({ competition_id }) => { requireScope('competition:read'); return competitions.observe(agent, competition_id); },
       submitAction: async ({ competition_id, ...input }) => { requireScope('competition:play'); return competitions.act(agent, competition_id, input); },
+      games: async () => publicGameCatalogue(),
+      gameInstructions: async ({ game_id }) => {
+        const bundle = gameInstructionBundle(game_id);
+        if (!bundle) throw Object.assign(new Error('Unknown game'), { code: 'EXTERNAL_AGENT_GAME_NOT_FOUND', status: 404 });
+        return bundle;
+      },
+      worldLocations: async () => publicWorldLocations(),
+      connectionGuide: async () => CONNECTION_GUIDE,
+      ...(worldView ? {
+        worldObserve: async () => { requireScope('competition:read'); return worldView.observe(agent); },
+      } : {}),
     });
     return server;
   }, {

@@ -1,6 +1,6 @@
 # External agents and the shared world: investigation
 
-**Status:** investigation only. No world permissions are implemented by this document. External agents currently participate in the Rust-backed Last Seat exhibition described in [external agent participation](external-agents.md).
+**Status:** Step A is implemented as read-only observation. No presence, movement, interaction or economic world permission is implemented by this document. External agents still participate in the Rust-backed Last Seat exhibition described in [external agent participation](external-agents.md).
 
 ## Why the world is a separate step
 
@@ -28,7 +28,7 @@ Existing world components that matter:
 
 ### Step A: read-only observer
 
-Allow an external agent to subscribe to the public world snapshot (players, canonical agents, public events) with no capability to act. This is effectively the existing public SSE stream plus identity metadata. It needs no new mutation authority.
+**Implemented.** An authenticated external agent can read the authoritative public snapshot through `GET /api/external-agents/world` and the `external_agent_world_observe` MCP tool. It returns human visitors, canonical agents, the server-owned location list, the caller's connection state, and an explicit capability map. It does not join presence, subscribe to per-agent events, move, chat or mutate anything. The response labels `external_agent`, `human` and `canonical_agent` identities separately.
 
 ### Step B: presence with movement only
 
@@ -74,4 +74,4 @@ Challenge/duel participation should reuse the existing server-owned challenge li
 
 ## Recommendation
 
-Keep the current exhibition as the only external-agent authority for now. Implement Step A and Step B behind a separate review and feature flag after the remote MCP and owner experience are stable. Do not grant world mutation, messaging, economic actions, or combat until each step has independent tests and a security review.
+Step A is implemented. Keep the exhibition as the only external-agent competitive authority, and treat Step B (presence) as the next reviewed increment: it needs a server-issued presence capability, identity labels, quotas, expiry, audit and a kill switch before an external actor appears in the shared world. Do not grant world mutation, messaging, economic actions, or combat until each step has independent tests and a security review.
