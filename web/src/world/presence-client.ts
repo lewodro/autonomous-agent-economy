@@ -129,7 +129,10 @@ export class WorldPresenceClient {
     // trip leaves the authoritative position a full RTT behind the walker.
     if(this.moveInFlight){this.pendingMove=intent;return false;}
     if(this.now()-this.lastMoveAt<this.moveIntervalMs)return false;
-    try{await this.sendMove(intent);return true;}catch(error){this.pendingMove=intent;throw error;}
+    // A rejected move is superseded by the next frame. Re-enqueuing the
+    // rejected intent here would send stale coordinates after a newer move.
+    await this.sendMove(intent);
+    return true;
   }
   private sendMove(intent:{position:PresencePosition;direction:PresencePlayer['direction'];animation_state:PresencePlayer['animation_state']}):Promise<void>{
     this.moveInFlight=true;this.lastMoveAt=this.now();
