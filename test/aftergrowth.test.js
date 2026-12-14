@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {WORLD_AGENT_ROUTE} from '../service/world-agent-presence.js';
-import {floorSound,spatial} from '../web/dist/world/aftergrowth/audio.js';
+import {Gait,steps,floorSound,spatial} from '../web/dist/world/aftergrowth/audio.js';
 import {CAFE,cityBlocked,followPatrol,relativeInput,wrecks,BODY_RADIUS,CITY_WALLS,Locomotion,safeCityPosition} from '../web/dist/world/aftergrowth/navigation.js';
 import {moveActor} from '../web/dist/world/movement.js';
 import {recordAt} from '../web/dist/world/aftergrowth/records.js';
@@ -146,8 +146,43 @@ test('audio follows the floor and turns with the listener',()=>{
   assert.equal(floorSound(CAFE),'step-tile');
   assert.equal(floorSound({x:824,y:202}),'step-tile');
   assert.equal(floorSound({x:970,y:615}),'step-road');
-  assert.equal(floorSound({x:80*M,y:50*M}),'step-soil');
+  assert.equal(floorSound({x:80*M,y:48*M}),'step-soil');
+  assert.equal(floorSound({x:80*M,y:50*M}),'step-wood'); // Park bench
+  assert.equal(floorSound({x:968,y:655}),'step-paving');
   const east={x:CAFE.x+M*4,y:CAFE.y};
   assert.deepEqual(spatial(CAFE,east,0),{pan:1,metres:4});
   assert.equal(spatial(CAFE,east,Math.PI).pan,-1);
+});
+
+test('footsteps alternate shoes and never repeat the previous take for a shoe',()=>{
+  const gait=new Gait(),last=[-1,-1];
+  for(let i=0;i<40;i++){
+    const take=gait.sample((i%5)/5);
+    assert.ok(take>=0&&take<6);
+    assert.equal(take%2,i%2);
+    assert.notEqual(take,last[i%2]);
+    last[i%2]=take;
+  }
+  const credits=readFileSync(new URL('../assets/aftergrowth/credits.txt',import.meta.url),'utf8');
+  for(const bank of steps){
+    assert.ok(readFileSync(new URL('../assets/aftergrowth/'+bank+'.mp3',import.meta.url)).length>50000);
+    assert.ok(credits.includes(bank));
+  }
+});
+
+test('walk and sprint cadence use distance, with no contacts in flight, at rest or after a teleport',()=>{
+  for(const fps of [30,60,144]){
+    for(const [speed,expected] of [[54,19],[100,30]]){
+      const gait=new Gait();
+      let contacts=0;
+      for(let frame=0;frame<=fps*10;frame++){
+        const t=frame/fps;
+        if(gait.advance({x:speed*t,y:0},t,true))contacts++;
+      }
+      assert.equal(contacts,expected);
+      for(let i=1;i<=fps;i++)assert.equal(gait.advance({x:speed*10,y:0},10+i/fps,true),undefined);
+      assert.equal(gait.advance({x:2000,y:0},11.04,true),undefined);
+      for(let i=1;i<=fps;i++)assert.equal(gait.advance({x:2000+100*i/fps,y:0},11.04+i/fps,false),undefined);
+    }
+  }
 });

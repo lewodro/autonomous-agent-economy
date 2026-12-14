@@ -197,5 +197,43 @@ the opening piano passage, with changes to register, phrasing and sustain.
 New synthesized piano rendering for Last Seat, no sampled recording.
 Historical score: https://imslp.org/wiki/3_Gymnopédies_(Satie,_Erik)
 Opening: https://commons.wikimedia.org/wiki/File:Gymnopedie01.png
-The wind, water, cup, movement and interface effects use synthesized noise
-and resonances created for this game.
+
+Field recordings and effects
+The six footstep banks (step-tile, step-paving, step-road, step-wood,
+step-soil, step-land) use trimmed, filtered, layered and pitch-adjusted
+recordings with added room reflections. Each bank includes three alternating
+pairs. These banks are licensed under CC BY 3.0.
+https://creativecommons.org/licenses/by/3.0/
+
+Footsteps on different surfaces, edited by congusbongus (CC BY 3.0)
+https://opengameart.org/content/footsteps-on-different-surfaces
+  footstep-concrete.wav by swuing (CC BY 3.0)
+  https://freesound.org/people/swuing/sounds/38873/
+  footstep-grass.wav by swuing (CC BY 3.0)
+  https://freesound.org/people/swuing/sounds/38874/
+  footstep-wood.wav by swuing (CC BY 3.0)
+  https://freesound.org/people/swuing/sounds/38876/
+  Squeaky footstep.wav by ceberation (CC BY 3.0)
+  https://freesound.org/people/ceberation/sounds/235524/
+  Gravel Footsteps by Ali_6868 (CC0)
+  https://freesound.org/people/Ali_6868/packs/21608/
+
+Additional CC0 recordings
+https://creativecommons.org/publicdomain/zero/1.0/
+Fantozzi's Footsteps, recorded by Fantozzi and sliced by qubodup
+https://opengameart.org/content/fantozzis-footsteps-grasssand-stone
+https://freesound.org/people/Fantozzi/packs/10338/
+Different steps on wood, stone, leaves, gravel and mud by TinyWorlds
+https://opengameart.org/content/different-steps-on-wood-stone-leaves-gravel-and-mud
+
+Café and interface one-shots were trimmed, layered, filtered and retimed.
+Cloth and drink sounds from 202 More Sound Effects by OwlishMedia
+https://opengameart.org/content/202-more-sound-effects
+Glass and switches from 100 CC0 SFX by rubberduck
+https://opengameart.org/node/85570
+Wooden bowl sounds from Fantasy Accessory SFX Library by Vehicle
+https://opengameart.org/content/fantasy-accessory-sfx-library
+
+Wind and river excerpts from Park ambiences by Thimras were filtered and
+crossfaded into loops for the district and plaza fountain.
+https://opengameart.org/content/park-ambiences
