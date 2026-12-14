@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
+import { footHeight } from './navigation.js';
 import { surfaceHeight } from './district.js';
 import type { WorldActor } from '../model.js';
 import { WORLD_UNITS_PER_METER as M } from '../scale.js';
@@ -38,11 +39,11 @@ function person(actor: WorldActor, model: Model) {
 
 type Person = ReturnType<typeof person>;
 interface Body {
-  advance(dt: number, gait: number, speed: number): void;
+  advance(dt: number, gait: number, speed: number, distance: number): void;
   dispose(): void;
 }
 
-function attach(person: Person, source: GLTF, shadow: THREE.Mesh) {
+function attach(person: Person, source: GLTF, plane: THREE.PlaneGeometry) {
   // SkeletonUtils retains shared geometry and textures, but each visitor needs
   // independent bones and action clocks, including visitors in the same outfit.
   const mesh = clone(source.scene);
@@ -63,7 +64,13 @@ function attach(person: Person, source: GLTF, shadow: THREE.Mesh) {
   const jog = swift ? mixer.clipAction(swift).setEffectiveWeight(0).play() : null;
   let phase = person.phase;
   mixer.update(0);
-  person.root.add(mesh, shadow.clone());
+  person.root.add(mesh);
+  const shade = contactShadow(person.root, mesh, plane);
+  const head = mesh.getObjectByName('CC_Base_Head_070');
+  const captured = new THREE.Quaternion();
+  if (head) captured.copy(head.quaternion);
+  const aim = new THREE.Quaternion(), parent = new THREE.Quaternion();
+  let attention = 0;
 
   // Each GLB stores the measured travel (in metres) over its complete clip.
   // Root translation was removed from the source before export. The server
@@ -71,7 +78,7 @@ function attach(person: Person, source: GLTF, shadow: THREE.Mesh) {
   const { stride, jogStride, cycles } = source.scene.userData;
   if (walk && jog) walk.paused = jog.paused = true;
   return {
-    advance(dt: number, gait: number, speed: number) {
+    advance(dt: number, gait: number, speed: number, distance: number) {
       if (walk && jog) {
         // Both clips share the same heel-strike phase, even for the two-cycle
         // motion capture. Crossfade at a brisk walk without restarting a step.
@@ -88,9 +95,22 @@ function attach(person: Person, source: GLTF, shadow: THREE.Mesh) {
         jog.setEffectiveWeight(gait * fast);
         idle.setEffectiveWeight(1 - gait);
       }
+      if (head) head.quaternion.copy(captured);
       mixer.update(dt);
+      // Marlow's source gestures address a point above the horizon. Ease his
+      // gaze down to visitor height without changing his conversational pose.
+      if (head && head.parent) {
+        captured.copy(head.quaternion);
+        attention = THREE.MathUtils.damp(attention,
+          1 - THREE.MathUtils.smoothstep(distance, 2.8, 6), 5, dt);
+        head.parent.getWorldQuaternion(parent).invert();
+        aim.copy(parent).multiply(person.root.quaternion);
+        head.quaternion.slerp(aim, .42 + .48 * attention);
+      }
+      shade.update(distance);
     },
     dispose() {
+      shade.dispose();
       mixer.stopAllAction();
       mixer.uncacheRoot(mesh);
       skeletons.forEach(s => s.dispose());
@@ -103,14 +123,11 @@ function move(rig: Person, actor: WorldActor, dt: number, camera: THREE.Camera, 
   const x = actor.position.x / M, z = actor.position.y / M;
   const dx = x - root.position.x, dz = z - root.position.z;
   const gap = Math.hypot(dx, dz);
-  // Presence updates arrive every 100 ms. Smooth the short bursts while
-  // preventing a corrected position or respawn from playing as a sprint.
+  // app.ts already interpolates network positions and checks street
+  // obstacles. A second blend here would cut through walls at corners.
   const snap = gap > 1.5 || !root.visible;
-  const travel = snap ? 0 : gap * (1 - Math.exp(-dt * 17));
-  const blend = snap || gap < .001 ? 1 : travel / gap;
-  const px = root.position.x + dx * blend, pz = root.position.z + dz * blend;
-  root.position.set(px, surfaceHeight(px, pz), pz);
-  rig.speed = snap ? 0 : THREE.MathUtils.damp(rig.speed, dt ? travel / dt : 0, 12, dt);
+  root.position.set(x, actor.type === 'human' ? footHeight(actor.position) : surfaceHeight(x, z), z);
+  rig.speed = snap ? 0 : THREE.MathUtils.damp(rig.speed, dt ? gap / dt : 0, 12, dt);
   const walking = actor.movementState === 'walking' && rig.speed > .13;
   rig.gait = THREE.MathUtils.damp(rig.gait, walking || rig.speed > .44 ? 1 : 0, 13, dt);
   if (!snap && gap > .01) {
@@ -122,7 +139,7 @@ function move(rig: Person, actor: WorldActor, dt: number, camera: THREE.Camera, 
   }
   const angle = rig.heading - root.rotation.y;
   root.rotation.y += Math.atan2(Math.sin(angle), Math.cos(angle)) * (1 - Math.exp(-dt * 9));
-  rig.body?.advance(dt, rig.gait, rig.speed);
+  rig.body?.advance(dt, rig.gait, rig.speed, distance);
 }
 
 interface LabelArea { x: number; bottom: number; halfWidth: number; height: number }
@@ -130,43 +147,74 @@ interface LabelArea { x: number; bottom: number; halfWidth: number; height: numb
 function caption(rig: Person, actor: WorldActor, distance: number, camera: THREE.PerspectiveCamera,
     occupied: LabelArea[]) {
   const { label } = rig;
-  const range = actor.questMarker ? 24 : 10;
+  const speech = actor.speech && actor.speech.expiresAt > performance.now();
+  const icon = actor.questMarker === 'available' ? '!' : actor.questMarker ? '?' :
+    speech ? '•••' : actor.recentWinner ? '★' : '';
+  const range = actor.questMarker ? 21 : speech ? 11 : 7.5;
   label.visible = distance < range;
   if (!label.visible) return;
-  const speech = actor.speech && actor.speech.expiresAt > performance.now();
-  const icon = actor.questMarker === 'available' ? '!  ' : actor.questMarker ? '?  ' :
-    speech ? '•••  ' : actor.recentWinner ? '★  ' : '';
-  const name = icon + actor.name.slice(0, 30);
-  if (!label.material.map || rig.caption !== name) {
-    rig.caption = name;
+  const name = actor.name.slice(0, 30);
+  const key = icon + name;
+  if (!label.material.map || rig.caption !== key) {
+    rig.caption = key;
     const c = document.createElement('canvas');
     const ctx = c.getContext('2d')!;
-    const font = '600 35px "Segoe UI", sans-serif';
+    const font = '600 39px Plex, Consolas, monospace';
     ctx.font = font;
-    c.width = Math.ceil(ctx.measureText(name).width) + 50;
-    c.height = 72;
+    c.width = Math.ceil(ctx.measureText(name).width) + (icon ? 132 : 68);
+    c.height = 96;
     ctx.font = font;
     ctx.textAlign = 'center';
-    ctx.fillStyle = 'rgba(12,20,22,.79)';
+    // Feather the scrim to leave the architecture visible through the label.
+    const wash = ctx.createLinearGradient(0, 0, c.width, 0);
+    for (const [p, opacity] of [[0, 0], [.18, .75], [.82, .75], [1, 0]] as const)
+      wash.addColorStop(p, 'rgba(8,16,16,' + opacity + ')');
+    ctx.fillStyle = wash;
+    ctx.fillRect(0, 11, c.width, 61);
+    ctx.shadowColor = '#061116';
+    ctx.shadowBlur = 5;
+    ctx.shadowOffsetY = 2;
+    const accent = icon ? '#ffd589' : actor.type === 'human' ? '#a9edde' : '#ded5b8';
+    ctx.fillStyle = '#fff5de';
+    const mid = c.width / 2 + (icon ? 31 : 0);
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = 'rgba(5,12,16,.86)';
+    ctx.strokeText(name, mid, 55);
+    ctx.fillText(name, mid, 55);
+    ctx.fillStyle = accent;
+    if (icon) {
+      ctx.save();
+      ctx.translate(56, 41);
+      ctx.rotate(Math.PI / 4);
+      ctx.fillRect(-19, -19, 38, 38);
+      ctx.restore();
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetY = 0;
+      ctx.fillStyle = '#18211e';
+      ctx.font = icon === '•••' ? 'bold 20px sans-serif' : 'bold 32px sans-serif';
+      ctx.fillText(icon, 56, icon === '•••' ? 48 : 52);
+    }
+    ctx.fillStyle = accent;
     ctx.beginPath();
-    ctx.roundRect(0, 0, c.width, 68, 6);
+    ctx.moveTo(c.width / 2 - 10, 77);
+    ctx.lineTo(c.width / 2 + 10, 77);
+    ctx.lineTo(c.width / 2, 86);
     ctx.fill();
-    ctx.fillStyle = icon ? '#ffda8e' : actor.type === 'human' ? '#bafae8' : '#f5efe2';
-    ctx.fillText(name, c.width / 2, 45);
     label.material.map?.dispose();
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     label.material.map = tex;
     label.material.needsUpdate = true;
   }
-  const size = Math.max(.119, distance * .055 * Math.tan(camera.fov * Math.PI / 360));
-  label.position.set(0, 1.919, 0);
-  label.scale.set(size * (label.material.map?.image.width ?? 72) / 72, size, 1);
-  label.material.opacity = THREE.MathUtils.smoothstep(range - distance, 0, 2);
+  const size = Math.max(.066, distance * .079 * Math.tan(camera.fov * Math.PI / 360));
+  label.position.set(0, 1.904, 0);
+  label.scale.set(size * (label.material.map?.image.width ?? 96) / 96, size, 1);
+  label.material.opacity = THREE.MathUtils.smoothstep(range - distance, 0, range * .32);
   // Compare billboard dimensions in camera space, before projection. This also
   // keeps speech and quest markers legible when multiple agents share a stop.
   const eye = label.position.clone().add(rig.root.position).applyMatrix4(camera.matrixWorldInverse);
-  if (eye.z >= -.01) return;
+  if (eye.z >= -.01) { label.visible = false; return; }
   const depth = -eye.z;
   const area = { x: eye.x / depth, bottom: eye.y / depth,
     halfWidth: .51 * label.scale.x / depth, height: 1.12 * size / depth };
@@ -181,35 +229,140 @@ function caption(rig: Person, actor: WorldActor, distance: number, camera: THREE
   occupied.push(area);
 }
 
-function contactShadow() {
-  const c = document.createElement('canvas');
-  c.width = c.height = 64;
-  const ctx = c.getContext('2d')!;
-  const fade = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
-  fade.addColorStop(0, '#090e10ca');
-  fade.addColorStop(.45, '#090e106b');
-  fade.addColorStop(1, '#090e1000');
-  ctx.fillStyle = fade;
-  ctx.fillRect(0, 0, 64, 64);
-  const shade = new THREE.Mesh(new THREE.PlaneGeometry(.96, .79), new THREE.MeshBasicMaterial({
-    map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false
-  }));
-  shade.rotation.x = -Math.PI / 2;
-  shade.position.y = .043;
-  return shade;
+// The source scans combine several fabrics, skin and leather on one atlas.
+// Use the authored maps where present. Add a restrained surface grain to
+// untextured normals instead of amplifying shadows baked into the albedo.
+function weave() {
+  const n = 128, data = new Uint8Array(n * n * 4);
+  let seed = 419;
+  for (let i = 0; i < data.length; i += 4) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    data[i] = 106 + ((seed >> 8) & 255) % 44;
+    data[i + 1] = 106 + ((seed >> 16) & 255) % 44;
+    data[i + 2] = 253;
+    data[i + 3] = 255;
+  }
+  const normal = new THREE.DataTexture(data, n, n);
+  normal.wrapS = normal.wrapT = THREE.RepeatWrapping;
+  normal.repeat.set(14, 14);
+  normal.magFilter = THREE.LinearFilter;
+  normal.minFilter = THREE.LinearMipmapLinearFilter;
+  normal.generateMipmaps = true;
+  normal.needsUpdate = true;
+  return normal;
+}
+
+function finish(source: GLTF, grain: THREE.Texture, atlas: Set<THREE.MeshStandardMaterial>) {
+  source.scene.traverse(child => {
+    if (!(child instanceof THREE.SkinnedMesh)) return;
+    const m = child.material;
+    if (!(m instanceof THREE.MeshStandardMaterial)) return;
+    const glass = /glasses|eye/i.test(m.name);
+    const leather = /footwear/i.test(m.name);
+    const cloth = /outfit|hair/i.test(m.name);
+    m.roughness = glass ? .24 : leather ? .56 : cloth ? .82 : .68;
+    m.metalness = glass ? .14 : 0;
+    if (m.map) m.map.anisotropy = 4;
+    if (!m.normalMap && !glass) {
+      m.normalMap = grain;
+      m.normalScale.setScalar(cloth ? .51 : .23);
+    }
+    // Give faces some soft fill from the sky in the deep shadows under the
+    // porticoes. Use the existing environment and preserve the sun's key.
+    atlas.add(m);
+    m.envMapIntensity = glass ? .98 : .52;
+  });
+  return source;
+}
+
+// A single translucent ground patch combines broad ambient occlusion and
+// two much tighter sole shadows. Each lifts as the foot leaves the ground.
+function contactShadow(root: THREE.Group, mesh: THREE.Object3D, plane: THREE.PlaneGeometry) {
+  function sole(left: boolean) {
+    // Three different capture rigs use different ankle and toe names.
+    let heel: THREE.Object3D | undefined, toe: THREE.Object3D | undefined;
+    const footName = left ? /LeftFoot_|_L_Foot_|_foot_l_/ : /RightFoot_|_R_Foot_|_foot_r_/;
+    const toeName = left ? /LeftToeBase_|_L_ToeBase_|_ball_l_/ : /RightToeBase_|_R_ToeBase_|_ball_r_/;
+    mesh.traverse(o => {
+      if (!(o instanceof THREE.Bone) || /end|Ctrl/.test(o.name)) return;
+      if (!heel && footName.test(o.name)) heel = o;
+      if (!toe && toeName.test(o.name)) toe = o;
+    });
+    const a = new THREE.Vector3(), b = new THREE.Vector3();
+    const endpoints = new THREE.Vector4();
+    return {
+      endpoints,
+      update() {
+        if (!heel || !toe) return 0;
+        root.worldToLocal(heel.getWorldPosition(a));
+        root.worldToLocal(toe.getWorldPosition(b));
+        endpoints.set(a.x, a.z, b.x, b.z);
+        const height = Math.min(a.y - .10, b.y - .04);
+        return 1 - THREE.MathUtils.smoothstep(height, .013, .19);
+      }
+    };
+  }
+  const left = sole(true), right = sole(false), weight = new THREE.Vector2();
+  const material = new THREE.ShaderMaterial({
+    uniforms: { left: { value: left.endpoints }, right: { value: right.endpoints }, pressure: { value: weight } },
+    depthWrite: false, transparent: true, toneMapped: false,
+    vertexShader: `
+      varying vec2 ground;
+      void main() {
+        ground = position.xz;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+      }
+    `,
+    fragmentShader: `
+      uniform vec4 left, right;
+      uniform vec2 pressure;
+      varying vec2 ground;
+      float sole(vec4 foot) {
+        vec2 span = foot.zw - foot.xy;
+        vec2 v = ground - foot.xy;
+        float u = clamp(dot(v, span) / max(.001, dot(span, span)), 0., 1.23);
+        vec2 d = v - span * u;
+        return exp(-dot(d, d) * 134.);
+      }
+      void main() {
+        float occlusion = .28 * exp(-dot(ground, ground) * 8.5);
+        float contact = max(sole(left) * pressure.x, sole(right) * pressure.y);
+        gl_FragColor = vec4(.004, .006, .007, occlusion + .57 * contact);
+      }
+    `
+  });
+  const shade = new THREE.Mesh(plane, material);
+  shade.position.y = .013;
+  root.add(shade);
+  return {
+    update(distance: number) {
+      shade.visible = distance < 32;
+      if (shade.visible) weight.set(left.update(), right.update());
+    },
+    dispose: () => material.dispose()
+  };
 }
 
 export function createPeople(scene: THREE.Scene) {
   const active = new Map<string, Person>();
-  const shadow = contactShadow(), loader = new GLTFLoader();
+  const plane = new THREE.PlaneGeometry(1.72, 1.72).rotateX(-Math.PI / 2);
+  const loader = new GLTFLoader(), grain = weave();
+  const atlas = new Set<THREE.MeshStandardMaterial>();
   const sources = new Map<Model, Promise<GLTF>>();
 
   function load(model: Model) {
     const existing = sources.get(model);
     if (existing) return existing;
-    const request = loader.loadAsync('/assets/aftergrowth/people-' + model + '.glb');
+    const request = loader.loadAsync('/assets/aftergrowth/people-' + model + '.glb')
+      .then(source => finish(source, grain, atlas));
     sources.set(model, request);
     return request;
+  }
+
+  // Queue the small shared roster while the district is loading. A late
+  // presence snapshot should not start six decoders mid-animation.
+  for(const model of ['marlow',...residents] as const){
+    void load(model).catch(()=>sources.delete(model));
   }
 
   function spawn(key: string, actor: WorldActor) {
@@ -225,7 +378,7 @@ export function createPeople(scene: THREE.Scene) {
     scene.add(rig.root);
     const fallback = model === 'traveller' ? 'worker' : 'traveller';
     load(model).catch(() => load(fallback)).then(source => {
-      if (active.get(key) === rig) rig.body = attach(rig, source, shadow);
+      if (active.get(key) === rig) rig.body = attach(rig, source, plane);
     }).catch(() => {
       // Keep the interaction label available even during an asset outage.
       sources.delete(model);
@@ -236,6 +389,14 @@ export function createPeople(scene: THREE.Scene) {
 
   let last = 0;
   return (actors: readonly WorldActor[], timeSeconds: number, camera: THREE.PerspectiveCamera) => {
+    if (scene.environment && atlas.size) {
+      for (const material of atlas) {
+        material.envMap = scene.environment;
+        material.envMapRotation.copy(scene.environmentRotation);
+        material.needsUpdate = true;
+      }
+      atlas.clear();
+    }
     const dt = THREE.MathUtils.clamp(timeSeconds - last, 0, .12);
     last = timeSeconds;
     const live = new Set(actors.map(identity));

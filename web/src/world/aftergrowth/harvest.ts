@@ -29,6 +29,9 @@ function blade() {
 function batch(scene: THREE.Scene, shape: THREE.BufferGeometry, material: THREE.Material, capacity: number) {
   const mesh = new THREE.InstancedMesh(shape, material, capacity);
   mesh.count = 0;
+  // Use the instanced-colour shader during warm-up, even if the first farm
+  // snapshot has not arrived or contains no crops of this variety.
+  mesh.setColorAt(0, new THREE.Color());
   mesh.castShadow = mesh.receiveShadow = material instanceof THREE.MeshStandardMaterial;
   scene.add(mesh);
   const part = new THREE.Object3D(), tint = new THREE.Color();

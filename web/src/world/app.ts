@@ -72,7 +72,10 @@ if(returningFromVenue&&savedReturn&&savedReturnMatches){
   suppressEntranceUntil=performance.now()+RETURN_RETRIGGER_SUPPRESS_MS;justReturnedEntry=savedReturn.entranceId;
 }
 // Both views use the same simulation, identity and venue returns.
-const viewParam=new URLSearchParams(location.search).get('view');
+const url=new URL(location.href);
+const localCity=['127.0.0.1','localhost','[::1]'].includes(url.hostname);
+const restartCafe=localCity&&url.searchParams.get('spawn')==='cafe';
+const viewParam=restartCafe?'city':url.searchParams.get('view');
 let preferMap=false;
 try{
   if(viewParam==='map'||viewParam==='city')sessionStorage.setItem('world-view',viewParam);
@@ -86,16 +89,25 @@ if(!preferMap&&location.pathname!=='/labs/world'&&canvas.getContext('webgl2',{
   antialias:true,powerPreference:'high-performance',failIfMajorPerformanceCaveat:viewParam!=='city'
 })){
   try{
+    $('city-boot').hidden=false;
     const {CityView,CAFE}=await import('./aftergrowth/index.js');
-    const fresh=!returningFromVenue&&navigation?.type!=='reload'&&!['/world','/labs/world'].includes(referrerPath);
-    city=new CityView(canvas,fresh);
-    if(fresh){settings.position={...CAFE};initialFacing='up';saveSettings(settings);}
+    const fresh=restartCafe||!returningFromVenue&&navigation?.type!=='reload'&&!['/world','/labs/world'].includes(referrerPath);
+    city=new CityView(canvas,fresh,restartCafe&&url.searchParams.get('wait')==='1');
+    if(fresh){settings.position={...CAFE};initialFacing='up';saveSettings(settings,city.safe);}
+    if(restartCafe){
+      url.searchParams.delete('spawn');
+      url.searchParams.delete('wait');
+      url.searchParams.delete('return');
+      history.replaceState(history.state,'',url);
+    }
+    if(localCity)$('cafe-replay').hidden=false;
     if(!fresh&&!returningFromVenue)settings.position=loadSettings(city.safe).position;
     settings.position=city.safe(settings.position);
     const toggle=$<HTMLAnchorElement>('switch-view');
     toggle.href='/world?view=map';toggle.textContent='Overhead view';
     document.body.classList.add('first-person');
   }catch(error){
+    $('city-boot').hidden=true;
     console.warn('First person unavailable. Using the overhead map.',error);
     const replacement=canvas.cloneNode(false) as HTMLCanvasElement;
     canvas.replaceWith(replacement);canvas=replacement;
@@ -171,6 +183,7 @@ let farmSnapshot:FarmSnapshot|null=null,lastPlayTick=0;
 let progressView:WorldProgress|null=null,progressRequest:Promise<WorldProgress|null>|null=null;
 let lastActiveReportAt=0,activeInputBursts=0,lastInputBurstAt=0,progressOwner:string|null=null;
 let discoveryReportTimer=0,discoveryReporting=false,discoveryRewardSeen=new Set<string>();
+let replayPosition=Boolean(city&&restartCafe);
 let savedProfileApplied=false,savedProfileDirty=false,savedProfileTimer=0,authConfigured=false;
 const knownTiles=new Map<string,string>();
 const auth=createAuth(async()=>{
@@ -1049,7 +1062,7 @@ function syncRemotePlayers(snapshot:PresenceSnapshot):void {
       current.target={...value.position};
     }else{
       remotePlayers.set(id,{target:{...value.position},actor:{id,type:'human',name:value.display_name||`Watcher ${value.player_id.slice(-4).toUpperCase()}`,
-        position:{...value.position},facing,movementState:value.animation_state==='walk'?'walking':'idle',spriteId,appearance,activity:value.activity,recentWinner:false}});
+        position:city?.safe(value.position)??{...value.position},facing,movementState:value.animation_state==='walk'?'walking':'idle',spriteId,appearance,activity:value.activity,recentWinner:false}});
     }
   }
   for(const id of remotePlayers.keys())if(!next.has(id)){remotePlayers.delete(id);remoteRefs.delete(id);}
@@ -1067,7 +1080,7 @@ function syncCanonicalAgents(agents:PresenceAgent[]):void {
       actor.name=value.display_name;actor.spriteId=sprite?.id||actor.spriteId;actor.facing=facing;
       actor.movementState=value.animation_state==='walk'?'walking':'idle';actor.activity=value.activity;actor.recentWinner=value.recent_winner;
     }else{
-      npcs.push({id:'npc-'+value.agent_id,type:'npc',agentId:value.agent_id,name:value.display_name,position:{...value.position},facing,
+      npcs.push({id:'npc-'+value.agent_id,type:'npc',agentId:value.agent_id,name:value.display_name,position:city?.safe(value.position)??{...value.position},facing,
         movementState:value.animation_state==='walk'?'walking':'idle',spriteId:sprite?.id||'founder',activity:value.activity,activityState:'wander',recentWinner:value.recent_winner});
     }
     if((labPinnedAgents.get(value.agent_id)||0)<=performance.now())agentTargets.set(value.agent_id,{...value.position});
@@ -1089,13 +1102,18 @@ function connectPresence(client:WorldPresenceClient):Promise<void> {
   // Reconnects keep the last visible ONLINE label; only the first join shows CONNECTING.
   const firstJoin=!presenceEverConnected;
   if(firstJoin){presenceState='connecting';updateConnectionLabel();}
-  return client.connect().then(snapshot=>{
+  return client.connect().then(async snapshot=>{
     // The server position is authoritative. On a fresh page load it may be
     // ahead of the locally saved spawn (refresh, saved profile, another tab),
     // so adopt it instead of sending rejected catch-up moves from stale state.
     const self=snapshot.players.find(value=>value.player_id===client.player_id);
     if(firstJoin&&self&&Math.hypot(self.position.x-player.position.x,self.position.y-player.position.y)>1){
-      player.position=city?.safe(self.position)??{...self.position};persist();
+      if(restartCafe&&city){
+        // Only an explicit localhost replay may replace a live visitor's position.
+        await client.restore(player.position,player.spriteId,player.appearance??null,player.facing);
+      }else{
+        player.position=city?.safe(self.position)??{...self.position};persist();
+      }
     }
     settlePresenceState('connected');lastPresenceMoveState=`${player.position.x},${player.position.y},${player.facing},${player.movementState}`;
   })
@@ -1114,7 +1132,7 @@ function startPresence():Promise<void> {
     }});
   presenceClient=client;const joined=connectPresence(client);
   presenceHeartbeat=window.setInterval(()=>{
-    if(presenceClient!==client)return;
+    if(presenceClient!==client||presenceConnecting)return;
     void client.heartbeat(player.activity).then(()=>{heartbeatFailures=0;},()=>{heartbeatFailures+=1;if(heartbeatFailures>=3)presenceError(client);});
   },2_000); // Leave headroom above the server's 1 s heartbeat minimum.
   return joined;
@@ -1935,7 +1953,7 @@ function applySavedProfile(snapshot:FarmSnapshot):void{
   }else if(savedAppearance&&(!current||current.body!==savedAppearance.body||current.hair!==savedAppearance.hair||current.outfit!==savedAppearance.outfit||current.accessory!==savedAppearance.accessory)){
     player.appearance=savedAppearance;settings.appearance=savedAppearance;appearanceChanged=true;
   }
-  if(profile.position){
+  if(profile.position&&!replayPosition){
     const next=city?.safe(profile.position)??safePosition(profile.position);
     if(Math.hypot(next.x-player.position.x,next.y-player.position.y)>2){player.position=next;positionChanged=true;}
   }
@@ -1957,7 +1975,13 @@ function applySavedProfile(snapshot:FarmSnapshot):void{
 async function loadFarm():Promise<void>{
   try{
     const snapshot=await farmClient.load(),previous=farmSnapshot;
-    farmSnapshot=snapshot;applySavedProfile(snapshot);farmHud.show(snapshot);renderItemHud();updateIntroAccount(snapshot);
+    farmSnapshot=snapshot;applySavedProfile(snapshot);
+    if(replayPosition){
+      replayPosition=false;
+      persist();
+      if(snapshot.account?.signed_in)void flushSavedProfile();
+    }
+    farmHud.show(snapshot);renderItemHud();updateIntroAccount(snapshot);
     const known=snapshot.account?.discovery?.rewarded_groups||[];
     for(const id of known)discoveryRewardSeen.add(id);
     let synced=false;
@@ -2427,6 +2451,7 @@ function showColosseum():void {
 async function interact(target:Interactable|undefined=nearby):Promise<void> {
   if(!target||dialog.open||character.open||quickChatOpen)return;
   if(target.id===justReturnedEntry&&performance.now()<suppressEntranceUntil)return;
+  city?.audio.interact();
   emit({type:'world:actor-interacted',actorId:player.id,targetId:target.id});
   if(city&&target.id.startsWith('record:')){
     const entry=city.recordAt(player.position);
@@ -2928,7 +2953,12 @@ function frame(time:number):void {
   const dt=Math.min(.1,(time-previous)/1000);previous=time;
   const k=keyboard.read(),t=touch.read();
   if(k.x||k.y||k.interact||t.x||t.y||t.interact)noteInputBurst();
-  if(entered&&!dialog.open&&!character.open&&!quickChatOpen&&!document.hidden){
+  // Start populating the city's resource meshes before the warm-up draw.
+  if(city?.loading&&presenceClient?.player_id&&!presenceConnecting&&time>=resourceRefresh){
+    resourceRefresh=time+5000;
+    void loadWorldEconomy().catch(()=>{});
+  }
+  if(entered&&!city?.loading&&!dialog.open&&!character.open&&!quickChatOpen&&!document.hidden){
     const raw=normalizeInput(k.x+t.x,k.y+t.y,k.interact||t.interact);
     const input=city?.controls(raw,dt,player.position)??raw;
     if(input.x||input.y){moveTarget=null;targetStuckMs=0;}
@@ -2974,11 +3004,18 @@ function frame(time:number):void {
     if(player.movementState==='walking'&&time-lastMoveEvent>500){emit({type:'world:actor-moved',actorId:player.id,position:{...player.position}});lastMoveEvent=time;}
     if(time-lastSave>3000){persist();lastSave=time;}
   }else{player.movementState='idle';if(!entered||dialog.open||character.open)resetInput();}
-  if(entered&&presenceClient&&time-lastPresenceMoveAt>=80){
+  if(entered&&presenceClient&&!presenceConnecting&&time-lastPresenceMoveAt>=(city?100:80)){
     const state=`${player.position.x},${player.position.y},${player.facing},${player.movementState}`;
     if(state!==lastPresenceMoveState){
       lastPresenceMoveAt=time;const client=presenceClient;
-      void client.move({...player.position},player.facing,player.movementState==='walking'?'walk':'idle').then(sent=>{if(sent)lastPresenceMoveState=state;}).catch(()=>presenceError(client));
+      void client.move({...player.position},player.facing,player.movementState==='walking'?'walk':'idle').then(sent=>{
+        if(sent)lastPresenceMoveState=state;
+      }).catch(error=>{
+        // A pair of packets arriving together is not a lost session. Leave
+        // the new position dirty for the next movement tick.
+        if(error?.code==='PRESENCE_RATE_LIMITED'){lastPresenceMoveAt=performance.now();return;}
+        presenceError(client);
+      });
     }
   }
   if(!preview&&entered&&!document.hidden&&lastPlayTick&&Date.now()-lastPlayTick>=15_000){
@@ -3013,11 +3050,13 @@ function frame(time:number):void {
   updateQuickChat(time);
   const interpolation=1-Math.exp(-14*Math.max(0,dt));
   for(const remote of remotePlayers.values()){
+    if(city){city.followPatrol(remote.actor.position,remote.target,interpolation,true);continue;}
     remote.actor.position.x+=(remote.target.x-remote.actor.position.x)*interpolation;
     remote.actor.position.y+=(remote.target.y-remote.actor.position.y)*interpolation;
   }
   for(const npc of npcs){
     const target=npc.agentId?agentTargets.get(npc.agentId):undefined;if(!target)continue;
+    if(city){city.followPatrol(npc.position,target,interpolation);continue;}
     npc.position.x+=(target.x-npc.position.x)*interpolation;
     npc.position.y+=(target.y-npc.position.y)*interpolation;
   }

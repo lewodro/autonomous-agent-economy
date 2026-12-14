@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {CAFE,cityBlocked,relativeInput,wrecks,BODY_RADIUS,CITY_WALLS,Locomotion,safeCityPosition} from '../web/dist/world/aftergrowth/navigation.js';
+import {WORLD_AGENT_ROUTE} from '../service/world-agent-presence.js';
+import {floorSound,spatial} from '../web/dist/world/aftergrowth/audio.js';
+import {CAFE,cityBlocked,followPatrol,relativeInput,wrecks,BODY_RADIUS,CITY_WALLS,Locomotion,safeCityPosition} from '../web/dist/world/aftergrowth/navigation.js';
 import {moveActor} from '../web/dist/world/movement.js';
 import {recordAt} from '../web/dist/world/aftergrowth/records.js';
 import {FLOOR_PLANS} from '../web/dist/world/aftergrowth/buildings.js';
@@ -117,4 +119,35 @@ test('each room has a readable record that can be reached from the central aisle
     assert.ok(!collides(p,CITY_WALLS,BODY_RADIUS)&&!cityBlocked(p),building.name);
     assert.equal(recordAt(p)?.room,building.name);
   }
+});
+
+test('every server patrol segment clears 3D walls, the café and street props',()=>{
+  for(const [i,a] of WORLD_AGENT_ROUTE.entries()){
+    const b=WORLD_AGENT_ROUTE[(i+1)%WORLD_AGENT_ROUTE.length];
+    const steps=Math.ceil(Math.hypot(b.x-a.x,b.y-a.y));
+    for(let j=0;j<=steps;j++){
+      const p={x:a.x+(b.x-a.x)*j/steps,y:a.y+(b.y-a.y)*j/steps};
+      assert.ok(!cityBlocked(p)&&!collides(p,CITY_WALLS,6),'blocked patrol '+i+' at '+JSON.stringify(p));
+    }
+  }
+});
+
+test('a delayed agent update cannot interpolate through the wall of Research House',()=>{
+  const p={x:690,y:202},target={x:824,y:202};
+  followPatrol(p,target,.12);
+  assert.deepEqual(p,target);
+  followPatrol(p,{x:705,y:202},.9);
+  assert.deepEqual(p,target);
+  followPatrol(p,{x:824,y:210},.5);
+  assert.equal(p.y,206);
+});
+
+test('audio follows the floor and turns with the listener',()=>{
+  assert.equal(floorSound(CAFE),'step-tile');
+  assert.equal(floorSound({x:824,y:202}),'step-tile');
+  assert.equal(floorSound({x:970,y:615}),'step-road');
+  assert.equal(floorSound({x:80*M,y:50*M}),'step-soil');
+  const east={x:CAFE.x+M*4,y:CAFE.y};
+  assert.deepEqual(spatial(CAFE,east,0),{pan:1,metres:4});
+  assert.equal(spatial(CAFE,east,Math.PI).pan,-1);
 });

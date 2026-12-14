@@ -47,6 +47,44 @@ function grain(r:()=>number) {
   });
 }
 
+// Fired stoneware. The reference point for the painted sunrise faces the
+// camera when the handle is turned toward the right hand, away from the join.
+function daybreakGlaze(random:()=>number) {
+  return canvas(c=>{
+    c.scale(1,4);
+    const glaze=c.createLinearGradient(0,0,0,128);
+    for(const [y,color] of [[0,'#faf1dc'],[.155,'#e9ddc1'],[.159,'#254747'],
+      [.26,'#1a4946'],[.62,'#103132'],[.91,'#082022'],[1,'#0b1819']] as const){
+      glaze.addColorStop(y,color);
+    }
+    c.fillStyle=glaze;
+    c.fillRect(0,0,512,128);
+    // Vertical fluting and slip ridges beneath the satin underglaze.
+    for(let j=0;j<112;j++) {
+      c.fillStyle='#d4c6a014'; c.fillRect(j*512/112,71,1.3,51);
+      c.fillStyle='#040d1d32'; c.fillRect(j*512/112+1.3,71,1.4,51);
+    }
+    c.fillStyle='#c58a4e';
+    for(const y of [20,23,68,71,112])c.fillRect(0,y,512,y===20?1.7:.73);
+    c.save(); c.translate(276,44);
+    c.fillStyle='#ffc879'; c.strokeStyle='#ffba6e';
+    c.beginPath(); c.arc(0,1,11,pi,2*pi); c.fill();
+    for(let j=0;j<4;j++)c.fillRect(-14+1.8*j,4+2.8*j,28-3.6*j,1.5);
+    c.lineWidth=.76;
+    for(let j=0;j<17;j++){
+      const a=pi*j/16, reach=j%2?16:19;
+      c.beginPath(); c.moveTo(Math.cos(a)*13,1-Math.sin(a)*13);
+      c.lineTo(Math.cos(a)*reach,1-Math.sin(a)*reach); c.stroke();
+    }
+    c.restore();
+    for(let j=0;j<3700;j++){
+      c.fillStyle=j%3?'#4a251882':'#d3c7aa44';
+      const d=.12+.85*random()**5;
+      c.fillRect(random()*512,19+random()*109,d,d);
+    }
+  },1024,256);
+}
+
 function latte(r:()=>number) {
   return canvas(c=>{
     const crema=c.createRadialGradient(248,270,52,256,256,258);
@@ -84,6 +122,35 @@ function latte(r:()=>number) {
     }
     c.lineWidth=11;
     c.beginPath(); c.moveTo(0,-149); c.quadraticCurveTo(-9,-78,0,169); c.stroke();
+    // Microfoam settles against the glaze. Fine broken rings of bubbles
+    // catch the rim light and soften the edges of the poured pattern.
+    c.resetTransform();
+    c.translate(256,256);
+    for(let j=0;j<1700;j++){
+      const a=r()*2*pi, rad=249-r()**1.7*58;
+      const x=Math.cos(a)*rad, y=Math.sin(a)*rad, size=.36+3.7*r()**6;
+      c.fillStyle='#64310859';
+      c.beginPath(); c.arc(x,y,size,0,pi*2); c.fill();
+      if(size>1.2){
+        c.lineWidth=.72; c.strokeStyle='#ffedc4ae';
+        c.beginPath(); c.arc(x,y,size*.87,pi,1.67*pi); c.stroke();
+      }
+    }
+    // Displace the rosetta along the pour, using the same displacement
+    // across a run of adjacent pixels to avoid a noisy photographic edge.
+    const pixels=c.getImageData(0,0,512,512), src=pixels.data.slice();
+    for(let y=0;y<512;y++) {
+      const flow=3.8*Math.sin(y*.052)+1.1*Math.sin(y*.219);
+      for(let x=0;x<512;x++){
+        const u=Math.max(0,Math.min(511,Math.round(x+flow+.87*Math.sin(x*.06+y*.079))));
+        const v=Math.max(0,Math.min(511,Math.round(y+2*Math.sin(x*.043+y*.03))));
+        const dst=4*(y*512+x), source=4*(v*512+u);
+        const fleck=(r()-.55)*17;
+        for(let k=0;k<3;k++)pixels.data[dst+k]=src[source+k]!+fleck;
+      }
+    }
+    c.putImageData(pixels,0,0);
+
   });
 }
 
@@ -116,6 +183,14 @@ export function createCafe(scene:T.Scene) {
   const shop=new T.Group();
   shop.name='Daybreak · concourse 07';
   const grainMap=grain(r);
+  let fine=128913;
+  const detailRandom=()=>((fine=Math.imul(fine,1664525)+1013904223>>>0)/4294967296);
+  function stone(file:string) {
+    const image=new T.TextureLoader().load('/assets/aftergrowth/cafe-'+file+'.webp');
+    image.colorSpace=T.SRGBColorSpace;
+    image.anisotropy=4;
+    return image;
+  }
   const solid=(color:number,roughness=.8,metalness=0,map?:T.Texture)=>
     new T.MeshStandardMaterial({color,roughness,metalness,...(map ? {map} : {})});
   function worn(color:number,roughness=.7,metalness=.1) {
@@ -141,11 +216,17 @@ export function createCafe(scene:T.Scene) {
     return mesh(new T.CylinderGeometry(a,b,h,sides),m,x,y,z,p);
   }
   function ring(m:Material,x:number,y:number,z:number,a:number,t:number,p:T.Object3D=shop){
-    const o=mesh(new T.TorusGeometry(a,t,8,54),m,x,y,z,p); o.rotation.x=pi/2; return o;
+    // Small static trim shares a lower tessellation budget. The hero
+    // porcelain, watch and visible table rims keep full radial resolution.
+    const trim=p===shop&&a<.3;
+    const o=mesh(new T.TorusGeometry(a,t,trim?5:8,trim?28:54),m,x,y,z,p);
+    o.rotation.x=pi/2;
+    return o;
   }
   function pipe(m:Material,pts:Point[],rad:number,p:T.Object3D=shop){
     const curve=new T.CatmullRomCurve3(pts.map(q=>new T.Vector3(...q)));
-    return mesh(new T.TubeGeometry(curve,pts.length*4,rad,8,false),m,0,0,0,p);
+    const fineVine=p===shop&&rad<=.015;
+    return mesh(new T.TubeGeometry(curve,pts.length*(fineVine?2:4),rad,fineVine?5:8,false),m,0,0,0,p);
   }
   function poster(map:T.Texture,x:number,y:number,z:number,w:number,h:number,ry=0,glow=0) {
     const mat=solid(0xffffff,.73,0,map);
@@ -167,13 +248,16 @@ export function createCafe(scene:T.Scene) {
   }
 
   // Window counter. The first shot is framed in metres, down to the lip of the porcelain.
+  const marble=solid(0xd2cdc0,.32,.09,stone('verde'));
+  marble.bumpMap=grainMap;
+  marble.bumpScale=.004;
   function table(x:number,z:number){
     contact(x,.035,z,1.48,1.27);
     disc(ink,x,.068,z,.213,.056,.29);
     disc(copper,x,.389,z,.045,.688,.069);
     disc(ink,x,.695,z,.197,.054,.108);
     disc(gold,x,.729,z,.443,.039,.428);
-    disc(verdigris,x,.752,z,.437,.025);
+    disc(marble,x,.752,z,.437,.025,.437,shop,80);
     ring(gold,x,.764,z,.428,.004);
     ring(gold,x,.765,z,.409,.001);
   }
@@ -187,15 +271,44 @@ export function createCafe(scene:T.Scene) {
     c.font='bold 50px monospace'; c.fillText('TOTAL    1.20',42,350);
     for(let j=42;j<456;j+=4+Math.floor(r()*12)) c.fillRect(j,397,2+r()*6,67);
   },256);
-  const slip=poster(ticket,.537,.766,-.444,.091,.139);
+  // Curl the thermal paper where it lifts clear of the wet stone.
+  const paper=new T.PlaneGeometry(.091,.139,10,15);
+  const paperVertex=paper.getAttribute('position');
+  for(let i=0;i<paperVertex.count;i++){
+    const x=paperVertex.getX(i), y=paperVertex.getY(i);
+    paperVertex.setZ(i,Math.max(0,x-y-.056)**2*3+.0004*Math.sin(190*y));
+  }
+  paper.computeVertexNormals();
+  const slip=mesh(paper,solid(0xf5ead7,.92,0,ticket),.537,.766,-.444);
   slip.rotation.set(-pi/2,0,-.35);
   contact(.54,.765,-.444,.15,.21);
-  const spoon=mesh(new T.SphereGeometry(1,16,12),steel,.217,.774,-.587);
-  spoon.scale.set(.018,.006,.03); spoon.rotation.y=.28;
-  box(steel,.24,.771,-.51,.01,.003,.129).rotation.y=.28;
-  contact(.23,.765,-.52,.07,.214);
+  const spoonProfile=[[0,.0007],[.009,.002],[.015,.004],[.018,.007],[.018,.0082],
+    [.016,.0065],[.011,.004],[0,.0014]].map(([x,y])=>new T.Vector2(x,y));
+  const spoon=mesh(new T.LatheGeometry(spoonProfile,36),steel,.213,.7645,-.585);
+  spoon.scale.z=1.53; spoon.rotation.y=.28;
+  const stem=box(steel,.239,.769,-.499,.0085,.00165,.129);
+  stem.rotation.set(.047,.28,0);
+  const end=mesh(new T.SphereGeometry(1,14,8),steel,.259,.766,-.438);
+  end.scale.set(.008,.0014,.021);
+  end.rotation.y=.28;
+  contact(.213,.7649,-.585,.062,.08);
+  contact(.24,.7649,-.5,.043,.185);
+  // A shallow, dished saucer gives the porcelain a visible point of contact.
+  const saucer=[[0,.00015],[.041,.00015],[.057,.002],[.069,.007],[.070,.009],
+    [.069,.010],[.065,.009],[.054,.005],[.039,.0016],[0,.0014]];
+  mesh(new T.LatheGeometry(saucer.map(([x,y])=>new T.Vector2(x,y)),64),enamel,.328,.7645,-.532);
+  ring(gold,.328,.7746,-.532,.068,.00065);
+  ring(gold,.328,.7681,-.532,.046,.00048);
+  contact(.328,.7649,-.532,.19);
+  contact(.58,.765,-.83,.19);
   disc(ink,.58,.837,-.83,.043,.145,.047);
   ring(copper,.58,.91,-.83,.043,.004);
+  ring(copper,.58,.772,-.83,.047,.0026);
+  for(let j=0;j<34;j++) {
+    const a=j*2*pi/34;
+    const rib=box(copper,.58+.045*Math.cos(a),.839,-.83+.045*Math.sin(a),.003,.126,.002);
+    rib.rotation.y=-a;
+  }
   for(let i=0;i<9;i++) {
     const s=box(enamel,.58+r()*.03-.015,.925,-.83+r()*.03,.014,.09,.003);
     s.rotation.z=r()-.5; s.rotation.y=r()*pi;
@@ -204,20 +317,28 @@ export function createCafe(scene:T.Scene) {
     const q=r()*pi*2,a=.075+r()*.045;
     box(dark,.34+Math.cos(q)*a,.765,-.53+Math.sin(q)*a,.002,.0016,r()*.004).rotation.y=q;
   }
-  contact(.328,.766,-.532,.187);
+
   const cup=new T.Group();
-  const ceramic=solid(0xf8ddb1,.19,.05), glaze=solid(0x13403f,.24,.18);
-  const form=new T.LatheGeometry([[0,0],[.031,0],[.033,.004],[.033,.008],[.043,.021],[.051,.044],
-    [.054,.073],[.053,.078],[.051,.079],[.05,.078],[.049,.067],[.048,.05],[.039,.023],[.025,.012],[0,.012]]
-    .map(([u,v])=>new T.Vector2(u,v)),64);
-  mesh(form,ceramic,0,0,0,cup);
-  ring(gold,0,.078,0,.0519,.0009,cup);
-  disc(glaze,0,.031,0,.049,.011,.046,cup,64);
-  ring(gold,0,.037,0,.0491,.0007,cup);
-  ring(ceramic,0,.005,0,.033,.002,cup);
+  const ceramic=solid(0xf5e9ce,.22,.02);
+  const porcelain=solid(0xffffff,.17,.06,daybreakGlaze(detailRandom));
+  porcelain.bumpMap=grainMap; porcelain.bumpScale=.0014;
+  const profile=[[0,0],[.031,0],[.033,.004],[.033,.008],[.036,.011],[.043,.021],[.047,.03],[.051,.044],
+    [.053,.059],[.054,.073],[.053,.078],[.051,.079],[.05,.078],[.049,.067],[.048,.05],[.039,.023],[.025,.012],[0,.012]];
+  const form=new T.LatheGeometry(profile.map(([u,v])=>new T.Vector2(u,v)),80,pi);
+  // Map by physical height so the painted lines stay level around the bowl.
+  const uv=form.getAttribute('uv');
+  for(let i=0;i<uv.count;i++) {
+    const k=i%profile.length;
+    const v=profile[k]![1]!/.079;
+    uv.setY(i,k<=11?v:.878+.12*v);
+  }
+  mesh(form,porcelain,0,0,0,cup);
+  ring(gold,0,.078,0,.0519,.00083,cup);
+  ring(gold,0,.067,0,.05359,.00044,cup);
+  ring(gold,0,.009,0,.0341,.00067,cup);
   cup.scale.y=1.16;
   pipe(ceramic,[[.05,.068,0],[.08,.069,0],[.094,.059,0],[.093,.035,0],[.072,.021,0],[.043,.021,0]],.0052,cup);
-  const coffee=solid(0xc5b7a3,.37,0,latte(r)); coffee.emissiveMap=coffee.map; coffee.emissive.set(0x1d0b05);
+  const coffee=solid(0xc9c4ac,.29,0,latte(detailRandom)); coffee.emissiveMap=coffee.map; coffee.emissive.set(0x1d0b05);
   // The surface stays level as the cup rotates. Follow the tapered inner
   // wall and lower the fill level once the coffee has touched the lip.
   const surface=new T.CircleGeometry(1,72).rotateX(-pi/2);
@@ -328,8 +449,24 @@ export function createCafe(scene:T.Scene) {
   const forearm=new T.Vector3(),forward=new T.Vector3(0,0,1);
   const inverseWrist=new T.Quaternion();
   const elbowAngles=new T.Euler();
-  const steam=Array.from({length:9},()=>{
-    const s=new T.Sprite(new T.SpriteMaterial({map:fade,transparent:true,opacity:.15,depthWrite:false}));
+  // Several transparent strands in a single texture. Each sprite follows
+  // an independent rising arc in the small updraft above the rim.
+  const vapour=canvas(c=>{
+    c.lineCap='round';
+    const g=c.createLinearGradient(0,512,0,0);
+    g.addColorStop(0,'#fff0'); g.addColorStop(.36,'#fffaeb42');
+    g.addColorStop(.62,'#fff6e934'); g.addColorStop(1,'#fff0');
+    c.strokeStyle=g;
+    for(let j=0;j<35;j++){
+      const x=255+(detailRandom()-.5)*122;
+      c.lineWidth=9+detailRandom()*34;
+      c.beginPath(); c.moveTo(x,510);
+      c.bezierCurveTo(x+243,322,x-240,280,x+(detailRandom()-.4)*301,0);
+      c.stroke();
+    }
+  },128,256);
+  const steam=Array.from({length:6},()=>{
+    const s=new T.Sprite(new T.SpriteMaterial({map:vapour,transparent:true,opacity:.15,depthWrite:false}));
     cup.add(s); return s;
   });
 
@@ -341,7 +478,12 @@ export function createCafe(scene:T.Scene) {
   }
   scene.add(closeDetail(cup,16),grip);
 
-  const tileMaps=[0x938468,0x7c7664,0x6d705f,0x877c68,0x355453].map(col=>worn(col,.39));
+  const limestone=stone('basin');
+  const tileMaps=[0xa69982,0x928978,0x848477,0x9c917f,0x355453].map(col=>{
+    const slab=solid(col,.44,.08,limestone);
+    slab.bumpMap=grainMap; slab.bumpScale=.013;
+    return slab;
+  });
   box(ink,0,0,-1,11,.046,8);
   for(let i=-5;i<=5;i++)for(let j=-5;j<=2;j++){
     const accent=Math.abs(i)===4||j===2;
@@ -528,9 +670,12 @@ export function createCafe(scene:T.Scene) {
   box(verdigris,2.8,.534,-.75,1.26,1,5.94);
   box(ink,2.8,.13,-.75,1.292,.201,5.94);
   box(gold,2.8,.975,-.75,1.352,.037,6.01);
-  box(concrete,2.8,1.047,-.75,1.438,.12,6.11);
+  box(marble,2.8,1.047,-.75,1.438,.12,6.11);
   box(amber,2.135,.937,-.75,.05,.019,5.958);
   for(let i=0;i<56;i++)box(ink,2.154,.591,-3.636+i*.105,.052,.705,.042);
+  const paddedSeat=new T.LatheGeometry([[0,0],[.178,0],[.192,.005],[.201,.019],
+    [.201,.063],[.199,.076],[.187,.085],[.174,.092],[.123,.095],[0,.091]]
+    .map(([x,y])=>new T.Vector2(x,y)),36);
   for(let i=0;i<4;i++){
     const z=-2.9+i*1.29;
     contact(1.66,.035,z,.77);
@@ -538,9 +683,35 @@ export function createCafe(scene:T.Scene) {
     disc(steel,1.66,.387,z,.039,.651);
     ring(copper,1.66,.221,z,.139,.014);
     disc(ink,1.66,.681,z,.19,.042,.125);
-    disc(vinyl,1.66,.746,z,.2,.107,.2);
+    mesh(paddedSeat,vinyl,1.66,.699,z);
+    ring(copper,1.66,.698,z,.183,.006);
+    ring(vinyl,1.66,.77,z,.199,.004);
+    for(let k=0;k<3;k++){
+      const a=k*pi*2/3;
+      const spoke=box(steel,1.66+.083*Math.cos(a),.221,z+.083*Math.sin(a),.11,.012,.013);
+      spoke.rotation.y=-a;
+    }
   }
+  // Slotted side vents, rolled brass rails, enamel pressure gauges and
+  // ceramic demitasses turned over on the warming tray.
+  contact(2.719,1.108,-2.58,1.12,1.57);
   box(ink,2.85,1.356,-2.58,.61,.497,1.05);
+  for(let k=0;k<18;k++){
+    box(dark,2.63+k*.024,1.337,-2.049,.012,.266,.016);
+    box(steel,2.638+k*.024,1.337,-2.046,.004,.269,.019);
+  }
+  for(const a of [-1,1]){
+    const z=-2.58+a*.533;
+    box(copper,2.85,1.537,z,.6,.024,.012);
+    disc(steel,2.525,1.365,z,.032,.408);
+    pipe(copper,[[2.56,1.58,z],[2.56,1.688,z],[2.634,1.702,z],
+      [2.963,1.702,z],[3.04,1.688,z],[3.04,1.58,z]],.009);
+    for(const y of [1.184,1.537])for(const x of [2.58,3.11]){
+      disc(gold,x,y,z,.012,.016,.012,shop,8).rotation.x=pi/2;
+    }
+  }
+  for(let i=0;i<6;i++)box(dark,2.378,1.254+i*.026,-2.58,.025,.011,.233);
+  for(const z of [-2.69,-2.47])disc(amber,2.376,1.495,z,.014,.021,.014,shop,12).rotation.z=pi/2;
   box(steel,2.506,1.362,-2.58,.11,.437,1.01);
   box(vinyl,2.431,1.359,-2.58,.087,.392,.963);
   box(copper,2.399,1.46,-2.58,.037,.013,.971);
@@ -551,14 +722,21 @@ export function createCafe(scene:T.Scene) {
     disc(dark,3.408,1.403,z,.022,.29).rotation.z=pi/2;
     disc(steel,2.373,1.329,z,.083,.041).rotation.z=pi/2;
     disc(enamel,2.345,1.329,z,.069,.017).rotation.z=pi/2;
-    box(ink,2.334,1.332,z,.008,.106,.007).rotation.x=-a*.63;
+    for(let j=-6;j<=6;j++){
+      const angle=j*.32;
+      box(j===6?vinyl:ink,2.333,1.329+.057*Math.cos(angle),z+.057*Math.sin(angle),.004,.014,.0036).rotation.x=angle;
+    }
+    box(ink,2.331,1.329+.019,z-a*.014,.008,.072,.006).rotation.x=-a*.63;
+    disc(gold,2.325,1.329,z,.01,.011,.01,shop,12).rotation.z=pi/2;
   }
   for(let j=0;j<9;j++){
     disc(enamel,2.73+(j%2)*.169,1.663,-3.01+j*.1,.044,.112,.056);
     ring(ink,2.73+(j%2)*.169,1.72,-3.01+j*.1,.043,.004);
+    ring(copper,2.73+(j%2)*.169,1.617,-3.01+j*.1,.055,.0028);
+    mesh(new T.TorusGeometry(.022,.004,6,16),enamel,2.673+(j%2)*.169,1.658,-3.01+j*.1);
   }
   box(ink,4.88,.53,-.71,.76,1,6.65);
-  box(concrete,4.87,1.058,-.71,.8,.083,6.74);
+  box(marble,4.87,1.058,-.71,.8,.083,6.74);
   for(const y of [1.55,2.11,2.67]){
     box(copper,5.06,y,.35,.45,.04,4.22);
     for(let j=0;j<18;j++){
@@ -589,8 +767,14 @@ export function createCafe(scene:T.Scene) {
     const m=solid(col); m.side=T.DoubleSide; return m;
   });
   const vine=solid(0x443a22);
-  const leaflet=new T.OctahedronGeometry(1);
-  // OctahedronGeometry has flat faces, retained after scaling to a folded leaf.
+  // Reuse a folded blade with a curved tip for both the ivy and fallen leaves.
+  const leaflet=new T.PlaneGeometry(2,2,2,3);
+  const blade=leaflet.getAttribute('position');
+  for(let i=0;i<blade.count;i++) {
+    const y=blade.getY(i), x=blade.getX(i);
+    blade.setXYZ(i,x*(.035+.88*(1-y*y)**.65),y,.59*y*y-.43*Math.abs(x));
+  }
+  leaflet.computeVertexNormals();
   for(let i=0;i<62;i++){
     const a=i%2===0?1:-1;
     const x=a*(1.31+r()*3.87),z=i%4===0?-4.05+r()*6:-4.75+r()*.28;
@@ -612,11 +796,15 @@ export function createCafe(scene:T.Scene) {
   for(let i=0;i<228;i++){
     const x=(r()-.5)*10,z=-5+7.85*r()**3;
     if(i%3){
-      const leaf=mesh(leaflet,leaves[i%4]!,x,.049,z);
+      const leaf=mesh(leaflet,leaves[i%4]!,x,.041,z);
+      contact(x,.0341,z,.086,.097);
       leaf.scale.set(.024+r()*.02,.04+r()*.048,.009);
       leaf.rotation.set(pi/2,0,r()*pi);
     }else{
-      const d=box(i%2?concrete:ink,x,.048,z,.03+r()*.13,.023,.031+r()*.066); d.rotation.y=pi*r();
+      const d=mesh(new T.IcosahedronGeometry(1),i%2?concrete:ink,x,.041,z);
+      d.scale.set(.014+r()*.053,.006+detailRandom()*.02,.01+r()*.032);
+      d.rotation.y=pi*r();
+      contact(x,.0341,z,.126,.092);
     }
   }
   // Moss beds creep up the window tracks and into the tile joints.
@@ -781,9 +969,10 @@ export function createCafe(scene:T.Scene) {
     }
     steam.forEach((s,j)=>{
       const u=(t*.53+j/steam.length)%1;
-      s.position.set(Math.sin(u*7+j)*.011,.071+u*.144,Math.cos(j)*.017);
-      s.scale.set(.037+u*.042,.067+u*.062,1);
-      s.material.opacity=.125*Math.sin(u*pi)*(1-tilt)*(1-ease(6.14,7.98,t));
+      s.position.set(Math.sin(u*7+j)*.019+.012*u,.085+u*.134,Math.cos(j)*.017);
+      s.material.rotation=Math.sin(t*1.8+j)*.26;
+      s.scale.set(.068+u*.045,.093+u*.081,1);
+      s.material.opacity=.096*Math.sin(u*pi)*(1-tilt)*(1-ease(6.14,7.98,t));
       s.visible=s.material.opacity>.005;
     });
     return {

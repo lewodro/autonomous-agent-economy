@@ -100,6 +100,10 @@ function ground(scene:T.Scene,random:()=>number){
 function plaza(scene:T.Scene){
   const iron=new T.MeshStandardMaterial({color:0x33403c,metalness:.56,roughness:.6});
   const ceramic=new T.MeshStandardMaterial({color:0x918775,roughness:.8});
+  const bronze=new T.MeshStandardMaterial({color:0xb47d4e,roughness:.48,metalness:.68});
+  const face=new T.MeshStandardMaterial({color:0x142228,roughness:.39,metalness:.45});
+  const cyan=new T.MeshBasicMaterial({color:0x67f7d1});
+  cyan.color.multiplyScalar(1.95);
   const amber=new T.MeshBasicMaterial({color:0xffce72});
   amber.color.multiplyScalar(3);
   const cube=new T.BoxGeometry();
@@ -115,17 +119,52 @@ function plaza(scene:T.Scene){
     part(iron,x/M+.44,4.9,y/M,1.2,.21,.34);
     part(amber,x/M+.52,4.79,y/M,.93,.028,.24);
     part(amber,x/M,1.07,y/M,.29,.04,.29);
+    for(const h of [.07,.14,1.12,4.64])part(bronze,x/M,h,y/M,.32,.045,.32);
+    for(let j=0;j<6;j++)part(iron,x/M+.15+j*.15,4.775,y/M,.024,.04,.28);
   }
-  for(const {x,y} of PLAZA_TROPHIES){
-    part(iron,x/M,.75,y/M+.32,1,1.5,.55);
-    part(amber,x/M,1.49,y/M+.32,1,.045,.57);
-    for(let i=-3;i<=3;i++){
-      const h=1.1-.23*Math.abs(i);
-      part(i===0?amber:iron,x/M+i*.128,1.5+h/2,y/M+.32,.092,h,.19);
+  const rings:T.BufferGeometry[]=[];
+  for(const trophy of PLAZA_TROPHIES){
+    const u=trophy.x/M,v=trophy.y/M+.32;
+    const light=trophy.kind==='cup'?cyan:amber;
+    // Brass armillary dials and recessed faces on the recognition plinths.
+    part(iron,u,.65,v,.88,1.3,.51);
+    part(iron,u,.095,v,1.06,.19,.64);
+    part(bronze,u,.205,v,.97,.03,.57);
+    part(face,u,1.33,v,.91,.13,.54);
+    part(bronze,u,1.415,v,.96,.055,.56);
+    part(light,u,1.457,v,.84,.027,.48);
+    part(iron,u,1.497,v,.89,.06,.51);
+    part(bronze,u,1.62,v,.12,.25,.12);
+    for(const side of [-1,1]){
+      part(face,u,.84,v+side*.259,.61,.73,.016);
+      part(bronze,u+side*.392,.75,v,.048,1.08,.534);
+      for(let i=0;i<12;i++)part(i===3?light:bronze,u+(i-5.5)*.046,.97,v+side*.272,.016,i%3===0?.2:.118,.018);
+      for(let i=0;i<4;i++)part(iron,u,.76-i*.049,v+side*.276,.41-i*.035,.027,.022);
+      part(light,u,.39,v+side*.257,.18,.018,.012);
+    }
+    for(const [r,t,yaw,roll] of [[.407,.026,0,0],[.354,.016,1.07,.57],[.292,.014,-.83,-.54]] as const){
+      rings.push(new T.TorusGeometry(r,t,7,52).rotateY(yaw).rotateZ(roll).translate(u,2.104,v));
+    }
+    part(light,u,2.104,v,.095,.095,.095);
+    for(let i=0;i<12;i++){
+      const a=i*Math.PI/6;
+      part(light,u+.403*Math.cos(a),2.104+.403*Math.sin(a),v,.038,.038,.066);
     }
   }
-  for(const {x,y} of PLAZA_URNS)part(iron,x/M,.44,y/M,.71,.88,.71);
-  for(const p of PLAZA_PLANTERS)part(ceramic,(p.x+p.width/2)/M,.35,(p.y+p.height/2)/M,p.width/M,.7,p.height/M);
+  const dial=new T.Mesh(mergeGeometries(rings),bronze);
+  dial.castShadow=dial.receiveShadow=true;
+  scene.add(dial);
+  for(const {x,y} of PLAZA_URNS){
+    part(iron,x/M,.44,y/M,.68,.88,.68);
+    for(const h of [.09,.8,.91])part(bronze,x/M,h,y/M,.73,.047,.73);
+    for(let i=0;i<8;i++)part(face,x/M+(i-3.5)*.078,.45,y/M+.348,.034,.61,.026);
+  }
+  for(const p of PLAZA_PLANTERS){
+    const u=(p.x+12)/M,v=(p.y+7)/M;
+    part(ceramic,u,.35,v,p.width/M,.7,p.height/M);
+    for(const h of [.13,.66])part(iron,u,h,v,p.width/M+.025,.05,p.height/M+.025);
+    part(face,u,.703,v,p.width/M-.12,.012,p.height/M-.12);
+  }
   for(const [material,list] of inventory){
     const mesh=new T.InstancedMesh(cube,material,list.length);
     list.forEach((matrix,i)=>mesh.setMatrixAt(i,matrix));
@@ -140,7 +179,7 @@ export function createStreet(scene:T.Scene){
   plaza(scene);
   createPavement(scene,random);
   const loader=new GLTFLoader();
-  const batches:{mesh:T.InstancedMesh,positions:Instance[],matrices:T.Matrix4[],range:number}[]=[];
+  const batches:{mesh:T.InstancedMesh,positions:Instance[],matrices:T.Matrix4[],range:number,bounds:T.Sphere[],tints:T.Color[]}[]=[];
   function scatter(name:string,positions:Instance[],range:number,height=false){
     loader.load(base+name+'.glb',({scene:root})=>{
       root.updateMatrixWorld(true);
@@ -223,20 +262,28 @@ export function createStreet(scene:T.Scene){
             `);
           };
         }
+        const tints:T.Color[]=[];
         const matrices=positions.map(([x,z,k,yaw,y],i)=>{
           const ground=surfaceHeight(x,z);
           const sway=vehicle?(i%3-1)*.035:0;
           const buried=vehicle?.012*k:name==='thorn'?.103*k:name==='stone'?.12*k:0;
           const m=new T.Matrix4().makeRotationFromEuler(new T.Euler(0,yaw,sway,'YXZ'))
             .scale(new T.Vector3(k,k,k)).setPosition(x,ground+(y??0)-buried,z);
-          if(vehicle)mesh.setColorAt(i,new T.Color([0xc6c8ad,0xaf8171,0x6e9f9d,0xa99260][i%4]!));
+          if(vehicle)tints.push(new T.Color([0xc6c8ad,0xaf8171,0x6e9f9d,0xa99260][i%4]!));
           return m;
         });
         mesh.frustumCulled=false;
         mesh.count=0;
         mesh.receiveShadow=true;
         mesh.castShadow=!['cafe-fern','stone','grass','fronds'].includes(name);
-        scene.add(mesh);batches.push({mesh,positions,matrices,range});
+        shape.computeBoundingSphere();
+        const bounds=matrices.map(m=>{
+          const b=shape.boundingSphere!.clone().applyMatrix4(m);
+          b.radius+=1.3+range*.04;
+          return b;
+        });
+        if(vehicle)mesh.setColorAt(0,tints[0]!);
+        scene.add(mesh);batches.push({mesh,positions,matrices,range,bounds,tints});
       }
     });
   }
@@ -280,25 +327,40 @@ export function createStreet(scene:T.Scene){
   scatter('thorn',old,73,true);
   scatter('stone',rock,26);
   scatter('cafe-fern',fern,14);
-  undergrowth(scene,random);
+  const grass=undergrowth(scene,random);
+  const leaves=streetLeaves(scene,random);
   const motes=new Float32Array(1800);
   for(let i=0;i<motes.length;i++)motes[i]=(random()-.5)*25;
   const dust=new T.Points(new T.BufferGeometry().setAttribute('position',new T.BufferAttribute(motes,3)),
     new T.PointsMaterial({color:0xffde9a,size:.018,transparent:true,opacity:.67,depthWrite:false,blending:T.AdditiveBlending}));
   scene.add(dust);
   let lastX=Infinity,lastZ=Infinity,count=-1;
-  return (x:number,z:number,t:number)=>{
+  const lastRotation=new T.Quaternion(),view=new T.Frustum(),projection=new T.Matrix4();
+  let lastAspect=0;
+  return (x:number,z:number,t:number,camera:T.PerspectiveCamera)=>{
     dust.position.set(x+Math.sin(t*.25),Math.sin(t*.16),z);
     dust.rotation.y=t*.012;
     fountain(x,z,t);
-    if(count===batches.length&&Math.hypot(x-lastX,z-lastZ)<1.2)return;
+    leaves(t);
+    if(count===batches.length&&Math.hypot(x-lastX,z-lastZ)<.8&&
+       lastAspect===camera.aspect&&lastRotation.angleTo(camera.quaternion)<.035)return;
+    lastRotation.copy(camera.quaternion);
+    lastAspect=camera.aspect;
+    view.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+    grass(x,z,view);
     count=batches.length;lastX=x;lastZ=z;
-    for(const {mesh,matrices,positions,range} of batches){
+    for(const {mesh,matrices,positions,range,bounds,tints} of batches){
       mesh.count=0;
       positions.forEach(([u,v],i)=>{
-        if((x-u)**2+(z-v)**2<range**2)mesh.setMatrixAt(mesh.count++,matrices[i]!);
+        const distanceSq=(x-u)**2+(z-v)**2;
+        if(distanceSq>=range**2)return;
+        // Keep nearby off-screen occluders for shadows cast into the view.
+        if(!(mesh.castShadow&&distanceSq<18**2)&&!view.intersectsSphere(bounds[i]!))return;
+        if(tints[i])mesh.setColorAt(mesh.count,tints[i]!);
+        mesh.setMatrixAt(mesh.count++,matrices[i]!);
       });
       mesh.instanceMatrix.needsUpdate=true;
+      if(mesh.instanceColor)mesh.instanceColor.needsUpdate=true;
     }
   };
 }
@@ -331,5 +393,45 @@ function basin(scene:T.Scene){
     }
     points.needsUpdate=true;
     pool.position.y=.568+.004*Math.sin(t*2.3);
+  };
+}
+
+// Folded leaves gather along curbs. The moving layer shares one breeze.
+function streetLeaves(scene:T.Scene,random:()=>number){
+  const blade=new T.BufferGeometry();
+  blade.setAttribute('position',new T.Float32BufferAttribute([
+    0,0,-.074,-.037,.009,-.008,0,.022,.01,.037,.01,-.008,0,.002,.081
+  ],3));
+  blade.setIndex([0,1,2,0,2,3,1,4,2,2,4,3]);
+  blade.computeVertexNormals();
+  const dry=new T.MeshLambertMaterial({side:T.DoubleSide,emissive:0x0d0702});
+  const bed=new T.InstancedMesh(blade,dry,1480),air=new T.InstancedMesh(blade,dry,92);
+  const pose=new T.Object3D();
+  const shades=[0xb48032,0x79622c,0xb54c1d,0x81502e,0xddad4b,0x444a29];
+  for(const field of [bed,air]){
+    for(let i=0;i<field.count;i++)field.setColorAt(i,new T.Color(shades[Math.floor(random()*shades.length)]!));
+    field.receiveShadow=true;
+    scene.add(field);
+  }
+  for(let i=0;i<bed.count;i++){
+    const horizontal=i%2===0,drift=1.5*random()**3,k=random()*36;
+    const x=horizontal?36+k:(i%4===1?56.8+drift:64.65-drift);
+    const z=horizontal?(i%4===0?33.77+drift:39.89-drift):8+k*.88;
+    pose.position.set(x,surfaceHeight(x,z)+.008,z);
+    pose.rotation.set(random()*.15,random()*6.28,random()*.11);
+    pose.scale.setScalar(.4+random()*.92);
+    pose.updateMatrix();bed.setMatrixAt(i,pose.matrix);
+  }
+  air.frustumCulled=false;
+  const seeds=Array.from({length:air.count},()=>[32+random()*39,19+random()*21,random()*83,.52+random()*.79] as const);
+  return (t:number)=>{
+    for(const [i,[x,z,s,k]] of seeds.entries()){
+      const age=(s+t*(.32+k*.38))%11;
+      pose.position.set(x+age*.81+.54*Math.sin(s+t*1.7),11-age+.16*Math.cos(t*2+s),z+.74*Math.cos(t*.87+s));
+      pose.rotation.set(t*2.4+s,t*1.6*k,s+.8*Math.sin(t*2.1+s));
+      pose.scale.setScalar(k*Math.min(1,age,11-age));
+      pose.updateMatrix();air.setMatrixAt(i,pose.matrix);
+    }
+    air.instanceMatrix.needsUpdate=true;
   };
 }
