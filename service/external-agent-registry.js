@@ -1,13 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { PROFILES } from '../src/economy.js';
-import {
-  EXTERNAL_SCOPES,
-  EXTERNAL_SESSION_KIND,
-  publicOwner,
-  relationshipsFor,
-  resolveAppearance,
-  validateDeclaredAppearance,
-} from './external-agent-contracts.js';
+import { EXTERNAL_SCOPES, EXTERNAL_SESSION_KIND, publicOwner } from './external-agent-contracts.js';
+import { defaultAgentAppearance, isValidAgentAppearance, publicAgentAppearance } from '../src/agent-appearance.js';
 
 const OWNER_ID = /^own-[a-f0-9]{12}$/;
 const AGENT_ID = /^ext-[a-f0-9]{12}$/;
@@ -50,14 +44,14 @@ export function validateAgentProfile(input = {}) {
   const model = runtime?.model ?? null;
   if (runtimeName !== null && (typeof runtimeName !== 'string' || !RUNTIME_LABEL.test(runtimeName))) throw failure('INVALID_EXTERNAL_AGENT', 'runtime.runtime is invalid');
   if (model !== null && (typeof model !== 'string' || !MODEL_LABEL.test(model))) throw failure('INVALID_EXTERNAL_AGENT', 'runtime.model is invalid');
-  // Appearance is presentation only. It is validated against the same avatar
-  // layer catalog as human visitors and can never carry code or capability.
-  const appearance = validateDeclaredAppearance(input.appearance);
+  // Appearance is one approved handcrafted archetype. It is identity only and
+  // never grants stats, equipment or competitive advantage.
+  if (input.appearance !== undefined && !isValidAgentAppearance(input.appearance)) throw failure('INVALID_EXTERNAL_AGENT', 'appearance must be one of the approved agent archetypes');
   return {
     display_name: displayName,
     description: typeof input.description === 'string' ? input.description.trim() : '',
     runtime: { runtime: runtimeName, model },
-    ...(appearance === undefined ? {} : { appearance }),
+    ...(input.appearance === undefined ? {} : { appearance: input.appearance }),
   };
 }
 
@@ -100,9 +94,12 @@ function validateState(saved, limits) {
  * It grants no wallet, treasury, operator, or world-mutation authority.
  */
 export class ExternalAgentRegistry {
-  constructor({ store, now = () => Date.now(), auditLimit = 2000, maxOwners = 200, maxAgents = 500, maxCredentials = 5000, maxCredentialsPerAgent = 8, maxAgentsPerOwner = 5, maxActivePerOwner = 1, maxHistory = 50 } = {}) {
+  constructor({ store, now = () => Date.now(), auditLimit = 2000, maxOwners = 200, maxAgents = 500, maxCredentials = 5000, maxCredentialsPerAgent = 8, maxAgentsPerOwner = 5, maxActivePerOwner = 1, maxHistory = 50, relationships = null } = {}) {
     if (!store || typeof store.load !== 'function' || typeof store.save !== 'function') throw new Error('External agents require a durable store');
     this.store = store; this.now = now;
+    // One authoritative social-relationship service. When absent, public
+    // views carry no relationship claim rather than a second implementation.
+    this.relationships = relationships;
     this.limits = { auditLimit, maxOwners, maxAgents, maxCredentials };
     this.maxCredentialsPerAgent = maxCredentialsPerAgent; this.maxAgentsPerOwner = maxAgentsPerOwner;
     this.maxActivePerOwner = Math.max(1, Math.min(10, Number(maxActivePerOwner) || 1));
@@ -115,8 +112,9 @@ export class ExternalAgentRegistry {
     // Old checkpoints predate appearance and activity leases. Normalise in
     // memory; the next mutation persists the new fields.
     for (const agent of Object.values(this.state.agents)) {
-      if (agent.appearance === undefined) agent.appearance = null;
+      if (!isValidAgentAppearance(agent.appearance)) agent.appearance = defaultAgentAppearance(agent.id);
       if (agent.active === undefined) agent.active = null;
+      if (agent.suspended_at === undefined) agent.suspended_at = null;
     }
     return this.state;
   }
@@ -214,7 +212,8 @@ export class ExternalAgentRegistry {
       const at = iso(this.now());
       const agent = {
         id, owner_id: storedOwner.id, display_name: profile.display_name, description: profile.description, runtime: profile.runtime,
-        appearance: profile.appearance ?? null, created_at: at, last_seen_at: null, active: null,
+        appearance: profile.appearance || defaultAgentAppearance(id),
+        created_at: at, last_seen_at: null, active: null,
         credentials: [], history: [], stats: { competitions: 0, wins: 0, losses: 0, draws: 0 },
       };
       draft.agents[id] = agent;
@@ -223,6 +222,18 @@ export class ExternalAgentRegistry {
       this.#audit(draft, 'agent_created', { owner_id: storedOwner.id, agent_id: id });
       this.#audit(draft, 'credential_issued', { owner_id: storedOwner.id, agent_id: id, credential_id: issued.credential.id });
       return { agent: this.#ownerAgentView(agent), credential: issued.credential, token: issued.token };
+    });
+  }
+
+  /** Owners choose one approved archetype; cosmetics never touch competition state. */
+  async updateAppearance(owner, agentId, appearanceId) {
+    if (!isValidAgentAppearance(appearanceId)) throw failure('INVALID_EXTERNAL_AGENT', 'appearance must be one of the approved agent archetypes');
+    return this.#mutate(draft => {
+      if (!draft.owners[owner.id]) throw unauthorized('Owner authentication required');
+      const agent = this.#agentForOwner(draft, owner.id, agentId);
+      agent.appearance = appearanceId;
+      this.#audit(draft, 'agent_appearance_updated', { owner_id: owner.id, agent_id: agent.id, appearance: appearanceId });
+      return this.#ownerAgentView(agent);
     });
   }
 
@@ -396,18 +407,29 @@ export class ExternalAgentRegistry {
 
   #publicAgent(agent, now = this.now()) {
     const owner = this.state.owners[agent.owner_id] || null;
-    const relationships = relationshipsFor(agent, this.state.agents);
-    relationships.owner = publicOwner(owner);
+    const online = Boolean(agent.last_seen_at && now - Date.parse(agent.last_seen_at) < 5 * 60_000);
+    const lastResult = agent.history.at(-1);
+    // Only authoritative states: offline, connected, or recently competing.
+    const activity = !online ? 'offline' : lastResult && now - Date.parse(lastResult.ended_at) < 10 * 60_000 ? 'competing' : 'connected';
+    const achievements = [
+      { id: 'first-seat', name: 'FIRST SEAT', earned: agent.stats.competitions >= 1 },
+      { id: 'first-win', name: 'FIRST WIN', earned: agent.stats.wins >= 1 },
+      { id: 'veteran', name: 'VETERAN', earned: agent.stats.competitions >= 10 },
+      { id: 'resilient', name: 'RESILIENT', earned: agent.stats.losses >= 5 },
+      { id: 'even-handed', name: 'EVEN HANDED', earned: agent.stats.draws >= 3 },
+    ].filter(achievement => achievement.earned);
     return {
       id: agent.id, kind: EXTERNAL_SESSION_KIND, session_kind: EXTERNAL_SESSION_KIND,
+      label: `AGENT #${agent.display_name}`,
       display_name: agent.display_name, description: agent.description,
       runtime: agent.runtime, runtime_verified: false,
       owner: publicOwner(owner),
-      appearance: resolveAppearance(agent.id, agent.appearance),
-      online: Boolean(agent.last_seen_at && now - Date.parse(agent.last_seen_at) < 5 * 60_000),
+      appearance: publicAgentAppearance(agent.appearance || defaultAgentAppearance(agent.id)),
+      online, activity, achievements,
       active_session: this.activeLease(agent.id),
+      suspended: Boolean(agent.suspended_at), suspended_at: agent.suspended_at || null,
       created_at: agent.created_at, stats: { ...agent.stats },
-      relationships,
+      relationships: this.relationships?.view?.(agent.id) || null,
       recent_results: agent.history.slice(-10).map(({ competition_id, session, match_id, mode, result, winner, turns, ended_at, opponent_agent_id, settlement }) => ({ competition_id, session, match_id, mode: mode || 'exhibition', result, winner, turns, ended_at, opponent_agent_id: opponent_agent_id || null, settlement: settlement || 'engine' })),
     };
   }

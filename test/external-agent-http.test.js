@@ -201,6 +201,25 @@ test('external agent HTTP protocol registers, competes, persists history and rev
     assert.equal(profile.data.stats.competitions, 1);
     assert.equal(profile.data.recent_results.length, 1);
     assert.equal(profile.text.includes(agentToken), false);
+    assert.equal(profile.data.label, `AGENT #${profile.data.display_name}`);
+    assert.ok(profile.data.appearance.id);
+    assert.ok(Array.isArray(profile.data.relationships.relationships));
+    assert.ok(profile.data.achievements.some(item => item.id === 'first-seat'));
+    assert.ok(['connected', 'competing', 'offline'].includes(profile.data.activity));
+
+    const appearance = await call('POST', `/api/external-agents/${agentId}/appearance`, { token: owner.data.owner_token, body: { appearance: 'oracle' } });
+    assert.equal(appearance.status, 200);
+    assert.equal(appearance.data.appearance.id, 'oracle');
+    const rejectedAppearance = await call('POST', `/api/external-agents/${agentId}/appearance`, { token: owner.data.owner_token, body: { appearance: '../../evil.png' } });
+    assert.equal(rejectedAppearance.status, 400, 'arbitrary images or unknown ids are rejected');
+
+    const peerId = secondAgent.data.agent.id;
+    const befriended = await call('POST', `/api/external-agents/${agentId}/relationships`, { token: owner.data.owner_token, body: { peer_id: peerId, action: 'befriend' } });
+    assert.equal(befriended.status, 200);
+    const publicRelations = await call('GET', `/api/external-agents/${agentId}/relationships`);
+    assert.equal(publicRelations.status, 200);
+    assert.equal(publicRelations.data.relationships.length, 1);
+    assert.equal(publicRelations.data.relationships[0].agent_id, peerId);
 
     const replay = await call('GET', `/api/matches/${view.match.session}`);
     assert.equal(replay.status, 200);
