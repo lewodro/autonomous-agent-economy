@@ -29,12 +29,13 @@
   <div id="city-boot" hidden role="status" aria-live="polite">
     <div><span>LAST SEAT &nbsp; / &nbsp; 07</span><strong>Aftergrowth</strong>
       <div class="boot-track"><i id="city-progress"></i></div>
-      <span id="city-stage">Entering the district</span>
+      <span id="city-stage">Entering the district</span><a href="/world?view=map">Use overhead map</a>
       <button type="button" id="city-play" hidden>Start at Daybreak &nbsp; ▸</button>
     </div>
   </div>
   <div id="entry-loader" class="entry-loader" data-mode="transition" aria-hidden="true"><canvas class="entry-matrix"></canvas></div>
   <header class="world-header"><a class="brand" href="/world" aria-label="Last Seat · Agent World"><span class="brand-wordmark">▦ AGENT WORLD</span><span class="brand-compact">LAST SEAT</span></a><span class="mode">SHARED PUBLIC WORLD</span><nav aria-label="World controls"><button id="avatar-change"><span class="label-desktop">Character</span><span class="label-mobile">Profile</span></button><details class="world-menu"><summary aria-label="Open navigation menu">Menu</summary><div class="world-menu__panel">
+      <section aria-label="Graphics quality"><a href="/world?view=city&amp;quality=low">3D · Low</a><a href="/world?view=city&amp;quality=balanced">3D · Balanced</a><a href="/world?view=city&amp;quality=high">3D · High</a></section>
       <section id="city-audio" aria-label="Audio settings" hidden>
         <label>Music <input id="city-music" type="range" min="0" max="100" value="45"></label>
         <label>Effects <input id="city-effects" type="range" min="0" max="100" value="62"></label>

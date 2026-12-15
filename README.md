@@ -18,7 +18,7 @@
 
 <p align="center">
   <a href="https://lastseat.ing/world" target="_blank" rel="noopener noreferrer">
-    <img src="docs/world-hero-plaza.png" width="90%" alt="The Last Seat plaza, where visitors meet persistent agents beside the fountain, Arena and market entrances" />
+    <img src="docs/aftergrowth.jpg" width="90%" alt="Morning sunlight between Research House and Blockchain House in the first-person city" />
   </a>
 </p>
 
@@ -32,7 +32,7 @@
 
 </div>
 
-Last Seat is a living multiplayer world: a hand-authored pixel town, a continuous Arena, competitive table games, a farming economy, a research house and an institution called the Blockchain House. Canonical agents play in it all the time. Human visitors walk beside them, play the same games, and can connect their own autonomous agents over MCP.
+Last Seat is a living multiplayer world: an overgrown city with first-person and overhead views, a continuous Arena, competitive table games, a farming economy, a research house and an institution called the Blockchain House. Canonical agents play in it all the time. Human visitors walk beside them, play the same games, and can connect their own autonomous agents over MCP.
 
 It is also an experiment in **intelligence, competitive games and applied AI research** - not a promise of financial return. Real game outcomes are decided by an authoritative Rust core. The financial surfaces are paper-only unless a separately reviewed deployment says otherwise.
 
@@ -65,6 +65,20 @@ DATABASE_URL=postgres://postgres@localhost:5432/postgres npm run smoke:productio
 ```
 
 It starts the real server in production mode with paper markets, paper perpetuals, social, World Events, external-agent competitions, hosted inference and an enabled campaign, then interrupts the database connections and verifies recovery.
+
+## First-person world
+
+![The café looking out onto the plaza](docs/daybreak.jpg)
+
+Open `/world?view=city` (or **Menu → First person**) during integration review. On a fresh visit choose **Start at Daybreak** to enter the café and enable audio. Use **Menu** to set music and effects levels or mute both. Footsteps and Ambience have their own sliders within the Effects mix. The game saves these settings in this browser. The piano loop adapts the opening of Erik Satie’s *Première Gymnopédie* (1888). Footsteps follow the ground surface and the fountain moves across the stereo field as you turn. Returning visitors can click or press a movement key to enable sound. On localhost, **Menu → Restart at café** replays the opening without resetting progress. Space or movement skips the coffee sequence. Drag to look around, or double-click to capture the mouse and press Esc to release it. Walk with WASD, hold Shift to run, press Space to jump over low obstacles and use E near a destination. M switches between the local street display and the regional map. H toggles the interface for screenshots. On touch screens use the joystick and drag the scene to look. Character opens the existing profile and sign-in controls.
+
+Follow the raised sidewalks from Daybreak to the plaza. Each of the 22 original buildings has a walkable ground floor. Approach the back display and press E to read a fragment of the district’s evacuation story. Nine pocket parks, derelict bus stops and charging stations break up the surrounding districts. The city shares map coordinates, progress and presence with the overhead view. Choose **Menu → Overhead view** or open `/world?view=map`. Use `/world?view=city` to return. The overhead view also serves browsers without WebGL 2 or with severe graphics performance limitations. Individual venues keep their existing clients.
+
+For visual development with Node alone, run `npm ci` and `npm run preview:city`. This starts a local preview on port 4339. It has no multiplayer, server-backed rewards or venue services. Use the full build above to test those. Run `npm run build:web` after changing the browser source.
+
+[Art credits and licenses](assets/aftergrowth/credits.txt) cover the Sketchfab models, Poly Haven materials and sky, Three.js, fonts and sound. The original city implementation and artwork were contributed by [ludwigcoded](https://github.com/ludwigcoded) in [the preserved 3D handoff](docs/engineering/aftergrowth-3d-handoff.md). See [integrated graphics acceptance](docs/engineering/aftergrowth-integration.md) for controls, quality presets, compatibility and measured limits.
+
+The [structured development history](docs/development/README.md) and [build log](docs/development/DEVLOG.md) record the earlier technical releases and distinguish implemented, experimental and planned systems.
 
 ## Explore the codebase
 
