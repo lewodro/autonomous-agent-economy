@@ -1,7 +1,9 @@
 import * as THREE from 'three';
+import { worldToScene } from '../scene-projection.js';
 import { externalBody } from './external-body.js';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
+import type { Appearance } from '../appearance.js';
 import { footHeight } from './navigation.js';
 import { surfaceHeight } from './district.js';
 import type { WorldActor } from '../model.js';
@@ -25,7 +27,8 @@ function hash(value: string): number {
 function person(actor: WorldActor, model: Model) {
   const root = new THREE.Group();
   root.name = actor.id;
-  root.position.set(actor.position.x / M, 0, actor.position.y / M);
+  const p=worldToScene(actor.position);
+  root.position.set(p.x,p.y,p.z);
   root.rotation.y = yaw[actor.facing];
   const label = new THREE.Sprite(new THREE.SpriteMaterial({
     transparent: true, depthWrite: false, toneMapped: false, fog: false
@@ -44,17 +47,38 @@ interface Body {
   dispose(): void;
 }
 
-function attach(person: Person, source: GLTF, plane: THREE.PlaneGeometry) {
+function attach(person: Person, source: GLTF, plane: THREE.PlaneGeometry, appearance?: Appearance | null) {
   // SkeletonUtils retains shared geometry and textures, but each visitor needs
   // independent bones and action clocks, including visitors in the same outfit.
   const mesh = clone(source.scene);
   const skeletons = new Set<THREE.Skeleton>();
+  const customized=new Set<THREE.Material>();
+  const cosmeticGeometry=new Set<THREE.BufferGeometry>();
+  const skin:Record<string,string>={body_porcelain:'#f2d8c4',body_light:'#e6b78d',body_tan:'#c98f5f',body_brown:'#9c6640',body_deep:'#74492f',body_ebony:'#4e2f20'};
+  const hair:Record<string,string>={black:'#1b1919',blonde:'#e3c06a',blue:'#4b7fd0',brown:'#7b4a2c',red:'#b8432f',silver:'#c9cdd2'};
+  const clothes:Record<string,string>={charcoal:'#363b42',cream:'#e6dcc2',forest:'#2f5d3a',navy:'#2d3f6b',rust:'#a55b33',violet:'#6c4b91'};
   mesh.traverse(child => {
     if (child instanceof THREE.SkinnedMesh) {
       child.castShadow = child.receiveShadow = true;
       skeletons.add(child.skeleton);
+      if(appearance){
+        child.material=[child.material].flat().map(original=>{
+          const m=original.clone();customized.add(m);
+          if(m instanceof THREE.MeshStandardMaterial){
+            const color=/Skin/.test(m.name)?skin[appearance.body]:/Hair/.test(m.name)?hair[appearance.hair.split('_').at(-1)!]:/Outfit_(Top|Bottom)/.test(m.name)?clothes[appearance.outfit.split('_').at(-1)!]:null;
+            if(color){m.map=null;m.color.set(color);}
+          }
+          if(/Glasses/.test(m.name))child.visible=appearance.accessory==='accessory_glasses';
+          return m;
+        });
+      }
     }
   });
+  if(appearance?.accessory==='accessory_cap'||appearance?.accessory==='accessory_headphones'){
+    const material=new THREE.MeshStandardMaterial({color:appearance.accessory==='accessory_cap'?0x30434c:0x273438,roughness:.8});customized.add(material);
+    const geometry=appearance.accessory==='accessory_cap'?new THREE.SphereGeometry(.133,12,6,0,Math.PI*2,0,Math.PI/2):new THREE.TorusGeometry(.133,.022,5,12,Math.PI);
+    cosmeticGeometry.add(geometry);const accessory=new THREE.Mesh(geometry,material);accessory.position.set(0,1.69,0);accessory.castShadow=true;person.root.add(accessory);
+  }
   const mixer = new THREE.AnimationMixer(mesh);
   const idle = mixer.clipAction(THREE.AnimationClip.findByName(source.animations, 'Idle')!).play();
   idle.time = person.phase * idle.getClip().duration;
@@ -115,13 +139,14 @@ function attach(person: Person, source: GLTF, plane: THREE.PlaneGeometry) {
       mixer.stopAllAction();
       mixer.uncacheRoot(mesh);
       skeletons.forEach(s => s.dispose());
+      customized.forEach(m=>m.dispose());cosmeticGeometry.forEach(g=>g.dispose());
     }
   };
 }
 
 function move(rig: Person, actor: WorldActor, dt: number, camera: THREE.Camera, distance: number) {
   const { root } = rig;
-  const x = actor.position.x / M, z = actor.position.y / M;
+  const {x,z}=worldToScene(actor.position);
   const dx = x - root.position.x, dz = z - root.position.z;
   const gap = Math.hypot(dx, dz);
   // app.ts already interpolates network positions and checks street
@@ -367,20 +392,15 @@ export function createPeople(scene: THREE.Scene) {
   }
 
   function spawn(key: string, actor: WorldActor) {
-    // Balance the nearby roster without reshuffling existing visitors.
-    const start = hash(key) % residents.length;
-    const roster = residents.slice(start).concat(residents.slice(0, start));
-    const counts = new Map<Model, number>();
-    for (const p of active.values()) counts.set(p.model, (counts.get(p.model) ?? 0) + 1);
-    const model = actor.id === 'quest-giver' ? 'marlow' :
-      roster.reduce((a, b) => (counts.get(a) ?? 0) <= (counts.get(b) ?? 0) ? a : b);
+    // Stable identity mapping: crowd arrivals never reshuffle another body.
+    const model = actor.id === 'quest-giver' ? 'marlow' : actor.type==='human'?'courier':residents[hash(actor.agentId??actor.id)%residents.length]!;
     const rig = person(actor, model);
     active.set(key, rig);
     scene.add(rig.root);
     if(actor.type==='external_agent'){rig.body=externalBody(rig.root,actor.agentAppearance);return rig;}
     const fallback = model === 'traveller' ? 'worker' : 'traveller';
     load(model).catch(() => load(fallback)).then(source => {
-      if (active.get(key) === rig) rig.body = attach(rig, source, plane);
+      if (active.get(key) === rig) rig.body = attach(rig, source, plane,actor.type==='human'?actor.appearance:null);
     }).catch(() => {
       // Keep the interaction label available even during an asset outage.
       sources.delete(model);
@@ -390,7 +410,7 @@ export function createPeople(scene: THREE.Scene) {
   }
 
   let last = 0;
-  return (actors: readonly WorldActor[], timeSeconds: number, camera: THREE.PerspectiveCamera) => {
+  const render = (actors: readonly WorldActor[], timeSeconds: number, camera: THREE.PerspectiveCamera) => {
     if (scene.environment && atlas.size) {
       for (const material of atlas) {
         material.envMap = scene.environment;
@@ -426,4 +446,17 @@ export function createPeople(scene: THREE.Scene) {
       caption(rig, actor, distance, camera, occupied);
     }
   };
+  return Object.assign(render,{
+    snapshot:()=>[...active.values()].map(r=>({id:r.root.name,visible:r.root.visible,position:{x:r.root.position.x,z:r.root.position.z},body:Boolean(r.body),archetype:r.root.children.find(c=>c.name.startsWith('archetype:'))?.name.slice(10)})),
+    dispose(){
+      for(const r of active.values()){scene.remove(r.root);r.body?.dispose();r.label.material.map?.dispose();r.label.material.dispose();}
+      active.clear();
+      const geometries=new Set<THREE.BufferGeometry>(),materials=new Set<THREE.Material>(),textures=new Set<THREE.Texture>();
+      for(const promise of sources.values())void promise.then(source=>{
+        source.scene.traverse(o=>{if(o instanceof THREE.Mesh){geometries.add(o.geometry);for(const m of [o.material].flat()){materials.add(m);for(const v of Object.values(m))if(v instanceof THREE.Texture)textures.add(v);}}});
+        geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());textures.forEach(t=>t.dispose());
+      }).catch(()=>{});
+      sources.clear();grain.dispose();plane.dispose();
+    }
+  });
 }

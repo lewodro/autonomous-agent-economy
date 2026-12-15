@@ -53,6 +53,9 @@ jobs:
       - run: npm audit --audit-level=low
       - run: npm test
       - run: npm run test:browser:world:ci
+      - name: Verify Aftergrowth multiplayer and MCP journey sequentially
+        run: node scripts/aftergrowth-browser-smoke.js
+      - run: node scripts/check-aftergrowth-assets.js
       - run: npm run typecheck
       - run: npm run check
       - run: npm run docs:check

@@ -151,7 +151,7 @@ let discoveryToastTimer=0,regionLabelTimer=0;
 const discoveryToast=$<HTMLDivElement>('discovery-toast'),regionBadge=$<HTMLDivElement>('world-region');
 const touchFirst=matchMedia('(pointer: coarse)').matches;
 const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)').matches;
-const npcs:WorldActor[]=[];const externalAgents:WorldActor[]=[];let profiles:AgentProfile[]=[];
+const npcs:WorldActor[]=[];const externalAgents:WorldActor[]=[];const externalTargets=new Map<string,Position>();let profiles:AgentProfile[]=[];
 const agentTargets=new Map<string,{x:number;y:number}>();
 const labPinnedAgents=new Map<string,number>();
 const speechLimiter=new SpeechLimiter();
@@ -1101,11 +1101,12 @@ function syncExternalAgents(agents:PresenceExternalAgent[]):void {
     const sprite=SPRITES.find(candidate=>candidate.sheet==='/'+value.sprite);
     const movementState=value.animation_state==='walk'?'walking':'idle';
     const name=`AGENT #${value.display_name}`;
+    externalTargets.set(value.agent_id,{...value.position});
     const existing=externalAgents.find(actor=>actor.agentId===value.agent_id);
-    if(existing){existing.name=name;existing.position={...value.position};existing.agentAppearance=value.appearance;existing.facing=facing;existing.movementState=movementState;existing.spriteId=sprite?.id||existing.spriteId;existing.activity=value.activity;}
+    if(existing){existing.name=name;existing.agentAppearance=value.appearance;existing.facing=facing;existing.movementState=movementState;existing.spriteId=sprite?.id||existing.spriteId;existing.activity=value.activity;}
     else externalAgents.push({id:'external-'+value.agent_id,type:'external_agent',agentId:value.agent_id,name,position:{...value.position},agentAppearance:value.appearance,facing,movementState,spriteId:sprite?.id||'observer',activity:value.activity,activityState:'wander',recentWinner:false});
   }
-  for(let index=externalAgents.length-1;index>=0;index--)if(!next.has(externalAgents[index]!.agentId!))externalAgents.splice(index,1);
+  for(let index=externalAgents.length-1;index>=0;index--)if(!next.has(externalAgents[index]!.agentId!)){externalTargets.delete(externalAgents[index]!.agentId!);externalAgents.splice(index,1);}
 }
 function presenceError(client:WorldPresenceClient):void {
   if(stopped||presenceClient!==client)return;
@@ -3071,6 +3072,7 @@ function frame(time:number):void {
     remote.actor.position.x+=(remote.target.x-remote.actor.position.x)*interpolation;
     remote.actor.position.y+=(remote.target.y-remote.actor.position.y)*interpolation;
   }
+  for(const actor of externalAgents){const target=externalTargets.get(actor.agentId!);if(target)interpolateSnapshot(actor.position,target,interpolation);}
   for(const npc of npcs){
     const target=npc.agentId?agentTargets.get(npc.agentId):undefined;if(!target)continue;
     if(city){interpolateSnapshot(npc.position,target,interpolation);continue;}

@@ -7,6 +7,7 @@ import {mkdtemp,readFile,writeFile,mkdir} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {muxAvi,jpegSize} from './mjpeg-avi.js';
 import {createInterface} from 'node:readline';
 import {CAFE,CITY_WALLS,BODY_RADIUS,cityBlocked} from '../web/dist/world/aftergrowth/navigation.js';
 import {collides} from '../web/dist/world/map.js';
@@ -27,26 +28,35 @@ class CDP{
  async open(){this.ws=new WebSocket(this.url);await new Promise((r,j)=>{this.ws.onopen=r;this.ws.onerror=j;});this.ws.onmessage=async e=>{
   const m=JSON.parse(String(e.data));if(m.id){const p=this.pending.get(m.id);this.pending.delete(m.id);if(p){clearTimeout(p.timer);m.error?p.reject(m.error):p.resolve(m.result);}}
   if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails);
-  if(m.method==='Page.screencastFrame'){this.frames.push(Buffer.from(m.params.data,'base64'));void this.send('Page.screencastFrameAck',{sessionId:m.params.sessionId});}
+  if(m.method==='Page.screencastFrame'){if(this.frames.length<400)this.frames.push(Buffer.from(m.params.data,'base64'));void this.send('Page.screencastFrameAck',{sessionId:m.params.sessionId});}
  };return this;}
  send(method,params={}){return new Promise((resolve,reject)=>{const id=++this.next;const timer=setTimeout(()=>{this.pending.delete(id);reject(Error('CDP timeout '+method));},45000);this.pending.set(id,{resolve,reject,timer});this.ws.send(JSON.stringify({id,method,params}));});}
  async eval(expression){const v=await this.send('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});if(v.exceptionDetails)throw Error(JSON.stringify(v.exceptionDetails));return v.result.value;}
+ async movie(name){await this.send('Page.stopScreencast');if(this.frames.length){const size=jpegSize(this.frames[0]);await writeFile(path.join(media,name+'.avi'),muxAvi(this.frames,{...size,fps:8}));this.frames=[];}}
  async snapshot(){return this.eval('window.__lastSeatGraphics');}
  async shot(name){const r=await this.send('Page.captureScreenshot',{format:'png'});await writeFile(path.join(media,name+'.png'),Buffer.from(r.data,'base64'));}
  close(){this.ws.close();}
 }
+let sharedBrowser=null,debugPort=null;
 async function browser(name,width=1280,height=720,mobile=false){
- const profile=path.join(folder,name);const bin=process.env.CHROME_BIN||(process.platform==='darwin'?'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome':'/usr/bin/google-chrome');
- const chrome=launch(bin,['--headless=new','--no-sandbox','--disable-extensions','--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-background-timer-throttling','--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows','--remote-debugging-port=0',`--user-data-dir=${profile}`,'about:blank']);
- const port=await until(async()=>{try{return (await readFile(path.join(profile,'DevToolsActivePort'),'utf8')).split('\n')[0];}catch{return null;}},'Chrome '+name);
- const pages=await(await fetch(`http://127.0.0.1:${port}/json/list`)).json();
- const c=await new CDP(pages.find(p=>p.type==='page').webSocketDebuggerUrl).open();
+ if(!sharedBrowser){
+  const profile=path.join(folder,'chrome');const bin=process.env.CHROME_BIN||(process.platform==='darwin'?'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome':'/usr/bin/google-chrome');
+  launch(bin,['--headless=new',...(process.platform==='linux'?['--enable-unsafe-swiftshader']:[]),'--no-sandbox','--disable-extensions','--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-background-timer-throttling','--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows','--remote-debugging-port=0',`--user-data-dir=${profile}`,'about:blank']);
+  debugPort=await until(async()=>{try{return (await readFile(path.join(profile,'DevToolsActivePort'),'utf8')).split('\n')[0];}catch{return null;}},'Chrome');
+  const version=await(await fetch(`http://127.0.0.1:${debugPort}/json/version`)).json();
+  sharedBrowser=await new CDP(version.webSocketDebuggerUrl).open();
+ }
+ const {browserContextId}=await sharedBrowser.send('Target.createBrowserContext');
+ const {targetId}=await sharedBrowser.send('Target.createTarget',{url:'about:blank',browserContextId});
+ const page=await until(async()=>{const pages=await(await fetch(`http://127.0.0.1:${debugPort}/json/list`)).json();return pages.find(p=>p.id===targetId);},'isolated context '+name);
+ const c=await new CDP(page.webSocketDebuggerUrl).open();
+ let disposed=false;c.dispose=async()=>{if(disposed)return;disposed=true;c.close();await sharedBrowser.send('Target.disposeBrowserContext',{browserContextId});};
  await c.send('Runtime.enable');await c.send('Page.enable');await c.send('Page.bringToFront');
  await c.send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile});
  if(mobile){await c.send('Emulation.setTouchEmulationEnabled',{enabled:true});await c.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'},{name:'pointer',value:'coarse'}]});}
  return c;
 }
-async function ready(c,base,quality='balanced'){
+async function ready(c,base,quality='low'){
  await c.send('Page.navigate',{url:base+'/world?view=city&diagnostics=1&quality='+quality});
  await until(async()=>{const play=await c.eval("document.getElementById('city-play')&&!document.getElementById('city-play').hidden");if(play)await c.eval("document.getElementById('city-play').click()");const snap=await c.snapshot();return snap?.ready;},'city renderer');
  await c.eval("document.getElementById('skip-sip').click();document.getElementById('world-canvas').focus()");
@@ -91,7 +101,8 @@ try{
  const base=await until(()=>server.output().match(/localhost:(\d+)/)?.[1],'server').then(p=>'http://127.0.0.1:'+p);
  results.base=base;console.log('Local integrated server',base);
  const request=async(method,url,body,token)=>{const r=await fetch(base+url,{method,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:body?JSON.stringify(body):undefined});const v=await r.json();assert.ok(r.ok,JSON.stringify({url,status:r.status,body:v}));return v;};
- a=await browser('human-a');await ready(a,base);await a.shot('integrated-desktop-entry');
+ a=await browser('human-a');await ready(a,base);await a.send('Page.startScreencast',{format:'jpeg',quality:48,maxWidth:960,maxHeight:540,everyNthFrame:6});await a.shot('integrated-desktop-entry');
+ await a.eval("document.getElementById('avatar-change').click()");
  b=await browser('human-b');await ready(b,base);await walk(b,{x:970,y:680});
  await until(()=>a.eval("document.getElementById('connection').textContent.includes('2 HERE')"),'two independent humans');
  const owner=await request('POST','/api/external-agents/owners');
@@ -99,18 +110,27 @@ try{
  const credential=await request('POST',`/api/external-agents/${created.agent.id}/credentials`,{scopes:['world:read','world:presence','competition:read','competition:play']},owner.owner_token);
  const agent=mcp(base,credential.token);await agent.call('initialize',{protocolVersion:'2025-03-26',capabilities:{},clientInfo:{name:'aftergrowth-browser-scripted',version:'1'}});
  await agent.tool('external_agent_world_spawn',{activity:'Scripted integrated browser acceptance'});
+ await b.eval("document.getElementById('avatar-change').click()");
+ await a.eval("document.querySelectorAll('dialog[open]').forEach(d=>d.close());document.getElementById('world-canvas').focus()");
+ await sleep(500);await a.shot('integrated-human-multiplayer');
  await walk(a,{x:772,y:500},22);await a.shot('integrated-plaza-agents');
+ await a.eval("document.getElementById('avatar-change').click()");
+ await b.eval("document.querySelectorAll('dialog[open]').forEach(d=>d.close())");
  await until(async()=>{const [x,y]=await Promise.all([a.snapshot(),b.snapshot()]);return x.actors.some(v=>v.type==='external_agent')&&y.actors.some(v=>v.type==='external_agent');},'external actor in both real snapshots');
  const publicSnapshot=await request('GET','/api/worlds/main/presence');
  const [sa,sb]=await Promise.all([a.snapshot(),b.snapshot()]);
  for(const snap of [sa,sb]){const ext=snap.actors.find(v=>v.type==='external_agent');const authoritative=publicSnapshot.external_agents.find(v=>v.agent_id===created.agent.id);assert.deepEqual(ext.position,authoritative.position);assert.equal(ext.archetype,'oracle');assert.equal(ext.name,'AGENT #Scripted 3D Scout');}
  results.checks.push('two guest sessions and authenticated stdio MCP external actor share authoritative coordinates');
- results.desktop=sa;results.humans=publicSnapshot.players.map(p=>({id:p.player_id,position:p.position}));
+ await b.eval("document.getElementById('avatar-change').click()");
+ await a.eval("document.querySelectorAll('dialog[open]').forEach(d=>d.close());document.getElementById('world-canvas').focus()");
+ results.desktop=sa;results.desktopResources=await a.eval("({startupMs:performance.getEntriesByName('city-ready')[0]?.startTime,transferBytes:performance.getEntriesByType('resource').reduce((s,r)=>s+r.transferSize,0),resourceCount:performance.getEntriesByType('resource').length,heapBytes:performance.memory?.usedJSHeapSize})");results.humans=publicSnapshot.players.map(p=>({id:p.player_id,position:p.position}));
  assert.equal(publicSnapshot.players.length,2);assert.ok(sa.actors.some(v=>v.type==='npc'));
  await walk(a,{x:766,y:410},52);await sleep(150);
  await key(a,'e','KeyE');await sleep(100);await key(a,'e','KeyE','keyUp');
  await until(()=>a.eval("document.querySelector('dialog[open]')!==null"),'real plaza interaction');await a.shot('integrated-plaza-interaction');
  await a.eval("document.querySelectorAll('dialog[open]').forEach(d=>d.close());document.getElementById('world-canvas').focus()");
+ await a.movie('integrated-entry-plaza');
+ await a.eval("document.getElementById('avatar-change').click()");
  await agent.tool('external_agent_world_move',{destination:'arena'});
  console.log('MCP scout navigating the real server route to Arena');const started=Date.now();let entrance;
  while(Date.now()-started<180000&&!entrance){await sleep(3000);await agent.tool('external_agent_world_heartbeat',{activity:'Scripted route walk to Arena'});const nearby=await agent.tool('external_agent_world_interactions');entrance=nearby.interactions.find(i=>i.action==='enter_exhibition'&&i.legal);}
@@ -120,17 +140,25 @@ try{
  assert.equal(view.ended,true);const identity=await agent.tool('external_agent_identity');assert.ok(identity.recent_results.some(r=>r.competition_id===entered.competition_id));
  results.competition={id:entered.competition_id,result:view.result,turns:view.turn,navigationSeconds:(Date.now()-started)/1000};results.checks.push('real MCP route, proximity entry, Rust competition and retained result');
  await agent.tool('external_agent_world_spawn',{activity:'Returned after verified competition'});
+ await a.eval("document.querySelectorAll('dialog[open]').forEach(d=>d.close())");
  await a.send('Page.reload');await until(async()=>{const d=await a.snapshot();return d?.ready;},'reconnect city');
  await until(()=>a.eval("document.getElementById('connection').textContent.includes('ONLINE')"),'reconnect presence');
  assert.ok((await agent.tool('external_agent_identity')).recent_results.some(r=>r.competition_id===entered.competition_id));results.checks.push('human reconnect and external result retention');
+ await a.dispose();await b.dispose();
  mobile=await browser('mobile',390,844,true);await ready(mobile,base,'low');await mobile.shot('integrated-mobile');
- results.mobile=await mobile.snapshot();results.mobileLayout=await mobile.eval('({width:innerWidth,scroll:document.documentElement.scrollWidth,canvas:document.getElementById("world-canvas").getBoundingClientRect().toJSON(),reduced:matchMedia("(prefers-reduced-motion: reduce)").matches})');
+ await sleep(1200);const beforeTouch=(await mobile.snapshot()).actors[0].position;
+ const pad=await mobile.eval("(()=>{const r=document.getElementById('joystick').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
+ await mobile.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:pad.x,y:pad.y}]});
+ await mobile.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:pad.x,y:pad.y-30}]});await sleep(800);
+ await mobile.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+ const afterTouch=(await mobile.snapshot()).actors[0].position;assert.ok(Math.hypot(afterTouch.x-beforeTouch.x,afterTouch.y-beforeTouch.y)>5,'touch joystick moves the real visitor');
+ results.mobile=await mobile.snapshot();results.mobileResources=await mobile.eval("({startupMs:performance.getEntriesByName('city-ready')[0]?.startTime,transferBytes:performance.getEntriesByType('resource').reduce((s,r)=>s+r.transferSize,0),resourceCount:performance.getEntriesByType('resource').length,heapBytes:performance.memory?.usedJSHeapSize})");results.mobileLayout=await mobile.eval('({width:innerWidth,scroll:document.documentElement.scrollWidth,canvas:document.getElementById("world-canvas").getBoundingClientRect().toJSON(),reduced:matchMedia("(prefers-reduced-motion: reduce)").matches})');
  assert.equal(results.mobile.quality,'low');assert.ok(results.mobileLayout.scroll<=results.mobileLayout.width+1);results.checks.push('390x844 reduced-motion low quality loads with no horizontal overflow');
  await agent.tool('external_agent_world_despawn');
  assert.deepEqual(errors,[]);assert.doesNotMatch(server.output(),/external_agent_world_tick_failed/);results.ok=true;console.log('OK',results.checks);
 }catch(error){results.ok=false;results.error=error.stack;console.error(error);process.exitCode=1;}
 finally{
- results.errors=errors;await writeFile(path.join(media,'acceptance.json'),JSON.stringify(results,null,2));for(const c of [a,b,mobile])c?.close();
+ results.errors=errors;await writeFile(path.join(media,'acceptance.json'),JSON.stringify(results,null,2));for(const c of [a,b,mobile])await c?.dispose?.().catch(()=>{});sharedBrowser?.close();
  for(const child of tracked.reverse()){if(child.exitCode===null){child.kill('SIGTERM');await Promise.race([once(child,'exit'),sleep(3000)]);if(child.exitCode===null)child.kill('SIGKILL');}}
  console.log('Evidence:',media);
 }
