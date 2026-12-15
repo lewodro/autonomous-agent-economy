@@ -75,6 +75,7 @@ export class CityView implements WorldRenderer {
     this.waitForStart ||= this.intro;
     this.renderer=new T.WebGLRenderer({canvas,antialias:this.quality!=='low',powerPreference:this.quality==='low'?'low-power':'high-performance'});
     const gpu=this.renderer,scene=this.scene,sun=this.sun;
+    gpu.info.autoReset=false;
     gpu.toneMapping=T.ACESFilmicToneMapping;
     gpu.toneMappingExposure=1.06;
     this.film=this.quality==='high'?atmosphere(gpu,this.camera):null;
@@ -222,7 +223,7 @@ export class CityView implements WorldRenderer {
   render(frame:WorldFrame){
     const {width,height}=this.viewport();
     if(!width||!height||document.hidden)return;
-    if(this.width&&document.querySelector('dialog[open]'))return;
+    if(this.width&&document.querySelector('dialog[open]')){this.lastFrame=0;return;}
     const {camera,renderer,sun}=this;
     if(width!==this.width||height!==this.height){
       this.width=width;this.height=height;
@@ -297,6 +298,7 @@ export class CityView implements WorldRenderer {
     if(this.compass.textContent!==needle)this.compass.textContent=needle;
     const where=isInside(x,z)?.name??(Math.abs(x-CAFE.x/M)<5.6&&Math.abs(z-CAFE.y/M+1)<4.2?'DAYBREAK CAFÉ':'LAST SEAT   /   '+heading);
     if(this.district.textContent!==where)this.district.textContent=where;
+    renderer.info.reset();
     if(this.film)this.film.draw(this.scene,this.direction,this.intro?1-T.MathUtils.smoothstep(t-this.start,4.6,6.9):0);
     else renderer.render(this.scene,camera);
     if(this.stage==='street'){
@@ -311,11 +313,12 @@ export class CityView implements WorldRenderer {
 
   diagnostics(){
     const info=this.renderer.info;const times=[...this.frameSamples].sort((a,b)=>a-b);
-    return {quality:this.quality,ready:!this.loading,actors:this.lastActors,drawCalls:info.render.calls,triangles:info.render.triangles,geometries:info.memory.geometries,textures:info.memory.textures,programs:info.programs?.length,frames:times.length,meanMs:times.length?times.reduce((a,b)=>a+b,0)/times.length:null,p95Ms:times[Math.floor(times.length*.95)]??null};
+    return {quality:this.quality,ready:!this.loading,actors:this.lastActors,entities:this.people.snapshot(),yaw:this.yaw,drawCalls:info.render.calls,triangles:info.render.triangles,geometries:info.memory.geometries,textures:info.memory.textures,programs:info.programs?.length,frames:times.length,meanMs:times.length?times.reduce((a,b)=>a+b,0)/times.length:null,p95Ms:times[Math.floor(times.length*.95)]??null};
   }
 
   destroy(){
     this.lifetime.abort();
+    this.people.dispose();
     T.DefaultLoadingManager.onLoad=()=>{};
     T.DefaultLoadingManager.onProgress=()=>{};
     const textures=new Set<T.Texture>();
