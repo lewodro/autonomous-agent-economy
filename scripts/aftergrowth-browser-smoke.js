@@ -121,6 +121,9 @@ try{
  await a.send('Page.startScreencast',{format:'jpeg',quality:48,maxWidth:960,maxHeight:540,everyNthFrame:6});
  await sleep(500);await a.shot('integrated-human-multiplayer');
  await walk(a,{x:772,y:500},22);await a.shot('integrated-plaza-agents');
+ // Sample each real rendered snapshot while that context is active, then
+ // pause it. A paused renderer intentionally retains its previous frame.
+ await until(async()=>{const snapshot=await a.snapshot();return snapshot.actors.some(v=>v.type==='external_agent');},'external actor in first active renderer');
  await a.eval("document.getElementById('avatar-change').click()");
  await b.send('Page.bringToFront');
  await b.eval("document.querySelectorAll('dialog[open]').forEach(d=>d.close())");
