@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { externalBody } from './external-body.js';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { footHeight } from './navigation.js';
@@ -12,7 +13,7 @@ type Model = typeof residents[number] | 'marlow';
 
 function identity(actor: WorldActor): string {
   const a = actor.appearance;
-  return [actor.id, actor.spriteId, a?.outfit, a?.hair, a?.body, a?.accessory].join(':');
+  return [actor.id, actor.agentAppearance, actor.spriteId, a?.outfit, a?.hair, a?.body, a?.accessory].join(':');
 }
 
 function hash(value: string): number {
@@ -153,7 +154,7 @@ function caption(rig: Person, actor: WorldActor, distance: number, camera: THREE
   const range = actor.questMarker ? 21 : speech ? 11 : 7.5;
   label.visible = distance < range;
   if (!label.visible) return;
-  const name = actor.name.slice(0, 30);
+  const name = actor.name.slice(0, 64);
   const key = icon + name;
   if (!label.material.map || rig.caption !== key) {
     rig.caption = key;
@@ -174,7 +175,7 @@ function caption(rig: Person, actor: WorldActor, distance: number, camera: THREE
     ctx.shadowColor = '#061116';
     ctx.shadowBlur = 5;
     ctx.shadowOffsetY = 2;
-    const accent = icon ? '#ffd589' : actor.type === 'human' ? '#a9edde' : '#ded5b8';
+    const accent = icon ? '#ffd589' : actor.type === 'external_agent' ? '#9fd283' : actor.type === 'human' ? '#a9edde' : '#ded5b8';
     ctx.fillStyle = '#fff5de';
     const mid = c.width / 2 + (icon ? 31 : 0);
     ctx.lineJoin = 'round';
@@ -376,6 +377,7 @@ export function createPeople(scene: THREE.Scene) {
     const rig = person(actor, model);
     active.set(key, rig);
     scene.add(rig.root);
+    if(actor.type==='external_agent'){rig.body=externalBody(rig.root,actor.agentAppearance);return rig;}
     const fallback = model === 'traveller' ? 'worker' : 'traveller';
     load(model).catch(() => load(fallback)).then(source => {
       if (active.get(key) === rig) rig.body = attach(rig, source, plane);
