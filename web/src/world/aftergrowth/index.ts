@@ -15,6 +15,7 @@ import { createStreet } from './street.js';
 import { createLandmarks } from './landmarks.js';
 import { createHarvest } from './harvest.js';
 
+import { worldToScene } from '../scene-projection.js';
 import { CAFE, BODY_RADIUS, CITY_WALLS, Locomotion, followPatrol, safeCityPosition, relativeInput } from './navigation.js';
 export { CAFE };
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -28,6 +29,10 @@ export class CityView implements WorldRenderer {
   readonly radius=BODY_RADIUS;
   private motion=new Locomotion();
   private scene=new T.Scene();
+  readonly quality: 'low'|'balanced'|'high';
+  private frameSamples:number[]=[];
+  private lastFrame=0;
+  private lastActors: {id:string;type:string;name:string;position:Position;archetype?:string}[]=[];
   private camera=new T.PerspectiveCamera(66,1,.018,440);
   private renderer:T.WebGLRenderer;
   private cafe:ReturnType<typeof createCafe>;
@@ -63,22 +68,24 @@ export class CityView implements WorldRenderer {
   intro:boolean;
 
   constructor(private canvas:HTMLCanvasElement,fresh:boolean,private waitForStart=false){
+    const quality=new URL(location.href).searchParams.get('quality');
+    this.quality=quality==='low'||quality==='balanced'||quality==='high'?quality:matchMedia('(pointer:coarse)').matches?'low':'balanced';
     this.intro=fresh&&!reduced;
     // The opening click unlocks Web Audio in browsers that block autoplay.
     this.waitForStart ||= this.intro;
-    this.renderer=new T.WebGLRenderer({canvas,antialias:true,powerPreference:'high-performance'});
+    this.renderer=new T.WebGLRenderer({canvas,antialias:this.quality!=='low',powerPreference:this.quality==='low'?'low-power':'high-performance'});
     const gpu=this.renderer,scene=this.scene,sun=this.sun;
     gpu.toneMapping=T.ACESFilmicToneMapping;
     gpu.toneMappingExposure=1.06;
-    this.film=atmosphere(gpu,this.camera);
-    gpu.shadowMap.enabled=true;
+    this.film=this.quality==='high'?atmosphere(gpu,this.camera):null;
+    gpu.shadowMap.enabled=this.quality!=='low';
     gpu.shadowMap.autoUpdate=false;
     gpu.shadowMap.type=T.PCFSoftShadowMap;
     scene.background=new T.Color(0xffe3c2);
     scene.fog=new T.FogExp2(0x89afbc,.0125);
     scene.add(new T.HemisphereLight(0xd3ebff,0x716849,1.12),sun,sun.target);
     sun.castShadow=true;
-    sun.shadow.mapSize.setScalar(innerWidth<800?1024:2048);
+    sun.shadow.mapSize.setScalar(this.quality==='high'?2048:1024);
     Object.assign(sun.shadow.camera,{left:-22,right:22,top:22,bottom:-22,near:.3,far:115});
     sun.shadow.normalBias=.026;
     sun.shadow.bias=-.00014;
@@ -219,14 +226,17 @@ export class CityView implements WorldRenderer {
     const {camera,renderer,sun}=this;
     if(width!==this.width||height!==this.height){
       this.width=width;this.height=height;
-      renderer.setPixelRatio(Math.min(devicePixelRatio,1.5,Math.sqrt(2100000/(width*height))));
+      renderer.setPixelRatio(Math.min(devicePixelRatio,this.quality==='high'?1.5:1,Math.sqrt((this.quality==='low'?650000:this.quality==='high'?2100000:1200000)/(width*height))));
       renderer.setSize(width,height,false);
       camera.aspect=width/height;
       camera.fov=width<height?81:66;
       camera.updateProjectionMatrix();
     }
+    this.lastActors=frame.actors.map(a=>({id:a.id,type:a.type,name:a.name,position:{...a.position},archetype:a.agentAppearance}));
+    if(!this.loading&&this.lastFrame){this.frameSamples.push(frame.time-this.lastFrame);if(this.frameSamples.length>300)this.frameSamples.shift();}
+    this.lastFrame=frame.time;
     const player=frame.actors[0]!,p=player.position,t=frame.time/1000;
-    const x=p.x/M,z=p.y/M;
+    const {x,z}=worldToScene(p);
     if(this.stage==='compiling')return;
     if(this.stage==='assets'&&!this.loaded&&frame.time<this.timeLimit)return;
     if(this.stage==='ready'&&this.waitForStart){
@@ -265,7 +275,7 @@ export class CityView implements WorldRenderer {
     camera.updateMatrixWorld();
     // Re-centre the local shadow camera in steps to keep still surfaces stable.
     const sx=Math.round(x/4)*4,sz=Math.round(z/4)*4;
-    if(this.loading||t-this.lastShadow>=1/30||sun.target.position.x!==sx||sun.target.position.z!==sz){
+    if(this.loading||t-this.lastShadow>=1/(this.quality==='high'?30:15)||sun.target.position.x!==sx||sun.target.position.z!==sz){
       renderer.shadowMap.needsUpdate=true;
       this.lastShadow=t;
     }
@@ -297,6 +307,11 @@ export class CityView implements WorldRenderer {
       this.bar.style.transform='scaleX(1)';
       this.stage='ready';
     }
+  }
+
+  diagnostics(){
+    const info=this.renderer.info;const times=[...this.frameSamples].sort((a,b)=>a-b);
+    return {quality:this.quality,ready:!this.loading,actors:this.lastActors,drawCalls:info.render.calls,triangles:info.render.triangles,geometries:info.memory.geometries,textures:info.memory.textures,programs:info.programs?.length,frames:times.length,meanMs:times.length?times.reduce((a,b)=>a+b,0)/times.length:null,p95Ms:times[Math.floor(times.length*.95)]??null};
   }
 
   destroy(){

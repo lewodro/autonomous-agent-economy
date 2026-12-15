@@ -114,6 +114,7 @@ if(!preferMap&&location.pathname!=='/labs/world'&&canvas.getContext('webgl2',{
     canvas.replaceWith(replacement);canvas=replacement;
   }
 }
+if(localCity&&url.searchParams.get('diagnostics')==='1')Object.defineProperty(window,'__lastSeatGraphics',{configurable:true,get:()=>city?.diagnostics()??{view:'map'}});
 const player:WorldActor={id:'visitor',type:'human',name:'You',position:settings.position,facing:initialFacing,movementState:'idle',spriteId:settings.avatar,appearance:settings.appearance,activity:'Exploring',recentWinner:false};
 const renderer=city??new CanvasWorldRenderer(canvas),keyboard=new KeyboardInput(canvas,{holdDelayMs:QUICK_CHAT_HOLD_MS,onHold:openQuickChat,onHoldEnd:closeQuickChatFromHold}),touch=new TouchJoystickInput($('joystick'),$('joystick-knob'),$<HTMLButtonElement>('interact'));
 const minimap=new WorldMinimap($<HTMLCanvasElement>('minimap-canvas'),$<HTMLButtonElement>('minimap-toggle'),$('minimap-body'),$('minimap-region'),$<HTMLButtonElement>('minimap-journal'));
