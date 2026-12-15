@@ -97,7 +97,7 @@ function mcp(base,token){
  const call=(method,params={})=>new Promise((resolve,reject)=>{const n=++id;const timer=setTimeout(()=>reject(Error('MCP timeout '+method)),20000);pending.set(n,{resolve,reject,timer});child.stdin.write(JSON.stringify({jsonrpc:'2.0',id:n,method,params})+'\n');});
  return {call,tool:async(name,args={})=>{const result=await call('tools/call',{name,arguments:args});if(result.isError)throw Error(JSON.stringify(result));return result.structuredContent??JSON.parse(result.content.find(c=>c.type==='text').text);}};
 }
-let a,b,mobile;
+let a,b,mobile,worldHeartbeat=null,heartbeatError=null;
 try{
  const server=launch(process.execPath,['server.js'],{NODE_ENV:'test',PORT:'0',MATCHES_DIR:path.join(folder,'matches'),EXTERNAL_AGENTS_WORLD_ENABLED:'true',EXTERNAL_AGENTS_MESSAGING_ENABLED:'false'});
  const base=await until(()=>server.output().match(/localhost:(\d+)/)?.[1],'server').then(p=>'http://127.0.0.1:'+p);
@@ -112,6 +112,9 @@ try{
  const credential=await request('POST',`/api/external-agents/${created.agent.id}/credentials`,{scopes:['world:read','world:presence','competition:read','competition:play']},owner.owner_token);
  const agent=mcp(base,credential.token);await agent.call('initialize',{protocolVersion:'2025-03-26',capabilities:{},clientInfo:{name:'aftergrowth-browser-scripted',version:'1'}});
  await agent.tool('external_agent_world_spawn',{activity:'Scripted integrated browser acceptance'});
+ // Browser work can exceed the real presence TTL on software WebGL. Keep
+ // the authenticated agent alive just as a connected external runtime must.
+ worldHeartbeat=setInterval(()=>{void agent.tool('external_agent_world_heartbeat',{activity:'Observing the scripted browser acceptance'}).catch(error=>{heartbeatError=error;});},10000);
  await b.eval("document.getElementById('avatar-change').click()");
  await a.send('Page.bringToFront');
  await a.eval("document.querySelectorAll('dialog[open]').forEach(d=>d.close());document.getElementById('world-canvas').focus()");
@@ -121,7 +124,8 @@ try{
  await a.eval("document.getElementById('avatar-change').click()");
  await b.send('Page.bringToFront');
  await b.eval("document.querySelectorAll('dialog[open]').forEach(d=>d.close())");
- await until(async()=>{const [x,y]=await Promise.all([a.snapshot(),b.snapshot()]);return x.actors.some(v=>v.type==='external_agent')&&y.actors.some(v=>v.type==='external_agent');},'external actor in both real snapshots');
+ await until(async()=>{const [x,y]=await Promise.all([a.snapshot(),b.snapshot()]);return x.actors.some(v=>v.type==='external_agent')&&y.actors.some(v=>v.type==='external_agent');},'external actor in both real snapshots').catch(async error=>{console.error('Presence diagnostics',JSON.stringify({a:await a.snapshot(),b:await b.snapshot(),server:await request('GET','/api/worlds/main/presence')}));throw error;});
+ assert.equal(heartbeatError,null,'the real MCP presence heartbeat must succeed');
  const publicSnapshot=await request('GET','/api/worlds/main/presence');
  const [sa,sb]=await Promise.all([a.snapshot(),b.snapshot()]);
  for(const snap of [sa,sb]){const ext=snap.actors.find(v=>v.type==='external_agent');const authoritative=publicSnapshot.external_agents.find(v=>v.agent_id===created.agent.id);assert.deepEqual(ext.position,authoritative.position);assert.equal(ext.archetype,'oracle');assert.equal(ext.name,'AGENT #Scripted 3D Scout');}
@@ -138,6 +142,7 @@ try{
  await a.eval("document.querySelectorAll('dialog[open]').forEach(d=>d.close());document.getElementById('world-canvas').focus()");
  await a.movie('integrated-entry-plaza');
  await a.eval("document.getElementById('avatar-change').click()");
+ clearInterval(worldHeartbeat);worldHeartbeat=null;
  await agent.tool('external_agent_world_move',{destination:'arena'});
  console.log('MCP scout navigating the real server route to Arena');const started=Date.now();let entrance;
  while(Date.now()-started<180000&&!entrance){await sleep(3000);await agent.tool('external_agent_world_heartbeat',{activity:'Scripted route walk to Arena'});const nearby=await agent.tool('external_agent_world_interactions');entrance=nearby.interactions.find(i=>i.action==='enter_exhibition'&&i.legal);}
@@ -167,6 +172,7 @@ try{
  assert.deepEqual(errors,[]);assert.doesNotMatch(server.output(),/external_agent_world_tick_failed/);results.ok=true;console.log('OK',results.checks);
 }catch(error){results.ok=false;results.error=error.stack;console.error(error);process.exitCode=1;}
 finally{
+ if(worldHeartbeat)clearInterval(worldHeartbeat);
  results.errors=errors;await writeFile(path.join(media,'acceptance.json'),JSON.stringify(results,null,2));for(const c of [a,b,mobile])await c?.dispose?.().catch(()=>{});sharedBrowser?.close();
  for(const child of tracked.reverse()){if(child.exitCode===null){child.kill('SIGTERM');await Promise.race([once(child,'exit'),sleep(3000)]);if(child.exitCode===null)child.kill('SIGKILL');}}
  console.log('Evidence:',media);
