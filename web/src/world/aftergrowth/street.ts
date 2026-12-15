@@ -84,9 +84,11 @@ function ground(scene:T.Scene,random:()=>number){
           clamp(texture2D(roughnessMap,tile).g*.93-noise*.74,.18,.94),tarmac);
       `)
       .replace('#include <normal_fragment_maps>',`
+        #ifdef USE_NORMALMAP_TANGENTSPACE
         vec3 bump=mix(texture2D(soilN,tile*.81).xyz,texture2D(normalMap,tile).xyz,tarmac)*2.-1.;
         bump.xy*=normalScale;
         normal=normalize(tbn*bump);
+        #endif
       `);
   };
   const surface=new T.Mesh(new T.PlaneGeometry(size/M,size/M),mat);

@@ -185,8 +185,10 @@ function curtainWall(scene:THREE.Scene,glazed:THREE.Texture,weathering:THREE.Tex
         float powered=step(.424,shift)*smoothstep(.052,.16,score);
         float strip=1.-smoothstep(.01,.033,abs(pane.y-.812));
         totalEmissiveRadiance+=powered*vec3(.77,.36,.125)*(.29+strip*.74);
+        #ifdef STANDARD
         roughnessFactor=mix(.73,.19,shine);
         metalnessFactor=.16+.29*shine;
+        #endif
       `);
   };
   return material;
@@ -214,7 +216,9 @@ function weatheredConcrete(map:THREE.Texture) {
       vec3 surface=diffuseColor.rgb*(.79+grain*.36);
       surface=mix(surface,surface*vec3(.75,.41,.22),rust*.64);
       diffuseColor.rgb=mix(surface,vec3(.052,.076,.021)*(.61+grain),moss*.91)*(1.-wet*.44);
+      #ifdef STANDARD
       roughnessFactor=clamp(.62+.48*grain-.38*wet,.28,.97);
+      #endif
     `);
   };
   return material;
