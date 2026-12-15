@@ -2,7 +2,9 @@
 
 Integration branch: `integration/aftergrowth-3d`. Technical foundation:
 `technical-baseline-v1` at `7a9bfe14e97158306c8748795e18268a6a598a4b`.
-Original contributor: ludwigcoded (GitHub may display a different profile name).
+Original contributor: [ConductorXYZ](https://github.com/ConductorXYZ), verified by
+GitHub account id `254849895`; original Git author metadata remains `ludwigcoded`
+with the unchanged account-linked noreply email.
 All nine original commits through `486df2e312b42edee474a54bd5d0814f24eaf2d4`
 remain in the merge ancestry. The ninth commit adds the
 [handoff](aftergrowth-3d-handoff.md); it changes no assets or renderer code.

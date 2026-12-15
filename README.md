@@ -76,7 +76,7 @@ Follow the raised sidewalks from Daybreak to the plaza. Each of the 22 original 
 
 For visual development with Node alone, run `npm ci` and `npm run preview:city`. This starts a local preview on port 4339. It has no multiplayer, server-backed rewards or venue services. Use the full build above to test those. Run `npm run build:web` after changing the browser source.
 
-[Art credits and licenses](assets/aftergrowth/credits.txt) cover the Sketchfab models, Poly Haven materials and sky, Three.js, fonts and sound. The original city implementation and artwork were contributed by [ludwigcoded](https://github.com/ludwigcoded) in [the preserved 3D handoff](docs/engineering/aftergrowth-3d-handoff.md). See [integrated graphics acceptance](docs/engineering/aftergrowth-integration.md) for controls, quality presets, compatibility and measured limits.
+[Art credits and licenses](assets/aftergrowth/credits.txt) cover the Sketchfab models, Poly Haven materials and sky, Three.js, fonts and sound. The original city implementation and artwork were contributed by [ConductorXYZ](https://github.com/ConductorXYZ) in [the preserved 3D handoff](docs/engineering/aftergrowth-3d-handoff.md). See [integrated graphics acceptance](docs/engineering/aftergrowth-integration.md) for controls, quality presets, compatibility and measured limits.
 
 The [structured development history](docs/development/README.md) and [build log](docs/development/DEVLOG.md) record the earlier technical releases and distinguish implemented, experimental and planned systems.
 
