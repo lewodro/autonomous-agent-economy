@@ -28,6 +28,7 @@ class CDP{
  async open(){this.ws=new WebSocket(this.url);await new Promise((r,j)=>{this.ws.onopen=r;this.ws.onerror=j;});this.ws.onmessage=async e=>{
   const m=JSON.parse(String(e.data));if(m.id){const p=this.pending.get(m.id);this.pending.delete(m.id);if(p){clearTimeout(p.timer);m.error?p.reject(m.error):p.resolve(m.result);}}
   if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails);
+  if(m.method==='Runtime.consoleAPICalled'&&m.params.type==='error'){const message=m.params.args.map(a=>a.value??a.description??'').join(' ');if(/THREE\.WebGLProgram|Shader Error|VALIDATE_STATUS/.test(message))errors.push({shaderError:message});}
   if(m.method==='Page.screencastFrame'){if(this.frames.length<400)this.frames.push(Buffer.from(m.params.data,'base64'));void this.send('Page.screencastFrameAck',{sessionId:m.params.sessionId});}
  };return this;}
  send(method,params={}){return new Promise((resolve,reject)=>{const id=++this.next;const timer=setTimeout(()=>{this.pending.delete(id);reject(Error('CDP timeout '+method));},45000);this.pending.set(id,{resolve,reject,timer});this.ws.send(JSON.stringify({id,method,params}));});}

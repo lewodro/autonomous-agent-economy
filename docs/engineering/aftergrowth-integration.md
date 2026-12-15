@@ -33,7 +33,10 @@ Quality links are in Menu:
 | Balanced | 1,200,000, DPR at most 1 | 1024, at most 15 updates/s | Off |
 | High | 2,100,000, DPR at most 1.5 | 2048, at most 30 updates/s | HDR on supported fine-pointer devices |
 
-Coarse pointers choose Low unless overridden. Quality changes reload the same
+Low uses simpler diffuse lighting on the original meshes and colour textures,
+including characters; Balanced and High retain the contributor’s PBR materials.
+This reduces shader cost without changing collision or geometry. Coarse pointers
+choose Low unless overridden. Quality changes reload the same
 world and identity. No new server environment variable or GPU is required.
 
 ## State, geometry and identity
@@ -118,7 +121,8 @@ database-interruption recovery and safe shutdown. Later cosmetic/disposal
 changes passed the 17 graphics tests and TypeScript; final CI must certify the
 exact review head.
 
-Desktop Low at 1280 × 720 sampled 300 frame intervals: mean 18.555 ms and
+Before the final Low shader simplification, desktop Low at 1280 × 720 sampled
+300 frame intervals: mean 18.555 ms and
 p95 16.7 ms, 122 draw calls, 748,034 triangles, 192 geometries and 168 textures.
 The mean includes occasional long frames. The mobile emulation's first 30
 post-load frames averaged 44.44 ms, p95 100 ms, 112 draw calls and 993,615
