@@ -21,6 +21,7 @@ import { mountTable } from './table.js';
 import { WorldPresenceClient, type PresenceAgent, type PresenceExternalAgent, type PresenceChallenge, type PresenceChallengeAccepted, type PresenceChallengeUpdate, type PresencePlayer, type PresenceQuickChat, type PresenceSocialEvent, type PresenceSnapshot } from './presence-client.js';
 import { QUICK_CHAT_BUBBLE_EXIT_MS, QUICK_CHAT_BUBBLE_MS, QUICK_CHAT_HOLD_MS, QUICK_CHAT_PAGE_LABEL, QUICK_CHAT_RADIUS, QUICK_CHAT_VISIBLE_RADIUS, nextQuickChatPage, quickChatForDirection, quickChatPhrase, quickChatPhrases, type QuickChatDirection, type QuickChatPage } from './quick-chat.js';
 import { withinFarmGuidance } from './scale.js';
+import { interpolateSnapshot } from './scene-projection.js';
 import { FarmClient, FarmHud, CROPS, connectAndSignWallet, createAuth, type FarmSnapshot, type FarmTile, type FarmAccount, type CropKind, type DiscoveryGroupView, type EquipmentItem } from './farm.js';
 import { equipmentIconCanvas, itemIconCanvas, ITEM_ICON_IDS } from './equipment-art.js';
 import { loadLoot, openedChests, visitedCaves } from './frostgate-loot.js';
@@ -76,11 +77,11 @@ const url=new URL(location.href);
 const localCity=['127.0.0.1','localhost','[::1]'].includes(url.hostname);
 const restartCafe=localCity&&url.searchParams.get('spawn')==='cafe';
 const viewParam=restartCafe?'city':url.searchParams.get('view');
-let preferMap=false;
+let preferMap=true;
 try{
   if(viewParam==='map'||viewParam==='city')sessionStorage.setItem('world-view',viewParam);
-  preferMap=sessionStorage.getItem('world-view')==='map';
-}catch{preferMap=viewParam==='map';}
+  preferMap=sessionStorage.getItem('world-view')!=='city';
+}catch{preferMap=viewParam!=='city';}
 let city:import('./aftergrowth/index.js').CityView|undefined;
 // Software WebGL can take seconds per frame, starving input and live
 // presence updates. Let the browser select the overhead fallback before
@@ -1062,7 +1063,7 @@ function syncRemotePlayers(snapshot:PresenceSnapshot):void {
       current.target={...value.position};
     }else{
       remotePlayers.set(id,{target:{...value.position},actor:{id,type:'human',name:value.display_name||`Watcher ${value.player_id.slice(-4).toUpperCase()}`,
-        position:city?.safe(value.position)??{...value.position},facing,movementState:value.animation_state==='walk'?'walking':'idle',spriteId,appearance,activity:value.activity,recentWinner:false}});
+        position:{...value.position},facing,movementState:value.animation_state==='walk'?'walking':'idle',spriteId,appearance,activity:value.activity,recentWinner:false}});
     }
   }
   for(const id of remotePlayers.keys())if(!next.has(id)){remotePlayers.delete(id);remoteRefs.delete(id);}
@@ -1081,7 +1082,7 @@ function syncCanonicalAgents(agents:PresenceAgent[]):void {
       actor.name=value.display_name;actor.spriteId=sprite?.id||actor.spriteId;actor.facing=facing;
       actor.movementState=value.animation_state==='walk'?'walking':'idle';actor.activity=value.activity;actor.recentWinner=value.recent_winner;
     }else{
-      npcs.push({id:'npc-'+value.agent_id,type:'npc',agentId:value.agent_id,name:value.display_name,position:city?.safe(value.position)??{...value.position},facing,
+      npcs.push({id:'npc-'+value.agent_id,type:'npc',agentId:value.agent_id,name:value.display_name,position:{...value.position},facing,
         movementState:value.animation_state==='walk'?'walking':'idle',spriteId:sprite?.id||'founder',activity:value.activity,activityState:'wander',recentWinner:value.recent_winner});
     }
     if((labPinnedAgents.get(value.agent_id)||0)<=performance.now())agentTargets.set(value.agent_id,{...value.position});
@@ -1100,8 +1101,8 @@ function syncExternalAgents(agents:PresenceExternalAgent[]):void {
     const movementState=value.animation_state==='walk'?'walking':'idle';
     const name=`AGENT #${value.display_name}`;
     const existing=externalAgents.find(actor=>actor.agentId===value.agent_id);
-    if(existing){existing.name=name;existing.position={...value.position};existing.facing=facing;existing.movementState=movementState;existing.spriteId=sprite?.id||existing.spriteId;existing.activity=value.activity;}
-    else externalAgents.push({id:'external-'+value.agent_id,type:'external_agent',agentId:value.agent_id,name,position:{...value.position},facing,movementState,spriteId:sprite?.id||'observer',activity:value.activity,activityState:'wander',recentWinner:false});
+    if(existing){existing.name=name;existing.position={...value.position};existing.agentAppearance=value.appearance;existing.facing=facing;existing.movementState=movementState;existing.spriteId=sprite?.id||existing.spriteId;existing.activity=value.activity;}
+    else externalAgents.push({id:'external-'+value.agent_id,type:'external_agent',agentId:value.agent_id,name,position:{...value.position},agentAppearance:value.appearance,facing,movementState,spriteId:sprite?.id||'observer',activity:value.activity,activityState:'wander',recentWinner:false});
   }
   for(let index=externalAgents.length-1;index>=0;index--)if(!next.has(externalAgents[index]!.agentId!))externalAgents.splice(index,1);
 }
@@ -1127,7 +1128,7 @@ function connectPresence(client:WorldPresenceClient):Promise<void> {
         // Only an explicit localhost replay may replace a live visitor's position.
         await client.restore(player.position,player.spriteId,player.appearance??null,player.facing);
       }else{
-        player.position=city?.safe(self.position)??{...self.position};persist();
+        player.position={...self.position};persist();
       }
     }
     settlePresenceState('connected');lastPresenceMoveState=`${player.position.x},${player.position.y},${player.facing},${player.movementState}`;
@@ -3065,13 +3066,13 @@ function frame(time:number):void {
   updateQuickChat(time);
   const interpolation=1-Math.exp(-14*Math.max(0,dt));
   for(const remote of remotePlayers.values()){
-    if(city){city.followPatrol(remote.actor.position,remote.target,interpolation,true);continue;}
+    if(city){interpolateSnapshot(remote.actor.position,remote.target,interpolation);continue;}
     remote.actor.position.x+=(remote.target.x-remote.actor.position.x)*interpolation;
     remote.actor.position.y+=(remote.target.y-remote.actor.position.y)*interpolation;
   }
   for(const npc of npcs){
     const target=npc.agentId?agentTargets.get(npc.agentId):undefined;if(!target)continue;
-    if(city){city.followPatrol(npc.position,target,interpolation);continue;}
+    if(city){interpolateSnapshot(npc.position,target,interpolation);continue;}
     npc.position.x+=(target.x-npc.position.x)*interpolation;
     npc.position.y+=(target.y-npc.position.y)*interpolation;
   }
