@@ -32,6 +32,7 @@ export class CityView implements WorldRenderer {
   readonly quality: 'low'|'balanced'|'high';
   private frameSamples:number[]=[];
   private lastFrame=0;
+  private lowMaterials=new Map<T.MeshStandardMaterial,T.MeshLambertMaterial>();
   private lastActors: {id:string;type:string;name:string;position:Position;archetype?:string}[]=[];
   private camera=new T.PerspectiveCamera(66,1,.018,440);
   private renderer:T.WebGLRenderer;
@@ -129,6 +130,7 @@ export class CityView implements WorldRenderer {
   }
 
   private async prepare(){
+    if(this.quality==='low')this.simplifyLighting();
     this.stage='compiling';
     this.status.textContent='Preparing light and shadows';
     this.bar.style.transform='scaleX(.76)';
@@ -298,6 +300,7 @@ export class CityView implements WorldRenderer {
     if(this.compass.textContent!==needle)this.compass.textContent=needle;
     const where=isInside(x,z)?.name??(Math.abs(x-CAFE.x/M)<5.6&&Math.abs(z-CAFE.y/M+1)<4.2?'DAYBREAK CAFÉ':'LAST SEAT   /   '+heading);
     if(this.district.textContent!==where)this.district.textContent=where;
+    if(this.quality==='low')this.simplifyLighting();
     renderer.info.reset();
     if(this.film)this.film.draw(this.scene,this.direction,this.intro?1-T.MathUtils.smoothstep(t-this.start,4.6,6.9):0);
     else renderer.render(this.scene,camera);
@@ -309,6 +312,35 @@ export class CityView implements WorldRenderer {
       this.bar.style.transform='scaleX(1)';
       this.stage='ready';
     }
+  }
+
+  /** Keep every authored mesh/texture, but avoid expensive PBR IBL on Low. */
+  private simplifyLighting(){
+    this.scene.traverse(node=>{
+      if(!(node instanceof T.Mesh))return;
+      const convert=(source:T.Material):T.Material=>{
+        if(!(source instanceof T.MeshStandardMaterial))return source;
+        let low=this.lowMaterials.get(source);
+        if(!low){
+          low=new T.MeshLambertMaterial({
+            color:source.color,map:source.map,emissive:source.emissive,
+            emissiveMap:source.emissiveMap,emissiveIntensity:source.emissiveIntensity,
+            alphaMap:source.alphaMap,alphaTest:source.alphaTest,opacity:source.opacity,
+            transparent:source.transparent,side:source.side,vertexColors:source.vertexColors,
+            depthWrite:source.depthWrite,depthTest:source.depthTest,flatShading:source.flatShading,
+            fog:source.fog,toneMapped:source.toneMapped,
+          });
+          low.name=source.name;
+          // Weathering and authored vertex effects use the shared shader chunks.
+          low.onBeforeCompile=source.onBeforeCompile;
+          this.lowMaterials.set(source,low);
+          const simplified=low;
+          source.addEventListener('dispose',()=>{simplified.dispose();this.lowMaterials.delete(source);});
+        }
+        return low;
+      };
+      node.material=Array.isArray(node.material)?node.material.map(convert):convert(node.material);
+    });
   }
 
   diagnostics(){
@@ -336,6 +368,8 @@ export class CityView implements WorldRenderer {
     this.scene.environment?.dispose();
     this.film?.dispose();
     this.sun.shadow.dispose();
+    for(const source of [...this.lowMaterials.keys()])source.dispose();
+    this.lowMaterials.clear();
     this.renderer.dispose();
   }
 }
