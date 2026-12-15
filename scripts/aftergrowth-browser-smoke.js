@@ -131,7 +131,15 @@ try{
  assert.equal(heartbeatError,null,'the real MCP presence heartbeat must succeed');
  const publicSnapshot=await request('GET','/api/worlds/main/presence');
  const [sa,sb]=await Promise.all([a.snapshot(),b.snapshot()]);
- for(const snap of [sa,sb]){const ext=snap.actors.find(v=>v.type==='external_agent');const authoritative=publicSnapshot.external_agents.find(v=>v.agent_id===created.agent.id);assert.deepEqual(ext.position,authoritative.position);assert.equal(ext.archetype,'oracle');assert.equal(ext.name,'AGENT #Scripted 3D Scout');}
+ for(const snap of [sa,sb]){
+  const ext=snap.actors.find(v=>v.type==='external_agent'),authoritative=publicSnapshot.external_agents.find(v=>v.agent_id===created.agent.id);
+  assert.deepEqual(ext.position,authoritative.position);assert.equal(ext.archetype,'oracle');assert.equal(ext.name,'AGENT #Scripted 3D Scout');
+  const remote=snap.actors.find(v=>v.type==='human'&&v.id.startsWith('presence:'));assert.ok(remote,'the other real human is rendered');
+  const remoteId=remote.id.slice('presence:'.length),remoteServer=publicSnapshot.players.find(v=>v.player_id===remoteId),ownServer=publicSnapshot.players.find(v=>v.player_id!==remoteId);
+  assert.ok(remoteServer&&ownServer,'the isolated browser identities are distinct');
+  assert.ok(Math.hypot(remote.position.x-remoteServer.position.x,remote.position.y-remoteServer.position.y)<1,'remote human position matches the server within wire rounding');
+  const own=snap.actors[0].position;assert.ok(Math.hypot(own.x-ownServer.position.x,own.y-ownServer.position.y)<1,'local human position matches the server within wire rounding');
+ }
  results.checks.push('two guest sessions and authenticated stdio MCP external actor share authoritative coordinates');
  await b.eval("document.getElementById('avatar-change').click()");
  await a.send('Page.bringToFront');
