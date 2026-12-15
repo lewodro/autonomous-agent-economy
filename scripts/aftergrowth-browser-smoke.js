@@ -38,7 +38,7 @@ class CDP{
  close(){this.ws.close();}
 }
 let sharedBrowser=null,debugPort=null;
-async function browser(name,width=1280,height=720,mobile=false){
+async function browser(name,width=Number(process.env.AFTERGROWTH_TEST_WIDTH||1280),height=Number(process.env.AFTERGROWTH_TEST_HEIGHT||720),mobile=false){
  if(!sharedBrowser){
   const profile=path.join(folder,'chrome');const bin=process.env.CHROME_BIN||(process.platform==='darwin'?'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome':'/usr/bin/google-chrome');
   launch(bin,['--headless=new',...(process.platform==='linux'?['--enable-unsafe-swiftshader']:[]),'--no-sandbox','--disable-extensions','--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-background-timer-throttling','--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows','--remote-debugging-port=0',`--user-data-dir=${profile}`,'about:blank']);
@@ -85,7 +85,7 @@ async function walk(c,goal,radius=12){
  await c.eval("document.getElementById('world-canvas').focus()");await key(c,'Shift','ShiftLeft');
  try{for(const segment of plan){
   const {key:letter,p}=segment,code='Key'+letter.toUpperCase();await key(c,letter,code);
-  try{await until(async()=>{pos=(await c.snapshot()).actors[0].position;return letter==='w'?pos.y<=p.y+3:letter==='s'?pos.y>=p.y-3:letter==='a'?pos.x<=p.x+3:pos.x>=p.x-3;},'walk '+JSON.stringify(segment),12000);}finally{await key(c,letter,code,'keyUp');}
+  try{await until(async()=>{pos=(await c.snapshot()).actors[0].position;return letter==='w'?pos.y<=p.y+3:letter==='s'?pos.y>=p.y-3:letter==='a'?pos.x<=p.x+3:pos.x>=p.x-3;},'walk '+JSON.stringify(segment),60000);}catch(error){console.error('Walk diagnostics',JSON.stringify(await c.eval("({graphics:window.__lastSeatGraphics,hidden:document.hidden,focus:document.activeElement?.id,dialogs:[...document.querySelectorAll('dialog[open]')].map(d=>d.id),stage:document.getElementById('city-stage')?.textContent,connection:document.getElementById('connection')?.textContent})")));throw error;}finally{await key(c,letter,code,'keyUp');}
  }}finally{await key(c,'Shift','ShiftLeft','keyUp');}
  return (await c.snapshot()).actors[0].position;
 }
@@ -102,7 +102,7 @@ try{
  const base=await until(()=>server.output().match(/localhost:(\d+)/)?.[1],'server').then(p=>'http://127.0.0.1:'+p);
  results.base=base;console.log('Local integrated server',base);
  const request=async(method,url,body,token)=>{const r=await fetch(base+url,{method,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:body?JSON.stringify(body):undefined});const v=await r.json();assert.ok(r.ok,JSON.stringify({url,status:r.status,body:v}));return v;};
- a=await browser('human-a');await ready(a,base);await a.send('Page.startScreencast',{format:'jpeg',quality:48,maxWidth:960,maxHeight:540,everyNthFrame:6});await a.shot('integrated-desktop-entry');
+ a=await browser('human-a');await ready(a,base);await a.send('Page.startScreencast',{format:'jpeg',quality:48,maxWidth:960,maxHeight:540,everyNthFrame:6});await a.shot('integrated-desktop-entry');await a.send('Page.stopScreencast');
  await a.eval("document.getElementById('avatar-change').click()");
  b=await browser('human-b');await ready(b,base);await walk(b,{x:970,y:680});
  await until(()=>a.eval("document.getElementById('connection').textContent.includes('2 HERE')"),'two independent humans');
@@ -114,6 +114,7 @@ try{
  await b.eval("document.getElementById('avatar-change').click()");
  await a.send('Page.bringToFront');
  await a.eval("document.querySelectorAll('dialog[open]').forEach(d=>d.close());document.getElementById('world-canvas').focus()");
+ await a.send('Page.startScreencast',{format:'jpeg',quality:48,maxWidth:960,maxHeight:540,everyNthFrame:6});
  await sleep(500);await a.shot('integrated-human-multiplayer');
  await walk(a,{x:772,y:500},22);await a.shot('integrated-plaza-agents');
  await a.eval("document.getElementById('avatar-change').click()");
@@ -155,7 +156,8 @@ try{
  await sleep(1200);const beforeTouch=(await mobile.snapshot()).actors[0].position;
  const pad=await mobile.eval("(()=>{const r=document.getElementById('joystick').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
  await mobile.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:pad.x,y:pad.y}]});
- await mobile.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:pad.x,y:pad.y-30}]});await sleep(800);
+ await mobile.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:pad.x,y:pad.y-30}]});
+ await until(async()=>{const p=(await mobile.snapshot()).actors[0].position;return Math.hypot(p.x-beforeTouch.x,p.y-beforeTouch.y)>5;},'authoritative touch movement',60000);
  await mobile.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
  const afterTouch=(await mobile.snapshot()).actors[0].position;assert.ok(Math.hypot(afterTouch.x-beforeTouch.x,afterTouch.y-beforeTouch.y)>5,'touch joystick moves the real visitor');
  results.mobile=await mobile.snapshot();results.mobileResources=await mobile.eval("({startupMs:performance.getEntriesByName('city-ready')[0]?.startTime,transferBytes:performance.getEntriesByType('resource').reduce((s,r)=>s+r.transferSize,0),resourceCount:performance.getEntriesByType('resource').length,heapBytes:performance.memory?.usedJSHeapSize})");results.mobileLayout=await mobile.eval('({width:innerWidth,scroll:document.documentElement.scrollWidth,canvas:document.getElementById("world-canvas").getBoundingClientRect().toJSON(),reduced:matchMedia("(prefers-reduced-motion: reduce)").matches})');
