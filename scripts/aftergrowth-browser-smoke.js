@@ -80,6 +80,7 @@ function route(start,goal,radius=10){
  const compressed=[];let direction='';for(let i=0;i<nodes.length;i++){const a=i?nodes[i-1]:start,b=nodes[i];const d=b.x>a.x?'d':b.x<a.x?'a':b.y>a.y?'s':'w';if(d!==direction){if(i)compressed.push({p:nodes[i-1],key:direction});direction=d;}}if(nodes.length)compressed.push({p:nodes.at(-1),key:direction});return compressed;
 }
 async function walk(c,goal,radius=12){
+ await c.send('Page.bringToFront');
  let pos=(await c.snapshot()).actors[0].position;const plan=route(pos,goal,radius);
  await c.eval("document.getElementById('world-canvas').focus()");await key(c,'Shift','ShiftLeft');
  try{for(const segment of plan){
@@ -111,10 +112,12 @@ try{
  const agent=mcp(base,credential.token);await agent.call('initialize',{protocolVersion:'2025-03-26',capabilities:{},clientInfo:{name:'aftergrowth-browser-scripted',version:'1'}});
  await agent.tool('external_agent_world_spawn',{activity:'Scripted integrated browser acceptance'});
  await b.eval("document.getElementById('avatar-change').click()");
+ await a.send('Page.bringToFront');
  await a.eval("document.querySelectorAll('dialog[open]').forEach(d=>d.close());document.getElementById('world-canvas').focus()");
  await sleep(500);await a.shot('integrated-human-multiplayer');
  await walk(a,{x:772,y:500},22);await a.shot('integrated-plaza-agents');
  await a.eval("document.getElementById('avatar-change').click()");
+ await b.send('Page.bringToFront');
  await b.eval("document.querySelectorAll('dialog[open]').forEach(d=>d.close())");
  await until(async()=>{const [x,y]=await Promise.all([a.snapshot(),b.snapshot()]);return x.actors.some(v=>v.type==='external_agent')&&y.actors.some(v=>v.type==='external_agent');},'external actor in both real snapshots');
  const publicSnapshot=await request('GET','/api/worlds/main/presence');
@@ -122,12 +125,14 @@ try{
  for(const snap of [sa,sb]){const ext=snap.actors.find(v=>v.type==='external_agent');const authoritative=publicSnapshot.external_agents.find(v=>v.agent_id===created.agent.id);assert.deepEqual(ext.position,authoritative.position);assert.equal(ext.archetype,'oracle');assert.equal(ext.name,'AGENT #Scripted 3D Scout');}
  results.checks.push('two guest sessions and authenticated stdio MCP external actor share authoritative coordinates');
  await b.eval("document.getElementById('avatar-change').click()");
+ await a.send('Page.bringToFront');
  await a.eval("document.querySelectorAll('dialog[open]').forEach(d=>d.close());document.getElementById('world-canvas').focus()");
  results.desktop=sa;results.desktopResources=await a.eval("({startupMs:performance.getEntriesByName('city-ready')[0]?.startTime,transferBytes:performance.getEntriesByType('resource').reduce((s,r)=>s+r.transferSize,0),resourceCount:performance.getEntriesByType('resource').length,heapBytes:performance.memory?.usedJSHeapSize})");results.humans=publicSnapshot.players.map(p=>({id:p.player_id,position:p.position}));
  assert.equal(publicSnapshot.players.length,2);assert.ok(sa.actors.some(v=>v.type==='npc'));
  await walk(a,{x:766,y:410},52);await sleep(150);
  await key(a,'e','KeyE');await sleep(100);await key(a,'e','KeyE','keyUp');
  await until(()=>a.eval("document.querySelector('dialog[open]')!==null"),'real plaza interaction');await a.shot('integrated-plaza-interaction');
+ await a.send('Page.bringToFront');
  await a.eval("document.querySelectorAll('dialog[open]').forEach(d=>d.close());document.getElementById('world-canvas').focus()");
  await a.movie('integrated-entry-plaza');
  await a.eval("document.getElementById('avatar-change').click()");
@@ -140,6 +145,7 @@ try{
  assert.equal(view.ended,true);const identity=await agent.tool('external_agent_identity');assert.ok(identity.recent_results.some(r=>r.competition_id===entered.competition_id));
  results.competition={id:entered.competition_id,result:view.result,turns:view.turn,navigationSeconds:(Date.now()-started)/1000};results.checks.push('real MCP route, proximity entry, Rust competition and retained result');
  await agent.tool('external_agent_world_spawn',{activity:'Returned after verified competition'});
+ await a.send('Page.bringToFront');
  await a.eval("document.querySelectorAll('dialog[open]').forEach(d=>d.close())");
  await a.send('Page.reload');await until(async()=>{const d=await a.snapshot();return d?.ready;},'reconnect city');
  await until(()=>a.eval("document.getElementById('connection').textContent.includes('ONLINE')"),'reconnect presence');
