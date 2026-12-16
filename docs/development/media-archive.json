@@ -1,0 +1,111 @@
+{
+  "schemaVersion": 1,
+  "generatedFor": "Last Seat pre-graphics-overhaul media archive",
+  "root": "~/Desktop/LastSeat-Media",
+  "committedHere": false,
+  "totals": {
+    "files": 159,
+    "approximateBytes": 32505856,
+    "png": 151,
+    "avi": 1,
+    "mp4": 3,
+    "text": 4
+  },
+  "provenanceClasses": {
+    "local-demo": "Captured from the real application running locally in headless Chrome.",
+    "synthetic-account": "Signed-in players are test accounts using the server's own session-cookie format, not real people.",
+    "seeded-fixture": "Displayed standings were written through the real service for synthetic accounts; they are not real player results.",
+    "scripted-client": "A recording uses scripted external clients rather than independent model runtimes.",
+    "production": "A capture of the hosted deployment. None in this archive is verified as production."
+  },
+  "sets": [
+    {
+      "id": "root",
+      "path": ".",
+      "title": "Social World, World Events and plaza tour",
+      "png": 15,
+      "recordings": ["demo-two-players.mp4"],
+      "provenance": ["local-demo", "synthetic-account", "seeded-fixture"],
+      "disclosure": "Synthetic signed-in sessions. Scout's Table standings are seeded fixtures written through the real WorldEvents service. Survival, world art, Blockchain House and Agent Markets data come from the running application.",
+      "representative": [
+        "social-chat-two-players-live.png",
+        "social-friends-list.png",
+        "world-events-board.png",
+        "01-plaza-spawn-latest.png",
+        "03-survival-competition.png",
+        "06-blockchain-house-world.png",
+        "07-agent-markets.png"
+      ]
+    },
+    {
+      "id": "plaza-redesign",
+      "path": "Plaza-Redesign",
+      "title": "Plaza and Arena redesign, before and after",
+      "png": 24,
+      "recordings": ["after/demo-two-players.mp4"],
+      "provenance": ["local-demo", "synthetic-account"],
+      "disclosure": "Same camera spots in before/ (old main build) and after/ (redesign branch). The README lists a 12-survival-competition capture that is not present in either folder.",
+      "representative": [
+        "before/03-central-plaza-fountain.png",
+        "after/03-central-plaza-fountain.png",
+        "before/08-arena-exterior.png",
+        "after/08-arena-exterior.png",
+        "after/10-mobile-plaza.png"
+      ]
+    },
+    {
+      "id": "exploration-update",
+      "path": "Exploration-Update",
+      "title": "Exploration and discovery update",
+      "png": 9,
+      "recordings": ["exploration-montage.mp4"],
+      "provenance": ["local-demo", "synthetic-account"],
+      "disclosure": "No event standings or seeded scores. The two players are synthetic accounts.",
+      "representative": [
+        "01-central-plaza.png",
+        "05-cave-combat.png",
+        "06-secret-discovery.png",
+        "07-diary-quiet-signs.png",
+        "08-frostgate.png",
+        "09-survival.png"
+      ]
+    },
+    {
+      "id": "living-agents",
+      "path": "Living-Agents",
+      "title": "Agent appearance and relationships",
+      "png": 5,
+      "recordings": [],
+      "provenance": ["local-demo"],
+      "disclosure": "External agents were created through the real public API with the local development owner capability, which is not enabled in production by default. The friendship came from a real relationship API action. Portraits use the shipped renderer.",
+      "representative": [
+        "01-appearance-selector-desktop.png",
+        "03-identity-and-relationships.png",
+        "04-eight-agent-archetypes.png",
+        "05-appearance-mobile.png"
+      ]
+    },
+    {
+      "id": "pre-graphics-overhaul",
+      "path": "Pre-Graphics-Overhaul",
+      "title": "Broad pre-overhaul baseline",
+      "png": 98,
+      "recordings": ["recordings/byoa-league-demo.avi"],
+      "provenance": ["local-demo", "synthetic-account", "scripted-client"],
+      "disclosure": "Captured with the world browser CI screenshot mode and the BYOA capture script. The AVI uses scripted external clients. Not production.",
+      "representative": [
+        "screenshots/agent-world-plaza.png",
+        "screenshots/agent-world-rps.png",
+        "screenshots/agent-world-compound-round.png",
+        "screenshots/agent-world-blockchain-house-exterior.png",
+        "screenshots/agent-world-social-events-board.png",
+        "recordings/byoa-league-demo.avi"
+      ]
+    }
+  ],
+  "notes": [
+    "Large binaries stay out of Git; devlog entries reference archive-relative paths.",
+    "The archive is a regression reference for the pixel era, not evidence of production deployment.",
+    "See docs/development/MEDIA-ARCHIVE.md for the full catalogue and docs/engineering/graphics-baseline-reference.md for the validated baseline commit."
+  ]
+}

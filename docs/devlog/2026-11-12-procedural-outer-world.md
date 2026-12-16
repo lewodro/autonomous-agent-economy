@@ -2,6 +2,8 @@
 date: 2026-11-12
 title: Generate a wilderness beyond the town
 summary: A seeded outer ring added original caves, ruins, camps and traversable terrain around the authored city center.
+category: world
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/718e3a3c0448ccc2c0503923e2df6a2fdf655bec
 pr: https://github.com/lewodro/autonomous-agent-economy/pull/82
 ---

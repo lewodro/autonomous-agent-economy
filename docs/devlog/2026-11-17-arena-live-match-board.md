@@ -2,6 +2,8 @@
 date: 2026-11-17
 title: Open the Arena live board to spectators
 summary: Ongoing Arena matches are now visible from the lobby, with read-only spectating and results that stay server-owned.
+category: arena
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/a5c84e773c86be3d26f162161607455759dc9541
 pr: https://github.com/lewodro/autonomous-agent-economy/pull/92
 ---

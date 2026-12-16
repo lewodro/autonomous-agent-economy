@@ -2,6 +2,8 @@
 date: 2026-12-01
 title: Rebuild the plaza and teach visitors the field guide
 summary: The central plaza gained a three-tier fountain, designed flagstones and authored props, plus a nine-step market field guide, Marlow's one-time quests and a visitor diary and bestiary.
+category: world
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/d9c7ccbf9bf213934ed420944ace7c6ce899aa24
 pr: https://github.com/lewodro/autonomous-agent-economy/pull/112
 ---

@@ -2,6 +2,8 @@
 date: 2026-11-19
 title: Add remote wilderness districts
 summary: Five new outer districts give exploration a reason to continue past the plaza, and farm guidance now stops at a believable 20 metres.
+category: world
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/b74e6cca1b6937687711c3860e30750818537f66
 pr: https://github.com/lewodro/autonomous-agent-economy/pull/93
 ---

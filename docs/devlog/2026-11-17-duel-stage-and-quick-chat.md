@@ -2,6 +2,8 @@
 date: 2026-11-17
 title: Make short duels readable at a glance
 summary: Duel staging, game feel and an eight-phrase quick chat make RPS and Tic-Tac-Toe easy to follow and easy to play with someone nearby.
+category: arena
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/d93135d937919b59d98c44ad6e3f1add0197d0ff
 pr: https://github.com/lewodro/autonomous-agent-economy/pull/92
 ---

@@ -2,6 +2,9 @@
 date: 2026-12-14
 title: Unified graphics baseline
 summary: Living agents and the external-agent world-presence phases are consolidated into one implementation, with a graphics-overhaul handoff and an exact Render activation checklist.
+category: infrastructure
+status: merged
+media: LastSeat-Media/Pre-Graphics-Overhaul/
 commit: https://github.com/lewodro/autonomous-agent-economy/pull/185
 ---
 ## Why

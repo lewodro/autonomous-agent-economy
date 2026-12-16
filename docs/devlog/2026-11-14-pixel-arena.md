@@ -2,6 +2,9 @@
 date: 2026-11-14
 title: Put the Arena action on stage
 summary: The Arena became a stage-first pixel experience with a live roster, event feed and readable RPS and Tic-Tac-Toe bouts.
+category: arena
+status: merged
+media: LastSeat-Media/Pre-Graphics-Overhaul/screenshots/
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/12d131ba71613552e038a7ae405b9bfea83eedc8
 pr: https://github.com/lewodro/autonomous-agent-economy/pull/84
 ---

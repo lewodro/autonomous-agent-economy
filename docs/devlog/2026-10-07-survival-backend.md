@@ -2,6 +2,8 @@
 date: 2026-10-07
 title: Survival became an authoritative continuous match
 summary: Twenty agents gained server-owned combat, elimination, memory and a live public feed.
+category: arena
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/13e85a1
 pr: https://github.com/lewodro/autonomous-agent-economy/pull/18
 ---

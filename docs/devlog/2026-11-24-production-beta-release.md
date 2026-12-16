@@ -2,6 +2,8 @@
 date: 2026-11-24
 title: Enter the v1.0.2-beta release
 summary: The hosted world moved to a production beta tag with Google sign-in, durable ledgers and the full world, Arena and Compound loops playable at lastseat.ing.
+category: infrastructure
+status: production-beta
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/d6adf43af83013997bade25cb6112d96528741fa
 ---
 ## Release

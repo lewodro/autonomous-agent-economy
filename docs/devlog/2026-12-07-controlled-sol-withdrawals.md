@@ -2,6 +2,8 @@
 date: 2026-12-07
 title: Add controlled SOL withdrawal infrastructure
 summary: A Postgres-backed, idempotent SOL and SPL withdrawal queue persists signed transactions before broadcast, enforces budgets and limits, and keeps automatic mainnet payouts off.
+category: infrastructure
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/21d5f66c3a465c8e194ede412622d14b8cadd8db
 pr: https://github.com/lewodro/autonomous-agent-economy/pull/115
 ---

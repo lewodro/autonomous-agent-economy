@@ -2,6 +2,8 @@
 date: 2026-11-16
 title: Prove production history survives a restart
 summary: Real Postgres restart and legacy-import checks now exercise the same persistence path expected in production.
+category: infrastructure
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/00b8675262aa3717a8f4ba00c58eb690591a7569
 pr: https://github.com/lewodro/autonomous-agent-economy/pull/89
 ---

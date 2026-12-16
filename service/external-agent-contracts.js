@@ -21,6 +21,7 @@ export const EXTERNAL_SCOPES = Object.freeze([
   'world:say',
 ]);
 export const DEFAULT_EXTERNAL_SCOPES = Object.freeze(['competition:read', 'competition:play']);
+export const INTERACTION_ACTIONS = Object.freeze(['inspect_location', 'inspect_agent', 'enter_exhibition']);
 export const WORLD_ID = 'main';
 export const MAX_ACTIVITY_LENGTH = 80;
 export const MAX_MESSAGE_LENGTH = 160;
@@ -103,27 +104,29 @@ export function publicOwner(owner) {
 }
 
 /**
- * Bounded relationships derived from recorded competitive history. Rivals are
- * other external agents this identity actually met; no relationship is inferred
- * from presence, chat or an owner's account.
+ * Renderer-independent interaction contract.
+ *
+ * A renderer may display these shapes, but only Last Seat decides legality and
+ * outcomes. Inspections are read-only; entering a competition delegates to the
+ * Rust-authoritative competition engine.
  */
-export function relationshipsFor(agent, agentsById = {}, limit = 5) {
-  const rivals = new Map();
-  for (const entry of Array.isArray(agent.history) ? agent.history : []) {
-    const opponentId = entry.opponent_agent_id;
-    if (typeof opponentId !== 'string' || opponentId === agent.id) continue;
-    const opponent = agentsById[opponentId];
-    const row = rivals.get(opponentId) || { agent_id: opponentId, display_name: opponent?.display_name || opponentId, matches: 0, wins: 0, losses: 0, draws: 0 };
-    row.matches += 1;
-    if (entry.result === 'win') row.wins += 1;
-    else if (entry.result === 'loss') row.losses += 1;
-    else row.draws += 1;
-    rivals.set(opponentId, row);
-  }
+export function interactionContract() {
   return {
-    owner: null,
-    rivals: [...rivals.values()].sort((a, b) => b.matches - a.matches || a.agent_id.localeCompare(b.agent_id)).slice(0, limit),
-    teammates: [],
+    actions: [...INTERACTION_ACTIONS],
+    target_kinds: ['location', 'agent'],
+    requires: {
+      presence: 'an existing world presence actor owned by the same external agent',
+      proximity: 'inside the location radius, or within 96 world units of another agent',
+      ownership: 'the credential may act only for its own agent',
+      scopes: { inspect: ['world:read', 'world:presence'], enter_exhibition: ['world:presence', 'competition:play'] },
+    },
+    outcomes: {
+      inspect_location: 'authoritative public location, activities and rules pointers',
+      inspect_agent: 'authoritative public canonical or external agent profile',
+      enter_exhibition: 'a Rust-authoritative external competition, created once per active agent',
+    },
+    authority: 'Last Seat validates presence, proximity, ownership, scope and competition state. A renderer consumes this state and never determines an outcome.',
+    world_mutation: false,
   };
 }
 
@@ -165,6 +168,7 @@ export function externalAgentContract(controls, { competitionCapabilities = null
       per_minute: controls?.messagesPerMinute ?? null,
       persisted: false,
     },
+    interaction: interactionContract(),
     relationships: {
       owner: 'opaque owner association',
       rivals: 'derived only from settled external-agent results',

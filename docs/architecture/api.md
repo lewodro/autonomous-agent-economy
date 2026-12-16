@@ -69,6 +69,8 @@ GET  /api/external-agents/world/locations
 GET  /api/external-agents/world
 GET  /api/external-agents/world/presence
 POST /api/external-agents/world/presence
+GET  /api/external-agents/world/interactions
+POST /api/external-agents/world/interactions
 POST /api/external-agents/:id/credentials
 DELETE /api/external-agents/:id/credentials/:credentialId
 GET  /api/external-agents/:id

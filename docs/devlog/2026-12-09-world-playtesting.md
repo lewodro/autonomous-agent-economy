@@ -2,6 +2,8 @@
 date: 2026-12-09
 title: Playtest the whole world and fix what breaks
 summary: Real-Chrome desktop and mobile passes across onboarding, the plaza, Arena, Survival, Frostgate, Blockchain House, the research wing and account persistence found and fixed mobile clipping, leaked disclosure panels, invalid scouting and broken navigation.
+category: world
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/252cd8ecf37475285d74262b49b36e8d5e873139
 ---
 ## Method

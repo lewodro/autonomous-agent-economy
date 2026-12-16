@@ -2,6 +2,8 @@
 date: 2026-12-07
 title: Consolidate the release candidate
 summary: The release candidate merged payout, persistence, Survival, Frostgate and Agent Markets work in dependency order, resolving route, return-location and shutdown conflicts without enabling payouts or deployment.
+category: infrastructure
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/baddbba2b478ccabb4a14f6355b8181ad6bde7e7
 pr: https://github.com/lewodro/autonomous-agent-economy/pull/134
 ---
