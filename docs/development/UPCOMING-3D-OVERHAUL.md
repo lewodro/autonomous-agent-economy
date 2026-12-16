@@ -29,6 +29,10 @@ The pre-overhaul visual reference is preserved in `~/Desktop/LastSeat-Media/Pre-
 
 A 3D presentation can therefore keep the history visible: the pixel era as a documented chapter, the present as the latest merged milestone and the overhaul as a clearly marked upcoming era with no invented completion date.
 
+## Under review
+
+As of 2026-12-14, a contributor's **Aftergrowth 3D** city is under review in open pull requests, not merged. On that branch it is selectable at `/world?view=city`; the Canvas renderer remains the default. Independent compatibility and autonomous-agent regression audits are also open. See the `Aftergrowth 3D integration checkpoint` entry in the [development log](DEVLOG.md) for the recorded status.
+
 ## What is not claimed
 
 - The overhaul is not in progress in this repository as a finished feature.

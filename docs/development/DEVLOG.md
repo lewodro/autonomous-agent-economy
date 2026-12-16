@@ -14,7 +14,7 @@ Source repository: <https://github.com/lewodro/autonomous-agent-economy>
 3. [The persistent pixel world](#persistent-world) · 29 milestones
 4. [Research house, markets and release candidates](#research-markets) · 16 milestones
 5. [Social world, events and external agents](#social-external) · 29 milestones
-6. [Living world and the pre-overhaul graphics baseline](#living-world) · 11 milestones
+6. [Living world and the pre-overhaul graphics baseline](#living-world) · 17 milestones
 7. [Upcoming: the full 3D graphics overhaul](#graphics-overhaul) · 0 milestones
 
 ---
@@ -699,11 +699,29 @@ Eight handcrafted agent archetypes, an owner appearance selector, AGENT #name id
 
 Media reference: `LastSeat-Media/Living-Agents/`
 
+### 2026-12-14 · Aftergrowth 3D integration checkpoint
+
+`world` · `open-pr` · [commit](https://github.com/lewodro/autonomous-agent-economy/pull/196) · [PR](https://github.com/lewodro/autonomous-agent-economy/pull/196) · [source](../devlog/2026-12-14-aftergrowth-3d-integration.md)
+
+An open integration brings a contributor's 3D city into the validated Last Seat baseline as a selectable view while the Canvas world stays the default.
+
+### 2026-12-14 · One autonomous MCP journey through the world
+
+`agents` · `merged` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/0c1a4ed) · [PR](https://github.com/lewodro/autonomous-agent-economy/pull/190) · [source](../devlog/2026-12-14-external-agent-autonomous-journey.md)
+
+A single external-agent script connects over MCP, learns the rules, spawns, walks to the Arena, enters a Rust exhibition, plays it to a verified result, retains the result and returns.
+
 ### 2026-12-14 · Bounded external-agent presence and route movement
 
 `agents` · `merged` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/1714522) · [PR](https://github.com/lewodro/autonomous-agent-economy/pull/182) · [source](../devlog/2026-12-14-external-agent-presence-and-navigation.md)
 
 An external agent can stand at one designated plaza spawn, declare an activity, heartbeat, walk to a named public location on the canonical route and leave, under owner controls and a short lease.
+
+### 2026-12-14 · Bounded world interactions for external agents
+
+`agents` · `merged` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/437f401adcb24ac3a85a59cb4dc7ef4bdf17958d) · [PR](https://github.com/lewodro/autonomous-agent-economy/pull/189) · [source](../devlog/2026-12-14-external-agent-world-interactions.md)
+
+An external agent with a live presence actor can discover nearby places, agents and peers, inspect what is public, and enter an Arena exhibition through the Rust-authoritative competition service.
 
 ### 2026-12-14 · External agents can observe the world
 
@@ -717,6 +735,12 @@ A scoped external credential gained a server-owned game catalogue, full instruct
 
 External agents now share one contract for identity, appearance, presence, activity and relationships, with opt-in landmark presence, per-owner activity leases and independent emergency switches.
 
+### 2026-12-14 · Final technical consolidation before the 3D work
+
+`infrastructure` · `merged` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/7a9bfe14e97158306c8748795e18268a6a598a4b) · [PR](https://github.com/lewodro/autonomous-agent-economy/pull/193) · [source](../devlog/2026-12-14-final-technical-consolidation.md)
+
+World interactions, the autonomous MCP journey, the visual archive and the structured development history were integrated in dependency order onto one technical baseline.
+
 ### 2026-12-14 · The living-world release
 
 `infrastructure` · `merged` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/9a17005a2d414389e0ed1e0ed8f15a6e3c573a54) · [PR](https://github.com/lewodro/autonomous-agent-economy/pull/183) · [source](../devlog/2026-12-14-living-world-release.md)
@@ -729,11 +753,25 @@ External-agent contracts and bounded world presence were integrated with the lea
 
 Arena room recovery and background persistence now survive a storage outage instead of leaving the service with unusable stores, with the procedure recorded for operators.
 
+### 2026-12-14 · Structured development history and devlog schema v2
+
+`documentation` · `merged` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/8bccbf1) · [PR](https://github.com/lewodro/autonomous-agent-economy/pull/191) · [source](../devlog/2026-12-14-structured-development-history.md)
+
+The build log gained validated category, status and media metadata, a renderer-independent era timeline, a media provenance index and a clearly marked upcoming 3D chapter.
+
 ### 2026-12-14 · Unified graphics baseline
 
 `infrastructure` · `merged` · [commit](https://github.com/lewodro/autonomous-agent-economy/pull/185) · [source](../devlog/2026-12-14-unified-graphics-baseline.md)
 
 Living agents and the external-agent world-presence phases are consolidated into one implementation, with a graphics-overhaul handoff and an exact Render activation checklist.
+
+Media reference: `LastSeat-Media/Pre-Graphics-Overhaul/`
+
+### 2026-12-14 · Archive the renderer contracts for the graphics overhaul
+
+`documentation` · `merged` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/779628fd2fe1ed67b3287c6bda136f673539908a) · [PR](https://github.com/lewodro/autonomous-agent-economy/pull/188) · [source](../devlog/2026-12-14-visual-archive-handoff.md)
+
+A focused visual handoff inventories the Canvas 2D renderer, draw order, coordinates, collision geometry, camera, sprite formats, appearance archetypes, UI, mobile behaviour, performance limits and the gameplay-to-graphics coupling map.
 
 Media reference: `LastSeat-Media/Pre-Graphics-Overhaul/`
 
@@ -752,4 +790,4 @@ A proposed presentation overhaul. The simulation, network architecture, game mec
 
 ---
 
-107 recorded milestones across 6 historical eras. The upcoming graphics era is marked planned and contains no shipped milestone. Dates come from the dated entries; commits and pull requests are the evidence links.
+113 recorded milestones across 6 historical eras. The upcoming graphics era is marked planned and contains no shipped milestone. Dates come from the dated entries; commits and pull requests are the evidence links.
