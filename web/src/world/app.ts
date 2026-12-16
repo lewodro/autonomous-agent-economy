@@ -24,6 +24,7 @@ import { withinFarmGuidance } from './scale.js';
 import { interpolateSnapshot } from './scene-projection.js';
 import { FarmClient, FarmHud, CROPS, connectAndSignWallet, createAuth, type FarmSnapshot, type FarmTile, type FarmAccount, type CropKind, type DiscoveryGroupView, type EquipmentItem } from './farm.js';
 import { equipmentIconCanvas, itemIconCanvas, ITEM_ICON_IDS } from './equipment-art.js';
+import { itemPreviewCanvas } from './item-preview.js';
 import { loadLoot, openedChests, visitedCaves } from './frostgate-loot.js';
 import { COMING_SOON_CLAIM_PROVIDER, TROPHY_CATALOG, TROPHY_RARITY_LABELS, loadTrophyState, saveTrophyState, syncTrophyState, trophyClaimable, trophyView, unlockedTrophyCount, type TrophyDefinition, type TrophyEvidence, type TrophyState } from './trophies.js';
 import { trophyCanvas } from './trophy-art.js';
@@ -1840,7 +1841,7 @@ function renderResourceBar():void {
   for(const resource of RESOURCE_ITEMS){
     if(!ITEM_ICON_IDS.includes(resource.id))continue;
     const slot=document.createElement('div');slot.className='item-slot item-slot--resource';
-    slot.append(itemIconCanvas(resource.id,2));
+    slot.append(itemPreviewCanvas(resource.id,2) ?? itemIconCanvas(resource.id,2));
     const quantity=document.createElement('span');quantity.className='item-slot__qty';quantity.textContent=String(counts[resource.id]||0);slot.append(quantity);
     slot.setAttribute('role','img');slot.setAttribute('aria-label',`${resource.name}: ${counts[resource.id]||0}`);
     bindItemTooltip(slot,resource.id,resource.name,resource.detail);
@@ -1862,7 +1863,7 @@ function renderHotbar():void {
     if(id){
       button.classList.add('is-filled');
       if(item?.slot==='consumable')button.classList.add('is-consumable');
-      button.append(equipmentIconCanvas(id,2));
+      button.append(itemPreviewCanvas(id,2) ?? equipmentIconCanvas(id,2));
       const quantity=document.createElement('span');quantity.className='item-slot__qty';quantity.textContent=String(account?.inventory[id]||0);button.append(quantity);
       button.setAttribute('aria-label',`Slot ${index+1}: ${item?.name||id}, ${account?.inventory[id]||0} owned`);
       bindItemTooltip(button,`hotbar-${index}`,item?.name||id,`${item?equipmentStats(item):'An owned item'} · press ${index+1} to select`);
@@ -1879,6 +1880,8 @@ function renderHotbar():void {
     };
     hotbarRoot.append(button);
   });
+  // Keep the first-person view model in step with the selected slot.
+  city?.setHeldItem((account?.hotbar||[])[hotbarSelection] ?? null);
 }
 /** A compact inventory picker opened by clicking a hotbar slot. */
 function renderHotbarPicker():void {
@@ -1892,7 +1895,7 @@ function renderHotbarPicker():void {
     const item=equipmentCatalog().find(value=>value.id===id);if(!item)continue;
     const row=document.createElement('div');row.className='hotbar-picker__row';
     const pick=document.createElement('button');pick.type='button';pick.className='hotbar-picker__pick';pick.dataset.item=id;
-    pick.append(itemIconCanvas(id,2));
+    pick.append(itemPreviewCanvas(id,2) ?? itemIconCanvas(id,2));
     const name=document.createElement('span');name.textContent=item.name.toUpperCase();pick.append(name);
     const count=document.createElement('small');count.textContent=`×${quantity}`;pick.append(count);
     pick.title=item.description;
@@ -1920,6 +1923,7 @@ async function hotbarCommand(action:'assign'|'clear'|'use',slot:number,itemId?:s
     const result=await farmClient.hotbar(action,{slot,...(itemId?{item_id:itemId}:{})});
     mergeFarmAccount(result.account as FarmAccount|undefined);renderItemHud();
     if(action==='use'){
+      city?.swingItem();
       const heal=Number(result.heal)||0;
       farmHud.notice(heal?`Hotbar consumable used · +${heal} HP`:'Hotbar item used','good');
       sparkle(player.position,['#f7d979','#d8fbff'],8);
@@ -2477,6 +2481,11 @@ async function interact(target:Interactable|undefined=nearby):Promise<void> {
       show(entry.title);
       text('p',entry.room).className='eyebrow';
       text('p',entry.body).className='field-record';
+      if(entry.links?.length){
+        const links=document.createElement('div');links.className='field-record-links';
+        for(const item of entry.links)link(item.label,item.href,links);
+        content.append(links);
+      }
     }
     return;
   }

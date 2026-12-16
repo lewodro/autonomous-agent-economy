@@ -324,11 +324,24 @@ export function createInteriors(scene:THREE.Scene,Batch:typeof Surfaces,wall:THR
           for(let i=0;i<3;i++)part(0,1.35,fd*.5+.19,.079,r*.86,.1,ceramic,false,i*tau/6);
           break;
         }
-        case 'exhibit':
+        case 'exhibit':{
           part(0,.32,0,fw,.56,fd,iron);
           part(0,.63,0,fw+.015,.052,fd+.06,accent,true);
           model('angel',0,.66,0,1.86,2.68,1.9);
+          // Competition stations: three framed boards tied to the live Arena
+          // pages by the nearby record terminal. Read-only displays.
+          if(building.name==='RESEARCH HOUSE'||building.name==='ARENA'){
+            part(0,.045,fd*.32,fw+.34,.02,fd*.2,iron);
+            for(let station=-1;station<=1;station++){
+              const u=station*fw*.3,v=fd*.32;
+              part(u,.58,v,fw*.22,.5,.08,black);
+              part(u,.58,v+.05,fw*.18,.36,.02,accent,true);
+              for(let row=0;row<4;row++)part(u,.74-row*.09,v+.07,fw*.15,.022,.01,row%2?0xffdb94:0x7fc0b7,true);
+              part(u,.32,v,fw*.1,.22,.06,iron);
+            }
+          }
           break;
+        }
         case 'bleachers':
           for(let j=0;j<4;j++){
             const h=.48+j*.36,v=fd*(.375-j*.25);
