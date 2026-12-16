@@ -13,6 +13,8 @@ export interface WorldActor {
   movementState: 'idle' | 'walking';
   spriteId: string;
   appearance?: Appearance | null;
+  /** External-agent cosmetic id, kept separate from the human modular kit. */
+  agentAppearance?: string;
   activity: string;
   activityState?: WorldActivityState;
   speech?: WorldSpeech;

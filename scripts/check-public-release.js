@@ -1,6 +1,6 @@
 import {readFileSync} from 'node:fs';
 
-const read = file => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+const read = file => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const failures = [];
 const requireMatch = (file, pattern, message) => {
   if (!pattern.test(read(file))) failures.push(`${file}: ${message}`);
