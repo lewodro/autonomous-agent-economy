@@ -16,16 +16,16 @@ for(const name of ['starter','ember','atlas','nova','echo'])SPRITES.push({id:'vi
 /** Only curated visitor assets are selectable; agent portraits stay NPC-only. */
 export const AVATARS = ['visitor_starter','visitor_ember','visitor_atlas','visitor_nova','visitor_echo'];
 export interface PlayerSettings { version:1; avatar:string; appearance:Appearance|null; position:Position; muted:boolean }
-export function parseSettings(value: unknown): PlayerSettings {
+export function parseSettings(value: unknown,resolvePosition=safePosition): PlayerSettings {
   const input = value && typeof value==='object' ? value as Partial<PlayerSettings> : null;
   // Saved settings from before the creator keep their chosen preset sheet.
   const appearance = !input ? { ...DEFAULT_APPEARANCE }
     : Object.prototype.hasOwnProperty.call(input, 'appearance') ? parseAppearance(input.appearance) : null;
-  return {version:1,avatar:typeof input?.avatar==='string'&&AVATARS.includes(input.avatar)?input.avatar:'visitor_starter',appearance,position:safePosition(input?.position),muted:input?.muted!==false};
+  return {version:1,avatar:typeof input?.avatar==='string'&&AVATARS.includes(input.avatar)?input.avatar:'visitor_starter',appearance,position:resolvePosition(input?.position),muted:input?.muted!==false};
 }
-export function loadSettings(): PlayerSettings {
-  try{return parseSettings(JSON.parse(localStorage.getItem('agent-world-settings-v1')||'null'));}catch{return parseSettings(null);}
+export function loadSettings(resolvePosition=safePosition): PlayerSettings {
+  try{return parseSettings(JSON.parse(localStorage.getItem('agent-world-settings-v1')||'null'),resolvePosition);}catch{return parseSettings(null,resolvePosition);}
 }
-export function saveSettings(settings:PlayerSettings): void {
-  try { localStorage.setItem('agent-world-settings-v1',JSON.stringify(parseSettings(settings))); } catch { /* Play still works with storage disabled. */ }
+export function saveSettings(settings:PlayerSettings,resolvePosition=safePosition): void {
+  try { localStorage.setItem('agent-world-settings-v1',JSON.stringify(parseSettings(settings,resolvePosition))); } catch { /* Play still works with storage disabled. */ }
 }
