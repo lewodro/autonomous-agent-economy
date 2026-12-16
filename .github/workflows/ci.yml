@@ -53,6 +53,14 @@ jobs:
       - run: npm audit --audit-level=low
       - run: npm test
       - run: npm run test:browser:world:ci
+      - name: Verify Aftergrowth multiplayer and MCP journey sequentially
+        run: node scripts/aftergrowth-browser-smoke.js
+        env:
+          # Functional input/state assertions; desktop 1280x720 is measured locally.
+          # Hosted runners use software WebGL, so reduce raster work, not geometry/rules.
+          AFTERGROWTH_TEST_WIDTH: '640'
+          AFTERGROWTH_TEST_HEIGHT: '360'
+      - run: node scripts/check-aftergrowth-assets.js
       - run: npm run typecheck
       - run: npm run check
       - run: npm run docs:check

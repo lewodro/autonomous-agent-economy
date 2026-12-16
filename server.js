@@ -2,7 +2,7 @@ import {FundedRuntime} from './service/funded-runtime.js';
 import {resolveConfig} from './service/config.js';
 import {MachinePayments} from './service/payments.js';
 import http from 'node:http';
-import { readFile, mkdir, access } from 'node:fs/promises';
+import { readFile, mkdir, access, stat } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -340,7 +340,7 @@ worldAgents.start();
 externalPresence.setEmitter((type,payload)=>worldPresence.emit('main',type,payload));
 externalPresence.start();
 const roomSpectators=new RoomSpectators();
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.json': 'application/json', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain; charset=utf-8' };
+const types = { '.mp3':'audio/mpeg','.woff2': 'font/woff2', '.glb': 'model/gltf-binary', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.hdr': 'application/octet-stream', '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.json': 'application/json', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain; charset=utf-8' };
 const json = (res, status, data, headers = {}) => res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...headers }).end(JSON.stringify(data));
 function progressError(event,error){console.error(JSON.stringify({event,code:typeof error?.code==='string'?error.code:error?.name||'UNKNOWN'}));}
 function signedProgressIdentity(accountKey){return accountKey?{key:accountKey,provider:'clerk'}:null;}
@@ -2177,8 +2177,15 @@ const server = http.createServer(async (req, res) => {
     if (route.startsWith('/api/')) return json(res, 404, { error: 'Route or local session not found' });
     if (req.method !== 'GET') return json(res, 405, { error: 'Method not allowed' });
     const pathname = decodeURIComponent(route), page = pathname === '/' ? '/world/index.html' : ['/home','/home/','/landing','/landing/'].includes(pathname) ? '/index.html' : ['/world','/world/','/labs/world'].includes(pathname) ? '/world/index.html' : ['/status','/status/'].includes(pathname) ? '/world/status.html' : ['/stats','/stats/'].includes(pathname) ? '/world/stats.html' : ['/treasury','/treasury/'].includes(pathname) ? '/world/treasury.html' : ['/blockchain-house','/blockchain-house/'].includes(pathname) ? '/world/blockchain-house.html' : ['/blockchain-house/research','/blockchain-house/research/'].includes(pathname) ? '/world/blockchain-house-research.html' : ['/market-research','/market-research/'].includes(pathname) ? '/world/market-research.html' : ['/compound','/compound/'].includes(pathname) ? '/world/compound.html' : ['/arena','/arena/','/arena/survival/survival-main'].includes(pathname) ? '/world/arena.html' : ['/private-arena','/private-arena/'].includes(pathname) ? '/world/private-arena.html' : ['/external-agents','/external-agents/'].includes(pathname) ? '/world/external-agents.html' : pathname === '/cave' ? '/world/cave.html' : pathname === '/snow' ? '/world/snow.html' : /^\/duel\/duel-[a-f0-9-]{36}$/.test(pathname) ? '/world/duel.html' : pathname === '/rps' || /^\/arena\/(rps\/rps-[12]|tictactoe\/ttt-[12])$/.test(pathname) ? '/legacy/index.html' : ['/post', '/post/'].includes(pathname) ? '/post/index.html' : pathname;
-    const target = path.resolve(root, `.${page}`), relative = path.relative(root, target);
-    if (relative.startsWith('..') || !/^(index\.html|operator-payouts\.html|operator-rewards\.html|styles\.css|(entry|motion)\.(css|js)|legacy\/(index\.html|styles.css|script\.js)|post\/(index\.html|styles.css|devlog.js|devlog.json)|world\/(index\.html|arena.html|private-arena.html|external-agents.html|compound.html|treasury.html|inference.html|blockchain-house.html|blockchain-house-research.html|market-research.html|duel.html|cave.html|snow.html|status.html|stats.html|styles.css)|src\/[\w-]+\.js|web\/dist\/(world\/)?[\w-]+\.js|(favicon\.ico|site\.webmanifest|robots\.txt|assets\/branding\/[\w.-]+\.(png|ico))|assets\/(agents|sprites-agent)\/[\w-]+\.png|assets\/aae_avatar_kit\/(avatar-manifest\.json|layers\/(body|hair|outfits|accessories)\/[\w-]+\.png)|assets\/avatars\/(index\.json|clean\/(starter|ember|atlas|nova|echo)(_preview)?\.png))$/.test(relative)) { res.writeHead(404).end('Not found'); return; }
+    const target = path.resolve(root, `.${page}`), relative = path.relative(root, target).split(path.sep).join('/');
+    if (relative.startsWith('..') || !/^(index\.html|operator-payouts\.html|operator-rewards\.html|styles\.css|(entry|motion)\.(css|js)|legacy\/(index\.html|styles.css|script\.js)|post\/(index\.html|styles.css|devlog.js|devlog.json)|world\/(index\.html|arena.html|private-arena.html|external-agents.html|compound.html|treasury.html|inference.html|blockchain-house.html|blockchain-house-research.html|market-research.html|duel.html|cave.html|snow.html|status.html|stats.html|styles.css)|world\/aftergrowth\.css|assets\/aftergrowth\/[\w-]+\.(glb|jpg|webp|hdr|txt|png|woff2|mp3)|web\/dist\/world\/aftergrowth\/index\.js|src\/[\w-]+\.js|web\/dist\/(world\/)?[\w-]+\.js|(favicon\.ico|site\.webmanifest|robots\.txt|assets\/branding\/[\w.-]+\.(png|ico))|assets\/(agents|sprites-agent)\/[\w-]+\.png|assets\/aae_avatar_kit\/(avatar-manifest\.json|layers\/(body|hair|outfits|accessories)\/[\w-]+\.png)|assets\/avatars\/(index\.json|clean\/(starter|ember|atlas|nova|echo)(_preview)?\.png))$/.test(relative)) { res.writeHead(404).end('Not found'); return; }
+    // Revalidate local art without rereading or resending the entire district.
+    if(relative.startsWith('assets/aftergrowth/')){
+      const info=await stat(target);
+      const etag='W/"'+info.size+'-'+info.mtimeMs+'"';
+      res.setHeader('ETag',etag);
+      if(req.headers['if-none-match']===etag){res.writeHead(304,{'Cache-Control':'no-cache'}).end();return;}
+    }
     const bytes = await readFile(target);res.writeHead(200, { 'Content-Type': types[path.extname(target)] || 'application/octet-stream', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' }).end(bytes);
   } catch (error) {
     const {status,code,error:safeMessage}=publicRequestError(error,{production});

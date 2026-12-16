@@ -1,0 +1,239 @@
+LAST SEAT    /    AFTERGROWTH
+World art credits
+
+The following Sketchfab works are used under Creative Commons Attribution 4.0
+https://creativecommons.org/licenses/by/4.0/
+
+The models were scaled, positioned and instanced for this world. Wield's
+optimized scenery exports use reduced geometry and compressed textures.
+Colors and materials were adjusted for outdoor light.
+
+"Crashed Abandoned Car - Game Ready" by Rashad Ibrahimli (CC BY 4.0) via Sketchfab: https://sketchfab.com/3d-models/crashed-abandoned-car-game-ready-66ef51a84c9843dda53bf0b4b9020011
+
+War Torn Statue of an Angel by Shaz
+https://sketchfab.com/3d-models/war-torn-statue-of-an-angel-9b9318d8089e495c86b63a9156e58aac
+https://sketchfab.com/shaz13
+
+Realistic Beech Fern Plant | Games | Film by 3D Environment Artist Shop
+https://sketchfab.com/3d-models/realistic-beech-fern-plant-games-film-adf1e8832cf74a8a94c98792fa1d9088
+https://sketchfab.com/3d-artist-shop
+
+PS1/Low Poly Pine Tree by Jellypack
+https://sketchfab.com/3d-models/ps1low-poly-pine-tree-6d8c9b82e66849fd9370c0b2dd4f2274
+https://sketchfab.com/jellypack
+
+Medieval Fountain Empty (Free) by wolfgar74
+https://sketchfab.com/3d-models/medieval-fountain-empty-free-952a9c257db641229902c36abb97e8bc
+https://sketchfab.com/wolfgar74
+
+Old tree by evolveduk
+https://sketchfab.com/3d-models/old-tree-3cb4d59eb4844dc4802480e9ee53785e
+https://sketchfab.com/evolveduk
+
+Mossy Rock by Juliaaa
+https://sketchfab.com/3d-models/mossy-rock-3406cbca74b2468a85188d15ba2d8e86
+https://sketchfab.com/Julyaaa
+
+Wooden crates and barrels by Peter Nox
+https://sketchfab.com/3d-models/wooden-crates-and-barrels-871bc3634d2749e892b6837557d18fb1
+https://sketchfab.com/Peter.Nox
+
+Stalagmite Formation 2 by Kallvin
+https://sketchfab.com/3d-models/stalagmite-formation-2-736323ad07334c49be26da6f44f0c609
+https://sketchfab.com/Kallvin
+
+Street furniture, vehicles, plantings and wall art    /    Sketchfab, CC BY 4.0
+Models rescaled and instanced, textures compressed, graffiti extracted from the licensed decals, materials adjusted for weathering.
+
+Park Bench by RBG_illustrations
+https://sketchfab.com/3d-models/park-bench-2ee2bc87756d4bf0932d83ab860ddb8f
+
+Bench by Jamie McFarlane
+https://sketchfab.com/3d-models/bench-48e8f27984694d3e8bbf536320d23728
+
+Abandoned Bus Shelter by Tom
+https://sketchfab.com/3d-models/abandoned-bus-shelter-ccf5a5e803d041c4b8dde747cbfea088
+
+Trash can by LiliumLetifer
+https://sketchfab.com/3d-models/trash-can-e63f57d1f72140e4b37c25880677449d
+
+Cyberpunk car by 4d_Bob
+https://sketchfab.com/3d-models/cyberpunk-car-b4301ff99d214d16a7a43708a5866bf0
+
+Abandoned Wrecked Bus by BytesCrafter
+https://sketchfab.com/3d-models/abandoned-wrecked-bus-0cbd1d8122f442d0a3a4b8a6df4f0e2e
+
+Low-Poly Sci-Fi Motorcycle - Cyberpunk Theme by Mert Tetik
+https://sketchfab.com/3d-models/low-poly-sci-fi-motorcycle-cyberpunk-theme-50c38758e5134a0b8ffa49780e7fe228
+
+Energy Station [Street Assets Vol. 03] by Alt
+https://sketchfab.com/3d-models/energy-station-street-assets-vol-03-99058ed37c0f47eeb70aa07d62b4b1a8
+
+Cyber-ZIL-130 by LxNazarov
+https://sketchfab.com/3d-models/cyber-zil-130-d7f1f44fbc034919a8bf710378add1e1
+
+Oak tree by massive-graphisme
+https://sketchfab.com/3d-models/oak-tree-3dc59560f2d24345bdbe65c44636453b
+
+Oak tree by evolveduk
+https://sketchfab.com/3d-models/oak-tree-6468dd4d3eb240ef902b9057d9913606
+
+Real Bush by Marbles studio
+https://sketchfab.com/3d-models/real-bush-62618c3260b142cfb7ef499d75a8d21a
+
+Plant Bush by Batuhan13
+https://sketchfab.com/3d-models/plant-bush-42cb7fad10ba44ecbc9ae9cf5fdd63b6
+
+Decal - Graffiti Textures by karlwirbelwind
+https://sketchfab.com/3d-models/decal-graffiti-textures-4b3bc244cccf4acb8d402372d8ce1db0
+
+[CCO] Decal - Graffiti Textures by karlwirbelwind
+https://sketchfab.com/3d-models/cco-decal-graffiti-textures-dcecb765425c4f1e9104b420ad2349de
+
+Decal - Graffiti Textures by karlwirbelwind
+https://sketchfab.com/3d-models/decal-graffiti-textures-69a07e3d256e4b0490ac49e99ac57896
+
+[CCO] Decal - Graffiti Textures by karlwirbelwind
+https://sketchfab.com/3d-models/cco-decal-graffiti-textures-19b3096fbd9a424484f78b58368a9b8a
+
+Hand With Gloves by JUST
+https://sketchfab.com/3d-models/hand-with-gloves-a55a1444b87a4e23a9f43db29df8c51f
+CC BY 4.0 https://creativecommons.org/licenses/by/4.0/
+Extracted right arm and sleeve, optimized PBR textures, rebuilt the skin in
+wrist coordinates, and authored a new grip and release for the coffee cup.
+
+Plaza characters and animations   /   Sketchfab, CC BY 4.0
+https://creativecommons.org/licenses/by/4.0/
+
+Marlow and the forager   /   Background People for Blender promo | Animated by Jungle Jim
+https://sketchfab.com/3d-models/background-people-for-blender-promo-animated-ee74d352e49347658dd8675ffebf13eb
+
+Courier   /   Cool Man by ardhanaputra
+https://sketchfab.com/3d-models/cool-man-ad14b71697dd4ea7836c1f06c75e5f72
+
+Worker   /   Mapontes - Animated Worker / Rigged Character by Marcelo-Apontes
+https://sketchfab.com/3d-models/mapontes-animated-worker-rigged-character-41dd5a856d454c8aa5834541971cb87e
+
+Kana   /   Free 018 Kana Walk by ddd
+https://sketchfab.com/3d-models/free-018-kana-walk-f465652729944a66aed790cd88fa0b0f
+
+Shun   /   Walk-japanese-man by ddd
+https://sketchfab.com/3d-models/walk-japanese-man-76b94edd6770459b8ae144ba11135775
+
+Traveller   /   Nathan Animated 003 - Walking 3D Man by Renderpeople
+https://sketchfab.com/3d-models/nathan-animated-003-walking-3d-man-143a2b1ea5eb4385ae90a73657aca3bc
+
+Adapted for Last Seat. Characters were isolated and resized, textures optimized, garments recolored and animations trimmed, resampled and converted to in-place loops with ground contact and idle poses.
+The Mapontes running take was also adapted and retargeted to the other walkers for the faster movement cycle.
+
+Last Seat / Aftergrowth    —    Interiors
+
+Sketchfab assets used under Creative Commons Attribution 4.0.
+https://creativecommons.org/licenses/by/4.0/
+
+Meshes consolidated where possible, textures compressed, materials adjusted,
+and objects rescaled and placed in the rendered world.
+
+Bed and Matress by Sam Green
+https://sketchfab.com/3d-models/bed-and-matress-9e5b6d391e2a43128d39449b2b66bce1
+
+Antique wooden bookcase - Game model by Lorenzo Drago
+https://sketchfab.com/3d-models/antique-wooden-bookcase-game-model-75aa9519195647d99cf1e2d4863dbe87
+
+Sci-Fi Locker by Igor_K.
+https://sketchfab.com/3d-models/sci-fi-locker-d094c872f8724aa3aba90d04b3bd73cf
+
+old sofa by Khetog
+https://sketchfab.com/3d-models/old-sofa-78dfd6b7877047e48878a1398526669c
+
+Futuristic Free-Standing Terminal by Inditrion Dradnon
+https://sketchfab.com/3d-models/futuristic-free-standing-terminal-9a1a7f78cd4e4f709b59f070ac5bd48a
+
+Cabbage by Meerschaum Digital
+https://sketchfab.com/3d-models/cabbage-654306fc3ae344c7b9e7a9a40faca45b
+
+Purple Grapes by rentless
+https://sketchfab.com/3d-models/purple-grapes-5f0eb4603edb40749eefe3a464f128a1
+
+Medieval_Bread_Loaf_FBX by GetDeadEntertainment
+https://sketchfab.com/3d-models/medieval-bread-loaf-fbx-6c974828b9f4427bb4460287041c7f5f
+
+Anton and IBM Plex Mono via Fontsource, SIL Open Font License 1.1.
+See anton-license.txt and plex-license.txt in this directory.
+
+Surface scans and sky    /    Poly Haven, CC0
+https://creativecommons.org/publicdomain/zero/1.0/
+https://polyhaven.com/a/worn_asphalt
+https://polyhaven.com/a/forest_floor
+https://polyhaven.com/a/concrete_pavement
+https://polyhaven.com/a/mossy_cobblestone
+https://polyhaven.com/a/qwantani_dusk_2_puresky
+
+The MIT License
+
+Copyright © 2010-2025 three.js authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+District audio
+Erik Satie, Première Gymnopédie (1888), public domain. A loop adapted from
+the opening piano passage, with changes to register, phrasing and sustain.
+New synthesized piano rendering for Last Seat, no sampled recording.
+Historical score: https://imslp.org/wiki/3_Gymnopédies_(Satie,_Erik)
+Opening: https://commons.wikimedia.org/wiki/File:Gymnopedie01.png
+
+Field recordings and effects
+The six footstep banks (step-tile, step-paving, step-road, step-wood,
+step-soil, step-land) use trimmed, filtered, layered and pitch-adjusted
+recordings with added room reflections. Each bank includes three alternating
+pairs. These banks are licensed under CC BY 3.0.
+https://creativecommons.org/licenses/by/3.0/
+
+Footsteps on different surfaces, edited by congusbongus (CC BY 3.0)
+https://opengameart.org/content/footsteps-on-different-surfaces
+  footstep-concrete.wav by swuing (CC BY 3.0)
+  https://freesound.org/people/swuing/sounds/38873/
+  footstep-grass.wav by swuing (CC BY 3.0)
+  https://freesound.org/people/swuing/sounds/38874/
+  footstep-wood.wav by swuing (CC BY 3.0)
+  https://freesound.org/people/swuing/sounds/38876/
+  Squeaky footstep.wav by ceberation (CC BY 3.0)
+  https://freesound.org/people/ceberation/sounds/235524/
+  Gravel Footsteps by Ali_6868 (CC0)
+  https://freesound.org/people/Ali_6868/packs/21608/
+
+Additional CC0 recordings
+https://creativecommons.org/publicdomain/zero/1.0/
+Fantozzi's Footsteps, recorded by Fantozzi and sliced by qubodup
+https://opengameart.org/content/fantozzis-footsteps-grasssand-stone
+https://freesound.org/people/Fantozzi/packs/10338/
+Different steps on wood, stone, leaves, gravel and mud by TinyWorlds
+https://opengameart.org/content/different-steps-on-wood-stone-leaves-gravel-and-mud
+
+Café and interface one-shots were trimmed, layered, filtered and retimed.
+Cloth and drink sounds from 202 More Sound Effects by OwlishMedia
+https://opengameart.org/content/202-more-sound-effects
+Glass and switches from 100 CC0 SFX by rubberduck
+https://opengameart.org/node/85570
+Wooden bowl sounds from Fantasy Accessory SFX Library by Vehicle
+https://opengameart.org/content/fantasy-accessory-sfx-library
+
+Wind and river excerpts from Park ambiences by Thimras were filtered and
+crossfaded into loops for the district and plaza fountain.
+https://opengameart.org/content/park-ambiences

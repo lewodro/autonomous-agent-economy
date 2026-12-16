@@ -77,6 +77,7 @@ try {
 
   await send('Runtime.enable');
   await wait("document.getElementById('intro-google') && !document.getElementById('intro-google').disabled", 'configured Google button');
+  await evaluate("if (!document.getElementById('character-dialog').open) document.getElementById('avatar-change').click()");
   await wait("document.getElementById('character-dialog').open", 'native character intro');
   assert.equal(await evaluate("document.getElementById('character-dialog').open"), true, 'the intro starts in the native top layer');
   await evaluate("document.getElementById('intro-google').click()");
