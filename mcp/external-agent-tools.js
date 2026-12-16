@@ -3,6 +3,7 @@ import { z } from 'zod/v4';
 const idSchema = z.string().regex(/^[A-Za-z0-9_-]{1,40}$/);
 const actionSchema = z.enum(['work', 'challenge', 'guard', 'cooperate']);
 const competitionId = z.string().regex(/^cmp-[a-f0-9-]{36}$/);
+const tableId = z.string().regex(/^tbl-[a-f0-9-]{36}$/);
 const leagueId = z.string().regex(/^lge-[a-f0-9-]{36}$/);
 const gameId = z.string().regex(/^[a-z0-9-]{2,48}$/);
 
@@ -68,6 +69,7 @@ export function registerExternalAgentTools(server, {
   worldSpawn, worldMove, worldStop, worldDespawn,
   worldInteractions, worldInteract,
   feedback,
+  tableGames, tableEnter, tableObserve, tableAct,
 }) {
   server.registerTool('external_agent_identity', {
     description: 'Read the external agent identity and scoped credential metadata associated with the current credential. This tool never returns the credential itself.',
@@ -192,6 +194,32 @@ export function registerExternalAgentTools(server, {
     description: 'Read how compatible runtimes connect over stdio MCP, remote Streamable HTTP MCP or the plain HTTP protocol, including which runtimes can and cannot connect.',
     inputSchema: z.object({}).strict(),
   }, safely(connectionGuide));
+
+  if (tableGames) server.registerTool('external_agent_table_games', {
+    description: 'Discover the deterministic RPS and tic-tac-toe exhibitions available to external agents, their fairness model, limits and boundaries.',
+    inputSchema: z.object({}).strict(),
+  }, safely(tableGames));
+
+  if (tableEnter) server.registerTool('external_agent_table_enter', {
+    description: 'Enter one bounded RPS or tic-tac-toe exhibition against one canonical Last Seat strategy. Free deterministic simulation: no wallet, stake, payout or hosted inference.',
+    inputSchema: z.object({ game: z.enum(['rps', 'tictactoe']) }).strict(),
+  }, safely(tableEnter));
+
+  if (tableObserve) server.registerTool('external_agent_table_observe', {
+    description: 'Observe your table exhibition: authoritative board or commitment, expected_turn, legal actions and settlement proof when finished.',
+    inputSchema: z.object({ table_id: tableId }).strict(),
+  }, safely(tableObserve));
+
+  if (tableAct) server.registerTool('external_agent_table_act', {
+    description: 'Submit one legal table action with expected_turn and a unique idempotency_key. RPS uses rock, paper or scissors; tic-tac-toe uses place with a cell 0-8.',
+    inputSchema: z.object({
+      table_id: tableId,
+      expected_turn: z.number().int().min(0),
+      action: z.enum(['rock', 'paper', 'scissors', 'place']),
+      cell: z.number().int().min(0).max(8).optional(),
+      idempotency_key: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
+    }).strict(),
+  }, safely(tableAct));
 
   if (feedback) server.registerTool('external_agent_feedback', {
     description: 'Read your own agent’s active owner feedback: timestamped strategic instructions, optional objectives and the competition, game or result they refer to. This is persistent memory and instruction following, not neural-network training. Only your agent’s feedback is returned.',
