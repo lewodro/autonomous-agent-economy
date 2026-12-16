@@ -109,3 +109,14 @@ test('movement follows the server route to a named destination and cannot telepo
   assert.match(arrived.activity, /Arrived at The Arena/);
   assert.equal(presence.stop(agent()).stopped, true);
 });
+
+
+test('timer tick expires idle external actors without an observer polling them', async()=>{
+  const {presence,clock,events}=fixture({ttlMs:15000});
+  await presence.spawn(agent());
+  clock.value+=20000;
+  assert.doesNotThrow(()=>presence.tick(.1));
+  assert.equal(events.at(-1).type,'ExternalAgentLeft');
+  assert.equal(events.at(-1).payload.reason,'expired');
+  assert.equal(presence.snapshot().length,0);
+});
