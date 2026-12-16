@@ -17,6 +17,7 @@ import { ExperimentStore,experimentLimits,experimentExport } from './service/exp
 import { visitorSession } from './service/visitor-session.js';
 import { ReplayArchive } from './service/replay-archive.js';
 import { MatchEventStream } from './service/event-stream.js';
+import { isTransientStartupDatabaseError, startupRetryConfig, waitForDatabase, withStartupRetry } from './service/startup-retry.js';
 import { authorizeRequest } from './service/http-policy.js';
 import { validateDeploymentConfig } from './service/deployment-config.js';
 import { hostCookie, hasHostCookie } from './service/host-auth.js';
@@ -2196,7 +2197,16 @@ const server = http.createServer(async (req, res) => {
 });
 let startupPhase='durable_database';
 try{
-  await durableDatabase.open();
+  // A refused connection is not a migration failure. Wait briefly for the
+  // shared pool to reach PostgreSQL, then open the durable tables; both are
+  // bounded and fail closed if the database never becomes reachable.
+  if(sharedDatabasePool){
+    const retry=startupRetryConfig();
+    await waitForDatabase(sharedDatabasePool,{phase:startupPhase,config:retry});
+    await withStartupRetry(startupPhase,()=>durableDatabase.open(),{config:retry});
+  }else{
+    await durableDatabase.open();
+  }
   await replayArchive.reconcile();
   await experiments.restore();
   await runtime.restore(core,sessions);
@@ -2274,7 +2284,11 @@ try{
   worldFarm.start();funded.start();arenaRooms.start();arenaSurvival.start();compoundGame.start();
   setInterval(()=>void announceEventPhases(),60_000).unref();
   void announceEventPhases();
-}catch(error){console.error(`Session recovery failed during ${startupPhase}: ${error.message}`);core.stop();process.exit(1);}
+}catch(error){
+  console.error(JSON.stringify({event:'startup_recovery_failed',phase:startupPhase,code:typeof error?.code==='string'?error.code:(error?.name||'UNKNOWN'),retryable:isTransientStartupDatabaseError(error),attempts:error?.startupAttempts??1}));
+  console.error(`Session recovery failed during ${startupPhase}: ${error.message}`);
+  core.stop();process.exit(1);
+}
 startupPhase='ready';
 const {host,port}=deployment;
 server.listen(port, host, () => {
