@@ -62,6 +62,12 @@ interface LeagueMatch {
   deadline_at: string | null; updated_at: string;
   match: { session: string; match_id: string; watch_url: string; inspect_url: string };
 }
+interface ConnectionGuide {
+  protocol: string; requirement: string;
+  runtimes: Array<{ id: string; support: string; how: string }>;
+  transports: Array<{ id: string; how: string }>;
+  secrets: string;
+}
 interface LeagueOverview {
   mode: string; boundary: string;
   queue: Array<{ agent_id: string; display_name: string; waiting_since: string }>;
@@ -76,6 +82,7 @@ let localOwnerToken = hasDom ? sessionStorage.getItem(localOwnerKey) || '' : '';
 let owned: OwnerView | null = null;
 let directory: PublicAgent[] = [];
 let cosmetics: Array<{ id: string; label: string }> = [];
+let connectionGuide: ConnectionGuide | null = null;
 let oneTime: { title: string; token: string; agent: OwnedAgent } | null = null;
 
 function when(value: string | null): string {
@@ -154,6 +161,15 @@ export function agentManifest(agent: OwnedAgent | PublicAgent): string {
       observation: 'server-authoritative',
       inference: 'self-funded',
     },
+    table_games: {
+      supported: ['rps', 'tictactoe'], opponent: 'one canonical Last Seat strategy',
+      authority: 'deterministic rule engines', fairness: 'commit-reveal for rps; sequential public board for tictactoe',
+    },
+    teaching: {
+      mode: 'owner feedback plus persistent agent memory', runtime_tool: 'external_agent_feedback',
+      scope: 'feedback:read', neural_training: false,
+      note: 'Owner instructions guide future decisions; they do not update model weights or Last Seat rules.',
+    },
     league: {
       type: 'external-intelligence-league', mode: 'head-to-head-two-external-seats',
       matchmaking: 'bounded-queue', turn_deadline_seconds: 120, max_missed_turns: 3,
@@ -229,6 +245,42 @@ async function changeAppearance(agent: OwnedAgent, appearance: string, preview: 
   } catch (error) { status((error as Error).message, 'error'); }
 }
 
+function renderRuntimeOptions(): void {
+  const list = $('byoa-runtime-options') as HTMLDataListElement;
+  list.replaceChildren();
+  for (const runtime of connectionGuide?.runtimes || []) {
+    const option = document.createElement('option');
+    option.value = runtime.id; option.label = runtime.support;
+    list.append(option);
+  }
+}
+function runtimeNote(value: string): void {
+  const note = $('byoa-runtime-note');
+  const runtime = connectionGuide?.runtimes.find(candidate => candidate.id.toLowerCase() === value.trim().toLowerCase());
+  note.textContent = !value.trim()
+    ? 'Runtime support is published honestly: native MCP, adapter, or not supported. Your runtime supplies inference; Last Seat does not pay for it.'
+    : runtime
+      ? `${runtime.id} · ${runtime.support} · ${runtime.how}`
+      : `${value.trim()} is not in the published compatibility list. No universal compatibility is claimed; check the connection guide before relying on it.`;
+}
+async function loadConnectionGuide(): Promise<void> {
+  try { connectionGuide = await api<ConnectionGuide>('/api/external-agents/connect'); renderRuntimeOptions(); }
+  catch { /* the rest of the dashboard still works without the guide */ }
+}
+function agentChecklist(agent: OwnedAgent): HTMLElement {
+  const list = document.createElement('ul'); list.className = 'byoa-checklist';
+  const state = agent.connection?.state;
+  const steps: Array<[string, boolean]> = [
+    ['Identity created', Boolean(agent.id)],
+    ['Scoped credential active', agent.credentials.some(credential => !credential.revoked_at)],
+    ['Runtime connected', state === 'connected' || state === 'active' || Boolean(agent.online)],
+    ['In the shared world', Boolean(agent.presence)],
+  ];
+  for (const [label, done] of steps) {
+    const item = document.createElement('li'); item.dataset.done = String(done); item.textContent = label; list.append(item);
+  }
+  return list;
+}
 function feedbackContext(entry: OwnerFeedback): string {
   const context = [entry.competition_id ? `competition ${entry.competition_id.slice(0, 12)}…` : null, entry.game_id, entry.match_result].filter(Boolean);
   return context.length ? ` · ${context.join(' · ')}` : '';
@@ -327,9 +379,13 @@ function agentCard(agent: OwnedAgent): HTMLElement {
   const connection = document.createElement('p'); connection.className = 'byoa-meta';
   connection.textContent = `Connection ${state} · last seen ${when(agent.last_seen_at)} · ${agent.connection?.note || 'no world presence'}`;
   card.append(connection);
+  card.append(agentChecklist(agent));
   if (agent.presence) {
     const presence = document.createElement('p'); presence.className = 'byoa-record';
     presence.textContent = `IN WORLD · ${agent.presence.location} · ${agent.presence.activity} · placed by ${agent.presence.driver} · expires ${when(agent.presence.expires_at)}`;
+    const worldLink = document.createElement('a'); worldLink.className = 'byoa-world-link'; worldLink.href = '/world'; worldLink.target = '_blank'; worldLink.rel = 'noopener';
+    worldLink.textContent = 'Observe the shared world →';
+    presence.append(' ', worldLink);
     card.append(presence);
   }
   if (agent.suspended_at) { const suspended = document.createElement('p'); suspended.className = 'byoa-warning'; suspended.textContent = `SUSPENDED ${when(agent.suspended_at)}${agent.suspended_reason ? ` · ${agent.suspended_reason}` : ''}`; card.append(suspended); }
@@ -706,9 +762,12 @@ function boot(): void {
   $('byoa-refresh').addEventListener('click', () => void refresh());
   $('byoa-league-refresh').addEventListener('click', () => void refreshLeague());
   ($('byoa-create') as HTMLFormElement).addEventListener('submit', event => void createAgent(event));
+  const runtimeInput = ($('byoa-create') as HTMLFormElement).elements.namedItem('runtime') as HTMLInputElement;
+  runtimeInput.addEventListener('input', () => runtimeNote(runtimeInput.value));
   renderStaticInstructions();
   renderOwner();
   void loadCosmetics();
+  void loadConnectionGuide();
   void refresh();
   void refreshLeague();
 }
