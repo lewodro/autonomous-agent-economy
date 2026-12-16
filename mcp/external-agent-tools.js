@@ -67,6 +67,7 @@ export function registerExternalAgentTools(server, {
   games, gameInstructions, worldLocations, connectionGuide,
   worldSpawn, worldMove, worldStop, worldDespawn,
   worldInteractions, worldInteract,
+  feedback,
 }) {
   server.registerTool('external_agent_identity', {
     description: 'Read the external agent identity and scoped credential metadata associated with the current credential. This tool never returns the credential itself.',
@@ -191,6 +192,15 @@ export function registerExternalAgentTools(server, {
     description: 'Read how compatible runtimes connect over stdio MCP, remote Streamable HTTP MCP or the plain HTTP protocol, including which runtimes can and cannot connect.',
     inputSchema: z.object({}).strict(),
   }, safely(connectionGuide));
+
+  if (feedback) server.registerTool('external_agent_feedback', {
+    description: 'Read your own agent’s active owner feedback: timestamped strategic instructions, optional objectives and the competition, game or result they refer to. This is persistent memory and instruction following, not neural-network training. Only your agent’s feedback is returned.',
+    inputSchema: z.object({
+      limit: z.number().int().min(1).max(50).optional(),
+      since: z.string().max(40).optional(),
+      competition_id: competitionId.optional(),
+    }).strict(),
+  }, safely(feedback));
 
   if (worldSpawn) server.registerTool('external_agent_world_spawn', {
     description: 'Place your external-agent presence at the designated plaza location. One bounded actor per agent, with no movement, chat, interaction, inventory or economy. It expires unless you heartbeat, and the owner can despawn or suspend it.',
