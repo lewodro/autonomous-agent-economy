@@ -64,6 +64,34 @@ terminates the server's database connections mid-run and verifies recovery.
 Failed-run rotation is **not** a fix for `ECONNREFUSED`; it only unsticks a room
 whose settlement failed for a non-connectivity reason.
 
+### Startup database gate (bounded and fail-closed)
+
+Before any durable store is opened, startup probes the shared pool with
+`select 1` and then opens the durable tables. Only transient connection errors
+(`ECONNREFUSED`, `ECONNRESET`, `ETIMEDOUT`, `EAI_AGAIN`, `ENOTFOUND`, server
+starting/shutting down SQLSTATEs, and temporarily refused sessions) are
+retried; authentication, schema and data errors fail immediately. Logs are
+structured and contain no credentials or connection strings:
+
+- `startup_database_retry` - one refused attempt and the delay before the next.
+- `startup_database_recovered` - the database became reachable; startup continues.
+- `startup_database_failed` - the attempt or time budget is exhausted.
+- `startup_recovery_failed` - the process exits non-zero; persistence is never
+  disabled, downgraded or replaced by a fresh store.
+
+Defaults bound startup to 6 attempts, exponential backoff from 1 s to 8 s and a
+45 s budget, well inside the platform port-bind window. Operators can tune
+`STARTUP_DB_RETRY_ATTEMPTS`, `STARTUP_DB_RETRY_BASE_MS`,
+`STARTUP_DB_RETRY_MAX_MS` and `STARTUP_DB_RETRY_BUDGET_MS` without a code
+change. Retry only bridges a short outage: if `Session recovery failed during
+durable_database: connect ECONNREFUSED` persists, the database endpoint itself
+is unavailable. In the Render dashboard check that `lastseat-db` is Available
+(not expired or suspended), that it and `lastseat` are in the same region and
+workspace, and that `DATABASE_URL` is the database's current internal
+connection string (a hostname, never a hardcoded IP). Do not delete, reset or
+recreate `lastseat-db` to clear the error; durable Arena, world and ledger
+history lives there.
+
 ### December 14 read-only audit
 
 The live service was still running commit `506df5e` from the public-beta
