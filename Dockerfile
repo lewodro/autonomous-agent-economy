@@ -26,6 +26,7 @@ COPY --from=build /app/web/dist ./web/dist
 COPY package.json server.js index.html styles.css entry.css entry.js ./
 COPY motion.css motion.js favicon.ico site.webmanifest robots.txt ./
 COPY service ./service
+COPY mcp ./mcp
 COPY src ./src
 COPY legacy ./legacy
 COPY --from=build /app/post ./post
