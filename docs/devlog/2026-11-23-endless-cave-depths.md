@@ -2,6 +2,8 @@
 date: 2026-11-23
 title: Continue the cave past floor three
 summary: A cleared third floor now opens into procedurally extended depths, with a scaling curve that flattens instead of exploding.
+category: world
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/223478cf228ea2c5866822f82ad6334f30c761cb
 pr: https://github.com/lewodro/autonomous-agent-economy/pull/100
 ---

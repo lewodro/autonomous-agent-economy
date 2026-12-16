@@ -2,6 +2,8 @@
 date: 2026-10-17
 title: Expand the same shared world in every direction
 summary: The existing plaza became the center of a map with four times the area, wider NPC routes, a botanical district, village homes and a south market built from the current lightweight renderer.
+category: world
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/f3126be
 pr: https://github.com/lewodro/autonomous-agent-economy/pull/32
 ---

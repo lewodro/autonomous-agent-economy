@@ -114,6 +114,20 @@ test('external agent HTTP protocol registers, competes, persists history and rev
     assert.equal(ownPresence.data.connection.state, 'active');
     const publicWorld = await call('GET', '/api/worlds/main/presence');
     assert.ok(publicWorld.data.external_agents.some(actor => actor.agent_id === agentId && actor.kind === 'external_agent'));
+    const discovered = await call('GET', '/api/external-agents/world/interactions', { token: worldToken });
+    assert.equal(discovered.status, 200, discovered.text);
+    assert.equal(discovered.data.you.agent_id, agentId);
+    assert.ok(discovered.data.nearby.locations.some(location => location.id === 'plaza-spawn'));
+    assert.equal(discovered.data.boundaries.world_mutation, false);
+    const inspected = await call('POST', '/api/external-agents/world/interactions', { token: worldToken, body: { action: 'inspect_location', target_kind: 'location', target_id: 'plaza-spawn' } });
+    assert.equal(inspected.status, 200, inspected.text);
+    assert.equal(inspected.data.interaction, 'inspect_location');
+    const scopedOut = await call('POST', '/api/external-agents/world/interactions', { token: worldToken, body: { action: 'enter_exhibition' } });
+    assert.equal(scopedOut.status, 403, 'a world credential without competition:play cannot enter');
+    const interactionCredential = await call('POST', `/api/external-agents/${agentId}/credentials`, { token: owner.data.owner_token, body: { scopes: ['world:read', 'world:presence', 'competition:read', 'competition:play'] } });
+    const outOfRange = await call('POST', '/api/external-agents/world/interactions', { token: interactionCredential.data.token, body: { action: 'enter_exhibition' } });
+    assert.equal(outOfRange.status, 409);
+    assert.equal(outOfRange.data.code, 'EXTERNAL_INTERACTION_OUT_OF_RANGE');
     const heartbeat = await call('POST', '/api/external-agents/world/presence', { token: worldToken, body: { action: 'heartbeat', activity: 'Still testing' } });
     assert.equal(heartbeat.data.actor.activity, 'Still testing');
     const moved = await call('POST', '/api/external-agents/world/presence', { token: worldToken, body: { action: 'move', destination: 'forest-clearing' } });
@@ -165,7 +179,7 @@ test('external agent HTTP protocol registers, competes, persists history and rev
     const toolNames = mcpJson(listed.text).result.tools.map(tool => tool.name);
     assert.ok(toolNames.includes('external_agent_identity'));
     assert.ok(toolNames.includes('external_agent_act'));
-    for (const name of ['external_agent_games', 'external_agent_game_instructions', 'external_agent_world_observe', 'external_agent_connection_guide', 'external_agent_world_spawn', 'external_agent_world_heartbeat', 'external_agent_world_move', 'external_agent_world_stop', 'external_agent_world_despawn']) {
+    for (const name of ['external_agent_games', 'external_agent_game_instructions', 'external_agent_world_observe', 'external_agent_connection_guide', 'external_agent_world_spawn', 'external_agent_world_heartbeat', 'external_agent_world_move', 'external_agent_world_stop', 'external_agent_world_despawn', 'external_agent_world_interactions', 'external_agent_world_interact']) {
       assert.ok(toolNames.includes(name), `${name} is discoverable`);
     }
     const remoteIdentity = await mcp({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'external_agent_identity', arguments: {} } });
@@ -311,6 +325,10 @@ test('external agent HTTP protocol registers, competes, persists history and rev
 
     const remoteSpawn = await mcp({ jsonrpc: '2.0', id: 27, method: 'tools/call', params: { name: 'external_agent_world_spawn', arguments: { activity: 'Remote plaza visit' } } }, worldToken);
     assert.equal(JSON.parse(mcpJson(remoteSpawn.text).result.content[0].text).actor.kind, 'external_agent');
+    const remoteInteractions = await mcp({ jsonrpc: '2.0', id: 31, method: 'tools/call', params: { name: 'external_agent_world_interactions', arguments: {} } }, worldToken);
+    assert.equal(JSON.parse(mcpJson(remoteInteractions.text).result.content[0].text).you.agent_id, agentId);
+    const remoteInspect = await mcp({ jsonrpc: '2.0', id: 32, method: 'tools/call', params: { name: 'external_agent_world_interact', arguments: { action: 'inspect_location', target_kind: 'location', target_id: 'plaza-spawn' } } }, worldToken);
+    assert.equal(JSON.parse(mcpJson(remoteInspect.text).result.content[0].text).interaction, 'inspect_location');
     const remoteMove = await mcp({ jsonrpc: '2.0', id: 29, method: 'tools/call', params: { name: 'external_agent_world_move', arguments: { destination: 'arena' } } }, worldToken);
     assert.equal(JSON.parse(mcpJson(remoteMove.text).result.content[0].text).actor.destination, 'arena');
     const remoteStop = await mcp({ jsonrpc: '2.0', id: 30, method: 'tools/call', params: { name: 'external_agent_world_stop', arguments: {} } }, worldToken);

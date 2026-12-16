@@ -2,6 +2,8 @@
 date: 2026-11-30
 title: Turn exploration into rewards, equipment and a real Sword Duel
 summary: Discovery groups now pay one-time credits, the Bazaar sells server-authoritative equipment, and equipped gear changes cave combat and a new authoritative Sword Duel.
+category: world
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/a82f5e81477e5082a184b58bd3e547d2ba76b541
 pr: https://github.com/lewodro/autonomous-agent-economy/pull/110
 ---

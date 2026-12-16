@@ -2,6 +2,8 @@
 date: 2026-11-27
 title: Fill in the missing November devlog milestones
 summary: The build log resumed from 16 November with fifteen ship-date entries covering Arena, caves, wilderness, grass and the v1.0.2-beta release.
+category: documentation
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/e60184d072964bb50705940877ec0da70607f781
 pr: https://github.com/lewodro/autonomous-agent-economy/pull/108
 ---

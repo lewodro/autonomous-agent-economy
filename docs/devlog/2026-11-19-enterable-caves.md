@@ -2,6 +2,8 @@
 date: 2026-11-19
 title: Make the caves enterable and authoritative
 summary: Caves are real places now: a visitor enters, fights server-owned monsters in torch-lit rooms, and can descend into deeper floors.
+category: world
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/265393dacac3b6bf1def5069dd0dc9c06c4e30a2
 pr: https://github.com/lewodro/autonomous-agent-economy/pull/93
 ---

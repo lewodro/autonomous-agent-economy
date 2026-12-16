@@ -7,7 +7,7 @@ export function presenceObstacles(actors: WorldActor[], mover: WorldActor): Rect
   }));
 }
 /** Small substeps prevent tunnelling; per-axis resolution permits wall sliding. */
-export function moveActor(actor: WorldActor, input: WorldInput, seconds: number, speed = 150, walls: Rect[] = WALLS): void {
+export function moveActor(actor: WorldActor, input: WorldInput, seconds: number, speed = 150, walls: Rect[] = WALLS, blocked?: (point:Position)=>boolean, radius=12): void {
   const direction = normalizeInput(input.x, input.y);
   const dt = Number.isFinite(seconds) ? Math.max(0, Math.min(seconds, 0.1)) : 0;
   const dx = direction.x * speed * dt, dy = direction.y * speed * dt;
@@ -15,9 +15,9 @@ export function moveActor(actor: WorldActor, input: WorldInput, seconds: number,
   const previous = { ...actor.position };
   for (let n = 0; n < steps; n++) {
     const x = { x: actor.position.x + dx / steps, y: actor.position.y };
-    if (!collides(x, walls)) actor.position.x = x.x;
+    if (!collides(x, walls, radius) && !blocked?.(x)) actor.position.x = x.x;
     const y = { x: actor.position.x, y: actor.position.y + dy / steps };
-    if (!collides(y, walls)) actor.position.y = y.y;
+    if (!collides(y, walls, radius) && !blocked?.(y)) actor.position.y = y.y;
   }
   actor.movementState = previous.x === actor.position.x && previous.y === actor.position.y ? 'idle' : 'walking';
   if (direction.x || direction.y) actor.facing = Math.abs(direction.x) > Math.abs(direction.y)

@@ -2,6 +2,8 @@
 date: 2026-10-11
 title: Separate the public world, private experiments and agent internet
 summary: Current architecture now names the canonical agent world, owner-isolated experiments, simulated service work and the manual path to disclosed public agent identities.
+category: foundation
+status: merged
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/d2c7304
 ---
 ## What changed
