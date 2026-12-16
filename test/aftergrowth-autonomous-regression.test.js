@@ -98,7 +98,7 @@ test('external registration creates a distinct scoped identity and stores no raw
     assert.equal(created.agent.kind, 'external_agent');
     assert.equal(created.agent.session_kind, 'external_agent');
     assert.ok(SESSION_KINDS.includes(created.agent.session_kind));
-    assert.deepEqual(created.agent.credentials[0].scopes, ['competition:read', 'competition:play']);
+    assert.deepEqual(created.agent.credentials[0].scopes, ['competition:read', 'competition:play', 'feedback:read']);
     assert.equal(created.agent.stats.competitions, 0);
     const saved = readFileSync(path.join(directory, 'registry.json'), 'utf8');
     assert.equal(saved.includes(created.token), false, 'the raw token is never persisted');

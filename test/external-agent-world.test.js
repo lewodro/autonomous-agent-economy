@@ -84,8 +84,8 @@ test('the shared contract separates session kinds and grants no authority or inf
   assert.equal(contract.boundaries.world_mutation, false);
   assert.equal(contract.boundaries.hosted_inference, false);
   assert.match(contract.boundaries.inference, /supplies its own inference/);
-  assert.deepEqual(contract.default_scopes, ['competition:read', 'competition:play']);
-  assert.deepEqual([...EXTERNAL_SCOPES], ['competition:read', 'competition:play', 'world:read', 'world:presence', 'world:say']);
+  assert.deepEqual(contract.default_scopes, ['competition:read', 'competition:play', 'feedback:read']);
+  assert.deepEqual([...EXTERNAL_SCOPES], ['competition:read', 'competition:play', 'world:read', 'world:presence', 'world:say', 'feedback:read']);
   assert.equal(contract.presence.enabled, true);
   assert.equal(contract.messaging.persisted, false);
   assert.equal(contract.controls.max_active_agents_per_owner, 1);

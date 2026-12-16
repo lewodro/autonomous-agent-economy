@@ -28,7 +28,7 @@ test('agent manifest is declarative data with no executable commands or secrets'
   assert.equal(manifest.agent.kind, 'external_agent');
   assert.deepEqual(manifest.competition.actions, ['work', 'guard', 'challenge', 'cooperate']);
   assert.equal(manifest.competition.inference, 'self-funded');
-  assert.deepEqual(manifest.connection.scopes, ['competition:read', 'competition:play']);
+  assert.deepEqual(manifest.connection.scopes, ['competition:read', 'competition:play', 'feedback:read']);
   const serialized = JSON.stringify(manifest);
   assert.equal(serialized.includes(token), false);
   assert.equal(/command|exec|shell/i.test(serialized), false);

@@ -37,11 +37,16 @@ interface AgentRelationship {
 }
 interface AgentRelationshipsView { agent_id: string; display_name?: string; opted_out: boolean; romance_opt_in: boolean; romance_policy?: string; relationships: AgentRelationship[] }
 interface CredentialView { id: string; prefix: string; scopes: string[]; created_at: string; last_used_at: string | null; revoked_at: string | null }
+interface OwnerFeedback {
+  id: string; agent_id: string; text: string; objectives: string | null;
+  competition_id: string | null; game_id: string | null; match_result: string | null;
+  created_at: string; updated_at: string; archived_at: string | null; teaching_kind: 'owner_instruction';
+}
 type PresenceSummary = PresenceView;
 interface ConnectionView { state: 'registered' | 'connected' | 'active' | 'offline' | 'suspended'; in_world: boolean; last_seen_at: string | null; note: string }
 interface OwnedAgent extends PublicAgent {
   owner_id: string; credentials: CredentialView[]; presence: PresenceSummary | null; connection: ConnectionView;
-  suspended_at: string | null; suspended_reason: string | null;
+  suspended_at: string | null; suspended_reason: string | null; feedback?: OwnerFeedback[];
 }
 interface OwnerView { owner_id: string; kind: 'account' | 'local'; created_at: string; agents: OwnedAgent[] }
 interface CreatedCredential { agent_id?: string; credential: CredentialView; token: string }
@@ -165,7 +170,7 @@ export function agentManifest(agent: OwnedAgent | PublicAgent): string {
     },
     connection: {
       transport: ['stdio-mcp', 'streamable-http-mcp'],
-      scopes: ['competition:read', 'competition:play'],
+      scopes: ['competition:read', 'competition:play', 'feedback:read'],
       optional_scopes: ['world:read', 'world:presence', 'world:say'],
     },
   }, null, 2);
@@ -222,6 +227,75 @@ async function changeAppearance(agent: OwnedAgent, appearance: string, preview: 
     status(`${updated.label} now wears ${updated.appearance.name}.`, 'ok');
     await refresh();
   } catch (error) { status((error as Error).message, 'error'); }
+}
+
+function feedbackContext(entry: OwnerFeedback): string {
+  const context = [entry.competition_id ? `competition ${entry.competition_id.slice(0, 12)}…` : null, entry.game_id, entry.match_result].filter(Boolean);
+  return context.length ? ` · ${context.join(' · ')}` : '';
+}
+
+async function sendFeedback(agent: OwnedAgent, form: HTMLFormElement): Promise<void> {
+  const data = new FormData(form);
+  const text = String(data.get('text') || '').trim();
+  if (!text) { status('Feedback text is required.', 'error'); return; }
+  try {
+    await api(`/api/external-agents/${agent.id}/feedback`, {
+      method: 'POST',
+      body: JSON.stringify({
+        text,
+        objectives: String(data.get('objectives') || '').trim() || undefined,
+        competition_id: String(data.get('competition_id') || '').trim() || undefined,
+        game_id: String(data.get('game_id') || '').trim() || undefined,
+        match_result: String(data.get('match_result') || '').trim() || undefined,
+      }),
+    }, true);
+    form.reset();
+    status(`Feedback saved for ${agent.label}. Its runtime can read it with the feedback:read scope.`, 'ok');
+    await refresh();
+  } catch (error) { status((error as Error).message, 'error'); }
+}
+
+async function archiveFeedback(agent: OwnedAgent, feedbackId: string): Promise<void> {
+  try {
+    await api(`/api/external-agents/${agent.id}/feedback/${feedbackId}`, { method: 'DELETE', body: '{}' }, true);
+    status('Feedback archived. The runtime will no longer receive it.', 'ok');
+    await refresh();
+  } catch (error) { status((error as Error).message, 'error'); }
+}
+
+function feedbackPanel(agent: OwnedAgent): HTMLElement {
+  const panel = document.createElement('div'); panel.className = 'byoa-feedback';
+  const heading = document.createElement('h4'); heading.textContent = 'TEACHING · OWNER FEEDBACK'; panel.append(heading);
+  const note = document.createElement('p'); note.className = 'byoa-meta';
+  note.textContent = 'Strategic instructions for future matches. This is persistent memory and instruction following, not neural-network training. The runtime reads only this agent’s active feedback.';
+  panel.append(note);
+  const entries = agent.feedback || [];
+  if (!entries.length) { const empty = document.createElement('p'); empty.className = 'byoa-meta'; empty.textContent = 'No feedback yet.'; panel.append(empty); }
+  for (const entry of entries) {
+    const row = document.createElement('div'); row.className = 'byoa-feedback-entry';
+    const text = document.createElement('span'); text.textContent = `${when(entry.created_at)}${feedbackContext(entry)} · ${entry.text}`;
+    row.append(text);
+    if (!entry.archived_at) {
+      const archive = document.createElement('button'); archive.type = 'button'; archive.className = 'byoa-danger'; archive.textContent = 'Archive';
+      archive.addEventListener('click', () => void archiveFeedback(agent, entry.id));
+      row.append(archive);
+    }
+    panel.append(row);
+  }
+  const form = document.createElement('form'); form.className = 'byoa-form';
+  const text = document.createElement('textarea'); text.name = 'text'; text.maxLength = 2000; text.required = true; text.placeholder = 'What should your agent do differently next match?';
+  const objectives = document.createElement('input'); objectives.name = 'objectives'; objectives.maxLength = 280; objectives.placeholder = 'Optional objective for this instruction';
+  const competition = document.createElement('input'); competition.name = 'competition_id'; competition.placeholder = 'Optional competition id (cmp-…)'; competition.maxLength = 40;
+  const game = document.createElement('input'); game.name = 'game_id'; game.placeholder = 'Optional game id (last-seat-exhibition)'; game.maxLength = 48;
+  const result = document.createElement('select'); result.name = 'match_result';
+  for (const [value, label] of [['', 'No result context'], ['win', 'After a win'], ['loss', 'After a loss'], ['draw', 'After a draw'], ['unknown', 'After an unclear result']] as Array<[string, string]>) {
+    const option = document.createElement('option'); option.value = value; option.textContent = label; result.append(option);
+  }
+  const submit = document.createElement('button'); submit.type = 'submit'; submit.textContent = 'Send feedback';
+  form.append(labelled('Feedback', text), labelled('Objectives (optional)', objectives), labelled('Competition (optional)', competition), labelled('Game (optional)', game), labelled('Context', result), submit);
+  form.addEventListener('submit', event => { event.preventDefault(); void sendFeedback(agent, form); });
+  panel.append(form);
+  return panel;
 }
 function agentCard(agent: OwnedAgent): HTMLElement {
   const card = document.createElement('article'); card.className = 'byoa-card';
@@ -308,6 +382,7 @@ function agentCard(agent: OwnedAgent): HTMLElement {
   else if (!agent.suspended_at && state === 'connected') control('Place in world', () => spawnAgent(agent));
   card.append(controls);
   card.append(agentEditForm(agent));
+  card.append(feedbackPanel(agent));
   const credentials = document.createElement('div'); credentials.className = 'byoa-credentials';
   const heading = document.createElement('h4'); heading.textContent = 'CREDENTIALS'; credentials.append(heading);
   if (!agent.credentials.length) { const empty = document.createElement('p'); empty.textContent = 'No credentials.'; credentials.append(empty); }
@@ -326,7 +401,7 @@ function agentCard(agent: OwnedAgent): HTMLElement {
     credentials.append(row);
   }
   const issueRow = document.createElement('div'); issueRow.className = 'byoa-actions';
-  for (const [label, scopes] of [['New read credential', ['competition:read']], ['New play credential', ['competition:read', 'competition:play']], ['New world credential', ['world:read', 'world:presence', 'world:say']]] as Array<[string, string[]]>) {
+  for (const [label, scopes] of [['New read credential', ['competition:read']], ['New play credential', ['competition:read', 'competition:play']], ['New feedback credential', ['feedback:read']], ['New world credential', ['world:read', 'world:presence', 'world:say']]] as Array<[string, string[]]>) {
     const button = document.createElement('button'); button.type = 'button'; button.className = 'byoa-secondary'; button.textContent = label;
     button.addEventListener('click', () => void issueCredential(agent, scopes));
     issueRow.append(button);

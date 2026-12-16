@@ -48,6 +48,7 @@ import { WorldStore } from './service/world-store.js';
 import { DurableStateDatabase } from './service/durable-state.js';
 import { ExternalAgentRegistry } from './service/external-agent-registry.js';
 import { AgentRelationships } from './service/agent-relationships.js';
+import { AgentFeedback } from './service/agent-feedback.js';
 import { ExternalCompetitionService } from './service/external-competitions.js';
 import { ExternalLeagueService } from './service/external-league.js';
 import { externalAgentContract, parseExternalAgentControls } from './service/external-agent-contracts.js';
@@ -179,8 +180,10 @@ const externalAgentStore=new WorldStore({pool:sharedDatabasePool,directory:path.
 const externalCompetitionStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(directory,'external-agents'),databaseUrl:process.env.DATABASE_URL||null,rowId:'external-competitions',fileName:'external-competitions.json'});
 const externalLeagueStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(directory,'external-agents'),databaseUrl:process.env.DATABASE_URL||null,rowId:'external-league',fileName:'external-league.json'});
 const relationshipsStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(directory,'external-agents'),databaseUrl:process.env.DATABASE_URL||null,rowId:'agent-relationships',fileName:'agent-relationships.json'});
+const agentFeedbackStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(directory,'external-agents'),databaseUrl:process.env.DATABASE_URL||null,rowId:'agent-feedback',fileName:'agent-feedback.json'});
 const agentRelationships=new AgentRelationships(relationshipsStore);
 const externalAgents=new ExternalAgentRegistry({store:externalAgentStore,maxActivePerOwner:externalControls.maxActivePerOwner,relationships:agentRelationships});
+const agentFeedback=new AgentFeedback(agentFeedbackStore,{registry:externalAgents});
 const externalAgentWorld=new ExternalAgentPresenceService({registry:externalAgents,controls:externalControls,onError:error=>console.error(JSON.stringify(error))});
 const externalCompetitions=new ExternalCompetitionService({
   registry:externalAgents,store:externalCompetitionStore,core,runtime,createSession,persistReplay:persist,
@@ -200,7 +203,7 @@ const externalInteractions=new ExternalAgentInteractionService({
 });
 const externalAgentMcp=createExternalAgentMcpHandler({
   registry:externalAgents,competitions:externalCompetitions,league:externalLeague,
-  world:externalAgentWorld,interactions:externalInteractions,
+  world:externalAgentWorld,interactions:externalInteractions,feedback:agentFeedback,
   // The world view is constructed after world presence exists; the closure
   // keeps the MCP handler independent of startup ordering.
   worldView:{observe:agent=>externalWorldView.observe(agent)},
@@ -673,7 +676,7 @@ async function handleExternalAgentRoutes(req, res, route) {
     }
     if (route === '/api/external-agents/capabilities') {
       if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
-      return send(200, { ...externalAgentCapabilities(), presence_now: externalAgentWorld.snapshot() });
+      return send(200, { ...externalAgentCapabilities(), teaching: agentFeedback.health(), presence_now: externalAgentWorld.snapshot() });
     }
     if (route === '/api/external-agents/games') {
       if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
@@ -733,6 +736,16 @@ async function handleExternalAgentRoutes(req, res, route) {
       const { agent } = externalAgents.authenticate(authorization);
       return send(200, externalAgents.selfAgent(agent));
     }
+    if (route === '/api/external-agents/feedback') {
+      if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
+      const { agent } = externalAgents.authenticate(authorization, 'feedback:read');
+      const query = new URL(req.url, 'http://local');
+      return send(200, agentFeedback.forRuntime(agent, {
+        limit: query.searchParams.get('limit') || undefined,
+        since: query.searchParams.get('since') || undefined,
+        competition_id: query.searchParams.get('competition_id') || undefined,
+      }));
+    }
     if (route === '/api/external-agents/owned') {
       if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
       const owner = await externalAgents.resolveOwner({ accountKey, authorization });
@@ -742,6 +755,7 @@ async function handleExternalAgentRoutes(req, res, route) {
         agents: view.agents.map(agent => ({
           ...agent, presence: externalPresence.viewFor(agent.id),
           connection: externalAgentConnection(agent, { inWorld: externalPresence.has(agent.id), suspended: Boolean(agent.suspended_at) }),
+          feedback: agentFeedback.list(owner, agent.id, { limit: 5 }),
         })),
       });
     }
@@ -875,6 +889,25 @@ async function handleExternalAgentRoutes(req, res, route) {
       if (agent.owner_id !== owner.id) return send(403, { error: 'Only the owner can change this agent\'s relationships', code: 'EXTERNAL_AGENT_SCOPE_REQUIRED' });
       const data = await body(req, 2048);
       return send(200, await agentRelationships.action(agentId, data.peer_id, data.action, data.value));
+    }
+    const feedbackRoute = route.match(/^\/api\/external-agents\/(ext-[a-f0-9]{12})\/feedback(?:\/(fb-[a-f0-9-]{36}))?$/);
+    if (feedbackRoute) {
+      const [, agentId, feedbackId] = feedbackRoute;
+      const owner = await externalAgents.resolveOwner({ accountKey, authorization });
+      const query = new URL(req.url, 'http://local');
+      if (!feedbackId && req.method === 'GET') {
+        return send(200, {
+          agent_id: agentId,
+          feedback: agentFeedback.list(owner, agentId, {
+            limit: query.searchParams.get('limit') || undefined,
+            since: query.searchParams.get('since') || undefined,
+            includeArchived: query.searchParams.get('archived') === '1',
+          }),
+        });
+      }
+      if (!feedbackId && req.method === 'POST') return send(201, await agentFeedback.add(owner, agentId, await body(req, 8192)));
+      if (feedbackId && req.method === 'DELETE') return send(200, await agentFeedback.archive(owner, agentId, feedbackId));
+      return send(405, { error: 'Method not allowed' });
     }
     const appearanceRoute = route.match(/^\/api\/external-agents\/(ext-[a-f0-9]{12})\/appearance$/);
     if (appearanceRoute) {
@@ -2264,6 +2297,8 @@ try{
   await externalAgents.restore();
   await relationshipsStore.open();
   await agentRelationships.restore();
+  await agentFeedbackStore.open();
+  await agentFeedback.restore();
   await externalCompetitions.restore();
   await externalLeague.restore();
   externalLeague.start();

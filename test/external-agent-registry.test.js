@@ -32,7 +32,7 @@ test('owner bootstrap creates a scoped external identity without storing raw cre
     assert.equal(created.agent.kind, 'external_agent');
     assert.equal(created.agent.owner_id, owner.owner_id);
     assert.equal(created.agent.credentials.length, 1);
-    assert.deepEqual(created.agent.credentials[0].scopes, ['competition:read', 'competition:play']);
+    assert.deepEqual(created.agent.credentials[0].scopes, ['competition:read', 'competition:play', 'feedback:read']);
 
     const authenticated = registry.authenticate(`Bearer ${created.token}`, 'competition:play');
     assert.equal(authenticated.agent.id, created.agent.id);
