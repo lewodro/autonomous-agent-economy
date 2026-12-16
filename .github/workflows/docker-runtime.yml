@@ -1,0 +1,76 @@
+name: Production Docker runtime
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - package*.json
+      - server.js
+      - service/**
+      - mcp/**
+      - .github/workflows/docker-runtime.yml
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: local-ci-only
+          POSTGRES_DB: lastseat_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready --health-interval 5s
+          --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build actual release image
+        run: docker build -t lastseat-ci .
+      - name: Start production entrypoint with bounded memory
+        run: |
+          docker run -d --name lastseat-ci --network host --memory 512m \
+            -e NODE_ENV=production -e PORT=3100 \
+            -e PUBLIC_ORIGIN=https://lastseat.ing \
+            -e HOST_SESSION_SECRET=isolated-docker-ci-session-secret-only \
+            -e DATABASE_URL=postgresql://postgres:local-ci-only@127.0.0.1:5432/lastseat_ci \
+            -e DATABASE_POOL_MAX=8 -e RENDER_GIT_COMMIT="$GITHUB_SHA" \
+            -e MARKET_MODELS_ENABLED=0 -e MARKET_RESEARCH_AUTO_MS=0 \
+            -e MARKET_QUOTE_REFRESH_MS=0 -e WORLD_INFERENCE_CREDITS_ENABLED=0 \
+            -e WORLD_SOL_PAYOUTS_ENABLED=0 -e ENABLE_PUBLIC_MODEL_INFERENCE=false \
+            -e EXTERNAL_AGENTS_WORLD_ENABLED=false -e EXTERNAL_AGENTS_MESSAGING_ENABLED=false \
+            lastseat-ci
+      - name: Verify real image readiness and runtime resources
+        run: |
+          for attempt in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:3100/api/health -o /tmp/health.json; then break; fi
+            test "$(docker inspect -f '{{.State.Running}}' lastseat-ci)" = true
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:3100/api/status -o /tmp/status.json
+          curl -fsS http://127.0.0.1:3100/api/external-agents/capabilities -o /tmp/capabilities.json
+          node - <<'JS'
+          const fs = require('node:fs');
+          const assert = require('node:assert/strict');
+          const health = JSON.parse(fs.readFileSync('/tmp/health.json'));
+          const status = JSON.parse(fs.readFileSync('/tmp/status.json'));
+          assert.equal(health.production_storage.mode, 'postgres');
+          assert.equal(health.arena.status, 'ok');
+          assert.equal(status.startup_phase, 'ready');
+          assert.equal(status.commit, process.env.GITHUB_SHA);
+          assert.equal(status.database.pool.max, 8);
+          JS
+          docker exec lastseat-ci sh -c 'test -r /app/mcp/external-agent-tools.js && test -x /app/rust/target/debug/table-core && test -x /app/rust/target/debug/wallet-demo && test -d /app/web/dist && test -d /app/assets/aftergrowth'
+          docker stats --no-stream lastseat-ci
+          docker stop --time 30 lastseat-ci
+          test "$(docker inspect -f '{{.State.ExitCode}}' lastseat-ci)" = 0
+          test "$(docker inspect -f '{{.State.OOMKilled}}' lastseat-ci)" = false
+      - name: Container diagnostics
+        if: always()
+        run: docker logs lastseat-ci 2>&1 || true
