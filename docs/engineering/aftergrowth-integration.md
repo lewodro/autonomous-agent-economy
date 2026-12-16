@@ -12,9 +12,11 @@ remain in the merge ancestry. The ninth commit adds the
 ## Local play
 
 Follow the [local installation](../../README.md#run-it-locally), then open
-`/world?view=city`. During review Canvas remains the default and can be selected
-with `/world?view=map`. Promotion of city to default requires integrated
-acceptance and independent review. The contributor README images show the
+`/world?view=city`. First person is the primary experience when WebGL 2 is
+available; `/world?view=map` selects the legacy overhead Canvas map, which is
+also the accessibility fallback. Browsers without WebGL 2, with a severe
+performance caveat, or where city construction fails fall back automatically.
+Broader physical-device performance acceptance remains open. The contributor README images show the
 original local city, not a production deployment.
 
 WASD moves relative to the camera. Drag to look, double-click for pointer lock,
