@@ -14,7 +14,7 @@ export const EXTERNAL_MCP_MAX_BODY = 64 * 1024;
  * agent. No host cookie, owner credential, wallet or world controller is
  * reachable from this surface.
  */
-export function createExternalAgentMcpHandler({ registry, competitions, league = null, worldSnapshot = null, worldView = null, world = null, presence = null, interactions = null, feedback = null, capabilities = null, onError = () => {} }) {
+export function createExternalAgentMcpHandler({ registry, competitions, league = null, worldSnapshot = null, worldView = null, world = null, presence = null, interactions = null, feedback = null, table = null, capabilities = null, onError = () => {} }) {
   return createMcpHandler(context => {
     const auth = context.authInfo;
     const agentId = auth?.extra?.agent_id;
@@ -62,6 +62,12 @@ export function createExternalAgentMcpHandler({ registry, competitions, league =
       connectionGuide: async () => CONNECTION_GUIDE,
       ...(feedback ? {
         feedback: async input => { requireScope('feedback:read'); return feedback.forRuntime(agent, input); },
+      } : {}),
+      ...(table ? {
+        tableGames: async () => { requireScope('competition:read'); return table.capabilities(); },
+        tableEnter: async input => { requireScope('competition:play'); return table.enter(agent, input); },
+        tableObserve: async ({ table_id }) => { requireScope('competition:read'); return table.observe(agent, table_id); },
+        tableAct: async ({ table_id, ...input }) => { requireScope('competition:play'); return table.act(agent, table_id, input); },
       } : {}),
       ...(interactions ? {
         worldInteractions: async () => { requireScope('world:read', 'world:presence'); return interactions.discover(agent); },

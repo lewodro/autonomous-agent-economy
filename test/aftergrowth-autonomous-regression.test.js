@@ -181,7 +181,7 @@ test('local and remote MCP share one autonomous tool surface', () => {
 test('game instructions are complete for the supported game and honest for the rest', () => {
   const catalogue = publicGameCatalogue();
   const supported = catalogue.games.filter(game => game.support === SUPPORT_LEVELS.SUPPORTED);
-  assert.deepEqual(supported.map(game => game.id), ['last-seat-exhibition']);
+  assert.deepEqual(supported.map(game => game.id), ['last-seat-exhibition', 'external-rps-exhibition', 'external-tictactoe-exhibition']);
   const instructions = gameInstructions('last-seat-exhibition');
   assert.equal(instructions.instructions_available, true);
   assert.deepEqual(instructions.instructions.legal_actions.map(action => action.action).sort(), ['challenge', 'cooperate', 'guard', 'work']);
