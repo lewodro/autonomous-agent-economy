@@ -58,7 +58,9 @@ async function browser(name,width=Number(process.env.AFTERGROWTH_TEST_WIDTH||128
  return c;
 }
 async function ready(c,base,quality='low'){
- await c.send('Page.navigate',{url:base+'/world?view=city&diagnostics=1&quality='+quality});
+ // No view parameter: first person must be the default primary experience.
+ await c.send('Page.navigate',{url:base+'/world?diagnostics=1&quality='+quality});
+ await until(()=>c.eval("window.__lastSeatGraphics?.view==='city'"),'first person is the default');
  await until(async()=>{const play=await c.eval("document.getElementById('city-play')&&!document.getElementById('city-play').hidden");if(play)await c.eval("document.getElementById('city-play').click()");const snap=await c.snapshot();return snap?.ready;},'city renderer');
  await c.eval("document.getElementById('skip-sip').click();document.getElementById('world-canvas').focus()");
  await until(()=>c.eval("document.getElementById('connection')?.textContent.includes('ONLINE')"),'real presence');

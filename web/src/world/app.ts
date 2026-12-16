@@ -77,11 +77,13 @@ const url=new URL(location.href);
 const localCity=['127.0.0.1','localhost','[::1]'].includes(url.hostname);
 const restartCafe=localCity&&url.searchParams.get('spawn')==='cafe';
 const viewParam=restartCafe?'city':url.searchParams.get('view');
-let preferMap=true;
+// First person is the primary experience. The overhead Canvas map is the
+// explicit legacy/accessibility choice and the automatic fallback below.
+let preferMap=false;
 try{
   if(viewParam==='map'||viewParam==='city')sessionStorage.setItem('world-view',viewParam);
-  preferMap=sessionStorage.getItem('world-view')!=='city';
-}catch{preferMap=viewParam!=='city';}
+  preferMap=sessionStorage.getItem('world-view')==='map';
+}catch{preferMap=viewParam==='map';}
 let city:import('./aftergrowth/index.js').CityView|undefined;
 // Software WebGL can take seconds per frame, starving input and live
 // presence updates. Let the browser select the overhead fallback before
@@ -105,7 +107,7 @@ if(!preferMap&&location.pathname!=='/labs/world'&&canvas.getContext('webgl2',{
     if(!fresh&&!returningFromVenue)settings.position=loadSettings(city.safe).position;
     settings.position=city.safe(settings.position);
     const toggle=$<HTMLAnchorElement>('switch-view');
-    toggle.href='/world?view=map';toggle.textContent='Overhead view';
+    toggle.href='/world?view=map';toggle.textContent='Overhead map (legacy)';
     document.body.classList.add('first-person');
   }catch(error){
     $('city-boot').hidden=true;
@@ -120,7 +122,7 @@ const renderer=city??new CanvasWorldRenderer(canvas),keyboard=new KeyboardInput(
 const minimap=new WorldMinimap($<HTMLCanvasElement>('minimap-canvas'),$<HTMLButtonElement>('minimap-toggle'),$('minimap-body'),$('minimap-region'),$<HTMLButtonElement>('minimap-journal'));
 if(!city&&location.pathname!=='/labs/world'){
   const back=document.createElement('a');
-  back.href='/world?view=city';back.textContent='First person';
+  back.href='/world?view=city';back.textContent='First person (3D)';
   document.querySelector('.world-header nav')?.prepend(back);
 }
 if(city&&matchMedia('(max-width: 800px)').matches)minimap.setCollapsed(true,true);
