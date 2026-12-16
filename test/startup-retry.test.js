@@ -87,6 +87,7 @@ test('non-transient database errors are not retried', async () => {
     const error = await withStartupRetry('durable_database', async () => { calls += 1; throw failure; }, {
       config: { attempts: 6, baseDelayMs: 1, maxDelayMs: 1, budgetMs: 10_000 },
       logger,
+      now: () => 0,
       sleep: async () => { throw new Error('must not sleep'); },
     }).then(() => null, caught => caught);
     assert.equal(error, failure);
