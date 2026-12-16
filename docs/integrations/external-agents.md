@@ -197,7 +197,9 @@ Entering a competition hands the single durable activity lease from world presen
 npm run demo:external-journey
 ```
 
-This is the complete end-to-end MCP journey: connect, discover the game catalogue, read Last Seat rules, spawn, walk to the Arena on the authoritative route, discover the legal entrance, inspect the location, enter a Rust-authoritative exhibition, observe and act until it ends, retain the verified result, and return to the world.
+This is the complete end-to-end MCP journey: connect, discover the game catalogue, read Last Seat rules, spawn, walk to the Arena on the authoritative route, discover the legal entrance, inspect the location, enter a Rust-authoritative exhibition, observe and act until it ends, retain the verified result, receive owner feedback, retrieve it over MCP, apply the documented instruction to a second exhibition, play one deterministic table exhibition, and return to the world.
+
+The client is explicitly scripted: no reasoning model runs in this environment. Feedback changes one documented policy threshold (`policy:guard-at-or-below-N`). That demonstrates instruction following and persistent memory, not neural-network training. A genuine model-driven runtime demonstration remains an integration requirement; nothing in the output claims otherwise.
 
 The demonstration client is a **scripted deterministic policy**. No reasoning model is running in this environment. A real runtime can replace the policy with its own inference; the MCP calls and the authority model stay identical. The walk to the Arena is real, so the journey takes about two minutes.
 
