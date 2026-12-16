@@ -1,6 +1,7 @@
 import { buildReturnLocation, loadReturnLocation, safeReturnPosition, saveReturnLocation, RETURN_REGION, RETURN_RETRIGGER_SUPPRESS_MS } from './return-location.js';
 import { KeyboardInput, TouchJoystickInput } from './input.js';
 import { CanvasWorldRenderer } from './renderer.js';
+import { preferredWorldView } from './view-selection.js';
 import { moveActor, moveToward, followCamera } from './movement.js';
 import { EXPLORATION_PROBES, EXPLORATION_SITES, MAP, LANDMARKS, PLAZA_TOUR, QUEST_GIVER, WALLS, WORLD_BOUNDS, safePosition, CAMP_SITES } from './map.js';
 import { COLOSSEUM, insideColosseum } from './colosseum.js';
@@ -78,19 +79,25 @@ const localCity=['127.0.0.1','localhost','[::1]'].includes(url.hostname);
 const restartCafe=localCity&&url.searchParams.get('spawn')==='cafe';
 const viewParam=restartCafe?'city':url.searchParams.get('view');
 // First person is the primary experience. The overhead Canvas map is the
-// explicit legacy/accessibility choice and the automatic fallback below.
-let preferMap=false;
+// explicit legacy/accessibility choice and the automatic fallback.
+let storedView:string|null=null;
 try{
   if(viewParam==='map'||viewParam==='city')sessionStorage.setItem('world-view',viewParam);
-  preferMap=sessionStorage.getItem('world-view')==='map';
-}catch{preferMap=viewParam==='map';}
+  storedView=sessionStorage.getItem('world-view');
+}catch{storedView=null;}
 let city:import('./aftergrowth/index.js').CityView|undefined;
 // Software WebGL can take seconds per frame, starving input and live
-// presence updates. Let the browser select the overhead fallback before
-// downloading the 3D bundle. The explicit city link allows trying it anyway.
-if(!preferMap&&location.pathname!=='/labs/world'&&canvas.getContext('webgl2',{
-  antialias:true,powerPreference:'high-performance',failIfMajorPerformanceCaveat:viewParam!=='city'
-})){
+// presence updates. Probe strictly first so a caveated browser gets the
+// overhead fallback before downloading the 3D bundle. An explicit city link
+// may relax the caveat and try anyway.
+const mayShowCity=location.pathname!=='/labs/world'&&viewParam!=='map'&&(viewParam==='city'||storedView!=='map');
+let strictContext:WebGL2RenderingContext|null=null,cityContext:WebGL2RenderingContext|null=null;
+if(mayShowCity){
+  strictContext=canvas.getContext('webgl2',{antialias:true,powerPreference:'high-performance',failIfMajorPerformanceCaveat:true});
+  cityContext=strictContext;
+  if(!cityContext&&viewParam==='city')cityContext=canvas.getContext('webgl2',{antialias:true,powerPreference:'high-performance',failIfMajorPerformanceCaveat:false});
+}
+if(preferredWorldView({requested:viewParam,stored:storedView,strictWebgl:strictContext!==null,relaxedWebgl:cityContext!==null})==='city'&&cityContext){
   try{
     $('city-boot').hidden=false;
     const {CityView,CAFE}=await import('./aftergrowth/index.js');
