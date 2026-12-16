@@ -369,7 +369,7 @@ export class ExternalAgentPresenceService {
         this.emit('ExternalAgentMoved', { agent: this.#public(actor) });
       }
     }
-    if (now - this.lastSweepAt >= this.sweepMs) this.expire();
+    if (now - this.lastSweepAt >= this.sweepMs) this.#expire();
   }
 
   despawn(agentId, { reason = 'requested' } = {}) {
