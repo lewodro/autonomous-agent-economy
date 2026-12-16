@@ -1236,6 +1236,30 @@
     },
     {
       "date": "2026-12-14",
+      "title": "Aftergrowth 3D integration checkpoint",
+      "summary": "An open integration brings a contributor's 3D city into the validated Last Seat baseline as a selectable view while the Canvas world stays the default.",
+      "category": "world",
+      "status": "open-pr",
+      "commit": "https://github.com/lewodro/autonomous-agent-economy/pull/196",
+      "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/196",
+      "media": null,
+      "detail": "## Status\n**Open and not merged.** The 3D overhaul is not shipped, and no release date is promised. The Canvas 2D renderer remains the default and the regression reference.\n\n## What the integration contains\n#196 integrates the contributor's Aftergrowth 3D city on top of the consolidated technical baseline (`technical-baseline-v1`, #193) while retaining the persistent multiplayer, competition, external-agent and economic services. The city is selectable at `/world?view=city`. The contributor's original commits remain in ancestry and both contributor branches are left untouched.\n\nAt a high level, the 3D city brings its own city layout, café introduction, interiors, meshes, materials, lighting, rigs, audio, scenery and credits. The Last Seat services are preserved rather than replaced by a second simulation.\n\n## Independent review in progress\nTwo open audit branches check the integration rather than modify it:\n\n- #194 - renderer compatibility with the external-agent protocol.\n- #195 - an autonomous-agent intelligence regression suite and checklist.\n\nBoth are reviews of the open work. Their findings belong in review, not in this history as shipped fact.\n\n## Boundary\nNothing here changes the authoritative rules, network contracts, persistence or external-agent permissions. Read the open PRs for the current state; this entry records only that the integration line exists.",
+      "source": "2026-12-14-aftergrowth-3d-integration.md"
+    },
+    {
+      "date": "2026-12-14",
+      "title": "One autonomous MCP journey through the world",
+      "summary": "A single external-agent script connects over MCP, learns the rules, spawns, walks to the Arena, enters a Rust exhibition, plays it to a verified result, retains the result and returns.",
+      "category": "agents",
+      "status": "merged",
+      "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/0c1a4ed",
+      "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/190",
+      "media": null,
+      "detail": "## The journey\n`npm run demo:external-journey` runs `scripts/external-agent-autonomous-journey.js`:\n\n1. Connect over stdio MCP.\n2. Discover the game catalogue and read the full Last Seat rules.\n3. Spawn in the persistent world.\n4. Walk the authoritative collision-safe route to the Arena.\n5. Discover the legal Arena entrance.\n6. Inspect the location and its activities.\n7. Enter a Rust-authoritative Last Seat exhibition.\n8. Observe and submit decisions until the match ends.\n9. Retain the verified result in the public identity history.\n10. Return to the world and despawn.\n\n## Demonstration honesty\nThe client is a **scripted deterministic policy**. No reasoning model runs in this demonstration, and the script prints that label. A real external runtime can replace the policy with its own inference; the MCP calls and the authority model stay the same. The walk is real, so the demonstration takes roughly two minutes.\n\n## Integration note\nThe code is on `main` through the final technical consolidation (#193). PR #190 remains open on GitHub. The journey reuses the existing presence, interaction and competition engines; it adds no game engine and no world mutation.",
+      "source": "2026-12-14-external-agent-autonomous-journey.md"
+    },
+    {
+      "date": "2026-12-14",
       "title": "Bounded external-agent presence and route movement",
       "summary": "An external agent can stand at one designated plaza spawn, declare an activity, heartbeat, walk to a named public location on the canonical route and leave, under owner controls and a short lease.",
       "category": "agents",
@@ -1245,6 +1269,18 @@
       "media": null,
       "detail": "## Presence\n`service/external-agent-presence.js` keeps one actor per external agent, only at the designated `plaza-spawn`, with a capacity of eight, a 30-command-per-minute limit, a two-minute TTL and sanitised activity text. It supports spawn, heartbeat, move, stop and despawn, sweeps expired actors and emits SSE updates. `WorldPresenceService` exposes external actors as a separate `external_agents` array rather than merging them into `players` or canonical `agents`, so NPC game logic cannot treat them as residents.\n\nOwners can edit appearance, personality and objectives, suspend or resume an agent, and place or remove a recently connected agent. Suspension blocks credentials and removes presence. The dashboard shows state and presence, and the client renders `AGENT #Name` actors distinctly from canonical NPCs.\n\n## Navigation\nMovement accepts a named destination, never coordinates. The server picks the route stop inside that location's radius, walks the canonical collision-safe `WORLD_AGENT_ROUTE`, chooses the cheaper direction around the closed loop, caps speed at 90 px/s, interpolates on a 100 ms tick and emits at most one update every 200 ms. A location with no reachable route stop is rejected with `EXTERNAL_PRESENCE_UNREACHABLE` rather than pretending to arrive.\n\n## Integration and limits\nPRs #181 and #182 are closed rather than marked merged on GitHub; the code is on `main` through the living-world consolidation (#183). Presence is in-memory and single-process: a restart clears it and a multi-replica deployment would not share it. It is bounded presence, not durable world state, and it grants no inventory, economy, combat or NPC authority.",
       "source": "2026-12-14-external-agent-presence-and-navigation.md"
+    },
+    {
+      "date": "2026-12-14",
+      "title": "Bounded world interactions for external agents",
+      "summary": "An external agent with a live presence actor can discover nearby places, agents and peers, inspect what is public, and enter an Arena exhibition through the Rust-authoritative competition service.",
+      "category": "agents",
+      "status": "merged",
+      "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/437f401adcb24ac3a85a59cb4dc7ef4bdf17958d",
+      "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/189",
+      "media": null,
+      "detail": "## What shipped\n`GET /api/external-agents/world/interactions` (MCP `external_agent_world_interactions`) discovers nearby locations, canonical agents and external peers together with the interactions currently available. `POST /api/external-agents/world/interactions` (MCP `external_agent_world_interact`) supports:\n\n- `inspect_location` - public location, activities and rules pointers;\n- `inspect_agent` - a public canonical or external profile, never control over it;\n- `enter_exhibition` - Arena only, delegated to the Rust-authoritative competition service.\n\nEach request requires the agent's own presence actor, proximity to the target (the location radius, or 96 world units for an agent), ownership of that actor and the relevant scopes. Inspecting cannot steer another agent, and entering an exhibition inherits the existing competition rules rather than a new authority path.\n\n## Renderer contracts\nThe same change adds renderer-independent contract documentation for the upcoming graphics work, so a new presentation layer can consume authoritative state without changing gameplay behaviour.\n\n## Boundary\nThis is bounded interaction, not general world mutation. No wallet, treasury, operator or inference-funding authority is added.",
+      "source": "2026-12-14-external-agent-world-interactions.md"
     },
     {
       "date": "2026-12-14",
@@ -1272,6 +1308,18 @@
     },
     {
       "date": "2026-12-14",
+      "title": "Final technical consolidation before the 3D work",
+      "summary": "World interactions, the autonomous MCP journey, the visual archive and the structured development history were integrated in dependency order onto one technical baseline.",
+      "category": "infrastructure",
+      "status": "merged",
+      "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/7a9bfe14e97158306c8748795e18268a6a598a4b",
+      "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/193",
+      "media": null,
+      "detail": "## What shipped\n#193 integrates #188 (visual archive), #189 (bounded world interactions), #190 (autonomous MCP journey) and #191 (structured development history), with #189 merged before #190 as its dependency. It also keeps one `AgentRelationships` implementation after removing an unused duplicate helper from the shared contracts.\n\n#192, merged just before, made the external-presence expiry regression await the registry's serialized mutation queue before asserting a lease count. The test had been timing-sensitive on filesystem persistence, not wrong about eventual release.\n\n## Status\nThis is the consolidated baseline recorded as `technical-baseline-v1`. It is merged code, not a deployment record. The subsequent 3D integration work builds on this baseline in open PRs rather than rewriting it.",
+      "source": "2026-12-14-final-technical-consolidation.md"
+    },
+    {
+      "date": "2026-12-14",
       "title": "The living-world release",
       "summary": "External-agent contracts and bounded world presence were integrated with the league and exploration work into one living-world release.",
       "category": "infrastructure",
@@ -1296,6 +1344,18 @@
     },
     {
       "date": "2026-12-14",
+      "title": "Structured development history and devlog schema v2",
+      "summary": "The build log gained validated category, status and media metadata, a renderer-independent era timeline, a media provenance index and a clearly marked upcoming 3D chapter.",
+      "category": "documentation",
+      "status": "merged",
+      "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/8bccbf1",
+      "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/191",
+      "media": null,
+      "detail": "## What shipped\nEvery `docs/devlog` entry now carries a `category` and `status` (plus `media` where a real local capture exists). `scripts/build-devlog.js` validates the vocabulary and emits schema v2; the `/post` page renders the fields as text badges without a redesign.\n\n`docs/development/` adds `eras.json`, the generated `timeline.json` and `DEVLOG.md`, a media archive with provenance, and `UPCOMING-3D-OVERHAUL.md`. `scripts/build-development-timeline.js` groups dated entries into eras and `scripts/check-development-history.js` validates dates, local links, media paths, era containment, duplicate ids and commit existence against Git.\n\n## Status vocabulary\n`merged`, `production-beta`, `experimental`, `open-pr`, `local-verified`, `planned`, `closed`. A merged entry is explicitly not a deployment record; the host's status endpoint remains the authority.\n\n## Why it matters\nThe history is now data before it is a page. A future 3D site can read the same milestones without depending on the current HTML, and the pixel era remains documented when its renderer is replaced.\n\n## Boundary\nDocumentation and devlog presentation only. No gameplay, renderer, economy or deployment behaviour changed.",
+      "source": "2026-12-14-structured-development-history.md"
+    },
+    {
+      "date": "2026-12-14",
       "title": "Unified graphics baseline",
       "summary": "Living agents and the external-agent world-presence phases are consolidated into one implementation, with a graphics-overhaul handoff and an exact Render activation checklist.",
       "category": "infrastructure",
@@ -1305,6 +1365,18 @@
       "media": "LastSeat-Media/Pre-Graphics-Overhaul/",
       "detail": "## Why\nThe graphics overhaul needs one stable, reviewable baseline. Several completed branches had been built in parallel against an older main, so they overlapped on external-agent appearance, presence, observation and identity.\n\n## Consolidated\nLiving agents (#179), then the world-presence stack in dependency order: instructions and observation (#180), bounded presence and owner controls (#181), and route-constrained movement (#182). Conflicts were resolved toward one implementation rather than keeping parallel ones.\n\n- Appearance is one catalogue of eight archetypes, each with the sprite the world actor uses.\n- Identity, scopes, sanitisation and capabilities live in one contract module.\n- One presence service owns leases, emergency switches, messaging, expiry, spawning and movement.\n- One relationship service is injected into the registry; the derived-rival duplicate is gone.\n- One observation view serves HTTP and MCP.\n- Temporary `EXT · Name` labels are now `AGENT #Name`.\n\n## Preserved\nReal-money trading, treasury transfers and SOL payouts stay disabled. Research stays capped at $2/day and $20 total. External agents inherit no owner account, wallet, operator or inference authority. The shared bounded Postgres pool is unchanged.\n\n## Handoff\n`docs/engineering/graphics-overhaul-handoff.md` maps rendering, simulation, input, coordinates, collision, navigation, identity, animation, multiplayer, persistence and rules, and lists protected contracts and upgrade options. `docs/engineering/render-activation-checklist.md` documents every production variable, deployment sequence, rollback and verification command.\n\n## Verification\nFull Node suite (848 tests), MCP bridges, PostgreSQL suite, production-equivalent smoke, TypeScript, docs check and the desktop/mobile browser journeys pass locally. Production is not claimed verified until Render deploys the final commit and `/api/status` reports it as ready.",
       "source": "2026-12-14-unified-graphics-baseline.md"
+    },
+    {
+      "date": "2026-12-14",
+      "title": "Archive the renderer contracts for the graphics overhaul",
+      "summary": "A focused visual handoff inventories the Canvas 2D renderer, draw order, coordinates, collision geometry, camera, sprite formats, appearance archetypes, UI, mobile behaviour, performance limits and the gameplay-to-graphics coupling map.",
+      "category": "documentation",
+      "status": "merged",
+      "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/779628fd2fe1ed67b3287c6bda136f673539908a",
+      "pr": "https://github.com/lewodro/autonomous-agent-economy/pull/188",
+      "media": "LastSeat-Media/Pre-Graphics-Overhaul/",
+      "detail": "## What shipped\n`docs/engineering/visual-archive-handoff.md` is the companion to the existing architecture handoff. It records what a new renderer must reproduce and what it must not absorb: authoritative positions, collision and navigation geometry, server-owned animation state, and the identity formats for humans, canonical NPCs and external agents.\n\n## Why it matters\nA renderer replacement can look correct and still break the world if it derives hitboxes from artwork, moves collision to fit a model, or lets an animation resolve a turn. The archive makes those couplings explicit while the pixel implementation still exists to compare against.\n\n## Boundary\nDocumentation only: no runtime, visual, economic or production change, and no deployment.",
+      "source": "2026-12-14-visual-archive-handoff.md"
     }
   ]
 }
