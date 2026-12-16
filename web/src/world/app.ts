@@ -1,6 +1,7 @@
 import { buildReturnLocation, loadReturnLocation, safeReturnPosition, saveReturnLocation, RETURN_REGION, RETURN_RETRIGGER_SUPPRESS_MS } from './return-location.js';
 import { KeyboardInput, TouchJoystickInput } from './input.js';
 import { CanvasWorldRenderer } from './renderer.js';
+import { preferredWorldView } from './view-selection.js';
 import { moveActor, moveToward, followCamera } from './movement.js';
 import { EXPLORATION_PROBES, EXPLORATION_SITES, MAP, LANDMARKS, PLAZA_TOUR, QUEST_GIVER, WALLS, WORLD_BOUNDS, safePosition, CAMP_SITES } from './map.js';
 import { COLOSSEUM, insideColosseum } from './colosseum.js';
@@ -77,18 +78,26 @@ const url=new URL(location.href);
 const localCity=['127.0.0.1','localhost','[::1]'].includes(url.hostname);
 const restartCafe=localCity&&url.searchParams.get('spawn')==='cafe';
 const viewParam=restartCafe?'city':url.searchParams.get('view');
-let preferMap=true;
+// First person is the primary experience. The overhead Canvas map is the
+// explicit legacy/accessibility choice and the automatic fallback.
+let storedView:string|null=null;
 try{
   if(viewParam==='map'||viewParam==='city')sessionStorage.setItem('world-view',viewParam);
-  preferMap=sessionStorage.getItem('world-view')!=='city';
-}catch{preferMap=viewParam!=='city';}
+  storedView=sessionStorage.getItem('world-view');
+}catch{storedView=null;}
 let city:import('./aftergrowth/index.js').CityView|undefined;
 // Software WebGL can take seconds per frame, starving input and live
-// presence updates. Let the browser select the overhead fallback before
-// downloading the 3D bundle. The explicit city link allows trying it anyway.
-if(!preferMap&&location.pathname!=='/labs/world'&&canvas.getContext('webgl2',{
-  antialias:true,powerPreference:'high-performance',failIfMajorPerformanceCaveat:viewParam!=='city'
-})){
+// presence updates. Probe strictly first so a caveated browser gets the
+// overhead fallback before downloading the 3D bundle. An explicit city link
+// may relax the caveat and try anyway.
+const mayShowCity=location.pathname!=='/labs/world'&&viewParam!=='map'&&(viewParam==='city'||storedView!=='map');
+let strictContext:WebGL2RenderingContext|null=null,cityContext:WebGL2RenderingContext|null=null;
+if(mayShowCity){
+  strictContext=canvas.getContext('webgl2',{antialias:true,powerPreference:'high-performance',failIfMajorPerformanceCaveat:true});
+  cityContext=strictContext;
+  if(!cityContext&&viewParam==='city')cityContext=canvas.getContext('webgl2',{antialias:true,powerPreference:'high-performance',failIfMajorPerformanceCaveat:false});
+}
+if(preferredWorldView({requested:viewParam,stored:storedView,strictWebgl:strictContext!==null,relaxedWebgl:cityContext!==null})==='city'&&cityContext){
   try{
     $('city-boot').hidden=false;
     const {CityView,CAFE}=await import('./aftergrowth/index.js');
@@ -105,7 +114,7 @@ if(!preferMap&&location.pathname!=='/labs/world'&&canvas.getContext('webgl2',{
     if(!fresh&&!returningFromVenue)settings.position=loadSettings(city.safe).position;
     settings.position=city.safe(settings.position);
     const toggle=$<HTMLAnchorElement>('switch-view');
-    toggle.href='/world?view=map';toggle.textContent='Overhead view';
+    toggle.href='/world?view=map';toggle.textContent='Overhead map (legacy)';
     document.body.classList.add('first-person');
   }catch(error){
     $('city-boot').hidden=true;
@@ -120,7 +129,7 @@ const renderer=city??new CanvasWorldRenderer(canvas),keyboard=new KeyboardInput(
 const minimap=new WorldMinimap($<HTMLCanvasElement>('minimap-canvas'),$<HTMLButtonElement>('minimap-toggle'),$('minimap-body'),$('minimap-region'),$<HTMLButtonElement>('minimap-journal'));
 if(!city&&location.pathname!=='/labs/world'){
   const back=document.createElement('a');
-  back.href='/world?view=city';back.textContent='First person';
+  back.href='/world?view=city';back.textContent='First person (3D)';
   document.querySelector('.world-header nav')?.prepend(back);
 }
 if(city&&matchMedia('(max-width: 800px)').matches)minimap.setCollapsed(true,true);
