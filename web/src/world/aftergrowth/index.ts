@@ -18,6 +18,7 @@ import { createHarvest } from './harvest.js';
 import { worldToScene } from '../scene-projection.js';
 import { CAFE, BODY_RADIUS, CITY_WALLS, Locomotion, followPatrol, safeCityPosition, relativeInput } from './navigation.js';
 import { HeldItem } from './items.js';
+import { itemPreviewCanvas } from '../item-preview.js';
 export { CAFE };
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
 const element=(id:string)=>document.getElementById(id)!;
@@ -352,6 +353,8 @@ export class CityView implements WorldRenderer {
     });
   }
 
+  /** Rendered HUD preview for an item id, or null when no model exists. */
+  itemPreview(itemId:string,scale=2){return itemPreviewCanvas(itemId,scale);}
   /** Equip a view model for an existing item id; null clears it. */
   setHeldItem(itemId:string|null){this.held.equip(itemId);this.held.group.visible=!this.intro&&!this.loading&&Boolean(itemId);}
   /** Play the short use arc; no gameplay state is touched. */
