@@ -6,6 +6,7 @@ test('production image includes every runtime-owned browser and service director
   const dockerfile = await readFile(new URL('../Dockerfile', import.meta.url), 'utf8');
   for (const line of [
     'COPY service ./service',
+    'COPY mcp ./mcp',
     'COPY src ./src',
     'COPY legacy ./legacy',
     'COPY --from=build /app/post ./post',
