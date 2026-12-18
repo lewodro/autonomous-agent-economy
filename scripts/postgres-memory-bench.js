@@ -28,6 +28,9 @@ import { WorldEvents } from '../service/world-events.js';
 import { AgentRelationships } from '../service/agent-relationships.js';
 import { GameplayProfile } from '../service/gameplay-profile.js';
 import { ArenaRoomPool } from '../service/arena-rooms.js';
+import { ExternalAgentRegistry } from '../service/external-agent-registry.js';
+import { ExternalTableService } from '../service/external-table.js';
+import { AgentFeedback } from '../service/agent-feedback.js';
 import { MarketSpendLedger } from '../service/market-spend.js';
 import { PerpPaperLedger } from '../service/perp-paper-ledger.js';
 import { createState } from '../src/economy.js';
@@ -167,6 +170,22 @@ const durable = new DurableStateDatabase({ directory: path.join(directory, 'dura
 await durable.open();
 const arenaCollection = durable.collection('arena-rooms', { directory: path.join(directory, 'arena'), maxRecords: 16, maxBytes: 32_000_000 });
 const benchCollection = durable.collection('bench-records', { directory: path.join(directory, 'bench'), maxRecords: 200, maxBytes: 8_000_000 });
+
+const externalStore = makeStore('external-agents', 'external-agents.json');
+await externalStore.open();
+const externalRegistry = new ExternalAgentRegistry({ store: externalStore, logger });
+await externalRegistry.restore();
+const externalOwner = await externalRegistry.ensureOwner({ allowLocalBootstrap: true });
+const externalOwnerView = await externalRegistry.resolveOwner({ authorization: `Bearer ${externalOwner.owner_token}` });
+const externalAgent = (await externalRegistry.createAgent(externalOwnerView, { display_name: 'Bench Actor' })).agent;
+const externalTableStore = makeStore('external-table', 'external-table.json');
+await externalTableStore.open();
+const externalTable = new ExternalTableService({ registry: externalRegistry, store: externalTableStore, logger });
+await externalTable.restore();
+const feedbackStore = makeStore('agent-feedback', 'agent-feedback.json');
+await feedbackStore.open();
+const feedback = new AgentFeedback(feedbackStore, { registry: externalRegistry, logger });
+await feedback.restore();
 const arena = new ArenaRoomPool(path.join(directory, 'arena'), { stageMs: 0, collection: arenaCollection, storageRecoveryMs: 100 });
 await arena.restore();
 
@@ -190,7 +209,8 @@ await perp.tick();
 
 /* -------------------------------- workload ------------------------------- */
 const deadline = Date.now() + config.seconds * 1_000;
-let counters = { farm: 0, social: 0, progress: 0, events: 0, relationships: 0, profile: 0, spend: 0, perp: 0, durable: 0, arena: 0 };
+let counters = { farm: 0, social: 0, progress: 0, events: 0, relationships: 0, profile: 0, spend: 0, perp: 0, durable: 0, arena: 0, externalTable: 0, externalFeedback: 0 };
+let lastFeedbackId = null;
 const tasks = {
   async farm() {
     const index = counters.farm++ % config.accounts;
@@ -230,6 +250,22 @@ const tasks = {
     const index = counters.durable++;
     await benchCollection.put(`record-${index}`, { index, text: 'x'.repeat(4_000), at: new Date().toISOString() });
   },
+  async externalTable() {
+    const key = `bench-table-${counters.externalTable++}`;
+    const active = externalTable.activeFor(externalAgent.id)[0];
+    if (active) {
+      await externalTable.act(externalAgent, active.table_id, { expected_turn: active.turn, action: 'rock', idempotency_key: key });
+      return;
+    }
+    const entered = await externalTable.enter(externalAgent, { game: 'rps' });
+    await externalTable.act(externalAgent, entered.table_id, { expected_turn: 0, action: 'rock', idempotency_key: key });
+  },
+  async externalFeedback() {
+    const saved = await feedback.add(externalOwnerView, externalAgent.id, { text: `Bench owner instruction ${counters.externalFeedback}`, objectives: 'Measure sustained writes' });
+    counters.externalFeedback += 1;
+    if (counters.externalFeedback % 5 === 0 && lastFeedbackId) await feedback.archive(externalOwnerView, externalAgent.id, lastFeedbackId);
+    lastFeedbackId = saved.id;
+  },
   async arena() {
     const id = ['rps-1', 'rps-2', 'ttt-1', 'ttt-2'][counters.arena++ % 4];
     // The real server runs one loop per room; serialize like it instead of
@@ -244,7 +280,7 @@ const tasks = {
     throw new Error('Arena room stayed busy for the whole benchmark window');
   },
 };
-const weights = { farm: 5, social: 3, progress: 4, events: 3, relationships: 3, profile: 3, spend: 3, perp: 2, durable: 4, arena: 1 };
+const weights = { farm: 5, social: 3, progress: 4, events: 3, relationships: 3, profile: 3, spend: 3, perp: 2, durable: 4, arena: 1, externalTable: 1, externalFeedback: 1 };
 const allowed = config.only ? new Set(config.only) : null;
 if (allowed) for (const name of allowed) if (!weights[name]) throw new Error(`Unknown --only task: ${name}`);
 const schedule = Object.entries(weights).filter(([name]) => !allowed || allowed.has(name)).flatMap(([name, weight]) => Array(weight).fill(name));
@@ -257,7 +293,7 @@ const before = {
 };
 
 let cursor = 0;
-const realisticIntervalMs = { farm: 1000, social: 2000, progress: 2000, events: 5000, relationships: 5000, profile: 5000, spend: 5000, perp: 60_000, durable: 2000, arena: 500 };
+const realisticIntervalMs = { farm: 1000, social: 2000, progress: 2000, events: 5000, relationships: 5000, profile: 5000, spend: 5000, perp: 60_000, durable: 2000, arena: 500, externalTable: 3000, externalFeedback: 5000 };
 const nextDue = {};
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function worker() {
@@ -308,6 +344,7 @@ console.log(config.json ? JSON.stringify(summary) : JSON.stringify(summary, null
 await Promise.allSettled([
   arena.close(), spendStore.close(), perpStore.close(), socialStore.close(),
   progressStore.close(), eventsStore.close(), relationshipsStore.close(), profileStore.close(),
+  externalTable.close(), feedback.close(),
 ]);
 for (const store of stores.reverse()) await store.close().catch(() => {});
 await durable.close().catch(() => {});

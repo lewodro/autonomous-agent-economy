@@ -5,18 +5,12 @@ on:
     paths:
       - .github/workflows/postgres-memory-bench.yml
       - scripts/postgres-memory-bench.js
-      - service/world-store.js
-      - service/durable-state.js
-      - service/arena-rooms.js
-      - service/arena-survival.js
-      - server.js
-      - render.yaml
 permissions:
   contents: read
 jobs:
   bench:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -48,23 +42,29 @@ jobs:
         run: |
           docker stats --no-stream --format 'idle {{.MemUsage}} cpu {{.CPUPerc}}' bench-pg
           docker exec bench-pg cat /sys/fs/cgroup/memory.current || true
-          docker exec bench-pg cat /sys/fs/cgroup/memory.peak || true
+          docker exec bench-pg cat /sys/fs/cgroup/memory.stat | head -8 || true
       - name: Benchmark pool 2, 4 and 8 against the restricted server
         env:
           DATABASE_URL: postgresql://postgres:bench-local-only@127.0.0.1:5432/postgres
         run: |
           mkdir -p results
+          sample_memory() {
+            container="$1"; label="$2"; max_anon=0; max_file=0
+            while [ ! -f "results/stop-$label" ]; do
+              stats="$(docker exec "$container" cat /sys/fs/cgroup/memory.stat 2>/dev/null || true)"
+              anon="$(printf '%s\n' "$stats" | awk '$1=="anon"{print $2}')"
+              file="$(printf '%s\n' "$stats" | awk '$1=="file"{print $2}')"
+              if [ "${anon:-0}" -gt "$max_anon" ]; then max_anon="$anon"; fi
+              if [ "${file:-0}" -gt "$max_file" ]; then max_file="$file"; fi
+              echo "anon $max_anon file $max_file" > "results/peak-$label"
+              sleep 0.25
+            done
+          }
           for pool in 2 4 8; do
             echo "=== pool $pool ==="
             docker exec bench-pg cat /sys/fs/cgroup/cpu.stat > "results/cpu-before-$pool.txt" || true
-            # Sample memory.current so each pool gets its own peak (memory.peak
-            # is cumulative across the container's lifetime).
             rm -f "results/stop-$pool" "results/peak-$pool"
-            ( max=0; while [ ! -f "results/stop-$pool" ]; do
-                cur="$(docker exec bench-pg cat /sys/fs/cgroup/memory.current 2>/dev/null || echo 0)"
-                if [ "${cur:-0}" -gt "$max" ]; then max="$cur"; echo "$max" > "results/peak-$pool"; fi
-                sleep 0.25
-              done ) &
+            sample_memory bench-pg "$pool" &
             sampler=$!
             set +e
             node scripts/postgres-memory-bench.js --pool "$pool" --seconds 120 --accounts 1000 --profile realistic --reset-stats --json \
@@ -75,9 +75,8 @@ jobs:
             wait "$sampler" || true
             echo "exit $code"
             echo "peak-memory-$pool $(cat "results/peak-$pool" 2>/dev/null || echo unknown)"
-            cat "results/pool-$pool.err" | tail -5
-            docker stats --no-stream --format 'pool '"$pool"' {{.MemUsage}} cpu {{.CPUPerc}}' bench-pg | tee -a results/memory.txt
-            (docker exec bench-pg cat /sys/fs/cgroup/memory.peak || true) | tee -a results/memory.txt
+            tail -5 "results/pool-$pool.err" || true
+            docker stats --no-stream --format 'pool '"$pool"' {{.MemUsage}} cpu {{.CPUPerc}}' bench-pg
             docker exec bench-pg cat /sys/fs/cgroup/cpu.stat > "results/cpu-after-$pool.txt" || true
             docker inspect -f '{{.State.OOMKilled}} {{.State.ExitCode}} {{.RestartCount}}' bench-pg | tee -a results/memory.txt
             if [ "$(docker inspect -f '{{.State.OOMKilled}}' bench-pg)" = true ]; then
@@ -90,17 +89,68 @@ jobs:
             fi
             sleep 3
           done
+      - name: Reference 1 GB configuration
+        env:
+          DATABASE_URL: postgresql://postgres:bench-local-only@127.0.0.1:5433/postgres
+        run: |
+          docker run -d --name bench-pg-ref \
+            --memory 1g --cpus 0.1 \
+            -p 5433:5432 \
+            -e POSTGRES_PASSWORD=bench-local-only -e POSTGRES_USER=postgres -e POSTGRES_DB=postgres \
+            postgres:17 \
+            -c shared_buffers=256MB -c max_connections=30 -c work_mem=4MB \
+            -c maintenance_work_mem=64MB -c wal_buffers=16MB -c effective_cache_size=768MB
+          for attempt in $(seq 1 60); do
+            if docker exec bench-pg-ref pg_isready -U postgres -d postgres >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          sample_memory() {
+            container="$1"; label="$2"; max_anon=0; max_file=0
+            while [ ! -f "results/stop-$label" ]; do
+              stats="$(docker exec "$container" cat /sys/fs/cgroup/memory.stat 2>/dev/null || true)"
+              anon="$(printf '%s\n' "$stats" | awk '$1=="anon"{print $2}')"
+              file="$(printf '%s\n' "$stats" | awk '$1=="file"{print $2}')"
+              if [ "${anon:-0}" -gt "$max_anon" ]; then max_anon="$anon"; fi
+              if [ "${file:-0}" -gt "$max_file" ]; then max_file="$file"; fi
+              echo "anon $max_anon file $max_file" > "results/peak-$label"
+              sleep 0.25
+            done
+          }
+          for pool in 2 4; do
+            rm -f "results/stop-ref-$pool" "results/peak-ref-$pool"
+            sample_memory bench-pg-ref "ref-$pool" &
+            sampler=$!
+            set +e
+            node scripts/postgres-memory-bench.js --pool "$pool" --seconds 120 --accounts 1000 --profile realistic --reset-stats --json \
+              > "results/ref-pool-$pool.json" 2> "results/ref-pool-$pool.err"
+            code=$?
+            set -e
+            touch "results/stop-ref-$pool"
+            wait "$sampler" || true
+            echo "reference 1 GB pool $pool exit $code · peak $(cat "results/peak-ref-$pool" 2>/dev/null || echo unknown)"
+            tail -5 "results/ref-pool-$pool.err" || true
+            docker inspect -f '{{.State.OOMKilled}} {{.State.ExitCode}} {{.RestartCount}}' bench-pg-ref | tee -a results/memory.txt
+            sleep 3
+          done
       - name: Sustained soak at the recommended pool size
         env:
           DATABASE_URL: postgresql://postgres:bench-local-only@127.0.0.1:5432/postgres
         run: |
           pool=2
           rm -f results/stop-soak results/peak-soak
-          ( max=0; while [ ! -f results/stop-soak ]; do
-              cur="$(docker exec bench-pg cat /sys/fs/cgroup/memory.current 2>/dev/null || echo 0)"
-              if [ "${cur:-0}" -gt "$max" ]; then max="$cur"; echo "$max" > results/peak-soak; fi
+          sample_memory() {
+            container="$1"; label="$2"; max_anon=0; max_file=0
+            while [ ! -f "results/stop-$label" ]; do
+              stats="$(docker exec "$container" cat /sys/fs/cgroup/memory.stat 2>/dev/null || true)"
+              anon="$(printf '%s\n' "$stats" | awk '$1=="anon"{print $2}')"
+              file="$(printf '%s\n' "$stats" | awk '$1=="file"{print $2}')"
+              if [ "${anon:-0}" -gt "$max_anon" ]; then max_anon="$anon"; fi
+              if [ "${file:-0}" -gt "$max_file" ]; then max_file="$file"; fi
+              echo "anon $max_anon file $max_file" > "results/peak-$label"
               sleep 0.25
-            done ) &
+            done
+          }
+          sample_memory bench-pg soak &
           sampler=$!
           set +e
           node scripts/postgres-memory-bench.js --pool "$pool" --seconds 600 --accounts 1000 --profile realistic --reset-stats --json \
@@ -110,13 +160,13 @@ jobs:
           touch results/stop-soak
           wait "$sampler" || true
           echo "soak exit $code · peak-memory $(cat results/peak-soak 2>/dev/null || echo unknown)"
-          cat results/soak-2.err | tail -5
+          tail -5 results/soak-2.err || true
       - name: Summarize
         if: always()
         run: |
           node - <<'JS'
           const fs = require('node:fs');
-          for (const file of fs.readdirSync('results').filter(name => /^(pool-\d+|soak-2)\.json$/.test(name)).sort()) {
+          for (const file of fs.readdirSync('results').filter(name => /^(pool-\d+|ref-pool-\d+|soak-2)\.json$/.test(name)).sort()) {
             const text = fs.readFileSync('results/' + file, 'utf8').trim();
             if (!text) { console.log(file, 'no benchmark output'); continue; }
             const data = JSON.parse(text);
@@ -141,4 +191,4 @@ jobs:
           retention-days: 14
       - name: Stop PostgreSQL
         if: always()
-        run: docker rm -f bench-pg || true
+        run: docker rm -f bench-pg bench-pg-ref || true
