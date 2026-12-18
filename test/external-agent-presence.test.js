@@ -102,7 +102,13 @@ test('movement follows the server route to a named destination and cannot telepo
   presence.move(agent(), { destination: 'arena', position: { x: 9999, y: 9999 } });
   assert.deepEqual(presence.actor(agent().id).position, before);
 
-  for (let index = 0; index < 5000 && presence.actor(agent().id).destination; index++) { clock.value += 100; presence.tick(0.1); }
+  // The eastern woodland loop makes the walk to the Arena longer than one
+  // 2-minute lease without heartbeats, so keep the agent alive like a real
+  // owner process does while it travels.
+  for (let index = 0; index < 5000 && presence.actor(agent().id).destination; index++) {
+    clock.value += 100; presence.tick(0.1);
+    if (index % 100 === 99) presence.heartbeat(agent());
+  }
   const arrived = presence.actor(agent().id);
   assert.equal(arrived.destination, null);
   assert.equal(arrived.location, 'arena');

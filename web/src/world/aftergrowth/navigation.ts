@@ -3,6 +3,7 @@ import { WORLD_UNITS_PER_METER as M } from '../scale.js';
 
 import { BUILDINGS, FOUNTAIN, WALLS, TREES, treeTrunkRect, PLAZA_LAMPS, ROCKS, BUSHES, PLAZA_BENCHES, collides, MAP } from '../map.js';
 import { BUILDING_WALLS } from './buildings.js';
+import { WILDERNESS_OBSTACLES } from './wilderness.js';
 import { lamps, scenicSeats, benches, picnic, parkTrees, buses, coupes, haulers, bikes, chargers, shelters, footprint, surfaceHeight } from './district.js';
 
 export const CAFE={x:970,y:765};
@@ -23,7 +24,7 @@ const replacement:Rect[]=[FOUNTAIN,...scenicSeats,
   ...PLAZA_BENCHES.map(({x,y,facing})=>({x:x-(facing==='down'?11:14),y:y-4,width:facing==='down'?22:28,height:12})),
   ...BUSHES.filter(b=>b.solid).map(({x,y,size})=>({x:x-size/2,y:y-size/3,width:size,height:size/2})),
   ...ROCKS.map(({x,y})=>({x:x-12,y:y-8,width:24,height:16}))];
-export const CITY_WALLS:Rect[]=[...BUILDING_WALLS,...WALLS.filter(w=>!BUILDINGS.some(b=>b===w)&&!replacement.some(r=>same(r,w)))];
+export const CITY_WALLS:Rect[]=[...BUILDING_WALLS,...WALLS.filter(w=>!BUILDINGS.some(b=>b===w)&&!replacement.some(r=>same(r,w))),...WILDERNESS_OBSTACLES];
 const trunks=[...plazaTrees,...parkTrees];
 for(const tree of TREES){
   const r=treeTrunkRect(tree);

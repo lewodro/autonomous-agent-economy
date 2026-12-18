@@ -2,6 +2,7 @@ import { BUILDINGS, FOUNTAIN, PATHS } from '../map.js';
 import type { WorldFrame } from '../renderer.js';
 import { parks, pavement } from './district.js';
 import { WORLD_UNITS_PER_METER as M } from '../scale.js';
+import { WILDERNESS_AREAS } from './wilderness.js';
 
 const amber='#ffd997',paper='#fff4cc';
 const cardinal=['N','NE','E','SE','S','SW','W','NW'];
@@ -62,6 +63,9 @@ export function instruments(signal:AbortSignal){
     for(const [x,z,w,d] of pavement)c.fillRect(x*M,z*M,w*M,d*M);
     c.fillStyle='#283a20';
     for(const [x,z,w,d] of parks)c.fillRect(x*M,z*M,w*M,d*M);
+    // Woodland interiors read as soft olive pockets on the local map.
+    c.fillStyle='rgba(128,138,72,.22)';
+    for(const area of WILDERNESS_AREAS){c.beginPath();c.arc(area.x*M,area.z*M,area.radius*M*.82,0,2*Math.PI);c.fill();}
     c.lineWidth=4;c.strokeStyle='#c69857';c.fillStyle='#694c27';
     for(const b of BUILDINGS){
       c.fillRect(b.x,b.y,b.width,b.height);
