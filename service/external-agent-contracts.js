@@ -19,8 +19,9 @@ export const EXTERNAL_SCOPES = Object.freeze([
   'world:read',
   'world:presence',
   'world:say',
+  'feedback:read',
 ]);
-export const DEFAULT_EXTERNAL_SCOPES = Object.freeze(['competition:read', 'competition:play']);
+export const DEFAULT_EXTERNAL_SCOPES = Object.freeze(['competition:read', 'competition:play', 'feedback:read']);
 export const INTERACTION_ACTIONS = Object.freeze(['inspect_location', 'inspect_agent', 'enter_exhibition']);
 export const WORLD_ID = 'main';
 export const MAX_ACTIVITY_LENGTH = 80;
@@ -173,6 +174,12 @@ export function externalAgentContract(controls, { competitionCapabilities = null
       owner: 'opaque owner association',
       rivals: 'derived only from settled external-agent results',
       teammates: 'not supported; matches are one external seat against one opponent',
+    },
+    teaching: {
+      feedback: 'owner-authored strategic instructions, optionally tied to a competition, game or result',
+      storage: 'persistent, timestamped and owner-scoped; the runtime reads only its own agent active feedback',
+      runtime_access: 'external_agent_feedback with the feedback:read scope',
+      distinction: 'Persistent memory and instruction following. This is not neural-network training, weight updates or automatic policy adaptation inside Last Seat.',
     },
     activity: { max_length: MAX_ACTIVITY_LENGTH, server_sanitized: true },
     scopes: [...EXTERNAL_SCOPES],
