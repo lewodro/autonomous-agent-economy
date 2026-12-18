@@ -57,12 +57,24 @@ jobs:
           for pool in 2 4 8; do
             echo "=== pool $pool ==="
             docker exec bench-pg cat /sys/fs/cgroup/cpu.stat > "results/cpu-before-$pool.txt" || true
+            # Sample memory.current so each pool gets its own peak (memory.peak
+            # is cumulative across the container's lifetime).
+            rm -f "results/stop-$pool" "results/peak-$pool"
+            ( max=0; while [ ! -f "results/stop-$pool" ]; do
+                cur="$(docker exec bench-pg cat /sys/fs/cgroup/memory.current 2>/dev/null || echo 0)"
+                if [ "${cur:-0}" -gt "$max" ]; then max="$cur"; echo "$max" > "results/peak-$pool"; fi
+                sleep 0.25
+              done ) &
+            sampler=$!
             set +e
             node scripts/postgres-memory-bench.js --pool "$pool" --seconds 30 --accounts 1000 --profile realistic --reset-stats --json \
               > "results/pool-$pool.json" 2> "results/pool-$pool.err"
             code=$?
             set -e
+            touch "results/stop-$pool"
+            wait "$sampler" || true
             echo "exit $code"
+            echo "peak-memory-$pool $(cat "results/peak-$pool" 2>/dev/null || echo unknown)"
             cat "results/pool-$pool.err" | tail -5
             docker stats --no-stream --format 'pool '"$pool"' {{.MemUsage}} cpu {{.CPUPerc}}' bench-pg | tee -a results/memory.txt
             (docker exec bench-pg cat /sys/fs/cgroup/memory.peak || true) | tee -a results/memory.txt
