@@ -68,7 +68,8 @@
     "typecheck": "tsc -p web/tsconfig.json --noEmit",
     "verify": "node scripts/verify-audit.js",
     "verify:deployment": "node scripts/verify-deployment.js",
-    "verify:production": "node scripts/verify-production.js"
+    "verify:production": "node scripts/verify-production.js",
+    "bench:postgres-memory": "node scripts/postgres-memory-bench.js"
   },
   "engines": {
     "node": ">=22"

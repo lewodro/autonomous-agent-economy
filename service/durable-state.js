@@ -1,6 +1,6 @@
 import { mkdir, open, readFile, readdir, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 const TABLE = 'durable_state';
 const IMPORT_TABLE = 'durable_state_imports';
@@ -84,6 +84,9 @@ export class DurableStateCollection {
     this.maxRecords = maxRecords;
     this.maxBytes = maxBytes;
     this.legacyIdPattern = legacyIdPattern;
+    // Latest queued write per record, used to collapse an identical repeated
+    // checkpoint into the one already in flight or already durable.
+    this.latestWrites = new Map();
   }
 
   id(value) { return validateName(value, recordPattern, 'record ID'); }
@@ -121,6 +124,11 @@ export class DurableStateCollection {
     id = this.id(id);
     const snapshot = structuredClone(state);
     const json = this.encode(snapshot);
+    const writeDigest = createHash('sha256').update(json).digest('hex');
+    const latest = this.latestWrites.get(id);
+    // Return the pending/durable write for identical state instead of writing
+    // the same JSONB again. A failure still reaches every joined caller.
+    if (latest?.digest === writeDigest) return latest.task;
     const task = this.database.queue.then(async () => {
       if (this.database.mode === 'postgres') {
         await this.database.pool.query(
@@ -141,11 +149,16 @@ export class DurableStateCollection {
     // Report this write's failure to its caller while keeping the shared queue
     // usable for subsequent puts, deletes and retention after an outage.
     this.database.queue = task.catch(() => {});
+    const entry = { digest: writeDigest, task };
+    this.latestWrites.set(id, entry);
+    task.then(() => {}, () => { if (this.latestWrites.get(id) === entry) this.latestWrites.delete(id); });
+    if (this.latestWrites.size > this.maxRecords * 2) this.latestWrites.delete(this.latestWrites.keys().next().value);
     return task;
   }
 
   async delete(id) {
     id = this.id(id);
+    this.latestWrites.delete(id);
     await this.database.queue;
     if (this.database.mode === 'postgres') {
       await this.database.pool.query(`delete from ${TABLE} where namespace = $1 and record_id = $2`, [this.namespace, id]);

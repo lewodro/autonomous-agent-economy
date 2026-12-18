@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { WorldStore } from '../service/world-store.js';
-import { DurableStateDatabase } from '../service/durable-state.js';
+import { DurableStateCollection, DurableStateDatabase } from '../service/durable-state.js';
 import { CompoundGame } from '../service/compound-game.js';
 
 test('a default WorldStore resumes saving after a failed write instead of poisoning its queue', async () => {
@@ -101,4 +101,64 @@ test('Compound completed history retries after a transient store failure and rep
   } finally {
     await rm(directory, {recursive: true, force: true});
   }
+});
+
+test('queued WorldStore writes coalesce to the newest snapshot and identical writes are skipped', async () => {
+  const writes = [];
+  const store = new WorldStore({directory: '/unused', databaseUrl: 'postgresql://unused'});
+  store.pool = {query: async (sql, params) => {
+    assert.ok(sql.startsWith('update world_state'));
+    writes.push(JSON.parse(params[1]));
+    return {rowCount: 1, rows: [{revision: writes.length}]};
+  }};
+  store.revision = 0;
+  const first = store.save({n: 1});
+  const second = store.save({n: 2});
+  const third = store.save({n: 3});
+  await Promise.all([first, second, third]);
+  assert.deepEqual(writes, [{n: 3}], 'one JSONB write carries the newest snapshot for every caller');
+  assert.equal(store.revision, 1);
+
+  await store.save({n: 3});
+  assert.deepEqual(writes, [{n: 3}], 'an identical document is not rewritten');
+});
+
+test('a failed coalesced WorldStore write rejects every joined caller and the next write recovers', async () => {
+  const store = new WorldStore({directory: '/unused', databaseUrl: 'postgresql://unused'});
+  let fail = true, writes = 0;
+  store.pool = {query: async () => {
+    if (fail) throw Object.assign(new Error('connect ECONNREFUSED'), {code: 'ECONNREFUSED'});
+    writes += 1;
+    return {rowCount: 1, rows: [{revision: writes}]};
+  }};
+  store.revision = 0;
+  const first = store.save({n: 1});
+  const second = store.save({n: 2});
+  await assert.rejects(first, {code: 'ECONNREFUSED'});
+  await assert.rejects(second, {code: 'ECONNREFUSED'});
+  fail = false;
+  await store.save({n: 2});
+  assert.equal(writes, 1);
+  assert.equal(store.revision, 1);
+});
+
+test('DurableStateCollection collapses an identical repeated put and keeps failures visible', async () => {
+  const queries = [];
+  const database = {mode: 'postgres', queue: Promise.resolve(), pool: {query: async (sql, params) => { queries.push(params[2]); return {rowCount: 1, rows: []}; }}};
+  const collection = new DurableStateCollection(database, {namespace: 'bench', directory: '/unused', maxRecords: 10, maxBytes: 1_000_000});
+  const first = collection.put('record', {value: 1});
+  const second = collection.put('record', {value: 1});
+  await Promise.all([first, second]);
+  assert.equal(queries.length, 1, 'the identical second put joins the first write');
+  await collection.put('record', {value: 2});
+  assert.equal(queries.length, 2);
+
+  let fail = true;
+  database.pool = {query: async () => { if (fail) throw Object.assign(new Error('down'), {code: 'ECONNREFUSED'}); return {rowCount: 1, rows: []}; }};
+  const failed = collection.put('other', {value: 3});
+  const joined = collection.put('other', {value: 3});
+  await assert.rejects(failed, {code: 'ECONNREFUSED'});
+  await assert.rejects(joined, {code: 'ECONNREFUSED'});
+  fail = false;
+  await collection.put('other', {value: 3});
 });

@@ -21,13 +21,26 @@ export class ArenaRoomPool {
   async restore() {
     await mkdir(this.directory,{recursive:true});
     for(const [id,game] of SLOTS) {
-      let saved;
+      let saved, archived=new Set();
       try { saved=this.collection?await this.collection.get(id):JSON.parse(await readFile(path.join(this.directory,id+'.json'),'utf8')); }
       catch(error){if(error.code!=='ENOENT')throw error;}
       if(saved) {
-        if(saved.version!==1||saved.id!==id||saved.game!==game||!Array.isArray(saved.previous)||saved.previous.length>3)throw new Error(`Invalid arena checkpoint: ${id}`);
+        if(saved.version!==1||saved.id!==id||saved.game!==game||(saved.previous!==undefined&&!Array.isArray(saved.previous))||(saved.previous_run_ids!==undefined&&!Array.isArray(saved.previous_run_ids)))throw new Error(`Invalid arena checkpoint: ${id}`);
+        // The hot checkpoint keeps only the current run and references to the
+        // archived previous runs; older checkpoints may still inline them.
+        if(this.collection&&Array.isArray(saved.previous_run_ids)){
+          const previous=[];
+          for(const runId of saved.previous_run_ids.slice(0,3)) {
+            if(!/^[a-f0-9-]{36}$/.test(runId))throw new Error(`Invalid arena run: ${id}`);
+            const archive=await this.collection.get(`run-${runId}`);
+            if(!archive||archive.runId!==runId||!archive.state)throw new Error(`Arena archive is missing: ${id}`);
+            previous.push({runId,state:archive.state});archived.add(runId);
+          }
+          saved={...saved,previous};
+        } else saved={...saved,previous:Array.isArray(saved.previous)?saved.previous:[]};
+        if(saved.previous.length>3)throw new Error(`Invalid arena checkpoint: ${id}`);
         for(const run of [saved,...saved.previous]) {
-          if(!/^[a-f0-9-]{36}$/.test(run.runId)||run.state.matches.length>64)throw new Error(`Invalid arena run: ${id}`);
+          if(!/^[a-f0-9-]{36}$/.test(run.runId)||!run.state||run.state.matches.length>64)throw new Error(`Invalid arena run: ${id}`);
           run.state=await validateState(run.state,{agentOverride:this.agentOverride});
           if(run.state.matches.some(m=>(m.type||'rps')!==game))throw new Error(`Arena game mismatch: ${id}`);
         }
@@ -35,7 +48,7 @@ export class ArenaRoomPool {
       this.applyAgentOverride(saved.state);for(const run of saved.previous)this.applyAgentOverride(run.state);
       const state=structuredClone(saved.state),latest=state.matches.filter(match=>match.status==='settled').at(-1);
       const lastCompletedAt=latest?Date.parse(completionTime({run:{state},match:latest})):0;
-      this.rooms.set(id,{saved,state,phase:'waiting',status:'waiting',current:latest||null,finishedAt:Number.isFinite(lastCompletedAt)?lastCompletedAt:0});
+      this.rooms.set(id,{saved,archived,state,phase:'waiting',status:'waiting',current:latest||null,finishedAt:Number.isFinite(lastCompletedAt)?lastCompletedAt:0});
       if(latest&&Number.isFinite(lastCompletedAt)&&Date.now()-lastCompletedAt<RECENT_FINISH_MS){
         for(const agentId of latest.players)this.recentFinishes.set(agentId,{roomId:id,at:lastCompletedAt});
       }
@@ -116,7 +129,26 @@ export class ArenaRoomPool {
   }
   async checkpoint(room) {
     const saved={...room.saved,state:structuredClone(room.state)};
-    if(this.collection){await withStorageFailure('arena checkpoint',()=>this.collection.put(saved.id,saved));room.saved=saved;return;}
+    if(this.collection){
+      const keep=new Set(saved.previous.map(run=>run.runId));
+      // Archive a rotated run once, before the hot record references it.
+      for(const run of saved.previous){
+        if(room.archived.has(run.runId))continue;
+        await withStorageFailure('arena archive',()=>this.collection.put(`run-${run.runId}`,{version:1,runId:run.runId,state:run.state}));
+        room.archived.add(run.runId);
+      }
+      // The hot checkpoint stays small: the current run plus archive ids.
+      const persisted={...saved,previous:[],previous_run_ids:[...keep]};
+      await withStorageFailure('arena checkpoint',()=>this.collection.put(saved.id,persisted));
+      room.saved=saved;
+      // Orphan archives are deleted only after the new hot record is durable.
+      for(const runId of [...room.archived]){
+        if(keep.has(runId))continue;
+        room.archived.delete(runId);
+        await this.collection.delete(`run-${runId}`).catch(()=>{});
+      }
+      return;
+    }
     const target=path.join(this.directory,saved.id+'.json'),temp=target+'.'+randomUUID()+'.tmp';
     await withStorageFailure('arena checkpoint',async()=>{await writeFile(temp,JSON.stringify(saved),{mode:0o600});await rename(temp,target);});room.saved=saved;
   }

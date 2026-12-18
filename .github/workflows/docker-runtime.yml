@@ -54,7 +54,7 @@ jobs:
             -e PUBLIC_ORIGIN=https://lastseat.ing \
             -e HOST_SESSION_SECRET=isolated-docker-ci-session-secret-only \
             -e DATABASE_URL=postgresql://postgres:local-ci-only@127.0.0.1:5432/lastseat_ci \
-            -e DATABASE_POOL_MAX=8 -e RENDER_GIT_COMMIT="$GITHUB_SHA" \
+            -e DATABASE_POOL_MAX=2 -e RENDER_GIT_COMMIT="$GITHUB_SHA" \
             -e MARKET_MODELS_ENABLED=0 -e MARKET_RESEARCH_AUTO_MS=0 \
             -e MARKET_QUOTE_REFRESH_MS=0 -e WORLD_INFERENCE_CREDITS_ENABLED=0 \
             -e WORLD_SOL_PAYOUTS_ENABLED=0 -e ENABLE_PUBLIC_MODEL_INFERENCE=false \
@@ -94,7 +94,7 @@ jobs:
           assert.equal(status.database.status, 'ok');
           assert.equal(status.database.reachable, true);
           assert.equal(status.database.probe.status, 'ok');
-          assert.equal(status.database.pool.max, 8);
+          assert.equal(status.database.pool.max, 2);
           const database = status.components.find(component => component.id === 'database');
           assert.equal(database.state, 'operational');
           JS
