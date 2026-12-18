@@ -1,8 +1,9 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 
 const TABLE = 'world_state';
+const digest = value => createHash('sha256').update(value).digest('hex');
 
 /**
  * One durable document holds the human world: accounts, farm tiles, inventory
@@ -28,6 +29,8 @@ export class WorldStore {
     this.pool = pool;
     this.ownsPool = false;
     this.queue = Promise.resolve();
+    this.pendingWrite = null;
+    this.lastSavedDigest = null;
     this.revision = null;
   }
 
@@ -65,6 +68,7 @@ export class WorldStore {
   }
 
   async load() {
+    this.lastSavedDigest = null;
     if (this.mode === 'postgres') {
       const result = await this.pool.query(`select state, revision from ${TABLE} where id = $1`, [this.rowId]);
       if (result.rows[0]) { this.revision=Number(result.rows[0].revision);return result.rows[0].state; }
@@ -96,32 +100,49 @@ export class WorldStore {
   }
 
   save(state) {
-    const task = this.queue.then(async () => {
+    // Coalesce queued writes: every caller in a batch waits for the newest
+    // snapshot at the moment the batch starts, so a burst of mutations becomes
+    // one JSONB write and one WAL record instead of N. A failure rejects the
+    // whole batch; a later batch retries with the still-latest state.
+    if (this.pendingWrite) {
+      this.pendingWrite.state = state;
+      return this.pendingWrite.promise;
+    }
+    const batch = { state };
+    batch.promise = this.queue.then(async () => {
+      this.pendingWrite = null;
       // Snapshot when this write reaches the queue. A transaction queued ahead
       // of it may have updated the same in-memory document in the meantime.
-      const snapshot = structuredClone(state);
+      const snapshot = structuredClone(batch.state);
+      const serialized = JSON.stringify(snapshot);
+      const savedDigest = digest(serialized);
+      // Nothing changed since the last successful write of this document.
+      if (savedDigest === this.lastSavedDigest) return;
       if (this.mode === 'postgres') {
         if(this.revision===null){
-          const inserted=await this.pool.query(`insert into ${TABLE}(id,state,updated_at,revision) values($1,$2::jsonb,now(),0) on conflict(id) do nothing returning revision`,[this.rowId,JSON.stringify(snapshot)]);
+          const inserted=await this.pool.query(`insert into ${TABLE}(id,state,updated_at,revision) values($1,$2::jsonb,now(),0) on conflict(id) do nothing returning revision`,[this.rowId,serialized]);
           if(!inserted.rowCount)throw await this.staleRevisionError();
           this.revision=0;
         }else{
-          const updated=await this.pool.query(`update ${TABLE} set state=$2::jsonb,updated_at=now(),revision=revision+1 where id=$1 and revision=$3 returning revision`,[this.rowId,JSON.stringify(snapshot),this.revision]);
+          const updated=await this.pool.query(`update ${TABLE} set state=$2::jsonb,updated_at=now(),revision=revision+1 where id=$1 and revision=$3 returning revision`,[this.rowId,serialized,this.revision]);
           if(!updated.rowCount)throw await this.staleRevisionError();
           this.revision=Number(updated.rows[0].revision);
         }
+        this.lastSavedDigest=savedDigest;
         return;
       }
       const temp = `${this.file}.${randomUUID()}.tmp`;
-      await writeFile(temp, JSON.stringify(snapshot), { mode: 0o600 });
+      await writeFile(temp, serialized, { mode: 0o600 });
       await rename(temp, this.file);
+      this.lastSavedDigest=savedDigest;
     });
     // The failure reaches the caller that initiated this write, but a failed
     // serialized write must never poison the queue: after a transient database
     // outage the next save has to be able to persist again. The last-writer
     // revision check still rejects an unsafe state instead of overwriting it.
-    this.queue = task.catch(() => {});
-    return task;
+    this.pendingWrite = batch;
+    this.queue = batch.promise.then(() => {}, () => {});
+    return batch.promise;
   }
 
   async staleRevisionError() {
@@ -166,15 +187,20 @@ export class WorldStore {
         const selected = await client.query(`select state,revision from ${TABLE} where id = $1 for update`, [this.rowId]);
         if (!selected.rows[0]) throw new Error('Durable world state is missing');
         const state = selected.rows[0].state;
-        const before = JSON.stringify(state);
+        // Retain only a digest, not a second full copy of the document, while
+        // the mutator runs: large JSONB documents are the memory pressure.
+        const beforeDigest = digest(JSON.stringify(state));
         const result = await mutator(client, state);
         let committedRevision = Number(selected.rows[0].revision);
-        if(JSON.stringify(state)!==before){
-          const updated=await client.query(`update ${TABLE} set state=$2::jsonb,updated_at=now(),revision=revision+1 where id=$1 returning revision`,[this.rowId,JSON.stringify(state)]);
+        const serialized = JSON.stringify(state);
+        const afterDigest = digest(serialized);
+        if (afterDigest !== beforeDigest) {
+          const updated=await client.query(`update ${TABLE} set state=$2::jsonb,updated_at=now(),revision=revision+1 where id=$1 returning revision`,[this.rowId,serialized]);
           committedRevision=Number(updated.rows[0].revision);
         }
         await client.query('commit');
         this.revision=committedRevision;
+        this.lastSavedDigest = afterDigest;
         return { state, result };
       } catch (error) {
         failure = error;
