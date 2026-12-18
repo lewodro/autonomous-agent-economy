@@ -28,6 +28,13 @@ const notes:Record<string,[string,string]>={
   'BLOCKCHAIN HOUSE':['Archive fragment','The final entry records a transfer of one seat on the northbound bus. The passenger field is blank.']
 };
 
+// Stations can point at the live boards they represent. Reading a note still
+// grants no progress; the links only open the existing public pages.
+const boardLinks:Record<string,Array<{label:string;href:string}>>={
+  'RESEARCH HOUSE':[{label:'OPEN THE ARENA BOARD',href:'/arena'},{label:'WATCH SURVIVAL',href:'/arena/survival/survival-main'}],
+  'ARENA':[{label:'ENTER THE ARENA',href:'/arena'},{label:'BROWSE TABLE GAMES',href:'/arena'}],
+};
+
 export function recordAt(p:Position){
   const room=FLOOR_PLANS.find(({building:b})=>p.x>b.x&&p.x<b.x+b.width&&p.y>b.y&&p.y<b.y+b.height);
   if(!room)return;
@@ -36,5 +43,5 @@ export function recordAt(p:Position){
   const position={x:fixture.x+fixture.width/2,y:fixture.y+fixture.height/2};
   if(Math.hypot(p.x-position.x,p.y-position.y)>45)return;
   const target:Interactable={id:'record:'+room.building.name,position,radius:45,type:'zone',label:note[0],prompt:'Read '+note[0]};
-  return {target,room:room.building.name,title:note[0],body:note[1]};
+  return {target,room:room.building.name,title:note[0],body:note[1],links:boardLinks[room.building.name]||[]};
 }
