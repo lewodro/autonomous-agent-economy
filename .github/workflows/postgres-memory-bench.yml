@@ -67,7 +67,7 @@ jobs:
               done ) &
             sampler=$!
             set +e
-            node scripts/postgres-memory-bench.js --pool "$pool" --seconds 30 --accounts 1000 --profile realistic --reset-stats --json \
+            node scripts/postgres-memory-bench.js --pool "$pool" --seconds 120 --accounts 1000 --profile realistic --reset-stats --json \
               > "results/pool-$pool.json" 2> "results/pool-$pool.err"
             code=$?
             set -e
