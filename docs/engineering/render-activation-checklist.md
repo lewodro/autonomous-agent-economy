@@ -17,7 +17,7 @@ Legend: **R** required in production, **O** optional, **F** feature-specific. Ev
 | `MATCHES_DIR` | `/data/matches` | R | Writable scratch/checkpoint directory and JSON fallback. | Startup fails if missing or relative in production. |
 | `HOST_SESSION_SECRET` | 64 random hex chars | R | Signs anonymous/host cookies. | Startup fails under 32 chars. Rotating it invalidates sessions; keep it stable across deploys. Secret. |
 | `DATABASE_URL` | Render `lastseat-db` connection string | R | Durable Postgres storage for every persisted document. | Without it production falls back to file mode and durability/recovery guarantees do not hold. Secret. |
-| `DATABASE_POOL_MAX` | `8` | O | One shared bounded pool for all Postgres-backed documents. | Default 8, clamped 1-100. Too high can exhaust the database connection limit; too low queues requests. |
+| `DATABASE_POOL_MAX` | `2` | O | One shared bounded pool for all Postgres-backed documents. | Benchmark: 2 connections matched 8 on sustained throughput with lower memory. Too high can exhaust the database connection limit; too low queues requests. |
 | `DEPLOYMENT_MODE` | `POSTGRES_DURABLE` | O | Declares durable deployment; payouts reject `EPHEMERAL_DEMO`. | Payout-only validation. |
 | `PORT` | Render-provided | R | Listen port. | Do not set manually. |
 | `GIT_COMMIT` / `RENDER_GIT_COMMIT` | Render-provided | O | Deployed revision in `/api/status`. | Do not invent a value; absence shows `commit: null`. |
@@ -130,7 +130,7 @@ Remote MCP is served at `/api/external-agents/mcp`; it needs no separate variabl
 
 ## Recommended Render deployment sequence
 
-1. Deploy commit `9a17005` (or the final validated release commit) to the `lastseat` service. Keep `DATABASE_URL` attached and `DATABASE_POOL_MAX=8`.
+1. Deploy commit `9a17005` (or the final validated release commit) to the `lastseat` service. Keep `DATABASE_URL` attached and `DATABASE_POOL_MAX=2`.
 2. Keep world presence and messaging **off** for the first boot. Confirm the service becomes healthy.
 3. Verify:
    ```bash

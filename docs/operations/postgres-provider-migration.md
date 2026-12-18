@@ -17,7 +17,8 @@ and no migration framework - tables are created on boot with
 - TLS required (`sslmode=require`; the app accepts the provider certificate for
   Render-style URLs - review this for a new provider).
 - Connection limit comfortably above the application's bounded pool:
-  `DATABASE_POOL_MAX=8` plus operator/diagnostic sessions. Prefer a pooler that
+  `DATABASE_POOL_MAX=2` for a 256 MB plan plus operator/diagnostic sessions.
+  Size it from the benchmark for a larger target; prefer a pooler that
   supports session mode if the provider's direct limit is small.
 - Automated backups and point-in-time recovery with a retention window longer
   than the detection time of an incident.
