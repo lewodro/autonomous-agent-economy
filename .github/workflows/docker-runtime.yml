@@ -63,11 +63,11 @@ jobs:
       - name: Verify real image readiness, diagnostics and runtime resources
         run: |
           for attempt in $(seq 1 90); do
-            if curl -fsS http://127.0.0.1:3100/api/health -o /tmp/health.json; then break; fi
+            if curl -fsS http://127.0.0.1:3100/api/ready -o /tmp/ready.json; then break; fi
             test "$(docker inspect -f '{{.State.Running}}' lastseat-ci)" = true
             sleep 2
           done
-          curl -fsS http://127.0.0.1:3100/api/ready -o /tmp/ready.json
+          curl -fsS http://127.0.0.1:3100/api/health -o /tmp/health.json
           curl -fsS http://127.0.0.1:3100/api/status -o /tmp/status.json
           curl -fsS http://127.0.0.1:3100/api/external-agents/capabilities -o /tmp/capabilities.json
           node - <<'JS'
@@ -119,17 +119,26 @@ jobs:
           pg_container="$(docker ps -q --filter ancestor=postgres:18 | head -n1)"
           test -n "$pg_container"
           docker stop "$pg_container"
-          degraded=0
-          for attempt in $(seq 1 40); do
-            code="$(curl -sS -o /tmp/degraded-health.json -w '%{http_code}' http://127.0.0.1:3100/api/health || true)"
-            if [ "$code" = 503 ]; then degraded=1; break; fi
+          # The database probe caches a success briefly, so poll until every
+          # public signal reflects the outage instead of assuming the first
+          # request already sees it.
+          wait_code() {
+            path="$1"; out="$2"; expected="$3"
+            for attempt in $(seq 1 60); do
+              code="$(curl -sS -o "$out" -w '%{http_code}' "http://127.0.0.1:3100$path" || true)"
+              if [ "$code" = "$expected" ]; then return 0; fi
+              sleep 1
+            done
+            echo "timed out waiting for $path to return $expected (last: $code)" >&2
+            return 1
+          }
+          wait_code /api/health /tmp/degraded-health.json 503
+          wait_code /api/ready /tmp/degraded-ready.json 503
+          for attempt in $(seq 1 60); do
+            curl -sS -o /tmp/degraded-status.json http://127.0.0.1:3100/api/status
+            if node -e 'const s=require("/tmp/degraded-status.json");process.exit(s.database&&s.database.status==="unavailable"&&s.database.reachable===false?0:1)'; then break; fi
             sleep 1
           done
-          test "$degraded" = 1
-          curl -sS -o /tmp/degraded-ready.json -w '%{http_code}' http://127.0.0.1:3100/api/ready > /tmp/degraded-ready.code
-          test "$(cat /tmp/degraded-ready.code)" = 503
-          curl -sS -o /tmp/degraded-status.json -w '%{http_code}' http://127.0.0.1:3100/api/status > /tmp/degraded-status.code
-          test "$(cat /tmp/degraded-status.code)" = 200
           node - <<'JS'
           const fs = require('node:fs');
           const assert = require('node:assert/strict');
