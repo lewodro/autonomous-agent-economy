@@ -179,7 +179,7 @@ test('external agent HTTP protocol registers, competes, persists history and rev
     const toolNames = mcpJson(listed.text).result.tools.map(tool => tool.name);
     assert.ok(toolNames.includes('external_agent_identity'));
     assert.ok(toolNames.includes('external_agent_act'));
-    for (const name of ['external_agent_games', 'external_agent_game_instructions', 'external_agent_world_observe', 'external_agent_connection_guide', 'external_agent_world_spawn', 'external_agent_world_heartbeat', 'external_agent_world_move', 'external_agent_world_stop', 'external_agent_world_despawn', 'external_agent_world_interactions', 'external_agent_world_interact']) {
+    for (const name of ['external_agent_games', 'external_agent_game_instructions', 'external_agent_world_observe', 'external_agent_connection_guide', 'external_agent_world_spawn', 'external_agent_world_heartbeat', 'external_agent_world_move', 'external_agent_world_stop', 'external_agent_world_despawn', 'external_agent_world_interactions', 'external_agent_world_interact', 'external_agent_feedback', 'external_agent_table_games', 'external_agent_table_enter', 'external_agent_table_observe', 'external_agent_table_act']) {
       assert.ok(toolNames.includes(name), `${name} is discoverable`);
     }
     const remoteIdentity = await mcp({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'external_agent_identity', arguments: {} } });
@@ -322,6 +322,48 @@ test('external agent HTTP protocol registers, competes, persists history and rev
     assert.equal(finalLeague.data.settlement, 'engine');
     const leagueResults = Object.values(finalLeague.data.result).sort().join(',');
     assert.ok(['draw,draw', 'loss,win'].includes(leagueResults), `unexpected league results ${leagueResults}`);
+
+    // Deterministic table exhibition over HTTP: private to its agent, settled once.
+    const tableCapabilities = await call('GET', '/api/external-agents/table');
+    assert.equal(tableCapabilities.status, 200);
+    assert.deepEqual(tableCapabilities.data.games.map(game => game.id), ['rps', 'tictactoe']);
+    const tableEntered = await call('POST', '/api/external-agents/table', { token: agentToken, body: { game: 'rps' } });
+    assert.equal(tableEntered.status, 201, tableEntered.text);
+    const tableId = tableEntered.data.table_id;
+    assert.match(tableId, /^tbl-/);
+    const tablePending = await call('GET', `/api/external-agents/table/${tableId}`, { token: agentToken });
+    assert.equal(tablePending.status, 200, tablePending.text);
+    assert.match(tablePending.data.opponent_commitment, /^[a-f0-9]{64}$/);
+    assert.equal(tablePending.data.expected_turn, 0);
+    const deniedTable = await call('GET', `/api/external-agents/table/${tableId}`, { token: secondAgent.data.token });
+    assert.equal(deniedTable.status, 404, 'another agent cannot observe a table exhibition');
+    const tableActed = await call('POST', `/api/external-agents/table/${tableId}/actions`, { token: agentToken, body: { expected_turn: 0, action: 'rock', idempotency_key: 'http-table-rps-1' } });
+    assert.equal(tableActed.status, 200, tableActed.text);
+    assert.equal(tableActed.data.status, 'finished');
+    assert.ok(['win', 'loss', 'draw'].includes(tableActed.data.result));
+    const tableReplay = await call('POST', `/api/external-agents/table/${tableId}/actions`, { token: agentToken, body: { expected_turn: 0, action: 'rock', idempotency_key: 'http-table-rps-1' } });
+    assert.equal(tableReplay.status, 200, tableReplay.text);
+    assert.equal(tableReplay.data.replayed, true);
+    assert.equal(tableReplay.data.result, tableActed.data.result);
+
+    // Owner feedback: owner-scoped writes, agent-scoped reads, archived entries hidden.
+    const feedbackAdded = await call('POST', `/api/external-agents/${agentId}/feedback`, { token: owner.data.owner_token, body: { text: 'Prefer guard when credits are low.', objectives: 'Survive', match_result: 'loss' } });
+    assert.equal(feedbackAdded.status, 201, feedbackAdded.text);
+    const feedbackId = feedbackAdded.data.id;
+    assert.match(feedbackId, /^fb-/);
+    const feedbackRead = await call('GET', '/api/external-agents/feedback', { token: agentToken });
+    assert.equal(feedbackRead.status, 200, feedbackRead.text);
+    assert.ok(feedbackRead.data.feedback.some(entry => entry.id === feedbackId));
+    assert.equal('owner_id' in feedbackRead.data.feedback[0], false);
+    const otherFeedback = await call('GET', '/api/external-agents/feedback', { token: secondAgent.data.token });
+    assert.equal(otherFeedback.status, 200);
+    assert.equal(otherFeedback.data.feedback.some(entry => entry.id === feedbackId), false, 'another agent never sees this feedback');
+    const deniedFeedbackWrite = await call('POST', `/api/external-agents/${agentId}/feedback`, { token: secondOwner.data.owner_token, body: { text: 'Hijack' } });
+    assert.equal(deniedFeedbackWrite.status, 403);
+    const archivedFeedback = await call('DELETE', `/api/external-agents/${agentId}/feedback/${feedbackId}`, { token: owner.data.owner_token });
+    assert.equal(archivedFeedback.status, 200, archivedFeedback.text);
+    const feedbackAfter = await call('GET', '/api/external-agents/feedback', { token: agentToken });
+    assert.equal(feedbackAfter.data.feedback.some(entry => entry.id === feedbackId), false);
 
     const remoteSpawn = await mcp({ jsonrpc: '2.0', id: 27, method: 'tools/call', params: { name: 'external_agent_world_spawn', arguments: { activity: 'Remote plaza visit' } } }, worldToken);
     assert.equal(JSON.parse(mcpJson(remoteSpawn.text).result.content[0].text).actor.kind, 'external_agent');
