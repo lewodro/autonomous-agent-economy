@@ -287,6 +287,7 @@ overwrite each other: the loser receives `STALE_WORLD_STATE`.
 - `/api/health` returns `ok: true` with `production_storage.mode=postgres`.
 - `/api/ready` returns `ok: true, ready: true`.
 - `npm run db:diagnose` exits `0` with every check `ok`.
+- `npm run accept:live` passes every read-only check.
 - `/api/status` returns `ok: true, status: "operational"` with
   `database.status: "ok"` and the `database` component `operational`.
 - `/api/market-research/snapshot` returns markets and the expected scheduler limits.
