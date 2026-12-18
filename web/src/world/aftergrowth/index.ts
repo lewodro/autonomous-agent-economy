@@ -17,6 +17,8 @@ import { createHarvest } from './harvest.js';
 
 import { worldToScene } from '../scene-projection.js';
 import { CAFE, BODY_RADIUS, CITY_WALLS, Locomotion, followPatrol, safeCityPosition, relativeInput } from './navigation.js';
+import { HeldItem } from './items.js';
+import { itemPreviewCanvas } from '../item-preview.js';
 export { CAFE };
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
 const element=(id:string)=>document.getElementById(id)!;
@@ -61,6 +63,8 @@ export class CityView implements WorldRenderer {
   private status=element('city-stage');
   private readonly timeLimit=performance.now()+10000;
   private bob=0;
+  private held=new HeldItem();
+  private heldFrame=0;
   private width=0;
   private height=0;
   private skip=element('skip-sip');
@@ -75,6 +79,8 @@ export class CityView implements WorldRenderer {
     // The opening click unlocks Web Audio in browsers that block autoplay.
     this.waitForStart ||= this.intro;
     this.renderer=new T.WebGLRenderer({canvas,antialias:this.quality!=='low',powerPreference:this.quality==='low'?'low-power':'high-performance'});
+    // The view model lives under the camera, so the camera joins the scene.
+    this.scene.add(this.camera);this.camera.add(this.held.group);this.held.group.visible=false;
     const gpu=this.renderer,scene=this.scene,sun=this.sun;
     gpu.info.autoReset=false;
     gpu.toneMapping=T.ACESFilmicToneMapping;
@@ -237,6 +243,8 @@ export class CityView implements WorldRenderer {
     }
     this.lastActors=frame.actors.map(a=>({id:a.id,type:a.type,name:a.name,position:{...a.position},archetype:a.agentAppearance}));
     if(!this.loading&&this.lastFrame){this.frameSamples.push(frame.time-this.lastFrame);if(this.frameSamples.length>300)this.frameSamples.shift();}
+    const heldDelta=this.heldFrame?Math.min(.1,Math.max(0,(frame.time-this.heldFrame)/1000)):0;
+    this.heldFrame=frame.time;
     this.lastFrame=frame.time;
     const player=frame.actors[0]!,p=player.position,t=frame.time/1000;
     const {x,z}=worldToScene(p);
@@ -276,6 +284,8 @@ export class CityView implements WorldRenderer {
       camera.rotation.set(0,0,0,'YXZ');
     }
     camera.updateMatrixWorld();
+    this.held.group.visible=!this.intro&&!this.loading&&Boolean(this.held.equipped);
+    this.held.update(heldDelta,{moving:player.movementState==='walking'});
     // Re-centre the local shadow camera in steps to keep still surfaces stable.
     const sx=Math.round(x/4)*4,sz=Math.round(z/4)*4;
     if(this.loading||t-this.lastShadow>=1/(this.quality==='high'?30:15)||sun.target.position.x!==sx||sun.target.position.z!==sz){
@@ -343,6 +353,13 @@ export class CityView implements WorldRenderer {
     });
   }
 
+  /** Rendered HUD preview for an item id, or null when no model exists. */
+  itemPreview(itemId:string,scale=2){return itemPreviewCanvas(itemId,scale);}
+  /** Equip a view model for an existing item id; null clears it. */
+  setHeldItem(itemId:string|null){this.held.equip(itemId);this.held.group.visible=!this.intro&&!this.loading&&Boolean(itemId);}
+  /** Play the short use arc; no gameplay state is touched. */
+  swingItem(){this.held.swing();}
+
   diagnostics(){
     const info=this.renderer.info;const times=[...this.frameSamples].sort((a,b)=>a-b);
     return {quality:this.quality,ready:!this.loading,actors:this.lastActors,entities:this.people.snapshot(),yaw:this.yaw,drawCalls:info.render.calls,triangles:info.render.triangles,geometries:info.memory.geometries,textures:info.memory.textures,programs:info.programs?.length,frames:times.length,meanMs:times.length?times.reduce((a,b)=>a+b,0)/times.length:null,p95Ms:times[Math.floor(times.length*.95)]??null};
@@ -350,6 +367,7 @@ export class CityView implements WorldRenderer {
 
   destroy(){
     this.lifetime.abort();
+    this.held.dispose();
     this.people.dispose();
     T.DefaultLoadingManager.onLoad=()=>{};
     T.DefaultLoadingManager.onProgress=()=>{};
