@@ -84,7 +84,7 @@ function objectiveFor(role){return({guard:'Keep the compound secure until lockdo
 function personalObjectiveFor(role){return({guard:'secure',smuggler:'smuggle',informant:'inform',medic:'help',worker:'make_money',trader:'trade',escape_planner:'escape',prisoner:'train'})[role]||'survive';}
 
 export class CompoundGame{
-  constructor(directory,{profiles=()=>[],capacity=Number(process.env.COMPOUND_TARGET_PARTICIPANTS||CAPACITY),roundSeconds=Number(process.env.COMPOUND_ROUND_SECONDS||900),minimumRoundSeconds=Number(process.env.COMPOUND_MINIMUM_ROUND_SECONDS||300),guardSeats=Number(process.env.COMPOUND_GUARD_SEATS||2),lobbySeconds=Number(process.env.COMPOUND_LOBBY_SECONDS||30),now=()=>Date.now(),historyCollection=null}={}){this.directory=directory;this.file=path.join(directory,'compound.json');this.capacity=Math.max(4,Math.min(12,Number(capacity)||CAPACITY));this.roundSeconds=Math.max(15,Math.min(1800,Number(roundSeconds)||900));this.minimumRoundMs=Math.max(0,Math.min(this.roundSeconds-1,Number(minimumRoundSeconds)||0))*1000;this.guardSeats=Math.max(1,Math.min(Math.max(1,this.capacity-1),Number(guardSeats)||2));this.lobbySeconds=Math.max(5,Math.min(600,Number(lobbySeconds)||30));this.now=now;this.state=emptyState(this.roundSeconds);this.state.phaseAt=this.now();this.persistTail=Promise.resolve();this.historyTail=Promise.resolve();this.timer=null;this.profiles=profiles;this.historyCollection=historyCollection;this.lastSimulationAt=this.now();this.lastLogicAt=this.now();}
+  constructor(directory,{profiles=()=>[],capacity=Number(process.env.COMPOUND_TARGET_PARTICIPANTS||CAPACITY),roundSeconds=Number(process.env.COMPOUND_ROUND_SECONDS||900),minimumRoundSeconds=Number(process.env.COMPOUND_MINIMUM_ROUND_SECONDS||300),guardSeats=Number(process.env.COMPOUND_GUARD_SEATS||2),lobbySeconds=Number(process.env.COMPOUND_LOBBY_SECONDS||30),now=()=>Date.now(),historyCollection=null,historyRetryMs=Number(process.env.COMPOUND_HISTORY_RETRY_MS||2_000)}={}){this.directory=directory;this.file=path.join(directory,'compound.json');this.capacity=Math.max(4,Math.min(12,Number(capacity)||CAPACITY));this.roundSeconds=Math.max(15,Math.min(1800,Number(roundSeconds)||900));this.minimumRoundMs=Math.max(0,Math.min(this.roundSeconds-1,Number(minimumRoundSeconds)||0))*1000;this.guardSeats=Math.max(1,Math.min(Math.max(1,this.capacity-1),Number(guardSeats)||2));this.lobbySeconds=Math.max(5,Math.min(600,Number(lobbySeconds)||30));this.now=now;this.state=emptyState(this.roundSeconds);this.state.phaseAt=this.now();this.persistTail=Promise.resolve();this.historyTail=Promise.resolve();this.timer=null;this.profiles=profiles;this.historyCollection=historyCollection;this.historyRetryMs=Math.max(50,Math.min(60_000,Number(historyRetryMs)||2_000));this.historyDirty=false;this.historyLastError=null;this.historyRetryTimer=null;this.closed=false;this.lastSimulationAt=this.now();this.lastLogicAt=this.now();}
   async restore(){await mkdir(this.directory,{recursive:true});try{const saved=JSON.parse(await readFile(this.file,'utf8'));if(saved?.version===3&&Array.isArray(saved.participants))this.state=saved;else if([1,2].includes(saved?.version)){this.state={...emptyState(this.roundSeconds),round:Number(saved.round)||0,results:Array.isArray(saved.results)?saved.results:[],agentMemories:saved.agentMemories||{}};}}catch(error){if(error.code!=='ENOENT')throw error;}const fallback=roundSetup(this.state.round||1);this.state.queue??=[];this.state.agentMemories??={};this.state.containers??=fallback.containers;this.state.roundSecrets??=fallback.roundSecrets;this.state.roundSecrets.codes??=fallback.roundSecrets.codes;this.state.roundSecrets.code_source??=fallback.roundSecrets.code_source;this.state.roundSecrets.scenario??=fallback.roundSecrets.scenario;this.state.doorStates??={};this.state.evidenceEvents??=[];this.state.security??='normal';this.state.routineIndex??=0;this.state.phaseAt=Number.isFinite(this.state.phaseAt)?this.state.phaseAt:this.now();for(const participant of this.state.participants){participant.hunger??=76;participant.input??={up:false,down:false,left:false,right:false,sequence:0,at:0};participant.knowledge??={searched:[],clues:[],routes:[],knownItems:{},doors:[],guardPatterns:[],shared:[]};participant.knowledge.routes??=[];participant.knowledge.doors??=[];participant.knowledge.guardPatterns??=[];participant.knowledge.shared??=[];participant.pendingAction??=null;participant.perks??={};participant.destination??=null;}if(this.state.phase==='active'&&this.state.endsAt<=this.now())this.finish('timer');}
   async save(){for(const participant of this.state.participants)participant.knowledge.codes??={};const task=this.persistTail.then(async()=>{const tmp=`${this.file}.${randomUUID()}.tmp`;await writeFile(tmp,JSON.stringify(this.state),{mode:0o600});await rename(tmp,this.file);});this.persistTail=task.catch(()=>{});return task;}
   completedHistory(){return{version:1,round:this.state.round,results:clone(this.state.results),agentMemories:clone(this.state.agentMemories),updated_at:new Date(this.now()).toISOString()};}
@@ -109,16 +109,31 @@ export class CompoundGame{
       await this.historyCollection.put('history',this.completedHistory());
     }
   }
+  clearHistoryRetry(){if(this.historyRetryTimer){clearTimeout(this.historyRetryTimer);this.historyRetryTimer=null;}}
+  scheduleHistoryRetry(){
+    if(this.historyRetryTimer||this.closed||!this.historyCollection)return;
+    this.historyRetryTimer=setTimeout(()=>{this.historyRetryTimer=null;if(this.historyDirty&&!this.closed)this.persistCompletedHistory();},this.historyRetryMs);
+    this.historyRetryTimer.unref?.();
+  }
   persistCompletedHistory(){
     if(!this.historyCollection)return;
+    this.historyDirty=true;
     const snapshot=this.completedHistory();
-    const task=this.historyTail.catch(()=>{}).then(()=>this.historyCollection.put('history',snapshot));
-    this.historyTail=task;
-    void task.catch(error=>console.error(JSON.stringify({event:'compound_history_save_failed',errorType:error instanceof Error?error.name:'UnknownError'})));
+    const task=this.historyTail.then(()=>this.historyCollection.put('history',snapshot));
+    // Keep the chain settled while retrying failed writes: completed history
+    // is authoritative durable state, unlike the scratch compound.json file.
+    this.historyTail=task.then(()=>{
+      this.historyDirty=false;this.historyLastError=null;this.clearHistoryRetry();
+    },error=>{
+      this.historyDirty=true;this.historyLastError=typeof error?.code==='string'?error.code:(error?.name||'UNKNOWN');
+      console.error(JSON.stringify({event:'compound_history_save_failed',errorType:error instanceof Error?error.name:'UnknownError',code:this.historyLastError,retry_in_ms:this.historyRetryMs}));
+      this.scheduleHistoryRetry();
+    });
+    void this.historyTail;
   }
   start(){if(!this.timer){this.lastSimulationAt=this.now();this.lastLogicAt=this.now();this.timer=setInterval(()=>{this.tick().catch(error=>this.backgroundError('compound_tick_failed',error));},50);this.timer.unref?.();}}
   backgroundError(event,error){console.error(JSON.stringify({event,code:error?.code||error?.name||'UNKNOWN'}));}
-  async close(){if(this.timer)clearInterval(this.timer);this.timer=null;await this.save();await this.historyTail;}
+  async close(){this.closed=true;if(this.timer)clearInterval(this.timer);this.timer=null;this.clearHistoryRetry();await this.save();await this.historyTail;if(this.historyDirty&&this.historyCollection)await this.historyCollection.put('history',this.completedHistory()).then(()=>{this.historyDirty=false;this.historyLastError=null;},error=>{this.historyLastError=typeof error?.code==='string'?error.code:(error?.name||'UNKNOWN');console.error(JSON.stringify({event:'compound_history_save_failed',errorType:error instanceof Error?error.name:'UnknownError',code:this.historyLastError,final:true}));});}
   participant(owner){return this.state.participants.find(value=>value.owner===owner);}
   routineIndex(){if(this.state.phase!=='active'||!this.state.startedAt)return 5;const elapsed=this.now()-Date.parse(this.state.startedAt),duration=Math.max(1,this.state.endsAt-Date.parse(this.state.startedAt));return Math.min(ROUTINE.length-1,Math.floor(elapsed/duration*ROUTINE.length));}
   routinePhase(){return ROUTINE[this.routineIndex()]?.id||'free_time';}
@@ -291,5 +306,5 @@ export class CompoundGame{
     this.persistCompletedHistory();
     this.record(`Round ${this.state.round} finished: ${escaped.length} escaped.`,'round_end');this.bump();
   }
-  health(){return{status:'ok',phase:this.state.phase,round:this.state.round,participants:this.state.participants.length,routine_phase:this.routinePhase(),storage:this.historyCollection?'postgres_history':'local_history'};}
+  health(){return{status:this.historyDirty?'degraded':'ok',phase:this.state.phase,round:this.state.round,participants:this.state.participants.length,routine_phase:this.routinePhase(),storage:this.historyCollection?'postgres_history':'local_history',history_pending:Boolean(this.historyCollection&&this.historyDirty),...(this.historyLastError?{history_error:this.historyLastError}:{})};}
 }

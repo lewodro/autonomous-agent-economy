@@ -35,6 +35,7 @@ COPY labs ./labs
 COPY assets ./assets
 COPY scripts/start-production.sh ./scripts/start-production.sh
 COPY scripts/production-init.js ./scripts/production-init.js
+COPY scripts/db-diagnostics.js ./scripts/db-diagnostics.js
 RUN mkdir -p /data/matches
 ENV MATCHES_DIR=/data/matches
 EXPOSE 3000

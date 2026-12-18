@@ -18,6 +18,8 @@
  * stays with that infrastructure.
  */
 
+import { createDirtyPersister } from './dirty-persister.js';
+
 export const EVENTS_VERSION = 1;
 export const EVENT_KIND = 'survival-scouting';
 export const EVENT_WEEK_MS = 7 * 24 * 60 * 60 * 1_000;
@@ -163,12 +165,15 @@ function normalizeState(saved) {
 }
 
 export class WorldEvents {
-  constructor(store, { now = () => Date.now(), logger = console } = {}) {
+  constructor(store, { now = () => Date.now(), logger = console, persistRetryMs = 2_000 } = {}) {
     this.store = store;
     this.now = now;
     this.logger = logger;
     this.state = emptyState();
-    this.queue = Promise.resolve();
+    this.persister = createDirtyPersister({
+      save: () => this.store.save(this.state),
+      event: 'world_events_save_failed', logger, retryMs: persistRetryMs,
+    });
   }
 
   async restore() {
@@ -179,9 +184,11 @@ export class WorldEvents {
 
   persist() {
     this.state.updated_at = iso(this.now());
-    const task = this.queue.then(() => this.store.save(this.state));
-    this.queue = task.catch(error => this.logger?.error?.(JSON.stringify({ event: 'world_events_save_failed', code: error?.code || error?.name || 'UNKNOWN' })));
-    return task;
+    return this.persister.write();
+  }
+
+  close() {
+    return this.persister.close();
   }
 
   /**
@@ -257,7 +264,10 @@ export class WorldEvents {
     const participant = event.participants[accountKey];
     if (!participant || Date.parse(participant.joined_at) > nowMs) return null;
     const awardKey = `${accountKey}|${matchId}`;
-    if (event.awards[awardKey]) return { duplicate: true, event_id: event.id };
+    if (event.awards[awardKey]) {
+      await this.persister.flush();
+      return { duplicate: true, event_id: event.id };
+    }
     const award = { account_key: accountKey, match_id: matchId, points: Math.min(10_000, reportPoints({ score, winners, top3 })), winners: Math.min(3, safeCount(winners)), top3: Math.min(3, safeCount(top3)), at: iso(nowMs) };
     event.awards[awardKey] = award;
     const keys = Object.keys(event.awards);
@@ -407,6 +417,13 @@ export class WorldEvents {
   }
 
   health() {
-    return { status: 'ok', events: this.state.events.length, active: Boolean(this.activeEvent()), updated_at: this.state.updated_at };
+    const persistence = this.persister.status();
+    return {
+      status: persistence.status,
+      events: this.state.events.length,
+      active: Boolean(this.activeEvent()),
+      updated_at: this.state.updated_at,
+      ...(persistence.status === 'degraded' ? { persistence_pending: true, persistence_error: persistence.error } : {}),
+    };
   }
 }
