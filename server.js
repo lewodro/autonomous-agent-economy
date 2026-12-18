@@ -122,7 +122,7 @@ const sharedDatabasePool = await (async () => {
   const pg = await import('pg');
   const Pool = pg.Pool || pg.default?.Pool;
   if (!Pool) throw new Error('The pg package does not export a Pool.');
-  const max = Math.max(1, Math.min(100, Number(process.env.DATABASE_POOL_MAX) || 4));
+  const max = Math.max(1, Math.min(100, Number(process.env.DATABASE_POOL_MAX) || 2));
   const pool = new Pool({
     connectionString: databaseUrl, max,
     idleTimeoutMillis: 30_000, connectionTimeoutMillis: 10_000,

@@ -172,7 +172,7 @@ set.
 |---|---|
 | `NODE_ENV` | `production` |
 | `DATABASE_URL` | Internal URL of the **verified** database |
-| `DATABASE_POOL_MAX` | `8` (lower only if the plan's connection limit is smaller) |
+| `DATABASE_POOL_MAX` | `2` on the 256 MB plan (benchmarked; raise only with measured headroom) |
 | `PUBLIC_ORIGIN` / `WORLD_PUBLIC_DOMAIN` | `https://lastseat.ing` / `lastseat.ing` |
 | `MATCHES_DIR` | `/data/matches` (scratch; absolute and writable) |
 | `DEPLOYMENT_MODE` | `POSTGRES_DURABLE` |
