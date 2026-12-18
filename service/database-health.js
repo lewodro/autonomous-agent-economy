@@ -61,8 +61,9 @@ export function createDatabaseHealth({
     let timer;
     try {
       const timeoutOutcome = new Promise(resolve => {
+        // Keep the timeout referenced: it is the only guarantee that a hung
+        // probe resolves instead of letting the event loop drain first.
         timer = setTimeout(() => resolve({ timedOut: true }), timeout);
-        timer.unref?.();
       });
       const outcome = await Promise.race([
         Promise.resolve()
