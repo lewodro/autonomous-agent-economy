@@ -1377,6 +1377,18 @@
       "media": "LastSeat-Media/Pre-Graphics-Overhaul/",
       "detail": "## What shipped\n`docs/engineering/visual-archive-handoff.md` is the companion to the existing architecture handoff. It records what a new renderer must reproduce and what it must not absorb: authoritative positions, collision and navigation geometry, server-owned animation state, and the identity formats for humans, canonical NPCs and external agents.\n\n## Why it matters\nA renderer replacement can look correct and still break the world if it derives hitboxes from artwork, moves collision to fit a model, or lets an animation resolve a turn. The archive makes those couplings explicit while the pixel implementation still exists to compare against.\n\n## Boundary\nDocumentation only: no runtime, visual, economic or production change, and no deployment.",
       "source": "2026-12-14-visual-archive-handoff.md"
+    },
+    {
+      "date": "2026-12-16",
+      "title": "Real 3D items and a held-item rig in Aftergrowth",
+      "summary": "The first-person city now draws procedural 3D swords, armor, potions and produce, rendered item previews in the hotbar, a camera-held item with use animation, and a refreshed terminal HUD.",
+      "category": "uncategorized",
+      "status": "uncategorized",
+      "commit": "https://github.com/lewodro/autonomous-agent-economy/commit/f9b282a",
+      "pr": null,
+      "media": null,
+      "detail": "## Why\nThe 3D city looked far better than the inherited 12x12 pixel item icons. Equipment, resources and the hotbar now share the same dimensional language as the world.\n\n## Items\nA new procedural item library builds low-poly Three.js models for every existing equipment id - wooden, iron, steel and frost swords, light armor and the health potion - plus wheat, carrot and pumpkin. Each model has real volume, tier-appropriate materials, trim, emissive accents and a declared held pose. Identifiers are unchanged, and no stats, inventory or economy rule is touched.\n\n## Held item\nThe camera owns a view-model rig with walking bob, idle breathing and a short swing arc. Selecting a hotbar slot equips its model, and using a consumable swings it. Swapping or tearing down disposes the previous geometry and materials, so GPU memory stays bounded.\n\n## Previews and HUD\nHotbar, resource and picker icons now come from rendered previews using one small offscreen WebGL context, with the original pixel icons as an automatic fallback. The preview cache is capped at 64 entries and each model is disposed after rendering. The first-person item HUD, picker, tooltip and character swatches were refined in the Aftergrowth terminal style while keeping every DOM id.\n\n## Research stations\nThe Research House and Arena exhibits gained a physical competition station with framed glowing boards. Their readable terminals now link to the real Arena and Survival pages. Reading still grants no progress.\n\n## Tests\nNew unit tests cover model coverage for every existing id, finite bounds, low-poly vertex budgets, zero shadow casting, disposal, unknown ids, held-item equip/swap/swing and teardown. Full suite: 901 tests, 897 pass, 4 skipped. `npm run check`, `npm run typecheck` and `npm run docs:check` pass; browser journeys run in GitHub CI.",
+      "source": "2026-12-16-aftergrowth-3d-items.md"
     }
   ]
 }
