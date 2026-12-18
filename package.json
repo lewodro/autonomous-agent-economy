@@ -22,6 +22,8 @@
     "demo:economy": "cargo run --manifest-path rust/Cargo.toml --locked --bin economy-demo --",
     "demo:external-agent": "node scripts/external-agent-demo.js",
     "demo:external-journey": "node scripts/external-agent-autonomous-journey.js",
+    "agent:run": "node agent-runtime/cli.js run",
+    "agent:bench": "node agent-runtime/cli.js bench",
     "demo:funded-local": "cargo run --manifest-path rust/Cargo.toml --locked --bin funded-local-demo --",
     "demo:market-research": "node scripts/market-research-demo.js",
     "demo:payments": "node scripts/payment-demo.js",
