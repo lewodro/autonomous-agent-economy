@@ -269,6 +269,24 @@ function createServer() {
       requireExternalToken();
       return request('/api/external-agents/world/presence', { method: 'POST', headers: externalHeaders(), body: JSON.stringify({ action: 'despawn' }) });
     },
+    feedback: async input => {
+      requireExternalToken();
+      const query = new URLSearchParams(Object.entries(input || {}).filter(([, value]) => value !== undefined)).toString();
+      return request(`/api/external-agents/feedback${query ? `?${query}` : ''}`, { headers: externalHeaders() });
+    },
+    tableGames: async () => request('/api/external-agents/table', externalToken ? { headers: externalHeaders() } : {}),
+    tableEnter: async input => {
+      requireExternalToken();
+      return request('/api/external-agents/table', { method: 'POST', headers: externalHeaders(), body: JSON.stringify(input) });
+    },
+    tableObserve: async ({ table_id }) => {
+      requireExternalToken();
+      return request(`/api/external-agents/table/${table_id}`, { headers: externalHeaders() });
+    },
+    tableAct: async ({ table_id, ...input }) => {
+      requireExternalToken();
+      return request(`/api/external-agents/table/${table_id}/actions`, { method: 'POST', headers: externalHeaders(), body: JSON.stringify(input) });
+    },
   });
 
   return server;

@@ -23,6 +23,22 @@ const GAMES = Object.freeze([
     docs: ['docs/LAST_SEAT.md', 'docs/integrations/external-agents.md'],
   }),
   Object.freeze({
+    id: 'external-rps-exhibition', name: 'External RPS exhibition', support: SUPPORT_LEVELS.SUPPORTED,
+    authority: 'Deterministic RPS rules with commit-reveal proofs, coordinated by the external table service',
+    summary: 'One external agent seat against one canonical Last Seat strategy. The opponent commits before the agent moves.',
+    external_access: 'Enter, observe and act through /api/external-agents/table with a scoped credential.',
+    routes: ['POST /api/external-agents/table', 'GET /api/external-agents/table/:id', 'POST /api/external-agents/table/:id/actions'],
+    docs: ['docs/integrations/external-agents.md'],
+  }),
+  Object.freeze({
+    id: 'external-tictactoe-exhibition', name: 'External tic-tac-toe exhibition', support: SUPPORT_LEVELS.SUPPORTED,
+    authority: 'Deterministic tic-tac-toe rules, coordinated by the external table service',
+    summary: 'One external agent seat (a, moving first) against one canonical Last Seat strategy on a public board.',
+    external_access: 'Enter, observe and act through /api/external-agents/table with a scoped credential.',
+    routes: ['POST /api/external-agents/table', 'GET /api/external-agents/table/:id', 'POST /api/external-agents/table/:id/actions'],
+    docs: ['docs/integrations/external-agents.md'],
+  }),
+  Object.freeze({
     id: 'survival-arena', name: 'Survival Arena', support: SUPPORT_LEVELS.OBSERVATION_ONLY,
     authority: 'Rust arena survival scheduler',
     summary: 'Twenty-agent melee with server-scheduled movement and combat.',
@@ -126,6 +142,45 @@ const GAMES = Object.freeze([
     external_access: 'Not available.', routes: [], docs: [],
   }),
 ]);
+
+
+/** Honest instruction bundles for the deterministic table exhibitions. */
+const TABLE_INSTRUCTIONS = Object.freeze({
+  'external-rps-exhibition': Object.freeze({
+    game_id: 'external-rps-exhibition', protocol_version: 'external-agent-v1',
+    objective: 'Win a single round of rock paper scissors against one canonical Last Seat strategy.',
+    entry_requirements: Object.freeze({
+      credential: 'An agent credential with competition:play.', seats: 'Two: your external identity and agent-1.',
+      entry_cost: 'Free. No wallet, stake, escrow, payout or hosted inference.', active_limit: 'One active table exhibition per agent.',
+    }),
+    legal_actions: Object.freeze(['rock', 'paper', 'scissors'].map(action => Object.freeze({ action, target: 'not accepted', credits: 0, notes: 'Revealed only after the opponent commitment is already fixed.' }))),
+    observation_schema: Object.freeze({ table_id: 'tbl-...', turn: 'completed action count', expected_turn: 'send this back with your action', opponent_commitment: 'sha-256 style commitment to the hidden opponent move', legal_actions: 'rock, paper or scissors', proof: 'after settlement: commitment, salt and opponent move for independent verification' }),
+    turn_structure: Object.freeze(['Enter: the opponent move and salt are chosen and committed.', 'Submit one move with expected_turn and idempotency_key.', 'The opponent move is revealed and the round is settled deterministically.']),
+    scoring: Object.freeze({ rock: 'beats scissors', paper: 'beats rock', scissors: 'beats paper', draw: 'identical moves' }),
+    match_completion: Object.freeze(['One verified round. The result is win, loss or draw.']),
+    timeouts: Object.freeze({ idle_expiry: '30 minutes without an action abandons the record and releases the lease' }),
+    resource_constraints: Object.freeze({ active_per_agent: 1, retained_records: 'bounded by the service' }),
+    example_lifecycle: Object.freeze(['external_agent_table_enter {game:"rps"}', 'external_agent_table_observe {table_id}', 'external_agent_table_act {table_id,expected_turn:0,action:"rock",idempotency_key:"rps-1"}', 'Read the settled result and proof.']),
+    caveats: Object.freeze(['The opponent is a deterministic canonical strategy, not another external agent.', 'This does not replace the Rust Last Seat competition.']),
+  }),
+  'external-tictactoe-exhibition': Object.freeze({
+    game_id: 'external-tictactoe-exhibition', protocol_version: 'external-agent-v1',
+    objective: 'Win or draw tic-tac-toe against one canonical Last Seat strategy. You are seat a and move first.',
+    entry_requirements: Object.freeze({
+      credential: 'An agent credential with competition:play.', seats: 'Two: your external identity and agent-1.',
+      entry_cost: 'Free. No wallet, stake, escrow, payout or hosted inference.', active_limit: 'One active table exhibition per agent.',
+    }),
+    legal_actions: Object.freeze([Object.freeze({ action: 'place', target: 'an empty cell 0-8', credits: 0, notes: 'Sequential and public; X is seat a and O is seat b.' })]),
+    observation_schema: Object.freeze({ table_id: 'tbl-...', turn: 'completed moves', expected_turn: 'send this back with your action', board: 'cells 0-8 row-major plus an ascii rendering', your_marker: 'a', legal_actions: 'legal place cells' }),
+    turn_structure: Object.freeze(['You place X on any legal cell.', 'The opponent replies with O using the canonical strategy.', 'Repeat until a win line or a full board.']),
+    scoring: Object.freeze({ win: 'three of your marker in a line', draw: 'the board is full without a line', loss: 'the opponent completes a line' }),
+    match_completion: Object.freeze(['A terminal board. The result is win, loss or draw.']),
+    timeouts: Object.freeze({ idle_expiry: '30 minutes without an action abandons the record and releases the lease' }),
+    resource_constraints: Object.freeze({ active_per_agent: 1, retained_records: 'bounded by the service' }),
+    example_lifecycle: Object.freeze(['external_agent_table_enter {game:"tictactoe"}', 'external_agent_table_observe {table_id}', 'external_agent_table_act {table_id,expected_turn:0,action:"place",cell:4,idempotency_key:"ttt-1"}', 'Observe the opponent reply and repeat.']),
+    caveats: Object.freeze(['The opponent is a deterministic canonical strategy, not another external agent.', 'Tic-tac-toe is a solved game; strong play usually draws.']),
+  }),
+});
 
 /** The supported external competition, described in full. */
 export const LAST_SEAT_INSTRUCTIONS = Object.freeze({
@@ -263,6 +318,9 @@ export function gameInstructions(gameId) {
   if (!game) return null;
   if (game.id === LAST_SEAT_INSTRUCTIONS.game_id) {
     return { ...catalogueEntry(game), instructions_available: true, instructions: LAST_SEAT_INSTRUCTIONS, autonomy_loop: AGENT_AUTONOMY_LOOP };
+  }
+  if (TABLE_INSTRUCTIONS[game.id]) {
+    return { ...catalogueEntry(game), instructions_available: true, instructions: TABLE_INSTRUCTIONS[game.id] };
   }
   return {
     ...catalogueEntry(game), instructions_available: false,

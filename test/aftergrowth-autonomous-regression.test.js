@@ -98,7 +98,7 @@ test('external registration creates a distinct scoped identity and stores no raw
     assert.equal(created.agent.kind, 'external_agent');
     assert.equal(created.agent.session_kind, 'external_agent');
     assert.ok(SESSION_KINDS.includes(created.agent.session_kind));
-    assert.deepEqual(created.agent.credentials[0].scopes, ['competition:read', 'competition:play']);
+    assert.deepEqual(created.agent.credentials[0].scopes, ['competition:read', 'competition:play', 'feedback:read']);
     assert.equal(created.agent.stats.competitions, 0);
     const saved = readFileSync(path.join(directory, 'registry.json'), 'utf8');
     assert.equal(saved.includes(created.token), false, 'the raw token is never persisted');
@@ -181,7 +181,7 @@ test('local and remote MCP share one autonomous tool surface', () => {
 test('game instructions are complete for the supported game and honest for the rest', () => {
   const catalogue = publicGameCatalogue();
   const supported = catalogue.games.filter(game => game.support === SUPPORT_LEVELS.SUPPORTED);
-  assert.deepEqual(supported.map(game => game.id), ['last-seat-exhibition']);
+  assert.deepEqual(supported.map(game => game.id), ['last-seat-exhibition', 'external-rps-exhibition', 'external-tictactoe-exhibition']);
   const instructions = gameInstructions('last-seat-exhibition');
   assert.equal(instructions.instructions_available, true);
   assert.deepEqual(instructions.instructions.legal_actions.map(action => action.action).sort(), ['challenge', 'cooperate', 'guard', 'work']);

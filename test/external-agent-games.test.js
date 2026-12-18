@@ -25,8 +25,8 @@ test('the catalogue is honest about which games an external agent can play', () 
     assert.ok(Array.isArray(game.routes) && Array.isArray(game.docs));
   }
   const supported = catalogue.games.filter(game => game.support === SUPPORT_LEVELS.SUPPORTED);
-  assert.deepEqual(supported.map(game => game.id), ['last-seat-exhibition'], 'exactly one externally playable game is claimed');
-  assert.equal(catalogue.counts.supported, 1);
+  assert.deepEqual(supported.map(game => game.id), ['last-seat-exhibition', 'external-rps-exhibition', 'external-tictactoe-exhibition'], 'only games with a real external action surface are claimed');
+  assert.equal(catalogue.counts.supported, 3);
   assert.ok(catalogue.counts.observation_only >= 1);
   assert.ok(catalogue.counts.human_browser_only >= 1);
 });

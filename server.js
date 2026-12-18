@@ -23,6 +23,7 @@ import { validateDeploymentConfig } from './service/deployment-config.js';
 import { hostCookie, hasHostCookie } from './service/host-auth.js';
 import { SlidingWindowLimiter, KeyedSlidingWindowLimiter } from './service/rate-limit.js';
 import { ArenaRoomPool } from './service/arena-rooms.js';
+import { ArenaResearch } from './service/arena-research.js';
 import { ArenaCumulativeStats } from './service/arena-stats.js';
 import { GameplayProfile } from './service/gameplay-profile.js';
 import { GameplayProgress, SEASON_ID, SEASON_TITLE, playerRef } from './service/gameplay-progress.js';
@@ -49,7 +50,9 @@ import { WorldStore } from './service/world-store.js';
 import { DurableStateDatabase } from './service/durable-state.js';
 import { ExternalAgentRegistry } from './service/external-agent-registry.js';
 import { AgentRelationships } from './service/agent-relationships.js';
+import { AgentFeedback } from './service/agent-feedback.js';
 import { ExternalCompetitionService } from './service/external-competitions.js';
+import { ExternalTableService } from './service/external-table.js';
 import { ExternalLeagueService } from './service/external-league.js';
 import { externalAgentContract, parseExternalAgentControls } from './service/external-agent-contracts.js';
 import { createExternalAgentMcpHandler, EXTERNAL_MCP_PATH, EXTERNAL_MCP_MAX_BODY } from './service/external-agent-mcp.js';
@@ -191,9 +194,13 @@ const externalAgentStore=new WorldStore({pool:sharedDatabasePool,directory:path.
 const externalCompetitionStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(directory,'external-agents'),databaseUrl:process.env.DATABASE_URL||null,rowId:'external-competitions',fileName:'external-competitions.json'});
 const externalLeagueStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(directory,'external-agents'),databaseUrl:process.env.DATABASE_URL||null,rowId:'external-league',fileName:'external-league.json'});
 const relationshipsStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(directory,'external-agents'),databaseUrl:process.env.DATABASE_URL||null,rowId:'agent-relationships',fileName:'agent-relationships.json'});
+const agentFeedbackStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(directory,'external-agents'),databaseUrl:process.env.DATABASE_URL||null,rowId:'agent-feedback',fileName:'agent-feedback.json'});
+const externalTableStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(directory,'external-agents'),databaseUrl:process.env.DATABASE_URL||null,rowId:'external-table',fileName:'external-table.json'});
 const agentRelationships=new AgentRelationships(relationshipsStore);
 const externalAgents=new ExternalAgentRegistry({store:externalAgentStore,maxActivePerOwner:externalControls.maxActivePerOwner,relationships:agentRelationships});
+const agentFeedback=new AgentFeedback(agentFeedbackStore,{registry:externalAgents});
 const externalAgentWorld=new ExternalAgentPresenceService({registry:externalAgents,controls:externalControls,onError:error=>console.error(JSON.stringify(error))});
+const externalTable=new ExternalTableService({registry:externalAgents,store:externalTableStore,presence:externalAgentWorld,onResult:result=>agentRelationships.recordEncounter(result),onError:error=>console.error(JSON.stringify(error))});
 const externalCompetitions=new ExternalCompetitionService({
   registry:externalAgents,store:externalCompetitionStore,core,runtime,createSession,persistReplay:persist,
   onResult:result=>agentRelationships.recordEncounter(result),
@@ -203,6 +210,9 @@ const externalLeague=new ExternalLeagueService({
   registry:externalAgents,store:externalLeagueStore,core,runtime,createSession,persistReplay:persist,
   onError:error=>console.error(JSON.stringify(error)),
 });
+// Research dossiers compose already-public state. They never expose pending
+// hidden moves, private reasoning, or unverified runtime claims as facts.
+const arenaResearch=new ArenaResearch({arenaRooms,externalAgents,externalLeague});
 const externalInteractions=new ExternalAgentInteractionService({
   presence:externalAgentWorld,competitions:externalCompetitions,controls:externalControls,
   // Canonical-agent presence is constructed after the external services; the
@@ -212,7 +222,7 @@ const externalInteractions=new ExternalAgentInteractionService({
 });
 const externalAgentMcp=createExternalAgentMcpHandler({
   registry:externalAgents,competitions:externalCompetitions,league:externalLeague,
-  world:externalAgentWorld,interactions:externalInteractions,
+  world:externalAgentWorld,interactions:externalInteractions,feedback:agentFeedback,table:externalTable,
   // The world view is constructed after world presence exists; the closure
   // keeps the MCP handler independent of startup ordering.
   worldView:{observe:agent=>externalWorldView.observe(agent)},
@@ -685,7 +695,7 @@ async function handleExternalAgentRoutes(req, res, route) {
     }
     if (route === '/api/external-agents/capabilities') {
       if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
-      return send(200, { ...externalAgentCapabilities(), presence_now: externalAgentWorld.snapshot() });
+      return send(200, { ...externalAgentCapabilities(), teaching: agentFeedback.health(), presence_now: externalAgentWorld.snapshot() });
     }
     if (route === '/api/external-agents/games') {
       if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
@@ -745,6 +755,16 @@ async function handleExternalAgentRoutes(req, res, route) {
       const { agent } = externalAgents.authenticate(authorization);
       return send(200, externalAgents.selfAgent(agent));
     }
+    if (route === '/api/external-agents/feedback') {
+      if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
+      const { agent } = externalAgents.authenticate(authorization, 'feedback:read');
+      const query = new URL(req.url, 'http://local');
+      return send(200, agentFeedback.forRuntime(agent, {
+        limit: query.searchParams.get('limit') || undefined,
+        since: query.searchParams.get('since') || undefined,
+        competition_id: query.searchParams.get('competition_id') || undefined,
+      }));
+    }
     if (route === '/api/external-agents/owned') {
       if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
       const owner = await externalAgents.resolveOwner({ accountKey, authorization });
@@ -754,6 +774,7 @@ async function handleExternalAgentRoutes(req, res, route) {
         agents: view.agents.map(agent => ({
           ...agent, presence: externalPresence.viewFor(agent.id),
           connection: externalAgentConnection(agent, { inWorld: externalPresence.has(agent.id), suspended: Boolean(agent.suspended_at) }),
+          feedback: agentFeedback.list(owner, agent.id, { limit: 5 }),
         })),
       });
     }
@@ -781,6 +802,32 @@ async function handleExternalAgentRoutes(req, res, route) {
       if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
       const { agent } = externalAgents.authenticate(authorization, 'competition:read');
       return send(200, await externalCompetitions.observe(agent, id));
+    }
+    if (route === '/api/external-agents/table' || route === '/api/external-agents/table/') {
+      if (req.method === 'GET') {
+        const agent = authorization ? externalAgents.authenticate(authorization).agent : null;
+        return send(200, { ...externalTable.capabilities(), ...(agent ? { active: externalTable.activeFor(agent.id) } : {}) });
+      }
+      if (req.method === 'POST') {
+        if (!externalControls.competition) throw Object.assign(new Error('External-agent competition is disabled by the operator'), { status: 403, code: 'EXTERNAL_AGENT_COMPETITION_DISABLED' });
+        const { agent } = externalAgents.authenticate(authorization, 'competition:play');
+        return send(201, await externalTable.enter(agent, await body(req, 2048)));
+      }
+      return send(405, { error: 'Method not allowed' });
+    }
+    const table = route.match(/^\/api\/external-agents\/table\/(tbl-[a-f0-9-]{36})(\/actions)?$/);
+    if (table) {
+      const [, id, actions] = table;
+      if (req.method === 'GET' && !actions) {
+        const { agent } = externalAgents.authenticate(authorization, 'competition:read');
+        return send(200, externalTable.observe(agent, id));
+      }
+      if (req.method === 'POST' && actions) {
+        if (!externalControls.competition) throw Object.assign(new Error('External-agent competition is disabled by the operator'), { status: 403, code: 'EXTERNAL_AGENT_COMPETITION_DISABLED' });
+        const { agent } = externalAgents.authenticate(authorization, 'competition:play');
+        return send(200, await externalTable.act(agent, id, await body(req, 4096)));
+      }
+      return send(405, { error: 'Method not allowed' });
     }
     if (route === '/api/external-agents/leaderboard') {
       if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
@@ -887,6 +934,25 @@ async function handleExternalAgentRoutes(req, res, route) {
       if (agent.owner_id !== owner.id) return send(403, { error: 'Only the owner can change this agent\'s relationships', code: 'EXTERNAL_AGENT_SCOPE_REQUIRED' });
       const data = await body(req, 2048);
       return send(200, await agentRelationships.action(agentId, data.peer_id, data.action, data.value));
+    }
+    const feedbackRoute = route.match(/^\/api\/external-agents\/(ext-[a-f0-9]{12})\/feedback(?:\/(fb-[a-f0-9-]{36}))?$/);
+    if (feedbackRoute) {
+      const [, agentId, feedbackId] = feedbackRoute;
+      const owner = await externalAgents.resolveOwner({ accountKey, authorization });
+      const query = new URL(req.url, 'http://local');
+      if (!feedbackId && req.method === 'GET') {
+        return send(200, {
+          agent_id: agentId,
+          feedback: agentFeedback.list(owner, agentId, {
+            limit: query.searchParams.get('limit') || undefined,
+            since: query.searchParams.get('since') || undefined,
+            includeArchived: query.searchParams.get('archived') === '1',
+          }),
+        });
+      }
+      if (!feedbackId && req.method === 'POST') return send(201, await agentFeedback.add(owner, agentId, await body(req, 8192)));
+      if (feedbackId && req.method === 'DELETE') return send(200, await agentFeedback.archive(owner, agentId, feedbackId));
+      return send(405, { error: 'Method not allowed' });
     }
     const appearanceRoute = route.match(/^\/api\/external-agents\/(ext-[a-f0-9]{12})\/appearance$/);
     if (appearanceRoute) {
@@ -2039,6 +2105,9 @@ const server = http.createServer(async (req, res) => {
       if(route==='/api/arena/agents')return json(res,200,{agents:mergedArenaProfiles()});
       if(route==='/api/arena/statistics')return json(res,200,accumulatedArenaStatistics());
       if(route==='/api/arena/history')return json(res,200,{matches:[...arenaRooms.history(),...arenaSurvival.history()].sort((a,b)=>String(b.completedAt).localeCompare(String(a.completedAt))).slice(0,60)});
+      if(route==='/api/arena/research')return json(res,200,arenaResearch.dossier());
+      const researchRoom=route.match(/^\/api\/arena\/research\/rooms\/(rps-[12]|ttt-[12])$/);
+      if(researchRoom)return json(res,200,arenaResearch.room(researchRoom[1]));
       const room=route.match(/^\/api\/arena\/rooms\/(rps-[12]|ttt-[12])$/);
       if(room)return json(res,200,arenaRooms.getRoom(room[1]));
       const log=route.match(/^\/api\/arena\/logs\/([a-f0-9-]{36})$/);
@@ -2325,6 +2394,10 @@ try{
   await externalAgents.restore();
   await relationshipsStore.open();
   await agentRelationships.restore();
+  await agentFeedbackStore.open();
+  await agentFeedback.restore();
+  await externalTableStore.open();
+  await externalTable.restore();
   await externalCompetitions.restore();
   await externalLeague.restore();
   externalLeague.start();
@@ -2367,7 +2440,7 @@ async function shutdown(signal){
     const httpDrained=new Promise(resolve=>server.close(resolve));
     server.closeIdleConnections?.();
     let timeout;
-    const drained=Promise.allSettled([httpDrained,worldPresence.close(),roomSpectators.close(),arenaRooms.close(),arenaSurvival.close(),privateArena.close(),compoundGame.close(),worldEconomy.close(),worldFarm.close(),marketResearch.close(),perpPaper.close(),treasury.close(),funded.close(),externalAgentMcp.close(),externalAgentWorld.close(),externalLeague.close(),socialWorld.close(),gameplayProgress.close(),worldEvents.close(),agentRelationships.close(),gameplayProfile.close()]).then(async()=>{await arenaCumulativeStore.close();await gameplayStore.close();await progressStore.close();await socialStore.close();await eventsStore.close();await relationshipsStore.close();await externalAgentStore.close();await externalCompetitionStore.close();await externalLeagueStore.close();await durableDatabase.close();await sharedDatabasePool?.end();return true;});
+    const drained=Promise.allSettled([httpDrained,worldPresence.close(),roomSpectators.close(),arenaRooms.close(),arenaSurvival.close(),privateArena.close(),compoundGame.close(),worldEconomy.close(),worldFarm.close(),marketResearch.close(),perpPaper.close(),treasury.close(),funded.close(),externalAgentMcp.close(),externalAgentWorld.close(),externalLeague.close(),agentFeedback.close(),externalTable.close(),socialWorld.close(),gameplayProgress.close(),worldEvents.close(),agentRelationships.close(),gameplayProfile.close()]).then(async()=>{await arenaCumulativeStore.close();await gameplayStore.close();await progressStore.close();await socialStore.close();await eventsStore.close();await relationshipsStore.close();await externalAgentStore.close();await externalCompetitionStore.close();await externalLeagueStore.close();await agentFeedbackStore.close();await externalTableStore.close();await durableDatabase.close();await sharedDatabasePool?.end();return true;});
     const completed=await Promise.race([drained,new Promise(resolve=>{timeout=setTimeout(()=>resolve(false),10_000);})]);
     clearTimeout(timeout);
     if(!completed){
