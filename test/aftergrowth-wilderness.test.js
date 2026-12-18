@@ -97,4 +97,9 @@ test('woodland dressing is procedural and instanced without new downloaded asset
   assert.match(source, /cityTexture\(scene, 'wall'\)/);
   assert.match(source, /cityTexture\(scene, 'ivy'\)/);
   assert.match(source, /frustum/);
+  // Every trail the scene builder paints must exist in the shared path table;
+  // a missing key used to throw while constructing the city renderer.
+  const painted = [...source.matchAll(/ribbon\(WILDERNESS_PATHS\['([^']+)'\]!/g)].map(match => match[1]);
+  assert.ok(painted.length >= 6, 'all woodland trails are painted');
+  for (const key of painted) assert.ok(WILDERNESS_PATHS[key], `painted trail ${key} exists in WILDERNESS_PATHS`);
 });
