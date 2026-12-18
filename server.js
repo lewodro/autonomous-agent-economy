@@ -171,7 +171,7 @@ const socialStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(di
 const socialWorld=new SocialWorld(socialStore);
 const eventsStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'world-events',fileName:'world-events.json'});
 const worldEvents=new WorldEvents(eventsStore);
-const arenaRooms=new ArenaRoomPool(path.join(directory,'arena'),{onMatch:()=>recordArenaMatches(),collection:durableDatabase.collection('arena-rooms',{directory:path.join(directory,'arena'),maxRecords:4,maxBytes:32_000_000})});
+const arenaRooms=new ArenaRoomPool(path.join(directory,'arena'),{onMatch:()=>recordArenaMatches(),collection:durableDatabase.collection('arena-rooms',{directory:path.join(directory,'arena'),maxRecords:16,maxBytes:32_000_000})});
 const arenaSurvival=new ArenaSurvivalService(core,path.join(directory,'arena'),{profiles:()=>arenaRooms.profiles(),onMatch:()=>recordSurvivalMatches(),checkpointTicks:100,collection:durableDatabase.collection('arena-survival',{directory:path.join(directory,'arena'),maxRecords:1,maxBytes:16_000_000})});
 function logArenaStatsError(event,error){console.error(JSON.stringify({event,errorType:error instanceof Error?error.name:'UnknownError',code:typeof error?.code==='string'?error.code:'UNKNOWN',...(error?.code==='STALE_WORLD_STATE'?{rowId:error.rowId,expectedRevision:error.expectedRevision,observedRevision:error.observedRevision}:{}),...(error?.code==='ARENA_RECONCILIATION_GAP'?{game:error.game}:{} )}));}
 function arenaSources(){return {rooms:arenaRooms.runs(),survival:arenaSurvival.researchHistory()};}
