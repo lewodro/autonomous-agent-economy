@@ -13,10 +13,11 @@ services:
         fromDatabase:
           name: lastseat-db
           property: connectionString
-      # One bounded pool is shared by every Postgres-backed document. Lower
-      # this if the database plan's connection limit is smaller.
+      # One bounded pool is shared by every Postgres-backed document. The
+      # 256 MB database plan peaks ~45 MB lower at 2 connections than at 4
+      # with the same sustained throughput (docs/operations/postgres-memory-budget.md).
       - key: DATABASE_POOL_MAX
-        value: "8"
+        value: "2"
       # External-agent emergency switches and bounded quotas. Each capability
       # is independent; world presence and messaging default off. Raising the
       # owner limit above 1 is an explicit operator decision.
