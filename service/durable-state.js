@@ -44,6 +44,7 @@ export class DurableStateDatabase {
           ssl: /sslmode=require|render\.com/.test(this.databaseUrl) ? { rejectUnauthorized: false } : undefined,
         });
         this.pool.on('error', error => this.logger?.error?.(JSON.stringify({event: 'durable_state_idle_client_error', code: error?.code || error?.name || 'UNKNOWN'})));
+        this.pool.on('connect', client => client.on('error', error => this.logger?.error?.(JSON.stringify({event: 'durable_state_client_error', code: error?.code || error?.name || 'UNKNOWN'}))));
         this.ownsPool = true;
       }
       await this.pool.query(`create table if not exists ${TABLE} (
@@ -120,7 +121,7 @@ export class DurableStateCollection {
     id = this.id(id);
     const snapshot = structuredClone(state);
     const json = this.encode(snapshot);
-    this.database.queue = this.database.queue.catch(() => {}).then(async () => {
+    const task = this.database.queue.then(async () => {
       if (this.database.mode === 'postgres') {
         await this.database.pool.query(
           `insert into ${TABLE} (namespace, record_id, state, updated_at) values ($1, $2, $3::jsonb, now())
@@ -137,7 +138,10 @@ export class DurableStateCollection {
         await rename(temp, target);
       } finally { await unlink(temp).catch(error => { if (error.code !== 'ENOENT') throw error; }); }
     });
-    return this.database.queue;
+    // Report this write's failure to its caller while keeping the shared queue
+    // usable for subsequent puts, deletes and retention after an outage.
+    this.database.queue = task.catch(() => {});
+    return task;
   }
 
   async delete(id) {

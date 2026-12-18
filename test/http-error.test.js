@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { publicRequestError, requestErrorStatus, withStorageFailure } from '../service/http-error.js';
+import { publicRequestError, requestErrorStatus, isTransientPersistenceError, withStorageFailure } from '../service/http-error.js';
 import { WorkerError } from '../service/worker-error.js';
 
 test('HTTP error mapping separates client errors from unavailable local storage',()=>{
@@ -27,6 +27,21 @@ test('typed Rust storage and RPC failures are reported as service unavailable',(
     assert.equal(error.code,code);
     assert.equal(requestErrorStatus(error),503);
   }
+});
+
+test('transient database connection failures are reported as service unavailable',()=>{
+  for(const code of ['ECONNREFUSED','ECONNRESET','ETIMEDOUT','57P01','57P03','08006']){
+    const error=Object.assign(new Error('connect ECONNREFUSED 10.0.0.1:5432'),{code});
+    assert.equal(requestErrorStatus(error),503,code);
+    assert.equal(isTransientPersistenceError(error),true,code);
+  }
+  assert.equal(requestErrorStatus(new Error('timeout exceeded when trying to connect')),503);
+  assert.equal(requestErrorStatus(new Error('Connection terminated unexpectedly')),503);
+  assert.deepEqual(publicRequestError(Object.assign(new Error('connect ECONNREFUSED 10.0.0.1:5432'),{code:'ECONNREFUSED'}),{production:true}),{
+    status:503,code:'ECONNREFUSED',error:'Service temporarily unavailable',
+  });
+  assert.equal(requestErrorStatus(new Error('invalid action')),400);
+  assert.equal(isTransientPersistenceError(new Error('invalid action')),false);
 });
 
 test('production exposes reviewed farm errors without leaking unexpected details',()=>{

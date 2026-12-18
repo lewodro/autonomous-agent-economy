@@ -22,8 +22,10 @@ test('production image includes every runtime-owned browser and service director
   assert.match(dockerfile, /CMD \["sh", "scripts\/start-production\.sh"\]/);
   const startup=await readFile(new URL('../scripts/start-production.sh',import.meta.url),'utf8');
   assert.match(startup,/chown node:node/);
-  assert.match(startup,/runuser -u node -- node server\.js/);
+  assert.match(startup,/exec setpriv --reuid=node --regid=node --init-groups node server\.js/);
+  assert.match(startup,/\nexec runuser -u node -- node server\.js\s*$/);
   assert.match(dockerfile, /COPY scripts\/production-init\.js \.\/scripts\/production-init\.js/);
+  assert.match(dockerfile, /COPY scripts\/db-diagnostics\.js \.\/scripts\/db-diagnostics\.js/);
 });
 
 test('Render deployment uses Postgres, readiness checks, and safe non-payment flags', async () => {

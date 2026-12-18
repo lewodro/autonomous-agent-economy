@@ -7,6 +7,8 @@
  * idempotent because watchlists union and rivalry records take the larger record
  * instead of summing them.
  */
+import { createDirtyPersister } from './dirty-persister.js';
+
 const VERSION = 1;
 const WATCH_LIMIT = 24;
 const RIVALRY_LIMIT = 100;
@@ -156,17 +158,24 @@ export function mergeGameplayProfiles(account, guest) {
 }
 
 export class GameplayProfile {
-  constructor(store, { now = () => new Date().toISOString(), logger = console } = {}) {
+  constructor(store, { now = () => new Date().toISOString(), logger = console, persistRetryMs = 2_000 } = {}) {
     this.store = store;
     this.now = now;
     this.logger = logger;
     this.state = emptyState();
-    this.queue = Promise.resolve();
+    this.persister = createDirtyPersister({
+      save: () => this.store.save(this.state),
+      event: 'gameplay_profile_save_failed', logger, retryMs: persistRetryMs,
+    });
   }
 
   async restore() {
     this.state = normalizeState(await this.store.load());
     return this.state;
+  }
+
+  close() {
+    return this.persister.close();
   }
 
   profile(key) {
@@ -178,9 +187,7 @@ export class GameplayProfile {
 
   persist() {
     this.state.updated_at = this.now();
-    const task = this.queue.then(() => this.store.save(this.state));
-    this.queue = task.catch(error => this.logger?.error?.(JSON.stringify({ event: 'gameplay_profile_save_failed', code: error?.code || error?.name || 'UNKNOWN' })));
-    return task;
+    return this.persister.write();
   }
 
   async apply(key, action, input = {}) {
@@ -206,6 +213,12 @@ export class GameplayProfile {
   }
 
   health() {
-    return { status: 'ok', accounts: Object.keys(this.state.accounts).length, updated_at: this.state.updated_at };
+    const persistence = this.persister.status();
+    return {
+      status: persistence.status,
+      accounts: Object.keys(this.state.accounts).length,
+      updated_at: this.state.updated_at,
+      ...(persistence.status === 'degraded' ? { persistence_pending: true, persistence_error: persistence.error } : {}),
+    };
   }
 }
