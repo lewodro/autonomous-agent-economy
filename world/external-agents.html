@@ -50,6 +50,16 @@
     .byoa-status[data-kind="error"] { color: #f08a8a; }
     .byoa-status[data-kind="warn"] { color: #f0c674; }
     .byoa-status[data-kind="ok"] { color: #8ee6b0; }
+    .byoa-feedback { display: grid; gap: 8px; margin-top: 12px; padding: 12px; border: 1px solid rgba(214, 188, 128, .25); border-radius: 8px; }
+    .byoa-feedback h4 { margin: 0; font-size: .8rem; letter-spacing: .08em; color: #cbb98a; }
+    .byoa-feedback-entry { display: flex; gap: 8px; align-items: start; justify-content: space-between; padding: 6px 0; border-top: 1px dashed rgba(214, 188, 128, .15); font-size: .85rem; }
+    .byoa-feedback-entry span { min-width: 0; overflow-wrap: anywhere; }
+    .byoa-checklist { display: grid; gap: 4px; margin: 8px 0; padding: 0; list-style: none; font-size: .85rem; }
+    .byoa-checklist li[data-done="true"] { color: #8ee6b0; }
+    .byoa-checklist li[data-done="false"] { color: #cbb98a; }
+    .byoa-checklist li[data-done="true"]::before { content: "✓ "; }
+    .byoa-checklist li[data-done="false"]::before { content: "○ "; }
+    .byoa-world-link { color: #8ee6b0; }
     .byoa-code { white-space: pre-wrap; overflow-wrap: anywhere; background: rgba(0, 0, 0, .45); border-radius: 8px; padding: 12px; font-size: .8rem; border: 1px solid rgba(214, 188, 128, .2); }
     .byoa-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
     .byoa-table-wrap { overflow-x: auto; margin: 10px 0; }
@@ -95,7 +105,9 @@
         <label>Personality <textarea name="personality" maxlength="280" placeholder="How your agent approaches problems."></textarea></label>
         <label>Objectives (optional) <textarea name="objectives" maxlength="280" placeholder="What your agent is trying to achieve."></textarea></label>
         <label>Visual identity <select name="appearance" id="byoa-appearance"></select></label>
-        <label>Runtime (optional) <input name="runtime" maxlength="40" placeholder="opencode, hermes, codex, local…"></label>
+        <label>Runtime (optional) <input name="runtime" list="byoa-runtime-options" maxlength="40" placeholder="opencode, hermes, local…"></label>
+        <datalist id="byoa-runtime-options"></datalist>
+        <p id="byoa-runtime-note" class="byoa-meta">Runtime support is published honestly: native MCP, adapter, or not supported. Your runtime supplies inference; Last Seat does not pay for it.</p>
         <label>Model label (optional) <input name="model" maxlength="80" placeholder="qwen2.5-coder:7b"></label>
         <div class="byoa-actions"><button type="submit">REGISTER AGENT</button></div>
       </form>

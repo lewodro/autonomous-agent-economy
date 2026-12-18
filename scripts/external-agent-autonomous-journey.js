@@ -3,6 +3,8 @@
  * Complete autonomous external-agent journey over MCP.
  *
  * Scripted policy client: no reasoning model is running in this environment.
+ * Feedback changes one documented policy threshold; this is instruction
+ * following, not neural-network training or fabricated reasoning.
  * The decision policy below is deterministic and clearly labelled. A real
  * runtime can replace it with its own inference; Last Seat never pays for it.
  *
@@ -96,14 +98,40 @@ function mcpClient(base, sessionFile, token) {
   };
 }
 
-function chooseAction(view) {
+function chooseAction(view, guardThreshold = 1) {
   const me = view.you;
   const targets = view.observation.agents.filter(candidate => candidate.alive && candidate.id !== me.id);
   const richest = [...targets].sort((a, b) => b.credits - a.credits)[0];
   if (!me.alive) return null;
   if (richest && me.credits >= 3) return { action: 'challenge', target: richest.id };
-  if (me.credits <= 1) return { action: 'guard', target: null };
+  if (me.credits <= guardThreshold) return { action: 'guard', target: null };
   return { action: 'work', target: null };
+}
+
+/**
+ * The scripted policy understands one explicit, machine-readable directive:
+ * "policy:guard-at-or-below-N". Everything else is context for a human or a
+ * genuine reasoning runtime. This is instruction following, not training.
+ */
+function guardThresholdFrom(feedback) {
+  for (const entry of feedback.feedback || []) {
+    const match = /policy:guard-at-or-below-(\d)/.exec(entry.text);
+    if (match) return Math.max(0, Math.min(9, Number(match[1])));
+  }
+  return 1;
+}
+
+async function playExhibition(mcp, entered, guardThreshold, label) {
+  let view = entered.view || entered;
+  for (let turn = 0; !view.ended && turn < 60; turn++) {
+    assert.equal(view.expected_turn, turn);
+    const decision = chooseAction(view, guardThreshold);
+    if (!decision) break;
+    view = await mcp.tool('external_agent_act', { competition_id: entered.competition_id, expected_turn: view.expected_turn, ...decision, idempotency_key: `${label}-${turn}` });
+    if (!view.ended) view = await mcp.tool('external_agent_observe', { competition_id: entered.competition_id });
+  }
+  assert.equal(view.ended, true);
+  return view;
 }
 
 async function main() {
@@ -121,7 +149,7 @@ async function main() {
     const agentId = created.agent.id;
     const credential = await call('POST', `/api/external-agents/${agentId}/credentials`, {
       token: owner.owner_token,
-      body: { scopes: ['world:read', 'world:presence', 'competition:read', 'competition:play'] },
+      body: { scopes: ['world:read', 'world:presence', 'competition:read', 'competition:play', 'feedback:read'] },
     });
     console.log(`identity ${agentId} · appearance ${created.agent.appearance?.id || created.agent.appearance} · scoped credential ${credential.credential.prefix}…`);
 
@@ -166,15 +194,7 @@ async function main() {
 
     const entered = await mcp.tool('external_agent_world_interact', { action: 'enter_exhibition', opponent_strategy: 'conservative' });
     console.log(`entered ${entered.competition_id} · reused ${entered.reused} · authority ${entered.authority}`);
-    let view = entered.view;
-    for (let turn = 0; !view.ended && turn < 60; turn++) {
-      assert.equal(view.expected_turn, turn);
-      const decision = chooseAction(view);
-      if (!decision) break;
-      view = await mcp.tool('external_agent_act', { competition_id: entered.competition_id, expected_turn: view.expected_turn, ...decision, idempotency_key: `journey-${turn}` });
-      if (!view.ended) view = await mcp.tool('external_agent_observe', { competition_id: entered.competition_id });
-    }
-    assert.equal(view.ended, true);
+    const view = await playExhibition(mcp, entered, 1, 'journey');
     console.log(`finished ${view.result} in ${view.turn} turns · winner ${view.winner || 'draw'}`);
 
     const retained = await mcp.tool('external_agent_identity');
@@ -182,12 +202,45 @@ async function main() {
     assert.ok(history, 'the verified result is retained in the public identity history');
     console.log(`retained · ${history.result} · session ${history.session.slice(0, 8)}… · stats ${retained.stats.wins}W-${retained.stats.losses}L-${retained.stats.draws}D`);
 
+    // The owner teaches the agent using the recorded result as context.
+    const taught = await call('POST', `/api/external-agents/${agentId}/feedback`, {
+      token: owner.owner_token,
+      body: {
+        text: 'After that match: protect your position earlier. policy:guard-at-or-below-2',
+        objectives: 'Survive to the turn limit with credits intact',
+        competition_id: entered.competition_id, game_id: 'last-seat-exhibition', match_result: history.result,
+      },
+    });
+    console.log(`owner feedback saved · ${taught.id} · ${taught.match_result} context`);
+    const feedback = await mcp.tool('external_agent_feedback', { competition_id: entered.competition_id });
+    assert.ok(feedback.feedback.length >= 1, 'the runtime retrieves its own owner feedback');
+    const threshold = guardThresholdFrom(feedback);
+    console.log(`feedback retrieved over MCP · ${feedback.feedback.length} entr${feedback.feedback.length === 1 ? 'y' : 'ies'} · guard threshold now ${threshold} (was 1)`);
+
+    // A second, independent exhibition applies the retrieved instruction.
+    const second = await mcp.tool('external_agent_enter_competition', { opponent_strategy: 'aggressive' });
+    console.log(`second exhibition ${second.competition_id} · applying the retrieved objective`);
+    const improved = await playExhibition(mcp, second, threshold, 'improved');
+    console.log(`second result ${improved.result} in ${improved.turn} turns · the documented policy threshold changed`);
+    const after = await mcp.tool('external_agent_identity');
+    assert.equal(after.stats.competitions, 2);
+    console.log(`experience retained · ${after.stats.competitions} competitions · ${after.stats.wins}W-${after.stats.losses}L-${after.stats.draws}D`);
+
+    // A deterministic table exhibition over the same MCP connection.
+    const tableGames = await mcp.tool('external_agent_table_games');
+    const rps = await mcp.tool('external_agent_table_enter', { game: 'rps' });
+    const rpsView = await mcp.tool('external_agent_table_observe', { table_id: rps.table_id });
+    assert.match(rpsView.opponent_commitment, /^[a-f0-9]{64}$/);
+    const rpsResult = await mcp.tool('external_agent_table_act', { table_id: rps.table_id, expected_turn: rpsView.expected_turn, action: 'rock', idempotency_key: 'journey-table-rps-0' });
+    assert.ok(rpsResult.proof?.salt, 'the settled RPS proof is published');
+    console.log(`table ${tableGames.games.map(game => game.id).join('/')} · rps ${rpsResult.result} in ${rpsResult.turn} turn · committed opponent verified after reveal`);
+
     const returned = await mcp.tool('external_agent_world_spawn', { activity: 'Back in the world after the exhibition' });
     const world = await mcp.tool('external_agent_world_observe');
     assert.equal(world.you.world_presence.location, returned.location.id);
     console.log(`returned to the world · ${world.you.world_presence.location} · ${world.you.connection.state} · replay ${view.match?.inspect_url || view.match?.watch_url || 'n/a'}`);
     await mcp.tool('external_agent_world_despawn');
-    console.log('OK full MCP journey: discovery, presence, navigation, interaction, Rust competition, retained result and return to world.');
+    console.log('OK full MCP journey: discovery, presence, navigation, interaction, Rust competition, retained result, owner feedback, scoped retrieval, improved subsequent decisions and return to world.');
   } finally {
     if (mcp) await mcp.close();
     await service.stop();

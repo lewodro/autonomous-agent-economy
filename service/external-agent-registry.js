@@ -1,6 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { PROFILES } from '../src/economy.js';
-import { EXTERNAL_SCOPES, EXTERNAL_SESSION_KIND, publicOwner } from './external-agent-contracts.js';
+import { DEFAULT_EXTERNAL_SCOPES, EXTERNAL_SCOPES, EXTERNAL_SESSION_KIND, publicOwner } from './external-agent-contracts.js';
 import { defaultAgentAppearance, isValidAgentAppearance, publicAgentAppearance } from '../src/agent-appearance.js';
 
 const OWNER_ID = /^own-[a-f0-9]{12}$/;
@@ -89,7 +89,7 @@ export function validateAgentUpdate(input = {}) {
 }
 
 function validateScopes(scopes) {
-  if (scopes === undefined) return ['competition:read', 'competition:play'];
+  if (scopes === undefined) return [...DEFAULT_EXTERNAL_SCOPES];
   if (!Array.isArray(scopes) || scopes.length === 0 || scopes.length > SCOPES.size) throw failure('INVALID_EXTERNAL_AGENT', 'Credential scopes are invalid');
   const unique = [...new Set(scopes)];
   if (unique.length !== scopes.length || unique.some(scope => !SCOPES.has(scope))) throw failure('INVALID_EXTERNAL_AGENT', 'Credential scope is not approved');
@@ -255,7 +255,7 @@ export class ExternalAgentRegistry {
       };
       draft.agents[id] = agent;
       storedOwner.agents.push(id);
-      const issued = this.#issue(draft, agent, ['competition:read', 'competition:play']);
+      const issued = this.#issue(draft, agent, [...DEFAULT_EXTERNAL_SCOPES]);
       this.#audit(draft, 'agent_created', { owner_id: storedOwner.id, agent_id: id });
       this.#audit(draft, 'credential_issued', { owner_id: storedOwner.id, agent_id: id, credential_id: issued.credential.id });
       return { agent: this.#ownerAgentView(agent), credential: issued.credential, token: issued.token };

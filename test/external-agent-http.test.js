@@ -70,7 +70,7 @@ test('external agent HTTP protocol registers, competes, persists history and rev
     // Agent-readable discovery: catalogue, full instructions, connection guide and locations.
     const games = await call('GET', '/api/external-agents/games');
     assert.equal(games.status, 200);
-    assert.equal(games.data.games.filter(game => game.support === 'supported').length, 1);
+    assert.deepEqual(games.data.games.filter(game => game.support === 'supported').map(game => game.id), ['last-seat-exhibition', 'external-rps-exhibition', 'external-tictactoe-exhibition']);
     assert.ok(games.data.games.length >= 12);
     const rules = await call('GET', '/api/external-agents/games/last-seat-exhibition');
     assert.equal(rules.status, 200);
