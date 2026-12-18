@@ -8,6 +8,7 @@ import { verifyProof } from '../src/rps.js';
 import { verifyTicTacToeProof } from '../src/tictactoe.js';
 import { validateState } from '../src/storage.js';
 import { createState } from '../src/economy.js';
+import { randomUUID } from 'node:crypto';
 test('bounded rooms execute existing RPS/TTT rules and restore verified ledgers',async()=>{
   const dir=await mkdtemp(path.join(os.tmpdir(),'arena-pool-'));
   const pool=new ArenaRoomPool(dir,{stageMs:0});await pool.restore();
@@ -168,4 +169,43 @@ test('retained profile and archive chronology stays correct when completion time
   assert.deepEqual(founder.memory.map(entry=>entry.runId),['retained','current']);
   assert.deepEqual(pool.history().map(entry=>entry.id),['game-2','game-1']);
   pool.close();
+});
+
+test('arena archives previous runs separately so the hot checkpoint stays bounded',async()=>{
+  const directory=await mkdtemp(path.join(os.tmpdir(),'arena-archive-'));
+  const records=new Map(),writes=[];
+  const collection={
+    async get(id){return records.has(id)?structuredClone(records.get(id)):null;},
+    async put(id,value){writes.push(id);records.set(id,structuredClone(value));},
+    async delete(id){records.delete(id);},
+  };
+  const pool=new ArenaRoomPool(directory,{stageMs:0,collection});
+  await pool.restore();
+  await pool.step('rps-1');
+  const room=pool.rooms.get('rps-1');
+  const previous={runId:randomUUID(),state:structuredClone(room.saved.state)};
+  room.saved={...room.saved,previous:[previous]};
+  await pool.checkpoint(room);
+  const hot=records.get('rps-1'),archive=records.get(`run-${previous.runId}`);
+  assert.ok(archive,'the previous run is archived once');
+  assert.equal(archive.runId,previous.runId);
+  assert.deepEqual(hot.previous,[],'the hot record carries no previous run payload');
+  assert.deepEqual(hot.previous_run_ids,[previous.runId]);
+  assert.ok(JSON.stringify(hot).length<JSON.stringify(room.saved).length);
+  const writesAfterFirst=writes.length;
+  await pool.checkpoint(room);
+  assert.equal(writes.filter(id=>id===`run-${previous.runId}`).length,1,'an existing archive is not rewritten');
+  assert.ok(writes.length>writesAfterFirst,'the hot record is still checkpointed');
+
+  const restored=new ArenaRoomPool(directory,{stageMs:0,collection});
+  await restored.restore();
+  assert.equal(restored.rooms.get('rps-1').saved.previous.length,1);
+  assert.equal(restored.rooms.get('rps-1').saved.previous[0].runId,previous.runId);
+
+  // Dropping a run from the bounded history removes its archive only after
+  // the new hot record is durable.
+  restored.rooms.get('rps-1').saved={...restored.rooms.get('rps-1').saved,previous:[]};
+  await restored.checkpoint(restored.rooms.get('rps-1'));
+  assert.equal(records.has(`run-${previous.runId}`),false);
+  await pool.close();await restored.close();
 });

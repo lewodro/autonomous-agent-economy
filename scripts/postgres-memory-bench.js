@@ -165,7 +165,7 @@ profile.persist = profilePersist;
 
 const durable = new DurableStateDatabase({ directory: path.join(directory, 'durable'), databaseUrl, pool, logger });
 await durable.open();
-const arenaCollection = durable.collection('arena-rooms', { directory: path.join(directory, 'arena'), maxRecords: 4, maxBytes: 32_000_000 });
+const arenaCollection = durable.collection('arena-rooms', { directory: path.join(directory, 'arena'), maxRecords: 16, maxBytes: 32_000_000 });
 const benchCollection = durable.collection('bench-records', { directory: path.join(directory, 'bench'), maxRecords: 200, maxBytes: 8_000_000 });
 const arena = new ArenaRoomPool(path.join(directory, 'arena'), { stageMs: 0, collection: arenaCollection, storageRecoveryMs: 100 });
 await arena.restore();
