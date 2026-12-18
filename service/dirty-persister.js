@@ -26,6 +26,7 @@ export function createDirtyPersister({
   event = 'state_save_failed',
   logger = console,
   retryMs = 2_000,
+  onFailure = null,
 } = {}) {
   if (typeof save !== 'function') throw new Error('A save function is required');
   const retryDelay = Number.isFinite(retryMs) && retryMs >= 1 ? Math.floor(retryMs) : 2_000;
@@ -73,7 +74,12 @@ export function createDirtyPersister({
         queued -= 1;
         failures += 1;
         lastErrorCode = errorCode(error);
-        logger?.error?.(JSON.stringify({ event, code: lastErrorCode, attempt: failures, retry_in_ms: retryDelay }));
+        const info = { event, code: lastErrorCode, attempt: failures, retry_in_ms: retryDelay };
+        if (typeof onFailure === 'function') {
+          try { onFailure(info); } catch { /* reporting never breaks persistence */ }
+        } else {
+          logger?.error?.(JSON.stringify(info));
+        }
         scheduleRetry();
       },
     );

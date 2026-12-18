@@ -51,6 +51,9 @@ test('RPS commits before the agent moves, hides the move, and settles determinis
     const expectedMarker = resolve('rock', acted.opponent_move);
     assert.equal(acted.result, expectedMarker === 'a' ? 'win' : expectedMarker === 'b' ? 'loss' : 'draw');
     assert.equal(await commitment(entered.table_id, 'agent-1', acted.proof.move, acted.proof.salt), acted.proof.commitment, 'the opponent commitment verifies after reveal');
+    const retried = await service.act(created.agent, entered.table_id, { expected_turn: 0, action: 'rock', idempotency_key: 'rps-move-1' });
+    assert.equal(retried.replayed, true, 'a retry after settlement returns the recorded answer, not a conflict');
+    assert.equal(retried.result, acted.result);
     assert.deepEqual(registry.publicAgent(created.agent.id).stats, { competitions: 1, wins: acted.result === 'win' ? 1 : 0, losses: acted.result === 'loss' ? 1 : 0, draws: acted.result === 'draw' ? 1 : 0 });
     assert.equal(registry.activeLease(created.agent.id), null, 'settlement releases the activity lease');
   } finally { await registryStore.close(); await tableStore.close(); await rm(directory, { recursive: true, force: true }); }

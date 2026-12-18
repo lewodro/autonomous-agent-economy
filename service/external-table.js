@@ -20,6 +20,7 @@ import { MOVES, commitment, nonce, resolve } from '../src/rps.js';
 import { legalCells, outcome, playCell } from '../src/tictactoe.js';
 import { chooseTicTacToeCell } from '../src/strategies.js';
 import { createState } from '../src/economy.js';
+import { createDirtyPersister } from './dirty-persister.js';
 
 export const TABLE_VERSION = 1;
 export const TABLE_GAMES = Object.freeze(['rps', 'tictactoe']);
@@ -82,33 +83,41 @@ function normalizeState(saved) {
 }
 
 export class ExternalTableService {
-  constructor({ registry, store, presence = null, now = () => Date.now(), maxActive = 8, maxRecords = 500, maxIdleMs = 30 * 60_000, onResult = () => {}, onError = () => {} } = {}) {
+  constructor({ registry, store, presence = null, now = () => Date.now(), maxActive = 8, maxRecords = 500, maxIdleMs = 30 * 60_000, onResult = () => {}, onError = () => {}, persistRetryMs = 2_000 } = {}) {
     if (!registry || !store) throw new Error('External table exhibitions require the registry and a store');
     this.registry = registry; this.store = store; this.presence = presence; this.now = now;
     this.maxActive = maxActive; this.maxRecords = maxRecords; this.maxIdleMs = Math.max(60_000, Number(maxIdleMs) || 30 * 60_000);
     this.onResult = onResult; this.onError = onError;
-    this.state = normalizeState(null); this.queue = Promise.resolve();
+    this.state = normalizeState(null);
+    this.persister = createDirtyPersister({
+      save: () => this.store.save(this.state),
+      event: 'external_table_save_failed', retryMs: persistRetryMs,
+      onFailure: info => this.onError(info),
+    });
   }
 
   async restore() {
     this.state = normalizeState(await this.store.load());
     const now = this.now();
+    let changed = false;
     for (const record of Object.values(this.state.records)) {
       if (record.status !== 'active') continue;
       if (now - Date.parse(record.updated_at) > this.maxIdleMs) {
         record.status = 'abandoned'; record.updated_at = iso(now);
+        changed = true;
         await this.registry.releaseActive?.(record.agent_id, 'competition').catch(() => {});
       }
     }
+    if (changed) await this.#persist();
     return this.state;
   }
 
   #persist() {
     this.state.updated_at = iso(this.now());
-    const task = this.queue.then(() => this.store.save(this.state));
-    this.queue = task.catch(error => this.onError({ event: 'external_table_save_failed', code: error?.code || error?.name || 'UNKNOWN' }));
-    return task;
+    return this.persister.write();
   }
+
+  close() { return this.persister.close(); }
 
   #owned(agent, id) {
     const record = this.state.records[id];
@@ -233,10 +242,12 @@ export class ExternalTableService {
 
   async act(agent, id, input = {}) {
     const record = this.#owned(agent, id);
-    if (record.status !== 'active') throw failure('EXTERNAL_TABLE_FINISHED', 'This table exhibition has already finished', 409);
     const key = input.idempotency_key;
     if (typeof key !== 'string' || !IDEMPOTENCY.test(key)) throw failure('EXTERNAL_TABLE_INVALID', 'idempotency_key must be 8-64 letters, numbers, _ or -');
+    // Replay the recorded answer before the status check: a retried request
+    // after settlement must receive its original result, not a 409.
     if (record.idempotency[key]) return { ...record.idempotency[key], replayed: true };
+    if (record.status !== 'active') throw failure('EXTERNAL_TABLE_FINISHED', 'This table exhibition has already finished', 409);
     if (input.expected_turn !== record.turn) throw failure('EXTERNAL_TABLE_TURN_MISMATCH', `expected_turn must be ${record.turn}`, 409);
 
     if (record.game === 'tictactoe') {
@@ -293,6 +304,12 @@ export class ExternalTableService {
 
   health() {
     const records = Object.values(this.state.records);
-    return { status: 'ok', active: records.filter(record => record.status === 'active').length, records: records.length, games: [...TABLE_GAMES], updated_at: this.state.updated_at };
+    const persistence = this.persister.status();
+    return {
+      status: persistence.status,
+      active: records.filter(record => record.status === 'active').length,
+      records: records.length, games: [...TABLE_GAMES], updated_at: this.state.updated_at,
+      ...(persistence.status === 'degraded' ? { persistence_pending: true, persistence_error: persistence.error } : {}),
+    };
   }
 }

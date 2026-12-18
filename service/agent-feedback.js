@@ -12,6 +12,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
+import { createDirtyPersister } from './dirty-persister.js';
 
 export const FEEDBACK_VERSION = 1;
 export const MAX_FEEDBACK_TEXT = 2_000;
@@ -110,21 +111,25 @@ function runtimeView(entry) {
 }
 
 export class AgentFeedback {
-  constructor(store, { registry = null, now = () => Date.now(), logger = console, maxPerAgent = MAX_FEEDBACK_PER_AGENT, maxTotal = MAX_FEEDBACK_TOTAL } = {}) {
+  constructor(store, { registry = null, now = () => Date.now(), logger = console, maxPerAgent = MAX_FEEDBACK_PER_AGENT, maxTotal = MAX_FEEDBACK_TOTAL, persistRetryMs = 2_000 } = {}) {
     if (!store || typeof store.load !== 'function' || typeof store.save !== 'function') throw new Error('Agent feedback requires a persistent store');
     this.store = store; this.registry = registry; this.now = now; this.logger = logger;
     this.maxPerAgent = maxPerAgent; this.maxTotal = maxTotal;
-    this.state = normalizeState(null); this.queue = Promise.resolve();
+    this.state = normalizeState(null);
+    this.persister = createDirtyPersister({
+      save: () => this.store.save(this.state),
+      event: 'agent_feedback_save_failed', logger, retryMs: persistRetryMs,
+    });
   }
 
   async restore() { this.state = normalizeState(await this.store.load()); return this.state; }
 
   persist() {
     this.state.updated_at = iso(this.now());
-    const task = this.queue.then(() => this.store.save(this.state));
-    this.queue = task.catch(error => this.logger?.error?.(JSON.stringify({ event: 'agent_feedback_save_failed', code: error?.code || error?.name || 'UNKNOWN' })));
-    return task;
+    return this.persister.write();
   }
+
+  close() { return this.persister.close(); }
 
   #agent(agentId) {
     if (typeof agentId !== 'string' || !AGENT_ID.test(agentId)) throw failure('INVALID_AGENT_FEEDBACK', 'A valid external agent id is required');
@@ -217,11 +222,13 @@ export class AgentFeedback {
 
   health() {
     const entries = Object.values(this.state.entries);
+    const persistence = this.persister.status();
     return {
-      status: 'ok', version: FEEDBACK_VERSION,
+      status: persistence.status, version: FEEDBACK_VERSION,
       entries: entries.length, active: entries.filter(entry => !entry.archived_at).length,
       agents: new Set(entries.map(entry => entry.agent_id)).size,
       updated_at: this.state.updated_at,
+      ...(persistence.status === 'degraded' ? { persistence_pending: true, persistence_error: persistence.error } : {}),
     };
   }
 }
