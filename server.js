@@ -122,7 +122,7 @@ const sharedDatabasePool = await (async () => {
   const pg = await import('pg');
   const Pool = pg.Pool || pg.default?.Pool;
   if (!Pool) throw new Error('The pg package does not export a Pool.');
-  const max = Math.max(1, Math.min(100, Number(process.env.DATABASE_POOL_MAX) || 8));
+  const max = Math.max(1, Math.min(100, Number(process.env.DATABASE_POOL_MAX) || 4));
   const pool = new Pool({
     connectionString: databaseUrl, max,
     idleTimeoutMillis: 30_000, connectionTimeoutMillis: 10_000,
@@ -172,7 +172,7 @@ const socialWorld=new SocialWorld(socialStore);
 const eventsStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(directory,'world'),databaseUrl:process.env.DATABASE_URL||null,rowId:'world-events',fileName:'world-events.json'});
 const worldEvents=new WorldEvents(eventsStore);
 const arenaRooms=new ArenaRoomPool(path.join(directory,'arena'),{onMatch:()=>recordArenaMatches(),collection:durableDatabase.collection('arena-rooms',{directory:path.join(directory,'arena'),maxRecords:4,maxBytes:32_000_000})});
-const arenaSurvival=new ArenaSurvivalService(core,path.join(directory,'arena'),{profiles:()=>arenaRooms.profiles(),onMatch:()=>recordSurvivalMatches(),checkpointTicks:30,collection:durableDatabase.collection('arena-survival',{directory:path.join(directory,'arena'),maxRecords:1,maxBytes:16_000_000})});
+const arenaSurvival=new ArenaSurvivalService(core,path.join(directory,'arena'),{profiles:()=>arenaRooms.profiles(),onMatch:()=>recordSurvivalMatches(),checkpointTicks:100,collection:durableDatabase.collection('arena-survival',{directory:path.join(directory,'arena'),maxRecords:1,maxBytes:16_000_000})});
 function logArenaStatsError(event,error){console.error(JSON.stringify({event,errorType:error instanceof Error?error.name:'UnknownError',code:typeof error?.code==='string'?error.code:'UNKNOWN',...(error?.code==='STALE_WORLD_STATE'?{rowId:error.rowId,expectedRevision:error.expectedRevision,observedRevision:error.observedRevision}:{}),...(error?.code==='ARENA_RECONCILIATION_GAP'?{game:error.game}:{} )}));}
 function arenaSources(){return {rooms:arenaRooms.runs(),survival:arenaSurvival.researchHistory()};}
 function persistArenaCumulative(recorded){if(!recorded)return;void arenaCumulative.persist({reconcile:arenaSources}).catch(error=>logArenaStatsError('arena_cumulative_save_failed',error));}

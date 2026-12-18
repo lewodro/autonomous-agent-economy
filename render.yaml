@@ -16,7 +16,7 @@ services:
       # One bounded pool is shared by every Postgres-backed document. Lower
       # this if the database plan's connection limit is smaller.
       - key: DATABASE_POOL_MAX
-        value: "8"
+        value: "4"
       # External-agent emergency switches and bounded quotas. Each capability
       # is independent; world presence and messaging default off. Raising the
       # owner limit above 1 is an explicit operator decision.
