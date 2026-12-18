@@ -132,8 +132,11 @@ jobs:
             echo "timed out waiting for $path to return $expected (last: $code)" >&2
             return 1
           }
-          wait_code /api/health /tmp/degraded-health.json 503
+          # Wait on readiness first: it turns 503 only when the shared probe
+          # actually failed, whereas /api/health can go 503 earlier because a
+          # component is degraded while the probe is still cached healthy.
           wait_code /api/ready /tmp/degraded-ready.json 503
+          wait_code /api/health /tmp/degraded-health.json 503
           for attempt in $(seq 1 60); do
             curl -sS -o /tmp/degraded-status.json http://127.0.0.1:3100/api/status
             if node -e 'const s=require("/tmp/degraded-status.json");process.exit(s.database&&s.database.status==="unavailable"&&s.database.reachable===false?0:1)'; then break; fi
