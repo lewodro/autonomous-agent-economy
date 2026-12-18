@@ -19,6 +19,7 @@ import { worldToScene } from '../scene-projection.js';
 import { CAFE, BODY_RADIUS, CITY_WALLS, Locomotion, followPatrol, safeCityPosition, relativeInput } from './navigation.js';
 import { HeldItem } from './items.js';
 import { itemPreviewCanvas } from '../item-preview.js';
+import { createWilderness, wildernessAreaAt } from './wilderness.js';
 export { CAFE };
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
 const element=(id:string)=>document.getElementById(id)!;
@@ -42,6 +43,7 @@ export class CityView implements WorldRenderer {
   private people:ReturnType<typeof createPeople>;
   private street:ReturnType<typeof createStreet>;
   private harvest:ReturnType<typeof createHarvest>;
+  private wilderness:ReturnType<typeof createWilderness>;
   private film:ReturnType<typeof atmosphere>;
   private direction=new T.Vector3(12,21,-62);
   private sun=new T.DirectionalLight(0xffda99,5.2);
@@ -117,6 +119,7 @@ export class CityView implements WorldRenderer {
     createLandmarks(scene);
     this.people=createPeople(scene);
     this.harvest=createHarvest(scene);
+    this.wilderness=createWilderness(scene);
     let progress=0;
     T.DefaultLoadingManager.onProgress=(_,done,total)=>{
       if(this.stage!=='assets')return;
@@ -296,6 +299,7 @@ export class CityView implements WorldRenderer {
     sun.position.copy(sun.target.position).add(this.direction);
     this.people(frame.actors.slice(1),t,camera);
     this.street(x,z,t,camera);
+    this.wilderness.update(x,z,camera);
     this.harvest(frame);
     if(this.stage==='assets'){
       void this.prepare();
@@ -308,7 +312,7 @@ export class CityView implements WorldRenderer {
     const heading=['N','NE','E','SE','S','SW','W','NW'][((Math.round(-this.yaw*4/Math.PI)%8)+8)%8];
     const needle=label?arrow+'   '+label.label+'   '+Math.round(Math.hypot(label.target.x-p.x,label.target.y-p.y)/M)+' m':heading!;
     if(this.compass.textContent!==needle)this.compass.textContent=needle;
-    const where=isInside(x,z)?.name??(Math.abs(x-CAFE.x/M)<5.6&&Math.abs(z-CAFE.y/M+1)<4.2?'DAYBREAK CAFÉ':'LAST SEAT   /   '+heading);
+    const where=isInside(x,z)?.name??wildernessAreaAt(x,z)??(Math.abs(x-CAFE.x/M)<5.6&&Math.abs(z-CAFE.y/M+1)<4.2?'DAYBREAK CAFÉ':'LAST SEAT   /   '+heading);
     if(this.district.textContent!==where)this.district.textContent=where;
     if(this.quality==='low')this.simplifyLighting();
     renderer.info.reset();
@@ -368,6 +372,7 @@ export class CityView implements WorldRenderer {
   destroy(){
     this.lifetime.abort();
     this.held.dispose();
+    this.wilderness.dispose();
     this.people.dispose();
     T.DefaultLoadingManager.onLoad=()=>{};
     T.DefaultLoadingManager.onProgress=()=>{};
