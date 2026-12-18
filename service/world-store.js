@@ -49,6 +49,7 @@ export class WorldStore {
         // pg emits errors from idle clients on the Pool. Without a listener,
         // a database restart or terminated idle connection crashes Node.
         this.pool.on('error', error => this.logger?.error?.(JSON.stringify({event: 'world_store_idle_client_error', rowId: this.rowId, code: error?.code || error?.name || 'UNKNOWN'})));
+        this.pool.on('connect', client => client.on('error', error => this.logger?.error?.(JSON.stringify({event: 'world_store_client_error', rowId: this.rowId, code: error?.code || error?.name || 'UNKNOWN'}))));
       }
       await this.pool.query(`create table if not exists ${TABLE} (
         id text primary key,
@@ -95,11 +96,7 @@ export class WorldStore {
   }
 
   save(state) {
-    // Some derived stores can reconstruct a missed write from their durable
-    // source records. Let those stores resume after a reported transient
-    // failure instead of leaving every later save chained to a rejected promise.
-    const ready = this.continueAfterWriteFailure ? this.queue.catch(() => {}) : this.queue;
-    this.queue = ready.then(async () => {
+    const task = this.queue.then(async () => {
       // Snapshot when this write reaches the queue. A transaction queued ahead
       // of it may have updated the same in-memory document in the meantime.
       const snapshot = structuredClone(state);
@@ -119,7 +116,12 @@ export class WorldStore {
       await writeFile(temp, JSON.stringify(snapshot), { mode: 0o600 });
       await rename(temp, this.file);
     });
-    return this.queue;
+    // The failure reaches the caller that initiated this write, but a failed
+    // serialized write must never poison the queue: after a transient database
+    // outage the next save has to be able to persist again. The last-writer
+    // revision check still rejects an unsafe state instead of overwriting it.
+    this.queue = task.catch(() => {});
+    return task;
   }
 
   async staleRevisionError() {
@@ -144,6 +146,15 @@ export class WorldStore {
     }
     const task = this.queue.then(async () => {
       const client = await this.pool.connect();
+      // A checked-out client has no idle listener. If PostgreSQL disappears
+      // between connect and query, pg emits 'error' on the client itself; an
+      // unhandled emitter error would crash the whole process. Keep a listener
+      // attached and discard the client when the transaction could not finish.
+      let clientError = null;
+      let failure = null;
+      const onClientError = error => { clientError ??= error; };
+      const listens = typeof client?.on === 'function' && typeof client?.removeListener === 'function';
+      if (listens) client.on('error', onClientError);
       try {
         await client.query('begin');
         if (initialState) {
@@ -166,10 +177,12 @@ export class WorldStore {
         this.revision=committedRevision;
         return { state, result };
       } catch (error) {
+        failure = error;
         await client.query('rollback').catch(() => {});
         throw error;
       } finally {
-        client.release();
+        if (listens) client.removeListener('error', onClientError);
+        client.release(failure || clientError || undefined);
       }
     });
     // A rejected business transaction must reach its caller but must not poison

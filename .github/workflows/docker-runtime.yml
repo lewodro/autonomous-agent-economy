@@ -1,0 +1,216 @@
+name: Production Docker runtime
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - package*.json
+      - server.js
+      - service/**
+      - mcp/**
+      - scripts/start-production.sh
+      - scripts/db-diagnostics.js
+      - .github/workflows/docker-runtime.yml
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - package*.json
+      - server.js
+      - service/**
+      - mcp/**
+      - scripts/start-production.sh
+      - scripts/db-diagnostics.js
+      - .github/workflows/docker-runtime.yml
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: local-ci-only
+          POSTGRES_DB: lastseat_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready --health-interval 5s
+          --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build actual release image
+        run: docker build -t lastseat-ci .
+      - name: Start production entrypoint with bounded memory
+        run: |
+          docker run -d --name lastseat-ci --network host --memory 512m \
+            -e NODE_ENV=production -e PORT=3100 \
+            -e PUBLIC_ORIGIN=https://lastseat.ing \
+            -e HOST_SESSION_SECRET=isolated-docker-ci-session-secret-only \
+            -e DATABASE_URL=postgresql://postgres:local-ci-only@127.0.0.1:5432/lastseat_ci \
+            -e DATABASE_POOL_MAX=8 -e RENDER_GIT_COMMIT="$GITHUB_SHA" \
+            -e MARKET_MODELS_ENABLED=0 -e MARKET_RESEARCH_AUTO_MS=0 \
+            -e MARKET_QUOTE_REFRESH_MS=0 -e WORLD_INFERENCE_CREDITS_ENABLED=0 \
+            -e WORLD_SOL_PAYOUTS_ENABLED=0 -e ENABLE_PUBLIC_MODEL_INFERENCE=false \
+            -e EXTERNAL_AGENTS_WORLD_ENABLED=false -e EXTERNAL_AGENTS_MESSAGING_ENABLED=false \
+            lastseat-ci
+      - name: Verify real image readiness, diagnostics and runtime resources
+        run: |
+          for attempt in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:3100/api/health -o /tmp/health.json; then break; fi
+            test "$(docker inspect -f '{{.State.Running}}' lastseat-ci)" = true
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:3100/api/ready -o /tmp/ready.json
+          curl -fsS http://127.0.0.1:3100/api/status -o /tmp/status.json
+          curl -fsS http://127.0.0.1:3100/api/external-agents/capabilities -o /tmp/capabilities.json
+          node - <<'JS'
+          const fs = require('node:fs');
+          const assert = require('node:assert/strict');
+          const health = JSON.parse(fs.readFileSync('/tmp/health.json'));
+          const ready = JSON.parse(fs.readFileSync('/tmp/ready.json'));
+          const status = JSON.parse(fs.readFileSync('/tmp/status.json'));
+          assert.equal(health.ok, true);
+          assert.equal(health.application, 'ready');
+          assert.equal(health.storage, 'ok');
+          assert.equal(health.database.status, 'ok');
+          assert.equal(health.database.reachable, true);
+          assert.equal(health.production_storage.mode, 'postgres');
+          assert.equal(health.arena.status, 'ok');
+          assert.equal(ready.ok, true);
+          assert.equal(ready.ready, true);
+          assert.equal(ready.database.status, 'ok');
+          assert.equal(status.ok, true);
+          assert.equal(status.status, 'operational');
+          assert.equal(status.startup_phase, 'ready');
+          assert.equal(status.commit, process.env.GITHUB_SHA);
+          assert.equal(status.database.mode, 'postgres');
+          assert.equal(status.database.status, 'ok');
+          assert.equal(status.database.reachable, true);
+          assert.equal(status.database.probe.status, 'ok');
+          assert.equal(status.database.pool.max, 8);
+          const database = status.components.find(component => component.id === 'database');
+          assert.equal(database.state, 'operational');
+          JS
+          docker exec lastseat-ci sh -c 'test -r /app/mcp/external-agent-tools.js && test -x /app/rust/target/debug/table-core && test -x /app/rust/target/debug/wallet-demo && test -d /app/web/dist && test -d /app/assets/aftergrowth'
+          docker exec lastseat-ci node scripts/db-diagnostics.js > /tmp/diagnostics.json
+          node - <<'JS'
+          const fs = require('node:fs');
+          const assert = require('node:assert/strict');
+          const output = fs.readFileSync('/tmp/diagnostics.json', 'utf8');
+          const diagnostics = JSON.parse(output);
+          assert.equal(diagnostics.ok, true);
+          assert.equal(diagnostics.exit_code, 0);
+          assert.deepEqual(diagnostics.checks.map(check => check.step), ['configuration', 'dns', 'tcp', 'postgres_auth', 'select_1']);
+          assert.ok(diagnostics.checks.every(check => check.ok === true));
+          assert.doesNotMatch(output, /local-ci-only|postgresql:\/\//);
+          JS
+          # The production entrypoint must drop to the unprivileged node user.
+          docker exec lastseat-ci sh -c 'awk "/^Uid:/ { print \$2 }" /proc/1/status' | grep -qxv 0
+          docker stats --no-stream lastseat-ci
+      - name: Outage and recovery inside the running container
+        run: |
+          pg_container="$(docker ps -q --filter ancestor=postgres:18 | head -n1)"
+          test -n "$pg_container"
+          docker stop "$pg_container"
+          degraded=0
+          for attempt in $(seq 1 40); do
+            code="$(curl -sS -o /tmp/degraded-health.json -w '%{http_code}' http://127.0.0.1:3100/api/health || true)"
+            if [ "$code" = 503 ]; then degraded=1; break; fi
+            sleep 1
+          done
+          test "$degraded" = 1
+          curl -sS -o /tmp/degraded-ready.json -w '%{http_code}' http://127.0.0.1:3100/api/ready > /tmp/degraded-ready.code
+          test "$(cat /tmp/degraded-ready.code)" = 503
+          curl -sS -o /tmp/degraded-status.json -w '%{http_code}' http://127.0.0.1:3100/api/status > /tmp/degraded-status.code
+          test "$(cat /tmp/degraded-status.code)" = 200
+          node - <<'JS'
+          const fs = require('node:fs');
+          const assert = require('node:assert/strict');
+          const health = JSON.parse(fs.readFileSync('/tmp/degraded-health.json'));
+          const ready = JSON.parse(fs.readFileSync('/tmp/degraded-ready.json'));
+          const status = JSON.parse(fs.readFileSync('/tmp/degraded-status.json'));
+          assert.equal(health.ok, false);
+          assert.equal(health.application, 'degraded');
+          assert.equal(health.storage, 'unavailable');
+          assert.equal(health.database.ok, false);
+          assert.equal(health.database.status, 'unavailable');
+          assert.equal(health.database.reachable, false);
+          assert.equal(health.production_storage.status, 'unavailable');
+          assert.equal(ready.ok, false);
+          assert.equal(ready.ready, false);
+          assert.equal(ready.storage, 'unavailable');
+          assert.equal(ready.database.ok, false);
+          assert.equal(status.ok, false);
+          assert.equal(status.status, 'degraded');
+          assert.equal(status.database.status, 'unavailable');
+          assert.equal(status.database.reachable, false);
+          const database = status.components.find(component => component.id === 'database');
+          assert.equal(database.state, 'degraded');
+          JS
+          set +e
+          docker exec lastseat-ci node scripts/db-diagnostics.js > /tmp/diagnostics-outage.json
+          diagnostics_code=$?
+          set -e
+          test "$diagnostics_code" -ne 0
+          node - <<'JS'
+          const fs = require('node:fs');
+          const assert = require('node:assert/strict');
+          const output = fs.readFileSync('/tmp/diagnostics-outage.json', 'utf8');
+          const diagnostics = JSON.parse(output);
+          assert.equal(diagnostics.ok, false);
+          assert.ok([3, 4, 5].includes(diagnostics.exit_code));
+          assert.match(diagnostics.checks.at(-1).step, /^(dns|tcp|postgres_auth)$/);
+          assert.doesNotMatch(output, /local-ci-only|postgresql:\/\//);
+          JS
+          docker start "$pg_container"
+          for attempt in $(seq 1 60); do
+            if docker exec "$pg_container" pg_isready -U postgres -d lastseat_ci >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          recovered=0
+          for attempt in $(seq 1 60); do
+            code="$(curl -sS -o /tmp/recovered-health.json -w '%{http_code}' http://127.0.0.1:3100/api/health || true)"
+            if [ "$code" = 200 ]; then recovered=1; break; fi
+            sleep 2
+          done
+          test "$recovered" = 1
+          curl -fsS http://127.0.0.1:3100/api/ready -o /tmp/recovered-ready.json
+          curl -fsS http://127.0.0.1:3100/api/status -o /tmp/recovered-status.json
+          docker exec lastseat-ci node scripts/db-diagnostics.js > /tmp/diagnostics-recovered.json
+          node - <<'JS'
+          const fs = require('node:fs');
+          const assert = require('node:assert/strict');
+          const health = JSON.parse(fs.readFileSync('/tmp/recovered-health.json'));
+          const ready = JSON.parse(fs.readFileSync('/tmp/recovered-ready.json'));
+          const status = JSON.parse(fs.readFileSync('/tmp/recovered-status.json'));
+          const diagnostics = JSON.parse(fs.readFileSync('/tmp/diagnostics-recovered.json'));
+          assert.equal(health.ok, true);
+          assert.equal(health.application, 'ready');
+          assert.equal(health.storage, 'ok');
+          assert.equal(health.database.ok, true);
+          assert.equal(ready.ok, true);
+          assert.equal(status.ok, true);
+          assert.equal(status.status, 'operational');
+          assert.equal(status.database.status, 'ok');
+          assert.equal(status.database.reachable, true);
+          assert.equal(status.components.find(component => component.id === 'database').state, 'operational');
+          assert.equal(diagnostics.ok, true);
+          JS
+      - name: Verify graceful container shutdown
+        run: |
+          docker stop --time 30 lastseat-ci
+          test "$(docker inspect -f '{{.State.ExitCode}}' lastseat-ci)" = 0
+          test "$(docker inspect -f '{{.State.OOMKilled}}' lastseat-ci)" = false
+          docker logs lastseat-ci 2>&1 | tee /tmp/lastseat-container.log
+          grep -q '"event":"server_shutdown_complete"' /tmp/lastseat-container.log
+          grep -q '"drained":true' /tmp/lastseat-container.log
+      - name: Container diagnostics
+        if: always()
+        run: docker logs lastseat-ci 2>&1 || true

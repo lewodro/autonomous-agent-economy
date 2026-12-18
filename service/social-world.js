@@ -13,6 +13,7 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 import { playerRef } from './gameplay-progress.js';
+import { createDirtyPersister } from './dirty-persister.js';
 
 export const SOCIAL_VERSION = 1;
 export const CHAT_MAX_LENGTH = 240;
@@ -222,14 +223,17 @@ function publicMessage(message, viewerKey, accountOf) {
 }
 
 export class SocialWorld {
-  constructor(store, { now = () => Date.now(), logger = console, nearbyRadius = NEARBY_CHAT_RADIUS } = {}) {
+  constructor(store, { now = () => Date.now(), logger = console, nearbyRadius = NEARBY_CHAT_RADIUS, persistRetryMs = 2_000 } = {}) {
     if (!Number.isFinite(nearbyRadius) || nearbyRadius < 64) throw new Error('Social chat requires a positive nearby radius');
     this.store = store;
     this.now = now;
     this.logger = logger;
     this.nearbyRadius = nearbyRadius;
     this.state = emptyState();
-    this.queue = Promise.resolve();
+    this.persister = createDirtyPersister({
+      save: () => this.store.save(this.state),
+      event: 'social_world_save_failed', logger, retryMs: persistRetryMs,
+    });
     this.rate = new Map();
     this.lastNpcAnnouncementAt = 0;
   }
@@ -241,9 +245,11 @@ export class SocialWorld {
 
   persist() {
     this.state.updated_at = iso(this.now());
-    const task = this.queue.then(() => this.store.save(this.state));
-    this.queue = task.catch(error => this.logger?.error?.(JSON.stringify({ event: 'social_world_save_failed', code: error?.code || error?.name || 'UNKNOWN' })));
-    return task;
+    return this.persister.write();
+  }
+
+  close() {
+    return this.persister.close();
   }
 
   /** Register or refresh the public identity for a signed-in account. */
@@ -338,7 +344,12 @@ export class SocialWorld {
     const safeNonce = typeof nonce === 'string' && SAFE_NONCE.test(nonce) ? nonce : null;
     if (safeNonce) {
       const existing = this.state.messages.find(message => message.sender_key === accountKey && message.nonce === safeNonce);
-      if (existing) return { message: existing, duplicate: true };
+      if (existing) {
+        // A previous attempt may have mutated memory and failed to persist.
+        // Never confirm the duplicate until that state is durable.
+        await this.persister.flush();
+        return { message: existing, duplicate: true };
+      }
     }
     if (channel === 'nearby' && (!presenceId || !position)) fail('PRESENCE_REQUIRED', 'Enter the world to use nearby chat', 409);
     const nowMs = this.now();
@@ -374,7 +385,10 @@ export class SocialWorld {
     const clean = sanitizeChatText(text);
     if (!speaker || !clean) return null;
     const sourceNonce = typeof sourceId === 'string' ? createHash('sha256').update(sourceId).digest('hex').slice(0, 32) : null;
-    if (sourceNonce && this.state.messages.some(message => message.speaker === 'npc' && message.nonce === sourceNonce)) return null;
+    if (sourceNonce && this.state.messages.some(message => message.speaker === 'npc' && message.nonce === sourceNonce)) {
+      await this.persister.flush();
+      return null;
+    }
     const nowMs = this.now();
     if (nowMs - this.lastNpcAnnouncementAt < NPC_ANNOUNCEMENT_COOLDOWN_MS) return null;
     this.lastNpcAnnouncementAt = nowMs;
@@ -444,7 +458,10 @@ export class SocialWorld {
   async requestFriend(accountKey, ref) {
     const account = this.account(accountKey), target = this.#target(accountKey, ref);
     if (this.isBlocked(accountKey, target.key)) fail('BLOCKED', 'Friend requests are blocked between these accounts', 403);
-    if (account.friends[target.key]) return { status: 'friends' };
+    if (account.friends[target.key]) {
+      await this.persister.flush();
+      return { status: 'friends' };
+    }
     if (account.incoming[target.key]) return this.acceptFriend(accountKey, ref);
     const nowIso = iso(this.now());
     account.outgoing[target.key] = { at: nowIso };
@@ -527,7 +544,10 @@ export class SocialWorld {
     const nowMs = this.now();
     const recent = this.state.reports.filter(item => item.reporter_key === accountKey && nowMs - Date.parse(item.at) < 60 * 60 * 1_000);
     if (recent.length >= 10) fail('REPORT_RATE_LIMITED', 'Too many reports; try again later', 429);
-    if (recent.some(item => item.target_key === target.key && item.message_id === messageId)) return { status: 'already_reported' };
+    if (recent.some(item => item.target_key === target.key && item.message_id === messageId)) {
+      await this.persister.flush();
+      return { status: 'already_reported' };
+    }
     this.state.reports.push({
       id: `rep_${randomUUID()}`, reporter_key: accountKey, target_key: target.key, message_id: messageId,
       reason, note: sanitizeChatText(note).slice(0, 160) || null, status: 'open', at: iso(nowMs),
@@ -662,12 +682,14 @@ export class SocialWorld {
   }
 
   health() {
+    const persistence = this.persister.status();
     return {
-      status: 'ok',
+      status: persistence.status,
       accounts: Object.keys(this.state.accounts).length,
       messages: this.state.messages.length,
       open_reports: this.state.reports.filter(report => report.status === 'open').length,
       updated_at: this.state.updated_at,
+      ...(persistence.status === 'degraded' ? { persistence_pending: true, persistence_error: persistence.error } : {}),
     };
   }
 

@@ -17,6 +17,7 @@
  */
 
 import { createHash } from 'node:crypto';
+import { createDirtyPersister } from './dirty-persister.js';
 
 export const PROGRESS_VERSION = 1;
 export const SEASON_ID = 'season-1';
@@ -400,17 +401,24 @@ function settleScoutRecord(account, record, placements, nowIso) {
 }
 
 export class GameplayProgress {
-  constructor(store, { now = () => Date.now(), logger = console } = {}) {
+  constructor(store, { now = () => Date.now(), logger = console, persistRetryMs = 2_000 } = {}) {
     this.store = store;
     this.now = now;
     this.logger = logger;
     this.state = emptyState();
-    this.queue = Promise.resolve();
+    this.persister = createDirtyPersister({
+      save: () => this.store.save(this.state),
+      event: 'gameplay_progress_save_failed', logger, retryMs: persistRetryMs,
+    });
   }
 
   async restore() {
     this.state = normalizeState(await this.store.load(), this.now());
     return this.state;
+  }
+
+  close() {
+    return this.persister.close();
   }
 
   account(key) {
@@ -426,9 +434,7 @@ export class GameplayProgress {
 
   persist() {
     this.state.updated_at = new Date(this.now()).toISOString();
-    const task = this.queue.then(() => this.store.save(this.state));
-    this.queue = task.catch(error => this.logger?.error?.(JSON.stringify({ event: 'gameplay_progress_save_failed', code: error?.code || error?.name || 'UNKNOWN' })));
-    return task;
+    return this.persister.write();
   }
 
   /**
@@ -561,7 +567,10 @@ export class GameplayProgress {
     const nowMs = this.now();
     const nowIso = new Date(nowMs).toISOString();
     const count = Math.min(10, safeCount(matches));
-    if (!count) return this.publicAccount(account);
+    if (!count) {
+      await this.persister.flush();
+      return this.publicAccount(account);
+    }
     const victories = Math.min(count, safeCount(wins));
     ensureWindows(account, nowMs);
     account.totals.rps_matches += count;
@@ -579,7 +588,10 @@ export class GameplayProgress {
   async recordTableMatch(key, { matchId, win = false, draw = false } = {}) {
     const account = this.account(key);
     if (typeof matchId !== 'string' || !SAFE_ID.test(matchId)) fail('Invalid table match id');
-    if (account.seen_matches[matchId]) return { duplicate: true, account: this.publicAccount(account) };
+    if (account.seen_matches[matchId]) {
+      await this.persister.flush();
+      return { duplicate: true, account: this.publicAccount(account) };
+    }
     const nowMs = this.now();
     const nowIso = new Date(nowMs).toISOString();
     ensureWindows(account, nowMs);
@@ -615,15 +627,23 @@ export class GameplayProgress {
         .map(pick => ({ agent_id: pick.agent_id, name: publicName(pick.name) }))
       : [];
     const existing = account.scouting[matchId] || null;
-    if (existing?.finished) return { closed: true, record: clone(existing) };
+    if (existing?.finished) {
+      await this.persister.flush();
+      return { closed: true, record: clone(existing) };
+    }
     if (!normalizedPicks.length) {
       if (existing) {
         delete account.scouting[matchId];
         await this.persist();
+      } else {
+        await this.persister.flush();
       }
       return { closed: false, record: null };
     }
-    if (matchId !== currentMatchId) return { closed: true, reason: 'SCOUTING_CLOSED', record: existing ? clone(existing) : null };
+    if (matchId !== currentMatchId) {
+      await this.persister.flush();
+      return { closed: true, reason: 'SCOUTING_CLOSED', record: existing ? clone(existing) : null };
+    }
     const nowIso = new Date(this.now()).toISOString();
     account.scouting[matchId] = {
       match_id: matchId,
@@ -837,6 +857,12 @@ export class GameplayProgress {
   }
 
   health() {
-    return { status: 'ok', accounts: Object.keys(this.state.accounts).length, updated_at: this.state.updated_at };
+    const persistence = this.persister.status();
+    return {
+      status: persistence.status,
+      accounts: Object.keys(this.state.accounts).length,
+      updated_at: this.state.updated_at,
+      ...(persistence.status === 'degraded' ? { persistence_pending: true, persistence_error: persistence.error } : {}),
+    };
   }
 }

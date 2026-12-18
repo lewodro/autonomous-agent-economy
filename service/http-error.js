@@ -1,5 +1,12 @@
 const STORAGE_FAILURES=new Set(['EACCES','EBUSY','EIO','EMFILE','ENFILE','ENOSPC','EPERM','EROFS']);
 const SERVICE_FAILURES=new Set(['rpc_unavailable','storage_failure']);
+// PostgreSQL connection/availability failures surface as pg driver codes or
+// plain connection errors. They are retryable service failures, not bad input.
+const TRANSIENT_PERSISTENCE_CODES=new Set([
+  'ECONNREFUSED','ECONNRESET','ETIMEDOUT','EPIPE','ENOTFOUND','EAI_AGAIN','EHOSTUNREACH','ENETUNREACH',
+  '08000','08001','08003','08004','08006','53300','57P01','57P02','57P03','40001','40P01',
+]);
+const TRANSIENT_PERSISTENCE_MESSAGE=/timeout exceeded when trying to connect|Connection terminated|server closed the connection|ECONNREFUSED|ECONNRESET/i;
 const PUBLIC_DOMAIN_ERRORS=new Map([
   ['NOT_ENOUGH_CREDITS','You need more credits for that action.'],
   ['TOO_FAR','Walk closer and try again.'],
@@ -12,11 +19,18 @@ const PUBLIC_DOMAIN_ERRORS=new Map([
   ['LEVEL_REQUIRED','Raise your farming level to unlock this crop.'],
 ]);
 
-/** Preserve client/domain statuses while reporting local storage faults as service failures. */
+export function isTransientPersistenceError(error){
+  if(!error)return false;
+  if(error.name==='StorageError')return true;
+  if(TRANSIENT_PERSISTENCE_CODES.has(error.code))return true;
+  return typeof error?.message==='string'&&TRANSIENT_PERSISTENCE_MESSAGE.test(error.message);
+}
+
+/** Preserve client/domain statuses while reporting storage/database faults as service failures. */
 export function requestErrorStatus(error){
   if(Number.isInteger(error?.status))return error.status;
   if(error?.code==='ENOENT')return 404;
-  if(STORAGE_FAILURES.has(error?.code)||SERVICE_FAILURES.has(error?.code))return 503;
+  if(STORAGE_FAILURES.has(error?.code)||SERVICE_FAILURES.has(error?.code)||isTransientPersistenceError(error))return 503;
   return 400;
 }
 

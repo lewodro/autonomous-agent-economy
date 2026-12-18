@@ -177,6 +177,42 @@ enabled campaign. It performs read-only Jupiter discovery, verifies
 `/status`, then asserts a clean SIGTERM shutdown. It makes no paid model call
 (the model key is a placeholder and the first round is 30 minutes away).
 
+## Database diagnostics and honest readiness
+
+When the origin answers but persistence is in doubt, run the credential-safe
+diagnostics command where `DATABASE_URL` is configured (locally, or inside the
+running container):
+
+```sh
+npm run db:diagnose
+# container: docker exec <container> node scripts/db-diagnostics.js
+```
+
+It prints one JSON object and checks configuration, DNS, TCP, PostgreSQL
+auth/handshake and `SELECT 1`, in that order. Exit codes are `0` ok, `2`
+configuration, `3` DNS, `4` TCP, `5` PostgreSQL auth/handshake and `6` the
+query. It never prints the connection URL, credentials, host names, SQL or
+driver messages, so its output is safe to paste into an issue.
+
+Read the public endpoints as follows:
+
+- `/api/ready` returns 200 only while the process is started, not shutting
+  down, and the database probe succeeds. Anything else is 503.
+- `/api/health` returns 200 only when the database probe succeeds and every
+  required component reports `ok`. During a database outage it returns 503 with
+  `ok: false`, `application: "degraded"`, `storage: "unavailable"`, a safe
+  `database` probe view and `production_storage.status: "unavailable"`. Render
+  uses this path as its health check, so a database outage is intentionally
+  reported as unhealthy.
+- `/api/status` stays HTTP 200 for dashboards but reports
+  `ok: false, status: "degraded"` with a `database` component and
+  `database.status/reachable/probe`. HTTP 200 alone never means persistence is
+  operational.
+
+Optional tuning: `DATABASE_HEALTH_TIMEOUT_MS` (default 2000),
+`DATABASE_HEALTH_CACHE_MS` (default 3000) and
+`DATABASE_HEALTH_FAILURE_CACHE_MS` (default 5000).
+
 ## First response, in order
 
 1. **Wait and retry once.** Request `/api/health` with a long timeout. A free
@@ -249,6 +285,10 @@ overwrite each other: the loser receives `STALE_WORLD_STATE`.
 ## Post-recovery verification
 
 - `/api/health` returns `ok: true` with `production_storage.mode=postgres`.
+- `/api/ready` returns `ok: true, ready: true`.
+- `npm run db:diagnose` exits `0` with every check `ok`.
+- `/api/status` returns `ok: true, status: "operational"` with
+  `database.status: "ok"` and the `database` component `operational`.
 - `/api/market-research/snapshot` returns markets and the expected scheduler limits.
 - `/api/economy/public` returns treasury and revenue status without error.
 - Sign in with a test Clerk account, read the balance, and confirm no payout or trade is possible.

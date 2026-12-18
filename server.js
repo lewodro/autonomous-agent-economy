@@ -29,7 +29,7 @@ import { GameplayProgress, SEASON_ID, SEASON_TITLE, playerRef } from './service/
 import { SocialWorld } from './service/social-world.js';
 import { WorldEvents } from './service/world-events.js';
 import { TableSession, visitorIdentity } from './service/world-table.js';
-import { publicRequestError } from './service/http-error.js';
+import { publicRequestError, requestErrorStatus } from './service/http-error.js';
 import { WorldPresenceService } from './service/world-presence.js';
 import { WorldChallengeService } from './service/world-challenges.js';
 import { colosseumReady } from './src/colosseum.js';
@@ -83,6 +83,7 @@ import { InferenceCampaign } from './service/inference-campaigns.js';
 import { previewRevenueDistribution } from './service/revenue-distribution-preview.js';
 import { executionReadinessReport, JUPITER_VERIFIED_FACTS, assertExecutionAllowed, buildWalletChallenge, verifyWalletOwnership, validateJupiterOrderForWallet, confirmationPolicy, classifyConfirmation } from './service/non-custodial-execution.js';
 import { readForecastSignerPolicy, validateForecastCommitmentSpend, forecastPublicVerification } from './service/forecast-signer-policy.js';
+import { createDatabaseHealth, databaseHealthView } from './service/database-health.js';
 const root = fileURLToPath(new URL('.', import.meta.url));
 const avatarManifest = JSON.parse(await readFile(path.join(root, 'assets/avatars/index.json'), 'utf8'));
 const approvedAvatarIds = avatarManifest.avatars?.filter(avatar => avatar.approved === true).map(avatar => avatar.id) || [];
@@ -125,8 +126,18 @@ const sharedDatabasePool = await (async () => {
     ssl: /sslmode=require|render\.com/.test(databaseUrl) ? { rejectUnauthorized: false } : undefined,
   });
   pool.on('error', error => console.error(JSON.stringify({event: 'database_pool_idle_client_error', code: error?.code || error?.name || 'UNKNOWN'})));
+  // pg removes the idle listener while a client is checked out. Guard every
+  // client so an abrupt PostgreSQL disconnect cannot become an uncaught
+  // EventEmitter error during a payout or spending transaction.
+  pool.on('connect', client => client.on('error', error => console.error(JSON.stringify({event: 'database_pool_client_error', code: error?.code || error?.name || 'UNKNOWN'}))));
   return pool;
 })();
+const databaseHealth=createDatabaseHealth({
+  pool:sharedDatabasePool,mode:sharedDatabasePool?'postgres':'json',
+  timeoutMs:Number(process.env.DATABASE_HEALTH_TIMEOUT_MS||2_000),
+  cacheMs:Number(process.env.DATABASE_HEALTH_CACHE_MS||3_000),
+  failureCacheMs:Number(process.env.DATABASE_HEALTH_FAILURE_CACHE_MS||5_000),
+});
 const durableDatabase=new DurableStateDatabase({directory:path.join(directory,'durable'),databaseUrl:process.env.DATABASE_URL||null,pool:sharedDatabasePool});
 const replayArchive=new ReplayArchive(directory,{collection:durableDatabase.collection('replays',{directory,maxRecords:1000,maxBytes:32_000_000,legacyIdPattern:/^seat-[a-f0-9]{64}$/})});
 const sessionStore=new SessionStore(path.join(directory,'sessions'),{collection:durableDatabase.collection('experiment-sessions',{directory:path.join(directory,'sessions'),maxRecords:100,maxBytes:32_000_000,legacyIdPattern:/^[a-f0-9-]{36}$/})});
@@ -1499,7 +1510,11 @@ const server = http.createServer(async (req, res) => {
           const result=worldEvents.register(accountKey,{ref:identity.ref,name:identity.displayName,eventId:data.event_id??null});
           await worldEvents.persist();
           return json(res,200,{...result,board:worldEvents.board(accountKey)});
-        }catch(error){return json(res,error.status||400,{error:error.message,code:error.code});}
+        }catch(error){
+          const status=requestErrorStatus(error);
+          const transient=status===503&&!Number.isInteger(error?.status);
+          return json(res,status,{error:transient?(production?'Service temporarily unavailable':'Event registration unavailable'):error.message,code:error.code||'EVENT_FAILED'});
+        }
       }
       if(route==='/api/world/events/eligibility'){
         if(req.method!=='GET')return json(res,405,{error:'Eligibility is read-only'});
@@ -1517,7 +1532,11 @@ const server = http.createServer(async (req, res) => {
     }
     if(route==='/api/world/chat'||route==='/api/world/chat/read'||route.startsWith('/api/world/social/')){
       const accountKey=accountSession(req);
-      const socialError=(error)=>json(res,error?.status||400,{error:error?.message||'Social request failed',code:error?.code||'SOCIAL_ERROR'});
+      const socialError=(error)=>{
+        const status=requestErrorStatus(error);
+        const transient=status===503&&!Number.isInteger(error?.status);
+        return json(res,status,{error:transient?(production?'Service temporarily unavailable':'Social request failed'):(error?.message||'Social request failed'),code:error?.code||'SOCIAL_ERROR'});
+      };
       if(route==='/api/world/chat'){
         if(req.method==='GET'){
           const channel=url.searchParams.get('channel')||'global';
@@ -1884,14 +1903,26 @@ const server = http.createServer(async (req, res) => {
       const awardsActive=Boolean(leaderboard.enabled&&inferenceConfig.enabled&&(inferenceConfig.promoBudgetCredits||0)>0&&!currentEconomicFlags().emergency_paused);
       return json(res,200,{...leaderboard,enabled:awardsActive,configured:leaderboard.enabled,note:'Spend-only promotional inference credits for signed-in players. Never a token, SOL payout or investment. Rankings use persisted play time, XP and farming actions; the league is an experiment and can be paused.'});
     }
+    if(route==='/api/ready'&&req.method==='GET'){
+      const probe=databaseHealthView(await databaseHealth.probe());
+      const ready=!shuttingDown&&startupPhase==='ready'&&probe.ok;
+      return json(res,ready?200:503,{
+        ok:ready,ready,status:ready?'ready':'not_ready',
+        application:ready?'ready':'degraded',
+        storage:probe.ok?'ok':'unavailable',
+        database:probe,startup_phase:startupPhase,at:new Date().toISOString(),
+      });
+    }
     if(route==='/api/status'&&req.method==='GET'){
       const at=new Date().toISOString();
       const map=value=>value==='ok'||value==='ready'?'operational':value==='starting'?'starting':'degraded';
+      const databaseProbe=databaseHealthView(await databaseHealth.probe());
       const presence=worldPresence.health(), arena=arenaRooms.health(), compound=compoundGame.health(), market=marketResearch.health();
       const marketDiag=marketResearch.diagnostics();
       const campaign=await inferenceCampaign.publicStatus();
       const campaignConfig=inferenceCampaign.config;
       const components=[
+        {id:'database',label:worldStore.mode==='postgres'?'PostgreSQL':'Local storage',state:databaseProbe.ok?'operational':'degraded'},
         {id:'world',label:'Shared world',state:map(presence.status)},
         {id:'social',label:'Social World',state:map(socialWorld.health().status)},
         {id:'world_events',label:'World Events',state:map(worldEvents.health().status)},
@@ -1912,7 +1943,7 @@ const server = http.createServer(async (req, res) => {
         commit:releaseCommit,startup_phase:startupPhase,
         started_at:new Date(Date.now()-Math.round(process.uptime()*1000)).toISOString(),uptime_seconds:Math.round(process.uptime()),
         components,
-        database:{mode:worldStore.mode,row_id:worldStore.rowId,revision:worldStore.revision,last_writer_conflict:worldStoreConflict,pool:sharedDatabasePool?{max:sharedDatabasePool.options?.max??null,total:sharedDatabasePool.totalCount,idle:sharedDatabasePool.idleCount,waiting:sharedDatabasePool.waitingCount}:null},
+        database:{mode:worldStore.mode,row_id:worldStore.rowId,revision:worldStore.revision,last_writer_conflict:worldStoreConflict,status:databaseProbe.status,reachable:databaseProbe.reachable,probe:databaseProbe,pool:sharedDatabasePool?{max:sharedDatabasePool.options?.max??null,total:sharedDatabasePool.totalCount,idle:sharedDatabasePool.idleCount,waiting:sharedDatabasePool.waitingCount}:null},
         market_research:marketDiag,
         external_agents:{...externalAgentWorld.health(),registration_enabled:externalControls.registration,competition_enabled:externalControls.competition,active_leases:externalAgents.activeCounts()},
         spending:{research:marketDiag.spend,campaign:{enabled:campaignConfig.enabled,granted_credits:campaign.granted_credits,remaining_credits:campaign.remaining_credits,budget_credits:campaignConfig.budget_credits}},
@@ -2053,7 +2084,27 @@ const server = http.createServer(async (req, res) => {
       const metadata=await core.request({command:'metadata'});
       await mkdir(directory,{recursive:true});
       await access(directory,constants.W_OK);
-      return json(res,200,{ok:true,application:'ready',engine:'Rust',simulation_host:'ready',storage:'ok',production_storage:production?{status:'ok',public_world_id:'main',canonical_agents:20,initialized:productionStorage.initialized,mode:productionStorage.mode||'file',persistent_disk_required:productionStorage.persistentDiskRequired!==false}:null,experiments:experiments.health(),private_arena:privateArena.health(),compound:compoundGame.health(),world_economy:worldEconomy.health(),world_farm:worldFarm.health(),gameplay_progress:gameplayProgress.health(),social:socialWorld.health(),world_events:worldEvents.health(),agent_relationships:agentRelationships.health(),treasury:treasury.health(),session:'ready',network_mode:publicDevnet?'devnet':'simulated',public_model_inference_enabled:publicModelInferenceEnabled,external_agents:{...externalAgentWorld.health(),registration_enabled:externalControls.registration,competition_enabled:externalControls.competition,active_leases:externalAgents.activeCounts()},presence:worldPresence.health(),arena:arenaRooms.health(),arena_lifetime:arenaCumulative.health(),survival:arenaSurvival.health(),payments:publicDevnet?'devnet_test_sol':'disabled',...metadata});
+      const databaseProbe=databaseHealthView(await databaseHealth.probe());
+      const healthComponents={
+        experiments:experiments.health(),private_arena:privateArena.health(),compound:compoundGame.health(),
+        world_economy:worldEconomy.health(),world_farm:worldFarm.health(),gameplay_progress:gameplayProgress.health(),
+        social:socialWorld.health(),world_events:worldEvents.health(),agent_relationships:agentRelationships.health(),
+        treasury:treasury.health(),presence:worldPresence.health(),arena:arenaRooms.health(),
+        arena_lifetime:arenaCumulative.health(),survival:arenaSurvival.health(),
+      };
+      const degradedComponents=Object.entries(healthComponents).filter(([,value])=>value?.status&&value.status!=='ok').map(([id])=>id);
+      const healthy=databaseProbe.ok&&degradedComponents.length===0;
+      return json(res,healthy?200:503,{
+        ok:healthy,application:healthy?'ready':'degraded',engine:'Rust',
+        simulation_host:healthy?'ready':'degraded',storage:databaseProbe.ok?'ok':'unavailable',
+        database:databaseProbe,degraded_components:degradedComponents,
+        production_storage:production?{status:databaseProbe.ok?'ok':'unavailable',public_world_id:'main',canonical_agents:20,initialized:productionStorage.initialized,mode:productionStorage.mode||'file',persistent_disk_required:productionStorage.persistentDiskRequired!==false}:null,
+        ...healthComponents,
+        session:healthy?'ready':'degraded',
+        network_mode:publicDevnet?'devnet':'simulated',public_model_inference_enabled:publicModelInferenceEnabled,
+        external_agents:{...externalAgentWorld.health(),registration_enabled:externalControls.registration,competition_enabled:externalControls.competition,active_leases:externalAgents.activeCounts()},
+        payments:publicDevnet?'devnet_test_sol':'disabled',...metadata
+      });
     }
     if(req.method==='GET'&&route==='/api/capabilities')return json(res,200,{
       public_site:production,
@@ -2316,7 +2367,7 @@ async function shutdown(signal){
     const httpDrained=new Promise(resolve=>server.close(resolve));
     server.closeIdleConnections?.();
     let timeout;
-    const drained=Promise.allSettled([httpDrained,worldPresence.close(),roomSpectators.close(),arenaRooms.close(),arenaSurvival.close(),privateArena.close(),compoundGame.close(),worldEconomy.close(),worldFarm.close(),marketResearch.close(),perpPaper.close(),treasury.close(),funded.close(),externalAgentMcp.close(),externalAgentWorld.close(),externalLeague.close()]).then(async()=>{await arenaCumulativeStore.close();await gameplayStore.close();await progressStore.close();await socialStore.close();await eventsStore.close();await relationshipsStore.close();await externalAgentStore.close();await externalCompetitionStore.close();await externalLeagueStore.close();await durableDatabase.close();await sharedDatabasePool?.end();return true;});
+    const drained=Promise.allSettled([httpDrained,worldPresence.close(),roomSpectators.close(),arenaRooms.close(),arenaSurvival.close(),privateArena.close(),compoundGame.close(),worldEconomy.close(),worldFarm.close(),marketResearch.close(),perpPaper.close(),treasury.close(),funded.close(),externalAgentMcp.close(),externalAgentWorld.close(),externalLeague.close(),socialWorld.close(),gameplayProgress.close(),worldEvents.close(),agentRelationships.close(),gameplayProfile.close()]).then(async()=>{await arenaCumulativeStore.close();await gameplayStore.close();await progressStore.close();await socialStore.close();await eventsStore.close();await relationshipsStore.close();await externalAgentStore.close();await externalCompetitionStore.close();await externalLeagueStore.close();await durableDatabase.close();await sharedDatabasePool?.end();return true;});
     const completed=await Promise.race([drained,new Promise(resolve=>{timeout=setTimeout(()=>resolve(false),10_000);})]);
     clearTimeout(timeout);
     if(!completed){

@@ -15,6 +15,8 @@
  * no owner accounts, emails, credentials, balances or private reasoning.
  */
 
+import { createDirtyPersister } from './dirty-persister.js';
+
 export const RELATIONSHIPS_VERSION = 1;
 const ACCOUNT_LIMIT = 5_000;
 const RELATION_LIMIT = 100;
@@ -87,19 +89,23 @@ function normalizeState(saved, at) {
 }
 
 export class AgentRelationships {
-  constructor(store, { now = () => Date.now(), logger = console } = {}) {
+  constructor(store, { now = () => Date.now(), logger = console, persistRetryMs = 2_000 } = {}) {
     this.store = store; this.now = now; this.logger = logger;
-    this.state = emptyState(); this.queue = Promise.resolve();
+    this.state = emptyState();
+    this.persister = createDirtyPersister({
+      save: () => this.store.save(this.state),
+      event: 'agent_relationships_save_failed', logger, retryMs: persistRetryMs,
+    });
   }
 
   async restore() { this.state = normalizeState(await this.store.load(), this.now()); return this.state; }
 
   persist() {
     this.state.updated_at = iso(this.now());
-    const task = this.queue.then(() => this.store.save(this.state));
-    this.queue = task.catch(error => this.logger?.error?.(JSON.stringify({ event: 'agent_relationships_save_failed', code: error?.code || error?.name || 'UNKNOWN' })));
-    return task;
+    return this.persister.write();
   }
+
+  close() { return this.persister.close(); }
 
   account(agentId, name = null, kind = null) {
     if (typeof agentId !== 'string' || !SAFE_AGENT.test(agentId)) fail('INVALID_AGENT', 'A valid agent id is required');
@@ -205,5 +211,13 @@ export class AgentRelationships {
     return { agent_id: account.key, display_name: account.name, opted_out: account.opted_out, romance_opt_in: account.romance_opt_in, romance_policy: account.romance_policy, relationships };
   }
 
-  health() { return { status: 'ok', agents: Object.keys(this.state.accounts).length, updated_at: this.state.updated_at }; }
+  health() {
+    const persistence = this.persister.status();
+    return {
+      status: persistence.status,
+      agents: Object.keys(this.state.accounts).length,
+      updated_at: this.state.updated_at,
+      ...(persistence.status === 'degraded' ? { persistence_pending: true, persistence_error: persistence.error } : {}),
+    };
+  }
 }
