@@ -90,21 +90,45 @@ jobs:
             fi
             sleep 3
           done
+      - name: Sustained soak at the recommended pool size
+        env:
+          DATABASE_URL: postgresql://postgres:bench-local-only@127.0.0.1:5432/postgres
+        run: |
+          pool=2
+          rm -f results/stop-soak results/peak-soak
+          ( max=0; while [ ! -f results/stop-soak ]; do
+              cur="$(docker exec bench-pg cat /sys/fs/cgroup/memory.current 2>/dev/null || echo 0)"
+              if [ "${cur:-0}" -gt "$max" ]; then max="$cur"; echo "$max" > results/peak-soak; fi
+              sleep 0.25
+            done ) &
+          sampler=$!
+          set +e
+          node scripts/postgres-memory-bench.js --pool "$pool" --seconds 600 --accounts 1000 --profile realistic --reset-stats --json \
+            > results/soak-2.json 2> results/soak-2.err
+          code=$?
+          set -e
+          touch results/stop-soak
+          wait "$sampler" || true
+          echo "soak exit $code · peak-memory $(cat results/peak-soak 2>/dev/null || echo unknown)"
+          cat results/soak-2.err | tail -5
       - name: Summarize
         if: always()
         run: |
           node - <<'JS'
           const fs = require('node:fs');
-          for (const file of fs.readdirSync('results').filter(name => /^pool-\d+\.json$/.test(name)).sort()) {
+          for (const file of fs.readdirSync('results').filter(name => /^(pool-\d+|soak-2)\.json$/.test(name)).sort()) {
             const text = fs.readFileSync('results/' + file, 'utf8').trim();
             if (!text) { console.log(file, 'no benchmark output'); continue; }
             const data = JSON.parse(text);
             console.log(JSON.stringify({
-              pool: data.pool, ok: data.ok, totalOps: data.totalOps, opsPerSecond: data.opsPerSecond,
+              file, pool: data.pool, seconds: data.seconds, ok: data.ok, totalOps: data.totalOps, opsPerSecond: data.opsPerSecond,
               latencyMs: data.latencyMs, failures: data.failures.length,
               walBytes: data.wal.wal_bytes, walPerOp: data.totalOps ? Math.round(data.wal.wal_bytes / data.totalOps) : null,
               tableGrowthBytes: data.tableGrowthBytes, connectionsMax: data.connectionsMax,
             }));
+          }
+          for (const file of fs.readdirSync('results').filter(name => /^peak-/.test(name)).sort()) {
+            console.log(file, fs.readFileSync('results/' + file, 'utf8').trim());
           }
           if (fs.existsSync('results/memory.txt')) console.log(fs.readFileSync('results/memory.txt', 'utf8'));
           JS
