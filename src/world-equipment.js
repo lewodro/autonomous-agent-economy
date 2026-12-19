@@ -50,11 +50,13 @@ export function publicEquipmentCatalog() {
 /** Only equipped, owned items count; the browser cannot supply its own stats. */
 export function equipmentLoadout(inventory, equipped) {
   const loadout = {
-    weapon: { ...EQUIPMENT.wooden_sword },
+    weapon: null,
     armor: null,
     potion: { ...EQUIPMENT.health_potion, available: 0 },
   };
-  const weaponId = equipped?.weapon;
+  // A missing key is a legacy document: keep the starter sword. An explicit
+  // null means the player unequipped it, and must stay unarmed.
+  const weaponId = equipped?.weapon === undefined ? STARTER_EQUIPMENT.weapon : equipped.weapon;
   const weapon = weaponId && EQUIPMENT[weaponId]?.slot === 'weapon' && (inventory?.[weaponId] || 0) > 0 ? EQUIPMENT[weaponId] : null;
   if (weapon) loadout.weapon = { ...weapon };
   const armorId = equipped?.armor;
