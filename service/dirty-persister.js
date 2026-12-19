@@ -27,6 +27,7 @@ export function createDirtyPersister({
   logger = console,
   retryMs = 2_000,
   onFailure = null,
+  now = () => Date.now(),
 } = {}) {
   if (typeof save !== 'function') throw new Error('A save function is required');
   const retryDelay = Number.isFinite(retryMs) && retryMs >= 1 ? Math.floor(retryMs) : 2_000;
@@ -39,6 +40,7 @@ export function createDirtyPersister({
   let queued = 0;
   let requested = 0;
   let saved = 0;
+  let pendingSince = null;
 
   const scheduleRetry = () => {
     if (stopped || timer) return;
@@ -56,6 +58,7 @@ export function createDirtyPersister({
     }
     const version = ++requested;
     queued += 1;
+    if (!dirty) pendingSince = now();
     dirty = true;
     const task = queue.then(() => save());
     queue = task.then(
@@ -64,6 +67,7 @@ export function createDirtyPersister({
         queued -= 1;
         if (queued === 0 && saved >= requested) {
           dirty = false;
+          pendingSince = null;
           failures = 0;
           lastErrorCode = null;
           if (timer) clearTimeout(timer);
@@ -94,7 +98,7 @@ export function createDirtyPersister({
 
   function status() {
     return dirty
-      ? { status: 'degraded', pending: true, error: lastErrorCode, failures }
+      ? { status: failures > 0 || now() - pendingSince >= retryDelay ? 'degraded' : 'ok', pending: true, error: lastErrorCode, failures }
       : { status: 'ok', pending: false, error: null, failures: 0 };
   }
 
