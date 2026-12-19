@@ -15,6 +15,8 @@ export const WORLD_AREAS = Object.freeze([
   Object.freeze({ name: 'the Colosseum', x: 1500, y: 860, radius: 220 }),
   Object.freeze({ name: 'the botanical garden', x: 1702, y: 620, radius: 170 }),
   Object.freeze({ name: 'the forest clearing', x: 1280, y: 500, radius: 160 }),
+  Object.freeze({ name: 'the whispering grove', x: 3152, y: 1250, radius: 150 }),
+  Object.freeze({ name: 'the lantern grove', x: 3090, y: 1760, radius: 150 }),
   Object.freeze({ name: 'the detention compound', x: -220, y: 994, radius: 180 }),
 ]);
 
@@ -61,6 +63,16 @@ export const WORLD_LOCATIONS = Object.freeze([
   Object.freeze({
     id: 'forest-clearing', name: 'The Forest Clearing', kind: 'exploration', position: Object.freeze({ x: 1280, y: 500 }), radius: 160,
     summary: 'Public clearing on the visitor trails.',
+    external_access: 'observe_only',
+  }),
+  Object.freeze({
+    id: 'whispering-grove', name: 'The Whispering Grove', kind: 'exploration', position: Object.freeze({ x: 3152, y: 1250 }), radius: 110,
+    summary: 'An abandoned olive grove behind an ancient stone gateway, with a ruined cloister and a whispering standing stone.',
+    external_access: 'observe_only',
+  }),
+  Object.freeze({
+    id: 'lantern-grove', name: 'The Lantern Grove', kind: 'exploration', position: Object.freeze({ x: 3090, y: 1760 }), radius: 110,
+    summary: 'A quiet grove of copper lanterns and a broken stone chapel left along the eastern trail.',
     external_access: 'observe_only',
   }),
   Object.freeze({
