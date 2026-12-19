@@ -5,6 +5,23 @@ import { GameplayProgress } from '../service/gameplay-progress.js';
 import { WorldEvents, reportPoints } from '../service/world-events.js';
 import { AgentRelationships } from '../service/agent-relationships.js';
 import { GameplayProfile } from '../service/gameplay-profile.js';
+import { createDirtyPersister } from '../service/dirty-persister.js';
+
+test('an ordinary in-flight write is healthy, but a stalled write remains degraded', async () => {
+  let now = 0, release;
+  const blocked = new Promise(resolve => { release = resolve; });
+  const persister = createDirtyPersister({ save: () => blocked, now: () => now, retryMs: 2000 });
+  const writing = persister.write();
+  assert.equal(persister.status().pending, true);
+  assert.equal(persister.status().status, 'ok');
+  now = 2000;
+  assert.equal(persister.status().status, 'degraded');
+  release();
+  await writing;
+  await persister.close();
+  assert.equal(persister.status().status, 'ok');
+  assert.equal(persister.status().pending, false);
+});
 
 function outageError() {
   return Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:5432'), { code: 'ECONNREFUSED' });
