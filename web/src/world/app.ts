@@ -2,6 +2,7 @@ import { buildReturnLocation, loadReturnLocation, safeReturnPosition, saveReturn
 import { KeyboardInput, TouchJoystickInput } from './input.js';
 import { CanvasWorldRenderer } from './renderer.js';
 import { preferredWorldView } from './view-selection.js';
+import { heldItemFor } from './held-item.js';
 import { moveActor, moveToward, followCamera } from './movement.js';
 import { EXPLORATION_PROBES, EXPLORATION_SITES, MAP, LANDMARKS, PLAZA_TOUR, QUEST_GIVER, WALLS, WORLD_BOUNDS, safePosition, CAMP_SITES } from './map.js';
 import { COLOSSEUM, insideColosseum } from './colosseum.js';
@@ -1888,8 +1889,10 @@ function renderHotbar():void {
     };
     hotbarRoot.append(button);
   });
-  // Keep the first-person view model in step with the selected slot.
-  city?.setHeldItem((account?.hotbar||[])[hotbarSelection] ?? null);
+  // Keep the first-person view model in step with the selected slot, but never
+  // show an item that is no longer equipped: unequipping at the bazaar leaves
+  // the hotbar assignment in place, and the held model must still disappear.
+  city?.setHeldItem(heldItemFor(account, catalog, hotbarSelection));
 }
 /** A compact inventory picker opened by clicking a hotbar slot. */
 function renderHotbarPicker():void {
