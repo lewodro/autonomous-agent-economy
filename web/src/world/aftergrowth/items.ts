@@ -14,41 +14,98 @@ import * as T from 'three';
 
 export type HeldPose = { position?: [number, number, number]; rotation?: [number, number, number]; scale?: number };
 
-const WOOD = 0x8a5a34, WOOD_LIGHT = 0xb98a52, LEATHER = 0x4a3324, GOLD = 0xd8b865,
-  IRON = 0x8d9288, STEEL = 0xc3ccd4, ICE = 0xbfe6ef, GLASS = 0xa7d8dd,
+const LEATHER = 0x4a3324, GOLD = 0xd8b865, GLASS = 0xa7d8dd,
   POTION = 0xc4433a, LEAF = 0x5f8a45, CARROT = 0xd8843f, PUMPKIN = 0xd98336;
 
 function material(color: number, options: Partial<T.MeshStandardMaterialParameters> = {}): T.MeshStandardMaterial {
   return new T.MeshStandardMaterial({ color, roughness: .72, metalness: .08, ...options });
 }
 
+const TIER_PALETTE = {
+  wood: { blade: 0xc39a5e, edge: 0xe8c98d, guard: 0x8a5a34, gem: 0x6f4a24, glow: 0x000000, metalness: .04, roughness: .85 },
+  iron: { blade: 0x9aa1a4, edge: 0xdde3e4, guard: 0x7d6a4a, gem: 0x9ba7ad, glow: 0x000000, metalness: .6, roughness: .38 },
+  steel: { blade: 0xd0dae2, edge: 0xf7fbfd, guard: 0xc7a85a, gem: 0x8fd0dd, glow: 0x000000, metalness: .78, roughness: .22 },
+  ice: { blade: 0xbfe6ef, edge: 0xf2ffff, guard: 0x8fc8dd, gem: 0x7fe8ff, glow: 0x3f9db0, metalness: .5, roughness: .18 },
+} as const;
+
 function blade(tier: 'wood' | 'iron' | 'steel' | 'ice'): T.Group {
   const group = new T.Group();
-  const palette = tier === 'wood' ? { blade: WOOD_LIGHT, edge: 0xe0bd7d, guard: WOOD, glow: 0x000000 }
-    : tier === 'iron' ? { blade: IRON, edge: 0xd7dcd6, guard: GOLD, glow: 0x000000 }
-      : tier === 'steel' ? { blade: STEEL, edge: 0xf2f6f8, guard: GOLD, glow: 0x000000 }
-        : { blade: ICE, edge: 0xeffcff, guard: 0x8fc8dd, glow: 0x3f7d8c };
-  const bladeMaterial = material(palette.blade, { metalness: tier === 'wood' ? .05 : .55, roughness: tier === 'wood' ? .8 : .32, emissive: palette.glow, emissiveIntensity: tier === 'ice' ? .35 : 0 });
-  const edgeMaterial = material(palette.edge, { metalness: .5, roughness: .4 });
-  const guardMaterial = material(palette.guard, { metalness: .35, roughness: .5 });
-  // Grip and pommel.
-  const grip = new T.Mesh(new T.CylinderGeometry(.018, .022, .16, 7), material(LEATHER, { roughness: .95 }));
-  grip.position.y = -.02; group.add(grip);
-  const pommel = new T.Mesh(new T.SphereGeometry(.03, 7, 5), guardMaterial); pommel.position.y = -.11; group.add(pommel);
-  // Cross guard.
-  const guard = new T.Mesh(new T.BoxGeometry(.19, .026, .045), guardMaterial); guard.position.y = .07; group.add(guard);
-  for (const side of [-1, 1]) { const tip = new T.Mesh(new T.ConeGeometry(.022, .05, 5), guardMaterial); tip.rotation.z = side * Math.PI / 2; tip.position.set(side * .095, .07, 0); group.add(tip); }
-  // Tapered blade plus a bright edge and tip.
-  const shaft = new T.Mesh(new T.BoxGeometry(.052, .56, .014), bladeMaterial); shaft.position.y = .37; group.add(shaft);
-  const edge = new T.Mesh(new T.BoxGeometry(.012, .55, .016), edgeMaterial); edge.position.set(.022, .37, 0); group.add(edge);
-  const tip = new T.Mesh(new T.ConeGeometry(.026, .09, 4), bladeMaterial); tip.position.y = .69; tip.rotation.y = Math.PI / 4; group.add(tip);
-  if (tier === 'ice') {
-    for (let index = 0; index < 4; index += 1) {
-      const shard = new T.Mesh(new T.ConeGeometry(.012, .05 + index * .01, 4), edgeMaterial);
-      shard.position.set(index % 2 ? .03 : -.03, .24 + index * .12, .008); shard.rotation.z = index % 2 ? .5 : -.5; group.add(shard);
+  const palette = TIER_PALETTE[tier];
+  const bladeMaterial = material(palette.blade, {
+    metalness: palette.metalness, roughness: palette.roughness,
+    emissive: palette.glow, emissiveIntensity: tier === 'ice' ? .45 : 0,
+  });
+  const edgeMaterial = material(palette.edge, { metalness: .55, roughness: .28 });
+  const guardMaterial = material(palette.guard, { metalness: tier === 'wood' ? .08 : .65, roughness: .4 });
+  const gemMaterial = material(palette.gem, {
+    metalness: .35, roughness: .12, emissive: palette.glow, emissiveIntensity: tier === 'ice' ? 1.1 : .25,
+  });
+  const gripMaterial = material(LEATHER, { roughness: .95 });
+  const wrapMaterial = material(tier === 'wood' ? 0x9c7444 : 0x2f241a, { roughness: .9 });
+
+  // Grip with cross-wrapped cord and a weighted pommel.
+  const grip = new T.Mesh(new T.CylinderGeometry(.017, .021, .17, 8), gripMaterial);
+  grip.position.y = -.015; group.add(grip);
+  for (let ring = 0; ring < 4; ring += 1) {
+    const wrap = new T.Mesh(new T.TorusGeometry(.021, .0045, 4, 8), wrapMaterial);
+    wrap.rotation.x = Math.PI / 2; wrap.position.y = -.075 + ring * .04; group.add(wrap);
+  }
+  const pommel = new T.Mesh(new T.SphereGeometry(.029, 8, 6), guardMaterial);
+  pommel.position.y = -.108; group.add(pommel);
+  const pommelGem = new T.Mesh(new T.OctahedronGeometry(.016, 0), gemMaterial);
+  pommelGem.position.y = -.132; group.add(pommelGem);
+
+  // Swept crossguard: a center block, two quillons and tier tips.
+  const guard = new T.Mesh(new T.BoxGeometry(.1, .03, .052), guardMaterial);
+  guard.position.y = .078; group.add(guard);
+  for (const side of [-1, 1]) {
+    const quillon = new T.Mesh(new T.BoxGeometry(.09, .022, .034), guardMaterial);
+    quillon.position.set(side * .088, .086, 0); quillon.rotation.z = side * -.16; group.add(quillon);
+    const tip = new T.Mesh(new T.ConeGeometry(.018, .045, 5), gemMaterial);
+    tip.position.set(side * .138, .095, 0); tip.rotation.z = side * -Math.PI / 2; group.add(tip);
+  }
+  const guardGem = new T.Mesh(new T.OctahedronGeometry(.019, 0), gemMaterial);
+  guardGem.position.set(0, .09, .032); guardGem.scale.z = .55; group.add(guardGem);
+
+  // Diamond-section blade: a tapered four-sided prism flattened front-to-back,
+  // with bright edge strips, a fuller and a reinforced ricasso.
+  const shaft = new T.Mesh(new T.CylinderGeometry(.036, .014, .56, 4, 1), bladeMaterial);
+  shaft.rotation.y = Math.PI / 4; shaft.scale.z = .42; shaft.position.y = .38; group.add(shaft);
+  const tip = new T.Mesh(new T.ConeGeometry(.024, .1, 4), bladeMaterial);
+  tip.rotation.y = Math.PI / 4; tip.scale.z = .42; tip.position.y = .71; group.add(tip);
+  for (const side of [-1, 1]) {
+    const edge = new T.Mesh(new T.BoxGeometry(.008, .54, .012), edgeMaterial);
+    edge.position.set(side * .023, .39, 0); edge.rotation.z = side * -.035; group.add(edge);
+  }
+  const fuller = new T.Mesh(new T.BoxGeometry(.012, .46, .02), material(palette.guard, { metalness: .4, roughness: .5 }));
+  fuller.position.set(0, .39, .006); group.add(fuller);
+  const ricasso = new T.Mesh(new T.BoxGeometry(.062, .07, .028), guardMaterial);
+  ricasso.position.y = .125; group.add(ricasso);
+
+  if (tier === 'steel' || tier === 'ice') {
+    // Engraved runes on both faces of the blade.
+    for (let rune = 0; rune < 3; rune += 1) {
+      const mark = new T.Mesh(new T.BoxGeometry(.014, .028, .006), gemMaterial);
+      mark.position.set(rune % 2 ? .008 : -.008, .3 + rune * .11, .013);
+      mark.rotation.z = rune % 2 ? .5 : -.5; group.add(mark);
     }
   }
-  group.userData.held = { position: [0, -.02, 0], rotation: [0, 0, 0], scale: 1 } satisfies HeldPose;
+  if (tier === 'ice') {
+    // Frost shards growing out of the blade and guard.
+    for (let shard = 0; shard < 6; shard += 1) {
+      const crystal = new T.Mesh(new T.ConeGeometry(.009, .04 + (shard % 3) * .018, 4), edgeMaterial);
+      crystal.position.set(shard % 2 ? .03 : -.03, .2 + shard * .09, shard % 2 ? .012 : -.012);
+      crystal.rotation.z = shard % 2 ? .7 : -.7; group.add(crystal);
+    }
+  }
+  if (tier === 'wood') {
+    // A practice blade keeps visible grain knots instead of metal fittings.
+    for (let knot = 0; knot < 3; knot += 1) {
+      const grain = new T.Mesh(new T.TorusGeometry(.012, .003, 4, 7), wrapMaterial);
+      grain.position.set(0, .3 + knot * .14, .012); group.add(grain);
+    }
+  }
+  group.userData.held = { position: [0, -.03, 0], rotation: [-.15, 0, .12], scale: 1 } satisfies HeldPose;
   return group;
 }
 
