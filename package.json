@@ -75,7 +75,7 @@
     "node": ">=22"
   },
   "devDependencies": {
-    "@types/three": "^0.180.0",
+    "@types/three": "^0.187.0",
     "esbuild": "^0.28.2",
     "typescript": "7.0.2"
   },
@@ -85,7 +85,7 @@
     "@solana/signers": "8.6.0",
     "@solana/web3.js": "3.2.1",
     "pg": "^8.23.1",
-    "three": "^0.180.0",
+    "three": "^0.187.0",
     "zod": "^4.6.7"
   }
 }
