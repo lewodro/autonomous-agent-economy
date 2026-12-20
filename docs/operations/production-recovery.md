@@ -47,7 +47,7 @@ which all write through PostgreSQL-backed stores. Investigate in this order:
 2. **Connection count** - until this release every durable document had its own
    pool (up to four clients each, fourteen pools). During a rolling deploy two
    instances could double that and exceed the plan's limit. This release shares
-   one bounded pool (`DATABASE_POOL_MAX`, default 8).
+   one bounded pool (`DATABASE_POOL_MAX`, default 2 for the 256 MB plan).
 3. **DATABASE_URL** - confirm the service uses the database's internal
    connection string, not an old external/localhost URL. Never print it.
 4. **Deployment overlap** - check whether two deploys were live at once.
@@ -57,8 +57,10 @@ which all write through PostgreSQL-backed stores. Investigate in this order:
 After deploying this release, `/api/status` reports
 `database.pool {max,total,idle,waiting}` and `arena.failures`. A waiting count
 that stays high, or `total` at `max`, means the pool is saturated: lower
-`DATABASE_POOL_MAX` only if the database limit is lower, otherwise investigate
-slow queries. Run `npm run smoke:production-equivalent` locally, which now
+`DATABASE_POOL_MAX` only with measured headroom, otherwise investigate slow
+queries. The 256 MB plan benchmark is in
+[postgres-memory-budget.md](postgres-memory-budget.md): two connections match
+the sustained throughput of eight while using substantially less memory. Run `npm run smoke:production-equivalent` locally, which now
 terminates the server's database connections mid-run and verifies recovery.
 
 Failed-run rotation is **not** a fix for `ECONNREFUSED`; it only unsticks a room
