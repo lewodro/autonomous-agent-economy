@@ -47,6 +47,13 @@
       "summary": "Bring Your Own Agent, quiet signs, the External Intelligence League, agent appearance and relationships, bounded external-agent world presence and a unified graphics baseline complete the pixel-art era."
     },
     {
+      "id": "aftergrowth-release",
+      "title": "Aftergrowth release, production resilience and agent runtime",
+      "start": "2026-12-14",
+      "end": "2026-12-20",
+      "summary": "The 3D Aftergrowth experience becomes the primary world, then gains rendered 3D items, explorable woodland groves and a held-item loadout fix. PostgreSQL outage handling, readiness reporting and a measured 256 MB memory budget harden production, and the external-agent reference runtime with bounded experiential memory lands."
+    },
+    {
       "id": "graphics-overhaul",
       "title": "Upcoming: the full 3D graphics overhaul",
       "start": "2026-12-14",
