@@ -1,5 +1,7 @@
 import type { Interactable, Position } from '../model.js';
+import { WORLD_UNITS_PER_METER as M } from '../scale.js';
 import { FLOOR_PLANS } from './buildings.js';
+import { WOODLAND_RECORDS } from './woodland.js';
 
 // Each piece of the evacuation story is attached to a physical fixture.
 // Reading one never starts a venue session or changes account progression.
@@ -37,11 +39,26 @@ const boardLinks:Record<string,Array<{label:string;href:string}>>={
 
 export function recordAt(p:Position){
   const room=FLOOR_PLANS.find(({building:b})=>p.x>b.x&&p.x<b.x+b.width&&p.y>b.y&&p.y<b.y+b.height);
-  if(!room)return;
-  const fixture=room.furniture[0],note=notes[room.building.name];
-  if(!fixture||!note)return;
-  const position={x:fixture.x+fixture.width/2,y:fixture.y+fixture.height/2};
-  if(Math.hypot(p.x-position.x,p.y-position.y)>45)return;
-  const target:Interactable={id:'record:'+room.building.name,position,radius:45,type:'zone',label:note[0],prompt:'Read '+note[0]};
-  return {target,room:room.building.name,title:note[0],body:note[1],links:boardLinks[room.building.name]||[]};
+  if(room){
+    const fixture=room.furniture[0],note=notes[room.building.name];
+    if(fixture&&note){
+      const position={x:fixture.x+fixture.width/2,y:fixture.y+fixture.height/2};
+      if(Math.hypot(p.x-position.x,p.y-position.y)<=45){
+        const target:Interactable={id:'record:'+room.building.name,position,radius:45,type:'zone',label:note[0],prompt:'Read '+note[0]};
+        return {target,room:room.building.name,title:note[0],body:note[1],links:boardLinks[room.building.name]||[]};
+      }
+    }
+  }
+  // Woodland fixtures carry the keepers' story between the three groves.
+  // Pick the nearest readable fixture so overlapping camp furniture never
+  // steals the prompt from the plaque the visitor is standing beside.
+  let woodland:typeof WOODLAND_RECORDS[number]|undefined, nearest=36;
+  for(const record of WOODLAND_RECORDS){
+    const distance=Math.hypot(p.x-record.x*M,p.y-record.z*M);
+    if(distance<=nearest){nearest=distance;woodland=record;}
+  }
+  if(!woodland)return;
+  const position={x:woodland.x*M,y:woodland.z*M};
+  const target:Interactable={id:'record:'+woodland.id,position,radius:36,type:'zone',label:woodland.title,prompt:'Read '+woodland.title};
+  return {target,room:'WOODLAND RECORD · '+woodland.area.replaceAll('-',' ').toUpperCase(),title:woodland.title,body:woodland.body,links:woodland.links||[]};
 }

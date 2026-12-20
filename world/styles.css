@@ -381,6 +381,7 @@
 .discovery-toast.is-visible{opacity:1;transform:translate(-50%,0)}
 .discovery-toast span{color:#d7b675;font-size:8px;letter-spacing:.24em}
 .discovery-toast strong{color:#f0dfbb;font-size:10px;letter-spacing:.08em;overflow-wrap:anywhere}
+.discovery-toast small{color:#c9d4b7;font-size:8px;line-height:1.35;letter-spacing:.02em;overflow-wrap:anywhere}
 .discovery-toast[data-reward="1"]{border-color:#f0cf75;background:#2f3a24f5;animation:credit-reward-pop .34s ease-out}
 .discovery-toast[data-reward="1"] strong{color:#ffe6a0;font-size:13px;letter-spacing:.14em}
 @keyframes credit-reward-pop{0%{transform:translate(-50%,14px) scale(.86)}60%{transform:translate(-50%,-3px) scale(1.04)}100%{transform:translate(-50%,0) scale(1)}}
@@ -413,6 +414,8 @@
 .diary-section{margin-top:16px;padding:12px;border:1px solid #45594c;background:#1e2f28}
 .diary-section h3{margin:0 0 8px;color:#d7b675;font-size:11px;letter-spacing:.14em}
 .diary-section .diary-note{margin:0 0 8px;color:var(--muted);font-size:10px}
+.diary-next-sign{margin:8px 0 0;padding:6px 8px;border-left:3px solid #d4bd82;background:#26382f;color:#e9d9a6;font-size:10px;line-height:1.45}
+.diary-next-sign.is-complete{border-color:#8fae7a;color:#bcd6a6}
 .diary-entry{margin:4px 0;font-size:11px;line-height:1.5;overflow-wrap:anywhere}
 .diary-entry.is-found{color:#e8ddb8}
 .diary-entry.is-unknown{opacity:.58;letter-spacing:.06em}
