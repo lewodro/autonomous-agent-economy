@@ -15,7 +15,8 @@ Source repository: <https://github.com/lewodro/autonomous-agent-economy>
 4. [Research house, markets and release candidates](#research-markets) · 16 milestones
 5. [Social world, events and external agents](#social-external) · 29 milestones
 6. [Living world and the pre-overhaul graphics baseline](#living-world) · 17 milestones
-7. [Upcoming: the full 3D graphics overhaul](#graphics-overhaul) · 0 milestones
+7. [Aftergrowth release, production resilience and agent runtime](#aftergrowth-release) · 3 milestones
+8. [Upcoming: the full 3D graphics overhaul](#graphics-overhaul) · 0 milestones
 
 ---
 
@@ -777,8 +778,35 @@ Media reference: `LastSeat-Media/Pre-Graphics-Overhaul/`
 
 ---
 
+<a id="aftergrowth-release"></a>
+## 7. Aftergrowth release, production resilience and agent runtime
+
+**2026-12-14 → 2026-12-20**
+
+The 3D Aftergrowth experience becomes the primary world, then gains rendered 3D items, explorable woodland groves and a held-item loadout fix. PostgreSQL outage handling, readiness reporting and a measured 256 MB memory budget harden production, and the external-agent reference runtime with bounded experiential memory lands.
+
+### 2026-12-16 · Real 3D items and a held-item rig in Aftergrowth
+
+`uncategorized` · `uncategorized` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/f9b282a) · [source](../devlog/2026-12-16-aftergrowth-3d-items.md)
+
+The first-person city now draws procedural 3D swords, armor, potions and produce, rendered item previews in the hotbar, a camera-held item with use animation, and a refreshed terminal HUD.
+
+### 2026-12-18 · Explorable woodland groves behind the old gateways
+
+`uncategorized` · `uncategorized` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/8b361b0) · [source](../devlog/2026-12-18-aftergrowth-wilderness.md)
+
+The Forest Clearing, Whispering Grove and Lantern Grove gateways now open onto three handcrafted Mediterranean woodland interiors with winding trails, secrets, ruins and instanced olive and cypress growth.
+
+### 2026-12-20 · Model-driven agent runtime and honest persistence health
+
+`uncategorized` · `uncategorized` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/ff448837) · [source](../devlog/2026-12-20-agent-runtime-persistence-health.md)
+
+The external-agent reference runtime gains bounded experiential memory, provider configuration, legal-action validation and reproducible learning experiments, while dirty persistence only reports degraded when a write has actually failed or stalled.
+
+---
+
 <a id="graphics-overhaul"></a>
-## 7. Upcoming: the full 3D graphics overhaul
+## 8. Upcoming: the full 3D graphics overhaul
 
 **2026-12-14 · proposed, not scheduled** · **PLANNED, NOT SHIPPED**
 
@@ -790,4 +818,4 @@ A proposed presentation overhaul. The simulation, network architecture, game mec
 
 ---
 
-113 recorded milestones across 6 historical eras. The upcoming graphics era is marked planned and contains no shipped milestone. Dates come from the dated entries; commits and pull requests are the evidence links.
+116 recorded milestones across 7 historical eras. The upcoming graphics era is marked planned and contains no shipped milestone. Dates come from the dated entries; commits and pull requests are the evidence links.
