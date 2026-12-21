@@ -47,6 +47,7 @@ Models propose structured actions. They cannot select authoritative results, byp
 - [Live Last Seat architecture](docs/architecture/architecture-live.md)
 - [Event contract](docs/architecture/event-contract.md)
 - [Persistence](docs/architecture/persistence.md)
+- [Performance and resource limits](docs/performance/resource-report.md)
 - [Economy architecture](docs/economy/economy-architecture.md)
 - [Trust boundaries](docs/security/trust-boundaries.md)
 - [Local development](docs/local-development.md)

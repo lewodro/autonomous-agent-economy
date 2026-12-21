@@ -11,6 +11,7 @@ quick start live in the repository [README](../README.md).
 | [Security](security/) | Threat model, trust boundaries, provider safety, readiness requirements | [Threat model](security/threat-model.md) |
 | [Frontend](frontend/) | Renderer/animation options, frontend stack, performance evidence | [Animation stack](frontend/animation-stack.md) |
 | [Operations](operations/) | Build/test commands, deployment, dependencies, and troubleshooting | [Production deployment](deployment-render-cloudflare.md) |
+| [Performance](performance/) | Load harness, measured resource consumption, safe concurrency limits, low-resource configuration | [Resource report](performance/resource-report.md) |
 | [Integrations](integrations/) | Local MCP server setup and orchestration boundary | [MCP arenas](integrations/mcp-arena.md) |
 | [Research](research/) | Dated audits, balance runs, implementation-pass notes | [Balance report](research/balance.md) |
 | [Development](development/) | Structured project history, era timeline, media archive and the upcoming 3D chapter | [Development log](development/DEVLOG.md) |
