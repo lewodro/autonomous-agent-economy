@@ -161,7 +161,12 @@ const arenaRooms=new ArenaRoomPool(path.join(directory,'arena'),{onMatch:()=>rec
 const arenaSurvival=new ArenaSurvivalService(core,path.join(directory,'arena'),{profiles:()=>arenaRooms.profiles(),onMatch:()=>recordSurvivalMatches(),checkpointTicks:30,collection:durableDatabase.collection('arena-survival',{directory:path.join(directory,'arena'),maxRecords:1,maxBytes:16_000_000})});
 function logArenaStatsError(event,error){console.error(JSON.stringify({event,errorType:error instanceof Error?error.name:'UnknownError',code:typeof error?.code==='string'?error.code:'UNKNOWN',...(error?.code==='STALE_WORLD_STATE'?{rowId:error.rowId,expectedRevision:error.expectedRevision,observedRevision:error.observedRevision}:{}),...(error?.code==='ARENA_RECONCILIATION_GAP'?{game:error.game}:{} )}));}
 function arenaSources(){return {rooms:arenaRooms.runs(),survival:arenaSurvival.researchHistory()};}
-function persistArenaCumulative(recorded){if(!recorded)return;void arenaCumulative.persist({reconcile:arenaSources}).catch(error=>logArenaStatsError('arena_cumulative_save_failed',error));}
+let arenaCumulativeSaveTimer=null;
+/* Aggregate arena statistics reconcile from the arena sources on startup, so
+ * they do not need a database write per completed match. Coalesce bursts into
+ * one bounded write; shutdown flushes the pending revision. */
+function persistArenaCumulative(recorded){if(!recorded||arenaCumulativeSaveTimer)return;const delay=Math.max(250,Number(process.env.ARENA_STATS_PERSIST_MS)||5_000);arenaCumulativeSaveTimer=setTimeout(()=>{arenaCumulativeSaveTimer=null;void arenaCumulative.persist({reconcile:arenaSources}).catch(error=>logArenaStatsError('arena_cumulative_save_failed',error));},delay);arenaCumulativeSaveTimer.unref?.();}
+async function flushArenaCumulative(){if(!arenaCumulativeSaveTimer)return;clearTimeout(arenaCumulativeSaveTimer);arenaCumulativeSaveTimer=null;try{await arenaCumulative.persist({reconcile:arenaSources});}catch(error){logArenaStatsError('arena_cumulative_save_failed',error);}}
 function recordArenaMatches(){try{persistArenaCumulative(arenaCumulative.recordRooms(arenaRooms.runs()));}catch(error){logArenaStatsError('arena_cumulative_record_failed',error);}}
 function recordSurvivalMatches(){try{persistArenaCumulative(arenaCumulative.recordSurvival(arenaSurvival.researchHistory()));}catch(error){logArenaStatsError('arena_cumulative_survival_failed',error);}setTimeout(()=>announceSurvivalResult(),0);}
 function mergedArenaProfiles(){return arenaCumulative.applyProfiles(arenaSurvival.mergeProfiles(arenaRooms.profiles()));}
@@ -2316,7 +2321,7 @@ async function shutdown(signal){
     const httpDrained=new Promise(resolve=>server.close(resolve));
     server.closeIdleConnections?.();
     let timeout;
-    const drained=Promise.allSettled([httpDrained,worldPresence.close(),roomSpectators.close(),arenaRooms.close(),arenaSurvival.close(),privateArena.close(),compoundGame.close(),worldEconomy.close(),worldFarm.close(),marketResearch.close(),perpPaper.close(),treasury.close(),funded.close(),externalAgentMcp.close(),externalAgentWorld.close(),externalLeague.close()]).then(async()=>{await arenaCumulativeStore.close();await gameplayStore.close();await progressStore.close();await socialStore.close();await eventsStore.close();await relationshipsStore.close();await externalAgentStore.close();await externalCompetitionStore.close();await externalLeagueStore.close();await durableDatabase.close();await sharedDatabasePool?.end();return true;});
+    const drained=Promise.allSettled([httpDrained,worldPresence.close(),roomSpectators.close(),arenaRooms.close(),arenaSurvival.close(),privateArena.close(),compoundGame.close(),worldEconomy.close(),worldFarm.close(),marketResearch.close(),perpPaper.close(),treasury.close(),funded.close(),externalAgentMcp.close(),externalAgentWorld.close(),externalLeague.close()]).then(async()=>{await flushArenaCumulative();await arenaCumulativeStore.close();await gameplayStore.close();await progressStore.close();await socialStore.close();await eventsStore.close();await relationshipsStore.close();await externalAgentStore.close();await externalCompetitionStore.close();await externalLeagueStore.close();await durableDatabase.close();await sharedDatabasePool?.end();return true;});
     const completed=await Promise.race([drained,new Promise(resolve=>{timeout=setTimeout(()=>resolve(false),10_000);})]);
     clearTimeout(timeout);
     if(!completed){
