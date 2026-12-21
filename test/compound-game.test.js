@@ -433,3 +433,26 @@ test('a failed compound save in the background is logged instead of crashing the
   assert.match(logged.join('\n'), /ENOSPC/);
   await game.close().catch(() => {});
 });
+
+test('idle compound backs off its clock and in-round logic coalesces persistence', async () => {
+  let now = 1_000;
+  const previous = process.env.COMPOUND_SAVE_COALESCE_MS;
+  process.env.COMPOUND_SAVE_COALESCE_MS = '50';
+  try {
+    const game = new CompoundGame(await mkdtemp(path.join(os.tmpdir(), 'compound-cost-')), { now: () => now, roundSeconds: 300 });
+    assert.equal(game.tickMs(), 250, 'a lobby does not need a 20 Hz simulation clock');
+    game.join('owner', { name: 'Measured Human' });
+    game.startRound('owner');
+    assert.equal(game.tickMs(), 50, 'an active round keeps its 20 Hz movement clock');
+    let saves = 0;
+    game.save = async () => { saves += 1; };
+    for (let index = 0; index < 10; index++) { now += 500; await game.tick(); }
+    assert.equal(saves, 0, 'in-round ticks queue one coalesced write instead of writing every logic tick');
+    await new Promise(resolve => setTimeout(resolve, 650));
+    assert.equal(saves, 1, 'the queued write lands once');
+    await game.close();
+  } finally {
+    if (previous === undefined) delete process.env.COMPOUND_SAVE_COALESCE_MS;
+    else process.env.COMPOUND_SAVE_COALESCE_MS = previous;
+  }
+});
