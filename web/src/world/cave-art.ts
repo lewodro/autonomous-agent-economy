@@ -183,9 +183,12 @@ export function drawCaveChest(c: CanvasRenderingContext2D, chest: CaveChestView,
  * ------------------------------------------------------------------------- */
 
 export interface CaveFloorLayout {
+  floor_id?: string;
+  seed?: number;
   level: number;
   bounds: { x: number; y: number; width: number; height: number };
   rooms: ReadonlyArray<{ x: number; y: number; width: number; height: number }>;
+  corridors?: ReadonlyArray<{ x: number; y: number; width: number; height: number }>;
   torches: ReadonlyArray<{ x: number; y: number }>;
   props: ReadonlyArray<{ kind: string; x: number; y: number }>;
   descent?: { x: number; y: number } | null;
@@ -274,8 +277,10 @@ export function paintCaveFloor(c: CanvasRenderingContext2D, layout: CaveFloorLay
   // Generated depths keep the deepest palette instead of falling back to the bright entrance.
   const pal = CAVE_PALETTES[Math.min(layout.level, 3)] ?? CAVE_PALETTES[3]!;
   rect(c, layout.bounds.x, layout.bounds.y, layout.bounds.width, layout.bounds.height, pal.rock);
-  for (let index = 0; index < layout.rooms.length; index++) {
-    const room = layout.rooms[index]!;
+  const areas = [...layout.rooms, ...(layout.corridors ?? [])];
+  for (let index = 0; index < areas.length; index++) {
+    const room = areas[index]!;
+    const corridor = index >= layout.rooms.length;
     for (let y = room.y; y < room.y + room.height; y += 12) {
       for (let x = room.x; x < room.x + room.width; x += 12) {
         const value = hash(index + layout.level * 17, x, y);
@@ -297,7 +302,7 @@ export function paintCaveFloor(c: CanvasRenderingContext2D, layout: CaveFloorLay
       rect(c, room.x + room.width - right, y, right, 8, pal.dark);
     }
     // Stalactites hang from the upper wall in deeper rooms.
-    if (layout.level >= 2) {
+    if (!corridor && layout.level >= 2) {
       for (let x = room.x + 20; x < room.x + room.width - 12; x += 34) {
         if (hash(index + 97, x, room.y) < 0.5) continue;
         const length = 8 + Math.floor(hash(index + 113, x, room.y) * 10);
@@ -305,7 +310,7 @@ export function paintCaveFloor(c: CanvasRenderingContext2D, layout: CaveFloorLay
         rect(c, x + 1, room.y + 6, 2, Math.max(3, length - 4), pal.edge);
       }
     }
-    const clusterCount = 4 + Math.min(5, Math.floor(room.width * room.height / 14_000));
+    const clusterCount = corridor ? 1 : 4 + Math.min(5, Math.floor(room.width * room.height / 14_000));
     for (let i = 0; i < clusterCount; i++) {
       const cx = room.x + 24 + Math.floor(hash(index * 13 + i, room.x, room.y) * Math.max(1, room.width - 48));
       const cy = room.y + 22 + Math.floor(hash(index * 17 + i, room.y, room.x) * Math.max(1, room.height - 44));
@@ -351,16 +356,85 @@ export function paintCaveFloor(c: CanvasRenderingContext2D, layout: CaveFloorLay
   }
 }
 
-const floorCache = new Map<number, HTMLCanvasElement>();
+const floorCache = new Map<string, HTMLCanvasElement>();
+const FLOOR_CACHE_LIMIT = 6;
 
-/** Browser-side cache. The floor is painted once per level, not every frame. */
+/** Browser-side LRU cache keyed by floor id/seed, not level alone. */
 export function caveFloorCanvas(layout: CaveFloorLayout): HTMLCanvasElement {
-  const cached = floorCache.get(layout.level);
-  if (cached) return cached;
+  const key = `${layout.floor_id ?? layout.level}:${layout.seed ?? 0}:${layout.level}:${layout.rooms.length}:${layout.corridors?.length ?? 0}`;
+  const cached = floorCache.get(key);
+  if (cached) { floorCache.delete(key); floorCache.set(key, cached); return cached; }
   const canvas = document.createElement('canvas');
   canvas.width = layout.bounds.width; canvas.height = layout.bounds.height;
   const context = canvas.getContext('2d');
   if (context) { context.imageSmoothingEnabled = false; paintCaveFloor(context, layout); }
-  floorCache.set(layout.level, canvas);
+  floorCache.set(key, canvas);
+  while (floorCache.size > FLOOR_CACHE_LIMIT) floorCache.delete(floorCache.keys().next().value!);
   return canvas;
 }
+
+export interface CaveResourceArt { id: string; kind: string; variant?: string | null; x: number; y: number; gathered?: boolean }
+export interface CaveHazardArt { id: string; kind: string; x: number; y: number; radius: number }
+export interface CaveRelicArt { id: string; name: string; x: number; y: number; collected?: boolean }
+
+const HAZARD_ART: Record<string, [string, string]> = {
+  spores: ['#7fc46a', '#3d6b33'], cold: ['#8fd8ff', '#3d6f8c'],
+  lava: ['#ff7a3c', '#7a2f12'], pit: ['#b07cff', '#4a2d75'],
+};
+
+export function drawCaveHazard(c: CanvasRenderingContext2D, hazard: CaveHazardArt, time: number, reduced: boolean): void {
+  const [bright, dark] = HAZARD_ART[hazard.kind] ?? ['#9c86c9', '#3f3357'];
+  const pulse = reduced ? 1 : 1 + 0.06 * Math.sin(time / 320 + hazard.x);
+  const radius = hazard.radius * pulse;
+  const gradient = c.createRadialGradient?.(hazard.x, hazard.y, radius * 0.15, hazard.x, hazard.y, radius);
+  if (gradient) {
+    gradient.addColorStop(0, `${bright}66`); gradient.addColorStop(0.7, `${bright}33`); gradient.addColorStop(1, `${bright}00`);
+    c.fillStyle = gradient;
+    c.beginPath(); c.arc(hazard.x, hazard.y, radius, 0, Math.PI * 2); c.fill();
+  } else {
+    c.fillStyle = dark;
+    c.beginPath(); c.arc(hazard.x, hazard.y, radius * 0.7, 0, Math.PI * 2); c.fill();
+  }
+  c.fillStyle = `${bright}88`;
+  for (let index = 0; index < 5; index += 1) {
+    const angle = index / 5 * Math.PI * 2 + (reduced ? 0 : time / 1400);
+    rect(c, hazard.x + Math.cos(angle) * radius * 0.55 - 1, hazard.y + Math.sin(angle) * radius * 0.55 - 1, 3, 3, `${bright}aa`);
+  }
+}
+
+export function drawCaveResource(c: CanvasRenderingContext2D, resource: CaveResourceArt, time: number, reduced: boolean): void {
+  if (resource.gathered) return;
+  const { x, y } = resource;
+  shadow(c, x, y + 7, 12);
+  if (resource.kind === 'ore') {
+    const vein = resource.variant === 'silver' ? '#dbe3e8' : resource.variant === 'copper' ? '#dd9a5e' : '#d3bb72';
+    rect(c, x - 10, y - 2, 9, 8, '#4a534d'); rect(c, x - 1, y - 5, 11, 11, '#58615a');
+    rect(c, x - 7, y + 1, 4, 3, vein); rect(c, x + 2, y - 2, 5, 3, vein); rect(c, x + 4, y + 3, 3, 2, vein);
+    rect(c, x - 11, y + 6, 22, 2, '#232b27');
+  } else if (resource.kind === 'crystal') {
+    rect(c, x - 7, y - 9, 4, 15, '#8fe8f2'); rect(c, x + 1, y - 15, 5, 21, '#b6f4fa');
+    rect(c, x - 3, y - 6, 2, 9, '#effdff'); rect(c, x + 2, y - 12, 2, 11, '#effdff');
+    const glint = reduced ? 0 : Math.floor(time / 420) % 2;
+    if (glint) rect(c, x + 8, y - 18, 2, 2, '#d6fbff');
+  } else {
+    const sway = reduced ? 0 : Math.round(Math.sin(time / 500 + x) * 1);
+    rect(c, x - 5, y - 6 + sway, 3, 9, '#5b7a4f'); rect(c, x, y - 10 + sway, 3, 13, '#5b7a4f'); rect(c, x + 5, y - 5 + sway, 3, 8, '#5b7a4f');
+    rect(c, x - 7, y - 10 + sway, 6, 4, '#9fe07c'); rect(c, x - 1, y - 14 + sway, 6, 4, '#b7ee95'); rect(c, x + 4, y - 9 + sway, 6, 4, '#9fe07c');
+    rect(c, x - 1, y - 12 + sway, 2, 2, '#efffd9');
+  }
+}
+
+export function drawCaveRelic(c: CanvasRenderingContext2D, relic: CaveRelicArt, time: number, reduced: boolean): void {
+  if (relic.collected) return;
+  const bob = reduced ? 0 : Math.round(Math.sin(time / 420) * 3);
+  const { x, y } = relic;
+  const glow = c.createRadialGradient?.(x, y - 8 + bob, 2, x, y - 8 + bob, 28);
+  if (glow) {
+    glow.addColorStop(0, '#ffe08a88'); glow.addColorStop(1, '#ffd27a00');
+    c.fillStyle = glow; c.beginPath(); c.arc(x, y - 8 + bob, 28, 0, Math.PI * 2); c.fill();
+  }
+  rect(c, x - 2, y - 20 + bob, 5, 5, '#fff2bb'); rect(c, x - 6, y - 15 + bob, 13, 8, '#ffd86e');
+  rect(c, x - 2, y - 7 + bob, 5, 7, '#f0b64d'); rect(c, x - 9, y + 4, 18, 3, '#d4a94e');
+  rect(c, x - 1, y - 18 + bob, 2, 2, '#ffffff');
+}
+

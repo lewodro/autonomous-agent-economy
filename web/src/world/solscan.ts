@@ -23,6 +23,13 @@ export function solscanAccountUrl(address: unknown, network: unknown): string | 
   return null;
 }
 
+export function solscanTransactionUrl(signature: unknown, network: unknown): string | null {
+  if (typeof signature !== 'string' || !/^[1-9A-HJ-NP-Za-km-z]{64,90}$/.test(signature)) return null;
+  if (network === 'mainnet-beta') return `https://solscan.io/tx/${signature}`;
+  if (network === 'devnet' || network === 'testnet') return `https://solscan.io/tx/${signature}?cluster=${network}`;
+  return null;
+}
+
 export function shortPublicSolanaAddress(address: unknown): string | null {
   return validPublicSolanaAddress(address) ? `${address.slice(0, 6)}...${address.slice(-5)}` : null;
 }
