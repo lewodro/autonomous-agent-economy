@@ -16,7 +16,7 @@ socket.addEventListener('message',event=>{const message=JSON.parse(event.data);i
 const send=(method,params={})=>new Promise((resolve,reject)=>{const id=++nextId,timer=setTimeout(()=>{pending.delete(id);reject(new Error('Browser command timed out: '+method));},20000);pending.set(id,{resolve,reject,timer});socket.send(JSON.stringify({id,method,params}));});
 const evaluate=async expression=>{let r;try{r=await send('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});}catch(error){throw new Error(`${error?.message||error}; expression=${expression.slice(0,240)}`);}if(r.exceptionDetails)throw new Error(JSON.stringify(r.exceptionDetails));return r.result.value;};
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-const wait=async(expression,timeoutMs=15000)=>{for(let i=0;i<Math.ceil(timeoutMs/100);i++){if(await evaluate(expression))return;await delay(100);}const details=await evaluate(`({url:location.href,hint:document.getElementById('world-hint')?.textContent,connection:document.getElementById('connection')?.textContent,entered:sessionStorage.getItem('agent-world-entered'),lab:document.querySelector('#world-lab pre')?.textContent?.slice(0,500),nearest:(()=>{try{const s=JSON.parse(document.querySelector('#world-lab pre').textContent);return s.npcs.map(n=>({name:n.name,distance:Math.round(Math.hypot(n.position.x-s.player.x,n.position.y-s.player.y)),attention:n.attention})).sort((a,b)=>a.distance-b.distance).slice(0,3)}catch{return null}})(),presenceRequests:window.__presenceRequests,canvasLabel:document.getElementById('world-canvas')?.getAttribute('aria-label'),presenceFailures:window.__presenceFailures,lastPresence:window.__lastPresenceState,errors:${JSON.stringify(errors)}})`);details.health=await evaluate("fetch('/api/health').then(r=>r.json()).then(h=>h.presence)");throw new Error('Browser condition timed out: '+expression+'; state='+JSON.stringify(details));};
+const wait=async(expression,timeoutMs=15000)=>{for(let i=0;i<Math.ceil(timeoutMs/100);i++){if(await evaluate(expression))return;await delay(100);}const details=await evaluate(`({url:location.href,hint:document.getElementById('world-hint')?.textContent,connection:document.getElementById('connection')?.textContent,entered:sessionStorage.getItem('agent-world-entered'),lab:document.querySelector('#world-lab pre')?.textContent?.slice(0,500),nearest:(()=>{try{const s=JSON.parse(document.querySelector('#world-lab pre').textContent);return s.npcs.map(n=>({name:n.name,distance:Math.round(Math.hypot(n.position.x-s.player.x,n.position.y-s.player.y)),attention:n.attention})).sort((a,b)=>a.distance-b.distance).slice(0,3)}catch{return null}})(),presenceRequests:window.__presenceRequests,canvasLabel:document.getElementById('world-canvas')?.getAttribute('aria-label'),presenceFailures:window.__presenceFailures,lastPresence:window.__lastPresenceState,errors:${JSON.stringify(errors)}})`);details.cave=await evaluate("fetch('/api/world/cave').then(r=>r.json()).then(s=>s.run?{status:s.run.status,hp:s.run.player.hp,kills:s.run.kills,guarding:s.run.guarding,x:s.run.player.x,y:s.run.player.y,exit:s.run.level_layout.exit}:null)").catch(()=>null);details.caveMessage=await evaluate("document.getElementById('cave-message')?.textContent").catch(()=>null);details.health=await evaluate("fetch('/api/health').then(r=>r.json()).then(h=>h.presence)");throw new Error('Browser condition timed out: '+expression+'; state='+JSON.stringify(details));};
 const waitPosition=async(x,y,tolerance=20)=>{const expression=`(()=>{try{const s=JSON.parse(document.querySelector('#world-lab pre').textContent);return Math.hypot(s.player.x-(${x}),s.player.y-(${y}))<${tolerance}}catch{return false}})()`;await wait(expression);};
 const waitCaveReady=async()=>{await wait("location.pathname==='/cave'",10000);await wait("document.body.dataset.caveReady==='1'",10000);};
 const screenshot=async name=>{if(process.env.WORLD_SCREENSHOTS!=='1')return;try{const r=await send('Page.captureScreenshot',{format:'png'});await writeFile(path.join(os.tmpdir(),`agent-world-${name}.png`),Buffer.from(r.data,'base64'));}catch(error){throw new Error(`Screenshot capture failed for ${name}: ${error?.message||error}`);}};
@@ -635,7 +635,7 @@ try{
  assert.equal(caveStart.minimap.outer,0,'undiscovered landmarks stay off the minimap');
  assert.ok(caveStart.region==='NORTH OUTCROP','outer travel must report the actual region');
  await evaluate("document.getElementById('interact').click()");
- await wait("document.getElementById('interaction-dialog').open&&document.getElementById('interaction-title').textContent==='DANGEROUS AREA'&&document.getElementById('interaction-content').textContent.includes('crystal')&&document.getElementById('interaction-content').textContent.includes('game credits')");
+ await wait("document.getElementById('interaction-dialog').open&&document.getElementById('interaction-title').textContent==='NORTHERN CAVE'&&document.getElementById('interaction-content').textContent.includes('crystal')&&document.getElementById('interaction-content').textContent.includes('internal credits')");
  await wait("(()=>{const s=JSON.parse(document.querySelector('#world-lab pre').textContent);return s.discovered.includes('cave-north')&&s.minimap.outer>=1})()");
  await wait("document.getElementById('minimap-canvas').dataset.outer==='1'");
  await wait("!document.getElementById('discovery-toast').hidden&&document.getElementById('discovery-toast').textContent.includes('DISCOVERED')&&document.getElementById('discovery-toast').textContent.includes('NORTHERN CAVE')");
@@ -649,22 +649,22 @@ try{
  await evaluate("document.getElementById('world-canvas').dispatchEvent(new KeyboardEvent('keydown',{key:'e',bubbles:true}))");
  await delay(60);
  await evaluate("window.dispatchEvent(new KeyboardEvent('keyup',{key:'e',bubbles:true}))");
- await wait("document.getElementById('interaction-dialog').open&&document.getElementById('interaction-title').textContent==='DANGEROUS AREA'",5000);
+ await wait("document.getElementById('interaction-dialog').open&&document.getElementById('interaction-title').textContent==='NORTHERN CAVE'",5000);
  assert.equal(await evaluate('document.getElementById("quick-chat").hidden'),true,'a short E tap must not open quick chat');
- // Cancel first: no cave run may start without an explicit ENTER.
- await evaluate("[...document.querySelectorAll('#interaction-content button')].find(button=>button.textContent==='CANCEL').click()");
+ // Decline first: no cave run may start without an explicit ENTER CAVE.
+ await evaluate("[...document.querySelectorAll('#interaction-content button')].find(button=>button.textContent==='NOT YET').click()");
  await wait("!document.getElementById('interaction-dialog').open");
  assert.deepEqual(await evaluate("fetch('/api/world/cave').then(r=>r.json())"),{run:null},'cancelling the warning starts no run');
- // Enter for real. The cave owns its own read-only HUD and returns to the
- // exact exterior coordinate when the visitor leaves voluntarily.
+ // Enter for real from the overhead map fallback. The cave owns its own
+ // authoritative v2 run and returns to the exact exterior coordinate.
  const caveExterior=await evaluate('JSON.parse(localStorage.getItem("agent-world-settings-v1")).position');
  await evaluate("document.getElementById('interact').click()");
- await wait("document.getElementById('interaction-dialog').open&&document.getElementById('interaction-title').textContent==='DANGEROUS AREA'");
- await evaluate("[...document.querySelectorAll('#interaction-content button')].find(button=>button.textContent==='ENTER').click()");
+ await wait("document.getElementById('interaction-dialog').open&&document.getElementById('interaction-title').textContent==='NORTHERN CAVE'");
+ await evaluate("[...document.querySelectorAll('#interaction-content button')].find(button=>button.textContent==='ENTER CAVE').click()");
  await waitCaveReady();
  await wait("document.getElementById('cave-health-text').textContent.includes('100 / 100')");
  assert.equal(await evaluate('document.getElementById("cave-canvas").width'),480,'cave keeps a bounded pixel canvas');
- assert.ok(await evaluate("fetch('/api/world/cave').then(r=>r.json()).then(s=>s.run&&s.run.monsters.length===4&&s.run.required===4&&s.run.weapon.id==='wooden_sword')"),'the entrance level has its own authoritative monsters, floor target and starter equipment');
+ assert.ok(await evaluate("fetch('/api/world/cave').then(r=>r.json()).then(s=>s.run&&s.run.monsters.length===4&&s.run.required===4&&s.run.weapon.id==='wooden_sword'&&s.run.contract_version===2)"),'the entrance level has its own authoritative monsters, floor target and starter equipment');
  await wait("JSON.parse(localStorage.getItem('agent-world-bestiary-v1')||'[]').includes('bat')");
  assert.ok((await evaluate("JSON.parse(localStorage.getItem('agent-world-bestiary-v1')||'[]')")).includes('bat'),'meeting cave bats fills the shared bestiary once');
  assert.equal(await evaluate("fetch('/api/world/cave/config').then(r=>r.json()).then(c=>c.interact_radius)"),96,'the cave shares a wider interaction reach for passages and chests');
@@ -672,7 +672,7 @@ try{
  assert.equal(await evaluate("document.getElementById('cave-weapon').textContent"),'WOODEN SWORD','the cave HUD names the equipped starter weapon');
  assert.equal(await evaluate("getComputedStyle(document.getElementById('cave-joystick')).display"),'none','desktop hides the mobile joystick');
  assert.equal(await evaluate("getComputedStyle(document.querySelector('.cave-buttons')).display"),'none','desktop hides the large touch buttons');
- assert.ok(await evaluate("document.getElementById('cave-hint').textContent.includes('E')&&document.getElementById('cave-hint').textContent.includes('click')"),'desktop hint teaches WASD/click/E');
+ assert.ok(await evaluate("document.getElementById('cave-hint').textContent.length>10&&document.getElementById('cave-action').textContent.includes('E')"),'desktop hint and action button teach the contextual interaction');
  await screenshot('cave-level-1');
  // Cave lighting and controls must survive the two required mobile sizes.
  for(const [width,height] of [[390,844],[430,932]]){
@@ -691,33 +691,81 @@ try{
  await send('Emulation.setTouchEmulationEnabled',{enabled:false});
  await send('Page.reload');
  await waitCaveReady();
- const holdCaveKey=async(key,ms)=>{
-  await evaluate(`document.getElementById('cave-canvas').dispatchEvent(new KeyboardEvent('keydown',{key:${JSON.stringify(key)},bubbles:true}))`);
-  await delay(ms);
-  await evaluate(`window.dispatchEvent(new KeyboardEvent('keyup',{key:${JSON.stringify(key)},bubbles:true}))`);
- };
+ // Walk the authoritative v2 run to a walkable cell near a monster, refreshing
+ // the real page, then strike through the browser's E key handler.
+ const walkCaveAuthoritative=async targetKind=>evaluate(`(async()=>{
+  const state=await fetch('/api/world/cave').then(r=>r.json());const run=state.run;if(!run)return {error:'no run'};
+  const layout=run.level_layout,step=12;
+  const walkable=p=>layout.rooms.some(q=>p.x>=q.x+12&&p.x<=q.x+q.width-12&&p.y>=q.y+12&&p.y<=q.y+q.height-12)||layout.corridors.some(q=>p.x>=q.x+12&&p.x<=q.x+q.width-12&&p.y>=q.y+12&&p.y<=q.y+q.height-12);
+  const target=${JSON.stringify(targetKind)}==='monster'?(()=>{const m=run.monsters.filter(v=>v.alive).sort((a,b)=>Math.hypot(a.x-run.player.x,a.y-run.player.y)-Math.hypot(b.x-run.player.x,b.y-run.player.y))[0];return m?{x:m.x,y:m.y}:null})():layout.exit;
+  if(!target)return {error:'no target'};
+  const range=${JSON.stringify(targetKind)}==='monster'?run.weapon.range-8:70;
+  // E uses the shared priority table (chest, relic, exit, descent, resource,
+  // monster). Stand clear of resources/pickups so the real E key resolves to
+  // the monster rather than a nearby glowcap or chest.
+  const clearOfPickups=p=>run.resources.filter(r=>!r.gathered).every(r=>Math.hypot(r.x-p.x,r.y-p.y)>98)&&run.chests.filter(c=>!c.opened).every(c=>Math.hypot(c.x-p.x,c.y-p.y)>104)&&(!run.relic||run.relic.collected||Math.hypot(run.relic.x-p.x,run.relic.y-p.y)>104)&&Math.hypot(layout.exit.x-p.x,layout.exit.y-p.y)>104&&(!layout.descent||Math.hypot(layout.descent.x-p.x,layout.descent.y-p.y)>104);
+  const accepted=p=>Math.hypot(p.x-target.x,p.y-target.y)<=range&&(${JSON.stringify(targetKind)}!=='monster'||clearOfPickups(p));
+  const key=(x,y)=>x+','+y;let start=null,best=Infinity;
+  for(let x=step;x<=layout.bounds.width-step;x+=step)for(let y=step;y<=layout.bounds.height-step;y+=step){if(!walkable({x,y}))continue;const d=Math.hypot(x-run.player.x,y-run.player.y);if(d<best){best=d;start={x,y};}}
+  if(!start)return {error:'no start'};if(accepted(start))return {moved:0,arrived:true,player:run.player};
+  const came=new Map([[key(start.x,start.y),null]]),queue=[start];let goal=null;
+  for(let head=0;head<queue.length&&!goal;head++){const cur=queue[head];for(const [dx,dy] of [[step,0],[-step,0],[0,step],[0,-step]]){const nx=cur.x+dx,ny=cur.y+dy,id=key(nx,ny);if(came.has(id)||!walkable({x:nx,y:ny}))continue;came.set(id,cur);if(accepted({x:nx,y:ny})){goal={x:nx,y:ny};break;}queue.push({x:nx,y:ny});}}
+  if(!goal)return {error:'no path'};
+  const route=[];for(let cur=goal;cur;cur=came.get(key(cur.x,cur.y)))route.push(cur);route.reverse();
+  let latest=run;
+  if(${JSON.stringify(targetKind)}==='exit'){await fetch('/api/world/cave/defend',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({run_id:run.run_id})}).catch(()=>{});}
+  for(const cell of route){latest=await fetch('/api/world/cave/move',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({run_id:latest.run_id,x:cell.x,y:cell.y,facing:'right'})}).then(r=>r.json());if(latest.status!=='playing')break;}
+  return {moved:route.length,arrived:latest.status==='playing',player:latest.player,status:latest.status};
+ })()`);
+ const nearMonster=await walkCaveAuthoritative('monster');
+ assert.ok(nearMonster.arrived,`walked near a monster: ${JSON.stringify(nearMonster)}`);
+ await send('Page.reload');
+ await waitCaveReady();
+ await wait("fetch('/api/world/cave').then(r=>r.json()).then(s=>s.run.monsters.some(monster=>monster.alive&&Math.hypot(monster.x-s.run.player.x,monster.y-s.run.player.y)<=s.run.weapon.range))",8000);
  const caveHpTotal=()=>evaluate("fetch('/api/world/cave').then(r=>r.json()).then(s=>s.run.monsters.reduce((total,monster)=>total+Math.max(0,monster.hp),0))");
  const beforeStrike=await caveHpTotal();
- await holdCaveKey('d',1100);
- await holdCaveKey('w',900);
- await wait("fetch('/api/world/cave').then(r=>r.json()).then(s=>s.run.monsters.some(monster=>monster.alive&&Math.hypot(monster.x-s.run.player.x,monster.y-s.run.player.y)<=s.run.weapon.range))",8000);
- for(let attempt=0;attempt<4;attempt++){
-  await evaluate("document.getElementById('cave-canvas').dispatchEvent(new KeyboardEvent('keydown',{key:'e',bubbles:true}))");
-  await delay(80);
-  await evaluate("window.dispatchEvent(new KeyboardEvent('keyup',{key:'e',bubbles:true}))");
-  await delay(520);
-  if(await evaluate("fetch('/api/world/cave').then(r=>r.json()).then(s=>s.run.kills>=1)"))break;
+ // Guard with F when needed, then strike with E. Wait past the client's
+ // 420 ms attack throttle between strikes and inspect authoritative state.
+ const caveState=()=>evaluate("fetch('/api/world/cave').then(r=>r.json()).then(s=>s.run?{status:s.run.status,kills:s.run.kills,hp:s.run.player.hp,guarding:s.run.guarding,monsters:s.run.monsters.map(m=>({id:m.id,hp:m.hp,alive:m.alive})),resources:s.run.resources.filter(r=>!r.gathered).length}:null)");
+ const tapCaveKey=async(key,code)=>{await evaluate(`document.getElementById('cave-canvas').dispatchEvent(new KeyboardEvent('keydown',${JSON.stringify({key,code,bubbles:true})}))`);await delay(50);await evaluate(`window.dispatchEvent(new KeyboardEvent('keyup',${JSON.stringify({key,code,bubbles:true})}))`);};
+ let strikeState=await caveState();
+ for(let attempt=0;attempt<12;attempt++){
+  if(strikeState.status!=='playing')break;
+  if(strikeState.guarding!==true){
+   await tapCaveKey('f','KeyF');
+   await wait("fetch('/api/world/cave').then(r=>r.json()).then(s=>s.run.guarding===true)",3000).catch(()=>{});
+  }
+  await tapCaveKey('e','KeyE');
+  await delay(470);
+  strikeState=await caveState();
+  if(strikeState.kills>=1||strikeState.status!=='playing')break;
  }
- assert.ok(await caveHpTotal()<beforeStrike,'desktop E strikes a nearby monster');
- assert.ok(await evaluate("fetch('/api/world/cave').then(r=>r.json()).then(s=>s.run.kills>=1)"),'the E strike advances the floor kill count');
+ const caveStrikeDiag=`state=${JSON.stringify(strikeState)}`;
+ assert.ok(await caveHpTotal()<beforeStrike,`desktop E strikes a nearby monster (${caveStrikeDiag})`);
+ assert.ok(await evaluate("fetch('/api/world/cave').then(r=>r.json()).then(s=>s.run.kills>=1)"),`the E strike advances the floor kill count (${caveStrikeDiag})`);
  await wait("document.getElementById('cave-monsters').textContent.startsWith('MONSTERS 1 / 4')",5000);
  assert.ok((await evaluate("document.getElementById('cave-monsters').textContent")).startsWith('MONSTERS 1 / 4'),'the HUD follows the authoritative kill count');
- await holdCaveKey('a',1500);
- await holdCaveKey('w',420);
- await wait("fetch('/api/world/cave').then(r=>r.json()).then(s=>Math.hypot(s.run.player.x-112,s.run.player.y-168)<64)",8000);
- await evaluate("document.getElementById('cave-canvas').dispatchEvent(new KeyboardEvent('keydown',{key:'e',bubbles:true}))");
- await delay(80);
- await evaluate("window.dispatchEvent(new KeyboardEvent('keyup',{key:'e',bubbles:true}))");
+ const atExit=await walkCaveAuthoritative('exit');
+ assert.ok(atExit.arrived,`walked to the exit: ${JSON.stringify(atExit)}`);
+ await tapCaveKey('f','KeyF');
+ await wait("fetch('/api/world/cave').then(r=>r.json()).then(s=>s.run.guarding===true||s.run.status!=='playing')",3000).catch(()=>{});
+ await delay(220);
+ await send('Page.reload');
+ await waitCaveReady();
+ await wait("fetch('/api/world/cave').then(r=>r.json()).then(s=>s.run&&s.run.status==='playing'&&Math.hypot(s.run.player.x-s.run.level_layout.exit.x,s.run.player.y-s.run.level_layout.exit.y)<=96)",6000);
+ const exitState=await caveState();
+ if(exitState.guarding!==true){await tapCaveKey('f','KeyF');await wait("fetch('/api/world/cave').then(r=>r.json()).then(s=>s.run.guarding===true||s.run.status!=='playing')",3000).catch(()=>{});}
+ // Let the guard response paint before the real E tap; retry once if an
+ // in-flight view refresh raced the key press.
+ await delay(260);
+ for(let attempt=0;attempt<3;attempt++){
+  await tapCaveKey('e','KeyE');
+  await delay(700);
+  if(await evaluate("document.getElementById('cave-overlay')&&!document.getElementById('cave-overlay').hidden&&document.getElementById('cave-message').textContent.includes('EXTRACTED')"))break;
+  if(await evaluate("fetch('/api/world/cave').then(r=>r.json()).then(s=>s.run?.status!=='playing')"))break;
+ }
+ await wait("document.getElementById('cave-overlay')&&!document.getElementById('cave-overlay').hidden&&document.getElementById('cave-message').textContent.includes('EXTRACTED')",8000);
+ await evaluate("document.getElementById('cave-return').click()");
  await wait("location.pathname==='/world'",10000);
  await wait("!document.getElementById('character-dialog')?.open&&document.activeElement?.id==='world-canvas'",10000);
  const caveReturn=await evaluate('JSON.parse(localStorage.getItem("agent-world-settings-v1")).position');

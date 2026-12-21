@@ -175,8 +175,8 @@ try {
   await first.evaluate("document.getElementById('character-dialog').open&&document.getElementById('enter-world').click()");
   await first.wait('document.getElementById("character-dialog").open === false');
   await first.evaluate('document.getElementById("interact").click()');
-  await first.wait("document.getElementById('interaction-title').textContent==='DANGEROUS AREA'");
-  await first.evaluate("[...document.querySelectorAll('#interaction-content button')].find(b=>b.textContent==='ENTER').click()");
+  await first.wait("document.getElementById('interaction-title').textContent==='NORTHERN CAVE'");
+  await first.evaluate("[...document.querySelectorAll('#interaction-content button')].find(b=>b.textContent==='ENTER CAVE').click()");
   await first.wait("document.body.dataset.caveReady==='1'&&document.getElementById('cave-weapon').textContent.includes('IRON SWORD')", 15_000);
   await screenshot(first, 'cave-equipped');
   await first.navigate(base + '/world?return=cave');

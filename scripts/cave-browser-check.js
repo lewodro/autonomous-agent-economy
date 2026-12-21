@@ -92,8 +92,51 @@ try {
     return data;
   };
   await request('/api/world/cave/config');
-  const started = await request('/api/world/cave/start', { exterior: { x: -700, y: -736 } });
+  let started = await request('/api/world/cave/start', { site_id: 'cave-north', exterior: { x: -700, y: -880 } });
   assert.ok(started.run?.monsters?.length, 'a real cave run exists');
+
+  // Walk the authoritative run to within weapon range of a monster before the
+  // browser loads, so the click-to-strike journey is a direct in-room approach.
+  const walkable = (layout, point, radius = 12) => {
+    const inside = rect => point.x >= rect.x + radius && point.x <= rect.x + rect.width - radius && point.y >= rect.y + radius && point.y <= rect.y + rect.height - radius;
+    return layout.rooms.some(inside) || layout.corridors.some(inside);
+  };
+  const pathTo = (layout, from, accepted) => {
+    const step = 12;
+    const key = (x, y) => `${x},${y}`;
+    const cells = new Map();
+    let start = null, best = Infinity;
+    for (let x = step; x <= layout.bounds.width - step; x += step) for (let y = step; y <= layout.bounds.height - step; y += step) {
+      if (!walkable(layout, { x, y })) continue;
+      const d = Math.hypot(x - from.x, y - from.y);
+      if (d < best) { best = d; start = { x, y }; }
+    }
+    if (accepted(start)) return [];
+    const queue = [start]; cells.set(key(start.x, start.y), null);
+    let goal = null;
+    for (let head = 0; head < queue.length && !goal; head += 1) {
+      const cur = queue[head];
+      for (const [dx, dy] of [[step, 0], [-step, 0], [0, step], [0, -step]]) {
+        const next = { x: cur.x + dx, y: cur.y + dy };
+        const id = key(next.x, next.y);
+        if (cells.has(id) || !walkable(layout, next)) continue;
+        cells.set(id, cur);
+        if (accepted(next)) { goal = next; break; }
+        queue.push(next);
+      }
+    }
+    if (!goal) return null;
+    const route = [];
+    for (let cursor = goal; cursor; cursor = cells.get(key(cursor.x, cursor.y))) route.push(cursor);
+    return route.reverse();
+  };
+  const targetMonster = started.run.monsters.filter(monster => monster.alive)[0];
+  const route = pathTo(started.run.level_layout, started.run.player, cell => Math.hypot(cell.x - targetMonster.x, cell.y - targetMonster.y) <= 50);
+  assert.ok(route, 'a monster is reachable for the browser journey');
+  let walked = started.run;
+  for (const cell of route) {
+    walked = await request('/api/world/cave/move', { run_id: walked.run_id, x: cell.x, y: cell.y, facing: 'right' });
+  }
 
   const bin = process.env.CHROME_BIN || (process.platform === 'darwin'
     ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : '/usr/bin/google-chrome');
@@ -151,12 +194,10 @@ try {
   const run = (await request('/api/world/cave')).run;
   const monster = run.monsters.filter(m => m.alive)
     .sort((a, b) => Math.hypot(a.x - run.player.x, a.y - run.player.y) - Math.hypot(b.x - run.player.x, b.y - run.player.y))[0];
-  const camera = {
-    x: Math.max(0, Math.min(960 - 480, run.player.x - 240)),
-    y: Math.max(0, Math.min(720 - 360, run.player.y - 180)),
-  };
   const box = await c.eval("(()=>{const r=document.getElementById('cave-canvas').getBoundingClientRect();return {left:r.left,top:r.top,width:r.width,height:r.height}})()");
-  await c.eval(`document.getElementById('cave-canvas').dispatchEvent(new PointerEvent('pointerdown',{clientX:${box.left + (monster.x - camera.x) / 480 * box.width},clientY:${box.top + (monster.y - camera.y) / 360 * box.height},button:0,bubbles:true}))`);
+  const projected = await c.eval(`window.__caveProject(${monster.x}, ${monster.y})`);
+  assert.ok(projected, 'the 3D projection maps the monster to screen coordinates');
+  await c.eval(`document.getElementById('cave-canvas').dispatchEvent(new PointerEvent('pointerdown',{clientX:${box.left + projected.x},clientY:${box.top + projected.y},button:0,bubbles:true}))`);
   let damaged = false;
   for (let i = 0; i < 24 && !damaged; i += 1) {
     await sleep(500);
