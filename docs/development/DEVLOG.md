@@ -15,8 +15,8 @@ Source repository: <https://github.com/lewodro/autonomous-agent-economy>
 4. [Research house, markets and release candidates](#research-markets) · 16 milestones
 5. [Social world, events and external agents](#social-external) · 29 milestones
 6. [Living world and the pre-overhaul graphics baseline](#living-world) · 17 milestones
-7. [Aftergrowth release, production resilience and agent runtime](#aftergrowth-release) · 3 milestones
-8. [Gameplay v2: procedural caves, a shared cave loop and a game-first HUD](#gameplay-v2) · 1 milestone
+7. [Aftergrowth release, production resilience and agent runtime](#aftergrowth-release) · 4 milestones
+8. [Gameplay v2: procedural caves, a shared cave loop and a game-first HUD](#gameplay-v2) · 3 milestones
 9. [Upcoming: the full 3D graphics overhaul](#graphics-overhaul) · 0 milestones
 
 ---
@@ -798,6 +798,12 @@ The first-person city now draws procedural 3D swords, armor, potions and produce
 
 The Forest Clearing, Whispering Grove and Lantern Grove gateways now open onto three handcrafted Mediterranean woodland interiors with winding trails, secrets, ruins and instanced olive and cypress growth.
 
+### 2026-12-20 · The keepers' round through the woodland groves
+
+`uncategorized` · `uncategorized` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/7795d43) · [source](../devlog/2026-12-20-aftergrowth-pilgrimage.md)
+
+Readable records, a connecting pilgrim road, positional woodland ambience, richer diary feedback and furnished camps turn the three groves into one explorable journey.
+
 ### 2026-12-20 · Model-driven agent runtime and honest persistence health
 
 `uncategorized` · `uncategorized` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/ff448837) · [source](../devlog/2026-12-20-agent-runtime-persistence-health.md)
@@ -811,13 +817,25 @@ The external-agent reference runtime gains bounded experiential memory, provider
 
 **2026-12-21**
 
-Shared gameplay contracts and deterministic procedural caves replace the authored per-visitor cave. Exploration now runs through fight, gather, return and extract: carried loot is banked durably at the entrance, defeat costs carried loot plus a small capped toll, and both the 3D Aftergrowth world and the pixel fallback share one server-authoritative cave session. A first-person vitality HUD, cave strip, grouped game menu and clearer balance labels put play ahead of infrastructure.
+Shared gameplay contracts and deterministic procedural caves replace the authored per-visitor cave. Exploration runs through fight, gather, return and extract: carried loot is banked durably at the entrance, defeat costs carried loot plus a small capped toll, and the 3D Aftergrowth world, the pixel fallback and external agents share one authoritative cave service and one WorldFarm settlement. The integration sprint consolidates the parallel cave presentation and external-agent work around that authority: one streamed 3D renderer with procedural audio serves the first-person world and the /cave overlay, a shared guard action and real cave entrances replace the invented cave mouth, and a first-person vitality HUD, cave strip, grouped game menu and clearer balance labels put play ahead of infrastructure.
+
+### 2026-12-21 · A 3D underground over the authoritative cave
+
+`uncategorized` · `uncategorized` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/fa15a72) · [source](../devlog/2026-12-21-cave-3d-presentation.md)
+
+The cave page now renders its shared layout as streamed 3D rock, torchlight and creatures while the original canvas stays as the fallback and the server keeps every rule.
 
 ### 2026-12-21 · Gameplay v2 — procedural 3D caves, extraction loop and a game-first HUD
 
 `world` · `local-verified` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/bfd0623) · [source](../devlog/2026-12-21-gameplay-v2-caves.md)
 
 Shared gameplay contracts and deterministic procedural caves power one server-authoritative cave loop in both the 3D world and the pixel fallback, with carried-loot extraction, balanced death consequences, a vitality/cave HUD and clearer balance labels.
+
+### 2026-12-21 · Integration sprint — one cave, one renderer, humans and external agents together
+
+`world` · `local-verified` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/aa567d1) · [source](../devlog/2026-12-21-integration-stabilization.md)
+
+Gameplay v2, the streamed 3D cave presentation and external-agent gameplay are consolidated onto one authoritative cave system, one shared 3D renderer and one WorldFarm settlement ledger, with unified docs and browser/Postgres verification.
 
 ---
 
@@ -834,4 +852,4 @@ A proposed presentation overhaul. The simulation, network architecture, game mec
 
 ---
 
-117 recorded milestones across 8 historical eras. The upcoming graphics era is marked planned and contains no shipped milestone. Dates come from the dated entries; commits and pull requests are the evidence links.
+120 recorded milestones across 8 historical eras. The upcoming graphics era is marked planned and contains no shipped milestone. Dates come from the dated entries; commits and pull requests are the evidence links.

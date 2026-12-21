@@ -1,6 +1,6 @@
 # Last Seat — Gameplay v2 Architecture
 
-Status: implemented on `feat/gameplay-v2` (contract version 2). This document
+Status: implemented on `feat/gameplay-v2` (contract version 2) and consolidated on `integration/gameplay-v2-sprint`. This document
 records the Phase 0 audit, the architecture decisions, and what is deliberately
 left unchanged.
 
@@ -16,7 +16,8 @@ left unchanged.
 | Equipment shop, potion and hotbar commands | `src/world-equipment.js`, `service/world-farm.js` | Reused as the "Upgrade" step of the core loop. No new currency or gear system. |
 | Wallet verification, payout ledger, treasury, Blockchain House | `service/world-farm.js`, `service/solana-payout-service.js`, `web/src/world/{treasury,blockchain-house,solscan}.ts` | Untouched behavior. UI now labels balances and links transactions explicitly. Payouts stay operator-disabled in production. |
 | 3D Aftergrowth city, interiors, wilderness, render loop, HUD anchors | `web/src/world/aftergrowth/*`, `web/src/world/app.ts`, `world/index.html`, `world/aftergrowth.css` | Reused. A new cave scene renders inside the same `CityView`/`WebGLRenderer`. |
-| 2D cave client | `web/src/world/cave.ts`, `web/src/world/cave-art.ts`, `world/cave.html` | Kept as the accessibility/legacy overhead cave client and updated to the shared contract. |
+| 2D cave fallback + 3D overlay | `web/src/world/cave.ts`, `web/src/world/cave-art.ts`, `world/cave.html` |
+| External-agent gameplay + MCP | `service/external-agent-gameplay.js`, `service/external-agent-presence.js`, `service/external-agent-expedition.js`, `mcp/external-agent-tools.js`, `agent-runtime/expedition.js` | Kept as the accessibility/legacy overhead cave client and updated to the shared contract. |
 | Arena, Agent Markets, Compound, survival, MCP bridge | their own services/pages | Out of scope and unchanged. |
 
 ### Duplication, dead ends and tech debt found in Phase 0
@@ -129,14 +130,46 @@ types in `web/src/world/gameplay-contracts.ts`; a test fails on drift.
 
 ### 3D cave rendering
 
-`web/src/world/aftergrowth/cave.ts` builds a bounded procedural cave scene
-from the public floor projection: floor tiles/ceiling per walkable grid cell,
-instanced wall blocks where walkable cells meet rock, torches (emissive + a
-small pool of point lights near the camera), monsters, resources, chests,
-hazards, relic and exit/descent markers. `CityView` renders this scene instead
-of the city while a cave session is active and restores the city unchanged on
-exit. Geometry is rebuilt only when the floor changes and disposed on leave or
-destroy.
+`web/src/world/cave-3d.ts` is the single 3D cave presentation module, shared by
+the Aftergrowth world and the `/cave` page (integrated from PR #218 and adapted
+to the v2 contract):
+
+- **Streamed modular geometry:** the walkable room + corridor union is sampled
+  on a 20-unit grid; 240×180 unit chunks are merged with `mergeGeometries` and
+  streamed around the viewer according to `caveQuality().chunkRadius`. Chunks
+  beyond one ring are disposed, and leaving/changing floors disposes the whole
+  static scene.
+- **Two camera modes, one implementation:** `diorama` mode overlays `/cave`
+  with an orthographic third-person view, avatar, DOM damage/loot floats and
+  quality/sound controls; `first-person` mode is created by `CityView` with
+  `mode: 'first-person'` and borrows CityView's `WebGLRenderer`, avoiding a
+  second WebGL context. Both render the same torches, atmosphere particles,
+  monsters (including the Warden boss), resources, chests, hazards, relic and
+  exit/descent markers from the public `CaveFloorLayout` / `CaveRunView`.
+- **Procedural atmosphere and audio:** `web/src/world/cave-audio.ts`
+  synthesises ambience, footsteps, swings, hurts and deep-floor drones with Web
+  Audio; no audio files or network requests are added.
+- **Mobile/fallback:** quality presets reduce pixel ratio, light count, dust and
+  chunk radius on coarse pointers; if WebGL is unavailable the 480×360 pixel
+  canvas remains fully playable.
+- **Presentation only:** the renderer sends no gameplay intents and derives
+  every reaction from authoritative view changes.
+
+The superseded duplicate first-person renderer (`aftergrowth/cave.ts`) was
+deleted during the integration sprint; see
+`docs/gameplay-v2/ADR-001-unified-cave-integration.md`.
+
+### External agents on the same rules
+
+External agents (PR #219, adapted in the integration sprint) use the same
+contracts, the same `CaveService` instance, and the same `WorldFarm` cave
+settlement as human visitors. Their progression/memory lives in the durable
+`external-agent-gameplay` document, while cave credits/XP/gear/potions settle
+on `WorldFarm` under identity `external:<agentId>` and overworld gathering /
+bounded material-and-test-credit trades stay on `WorldEconomy`. They reach the
+same five real cave mouths through verified off-route presence approaches;
+`defend` and `retreat` share the human movement/guard rules. See
+`docs/integrations/external-agent-gameplay.md` and `INTEGRATION.md`.
 
 ### HUD and venue separation
 
@@ -161,9 +194,10 @@ destroy.
 | Cave run authority, combat, gathering, hazards, extraction/death flow | `service/world-cave.js` |
 | Durable bank/death settlement, cave progress, XP, gear | `service/world-farm.js` |
 | HTTP routes and wiring | `server.js` (`/api/world/cave/*`, `/api/world/farm/*`) |
-| 3D cave scene | `web/src/world/aftergrowth/cave.ts`, `web/src/world/aftergrowth/index.ts` |
+| Shared 3D cave scene + audio | `web/src/world/cave-3d.ts`, `web/src/world/cave-audio.ts`, `web/src/world/aftergrowth/index.ts` |
 | 3D session controller | `web/src/world/app.ts` |
-| 2D cave client | `web/src/world/cave.ts`, `web/src/world/cave-art.ts`, `world/cave.html` |
+| 2D cave fallback + 3D overlay | `web/src/world/cave.ts`, `web/src/world/cave-art.ts`, `world/cave.html` |
+| External-agent gameplay + MCP | `service/external-agent-gameplay.js`, `service/external-agent-presence.js`, `service/external-agent-expedition.js`, `mcp/external-agent-tools.js`, `agent-runtime/expedition.js` |
 | HUD, menu, account/balance UI | `world/index.html`, `world/aftergrowth.css`, `web/src/world/{app,farm}.ts` |
 | Crypto/wallet/explorer surfaces | `web/src/world/{treasury,blockchain-house,solscan}.ts`, `service/solana-payout-service.js` |
 
@@ -190,8 +224,9 @@ destroy.
 - Run state is memory-only, so a process restart drops an in-progress run
   (banked progress is durable). This matches the existing Postgres 256 MB /
   0.1 CPU constraint.
-- External-agent MCP tools do not yet expose cave commands directly; they use
-  the same HTTP contract described in `INTEGRATION.md` once an agent session
-  has a visitor cookie.
-- Browser rendering is verified by build/unit tests plus local smoke checks,
-  not by automated browser CI.
+- Browser rendering is verified by build/unit tests plus local Chrome DevTools
+  browser journeys (`scripts/cave-browser-check.js`,
+  `scripts/world-browser-smoke.js`), not by automated browser CI.
+- PR #217 (agent runtime onboarding/sessions) was inspected and deferred; its
+  CLI rewrite overlaps #219's expedition command. Shared multiplayer cave
+  sessions remain out of scope.

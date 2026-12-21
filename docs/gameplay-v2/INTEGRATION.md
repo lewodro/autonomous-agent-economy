@@ -1,6 +1,6 @@
 # Gameplay v2 — Integration Contract
 
-Status: published with contract version `2` on `feat/gameplay-v2`.
+Status: published with contract version `2` on `feat/gameplay-v2` and consolidated on `integration/gameplay-v2-sprint` (see `ADR-001-unified-cave-integration.md` and `VERIFICATION.md`).
 Audience: main gameplay work, the Visual Agent (rendering/HUD/caves) and the
 Eternal Agent (MCP, autonomous agents, economy surfaces).
 
@@ -25,11 +25,12 @@ Any change below is a breaking contract change and must bump
 | `CAVE_CONTRACT.player.speed / sprint_speed` | `150 / 210` units/s |
 | `CAVE_CONTRACT.player.radius` | `12` |
 | `CAVE_CONTRACT.player.max_hp / max_stamina` | `100 / 100` |
+| Guard stance | cost 2 stamina, duration 1400 ms, +0.5 mitigation (cap 0.8) |
 | `CAVE_CONTRACT.player.interact_radius / gather_radius` | `96 / 88` |
 | `CAVE_CONTRACT.run.reset_ms` | `420000` (7 min) |
 | `CAVE_CONTRACT.run.carry_cap_credits / xp` | `500 / 800` |
 | `CAVE_CONTRACT.run.death_toll_cap / rate` | `10` credits / `0.10` of spendable internal credits |
-| `CAVE_ACTIONS` | `start, move, attack, descend, chest, potion, gather, relic, exit, respawn` |
+| `CAVE_ACTIONS` | `start, move, attack, defend, descend, chest, potion, gather, relic, exit, respawn` |
 | Cave sites | `cave-north, cave-east, cave-south, cave-west, echo-cave` (exterior coordinates in `CAVE_SITES`) |
 
 Monster, resource, hazard and relic tables also live in the contract
@@ -50,7 +51,7 @@ pixel art plus:
 ```json
 {
   "contract_version": 2,
-  "actions": ["start", "move", "..."],
+  "actions": ["start", "move", "attack", "defend", "..."],
   "sites": [{ "id": "cave-north", "label": "Northern cave", "exterior": { "x": -700, "y": -880 } }],
   "max_depth": 50,
   "player": { "...": "CAVE_CONTRACT.player" },
@@ -74,6 +75,7 @@ Duplicate request IDs replay the stored result with `duplicate: true`.
 | `start` | `site_id` (default `cave-north`), optional `exterior` (defaults to site exterior) | `{ run, resumed, respawned, account }` |
 | `move` | `x`, `y`, optional `facing`, optional `sprint` | `CaveRunView` + `sprinting` |
 | `attack` | `request_id` | `CaveRunView` + `hit`, `target_id`, `defeated`, `reward`, `exhausted` |
+| `defend` | optional `request_id` | `CaveRunView` + `guarding: true`, `guard_until`, `guard_ms` |
 | `gather` | `request_id`, `resource_id` | `CaveRunView` + `gathered`, `resource_id`, `loot` |
 | `relic` | `request_id` | `CaveRunView` + `collected`, `relic_found` |
 | `descend` | — | `CaveRunView` (next depth, fresh kills) |
@@ -107,8 +109,9 @@ interface CaveRunView {
   weapon: { id, name, damage, range }; armor: { id, name, mitigation } | null;
   potion: { available, heal };
   carried: { credits, xp, items: { ore, crystal, herb, relic }, relics: string[] };
-  stats: { kills, gathered, depth_reached, relics, deaths };
+  stats: { kills, gathered, depth_reached, relics, deaths };  // depth, site_id, seed, guarding
   reset_at: string;
+  guarding?: boolean; guard_ms_remaining?: number;
   settlement?: Record<string, unknown>;   // last death/extraction summary
   respawn?: { available: true, deaths: number }; // only when status === 'dead'
   banked?: Record<string, unknown>;       // last extraction summary after exit
@@ -131,6 +134,8 @@ Notable ones: `CAVE_UNKNOWN_SITE` (404), `CAVE_DEPTH_LIMIT` (409),
 
 - `move`: 1800 requests / minute (global sliding window; 3D client sends ~8/s).
 - all other cave actions: 600 / minute.
+- External-agent routes: 360 requests / minute per credential, with a separate
+  360 / minute gameplay limiter per agent.
 
 ## 3. Durable settlement contract (`WorldFarm`)
 
@@ -162,19 +167,19 @@ New methods:
 | Procedural generator + LRU (`service/cave-generator.js`) | Main gameplay | ✅ Done | Pure/deterministic; Visual Agent consumes `level_layout`. |
 | Cave service + HTTP routes (`service/world-cave.js`, `server.js`) | Main gameplay | ✅ Done | 3D and 2D clients share it. |
 | Farm settlement + cave progress (`service/world-farm.js`) | Main gameplay | ✅ Done | Uses existing command idempotency + ledger. |
-| 3D cave scene (`web/src/world/aftergrowth/cave.ts`) | Visual Agent (implemented baseline by main) | ✅ Baseline | Consumes `CaveFloorLayout`; no remote assets; bounds geometry; disposes on leave. Visual Agent may refine art within the same public fields. |
+| Shared 3D cave scene + audio (`web/src/world/cave-3d.ts`, `cave-audio.ts`) | Visual Agent (integrated + adapted to v2) | ✅ Done | One module with `diorama` (/cave) and `first-person` (CityView borrowed renderer) modes; streamed chunks, procedural audio, quality presets, 2D fallback. |
 | 3D session controller (`web/src/world/app.ts`) | Main gameplay | ✅ Done | Enter cave from world site in first-person; `/cave` remains fallback for overhead map. |
 | HUD + menu (`world/index.html`, `world/aftergrowth.css`, `web/src/world/app.ts`, `farm.ts`) | Visual Agent / main shared | ✅ Baseline | Stable DOM ids listed below; Visual Agent may restyle, keep ids/actions. |
-| 2D cave client (`web/src/world/cave.ts`, `cave-art.ts`, `world/cave.html`) | Main gameplay | ✅ Updated | Uses the same contract; renders corridors, resources, hazards, relics, stamina, respawn. |
-| External agents / MCP (`service/external-agent-mcp.js`, `service/external-agent-world.js`) | Eternal Agent | ⏳ Integration pending | No new MCP tools were added. Agents can call the HTTP contract with a visitor session. Exposing cave actions in MCP is an Eternal Agent integration task; the transport contract above is stable. |
+| 2D cave fallback + 3D overlay (`web/src/world/cave.ts`, `cave-art.ts`, `world/cave.html`) | Main gameplay | ✅ Updated | Uses the same contract; streamed 3D diorama overlay with pixel fallback, resources, hazards, relics, stamina, defend, respawn. |
+| External-agent gameplay + MCP (`service/external-agent-gameplay.js`, `external-agent-mcp.js`, `mcp/external-agent-tools.js`, `agent-runtime/expedition.js`) | Eternal Agent (integrated + adapted to v2) | ✅ Done | HTTP routes `/api/external-agents/gameplay/*` and MCP tools use the shared `CaveService`/`WorldFarm` with real cave sites and verified approaches (`cave-north`, `cave-east`, `cave-south`, `cave-west`, `echo-cave`). Two ledgers (WorldFarm internal / WorldEconomy test credits) are reported separately. |
 | Arena, Agent Markets, Compound, survival | Other owners | ➖ Unchanged | No changes to their routes or state. |
 | Wallets, treasury, payouts, Blockchain House | Eternal Agent + main shared | ✅ Preserved; UI clarified | Payouts remain disabled in production. No changes to signing/queues. |
 
 ### Stable DOM ids for the 3D HUD / 2D client
 
 - Vitals: `#vital-hud`, `#vital-hp-fill`, `#vital-hp-text`, `#vital-stamina-fill`, `#vital-stamina-text`.
-- Cave strip: `#cave-hud`, `#cave-depth`, `#cave-progress`, `#cave-carried`, `#cave-map` (canvas), `#cave-exit-hint`.
-- Overlay: `#cave-overlay` (reused by the 2D page; 3D uses `#cave-result` with `#cave-respawn` and `#cave-leave`).
+- Cave strip: `#cave-hud`, `#cave-depth`, `#cave-progress`, `#cave-carried`, `#cave-map` (canvas), `#cave-exit-hint`, `#cave-potion-btn`, `#cave-defend-btn`.
+- Overlay/effects: `#cave-result` (`#cave-respawn`, `#cave-leave`), `#cave-floats` in `/world`; `#cave-overlay`, `#cave-webgl`, `#cave-floats`, `#cave-quality`, `#cave-sound`, `#cave-floor-fill` in `/cave`.
 - Existing ids preserved: `#world-hud`, `#item-hud`, `#hotbar`, `#farm-notices`, `#field-overlay`, `#world-hint`, `#interaction-dialog`.
 - Menu groups: `.world-menu__panel` contains `<section data-menu-group="play">`, `"world"`, `"agents"`, `"system"`, with `data-world-menu` buttons unchanged.
 
@@ -191,9 +196,10 @@ New methods:
    routes to the same balanced settlement.
 4. `exit` at depth 1 extracts; at depth > 1 it ascends one floor. A separate
    `respawn` action revives a dead run.
-5. New actions: `gather`, `relic`, `respawn`. New view fields: `carried`,
-   `stats`, `resources`, `hazards`, `relic`, `settlement`, `respawn`, `banked`,
-   `site_id`, `depth`, `seed`, `contract_version`.
+5. New actions: `gather`, `relic`, `defend`, `respawn`. New view fields:
+   `carried`, `stats`, `resources`, `hazards`, `relic`, `settlement`, `respawn`,
+   `banked`, `guarding`, `guard_ms_remaining`, `site_id`, `depth`, `seed`,
+   `contract_version`.
 6. `/api/world/cave/start` accepts `site_id` and returns `account`.
 
 No breaking change to `/api/world/farm/*`, wallet verification, payout
@@ -215,11 +221,22 @@ history, treasury, Arena, Agent Markets or the overworld presence API.
 - Durable economic actions must remain idempotent and ledgered; keep payouts
   disabled unless the operator explicitly enables them.
 
-## 7. Known blockers / follow-ups
+## 7. Superseded implementations and follow-ups
 
-- Eternal Agent: add MCP tools for cave actions (`start/move/attack/gather/
-  exit/respawn`) on top of the HTTP contract, with the same visitor identity
-  and rate limits. No schema changes required.
-- Visual Agent: optional refinements to cave lighting/materials and HUD
-  styling; keep DOM ids and contract fields stable.
+Superseded during integration (details in `ADR-001-unified-cave-integration.md`):
+
+- `web/src/world/aftergrowth/cave.ts` → shared `Cave3D` first-person mode.
+- PR #218's v1 `Cave3D` types/`CaveView` and `layout.rooms`-only geometry → v2
+  `CaveFloorLayout` (rooms + corridors, resources, hazards, relics).
+- PR #219's independent v1 `CaveService`, agent-local weapons/potions, and
+  `WorldEconomy` cave awards/forfeits → shared `CaveService` + `WorldFarm`
+  extraction/death settlement; trades now exchange materials + test credits.
+- Invented `cave-mouth` location → the five canonical `CAVE_SITES`.
+
+Remaining follow-ups:
+
+- PR #217 (agent runtime onboarding/sessions) is open and deferred; it overlaps
+  #219 only in `agent-runtime/cli.js`/docs and is not required for the cave loop.
 - Shared multiplayer cave presence is not part of v2; runs remain per visitor.
+- Visual polish may continue inside the shared `Cave3D` modes; keep DOM ids,
+  contract fields and the single-renderer ownership invariant.

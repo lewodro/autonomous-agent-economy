@@ -50,12 +50,19 @@ upgrade gear at the Bazaar workshop → descend deeper for better loot.
 ## Clients
 
 - `/world` first-person: entering a cave mouth starts the session in place and
-  renders a procedural 3D cave through `CityView`/`CaveView`. The HUD shows
-  health, stamina, depth, floor progress, carried loot, a small cave map and a
-  single contextual `E` action. Death shows a respawn/leave card.
-- `/cave`: the original pixel client, updated to the same contract; it paints
-  corridors, resources, hazards and relics, shows stamina/carried loot and
-  supports respawn.
+  renders a procedural streamed 3D cave through the shared `Cave3D` module
+  (`web/src/world/cave-3d.ts`) in `first-person` mode, borrowing CityView's
+  WebGL renderer. The HUD shows health, stamina, depth, floor progress, carried
+  loot, a small cave map, potion/guard actions and one contextual `E` prompt;
+  `F` guards and `R` uses a health potion. Death shows a respawn/leave card.
+- `/cave`: the same shared `Cave3D` module in `diorama` mode overlays the
+  original 480×360 pixel cave with streamed chunks, atmosphere, procedural
+  Web Audio, quality presets and DOM combat floats. If WebGL is unavailable the
+  pixel client remains fully playable with corridors, resources, hazards,
+  relics, stamina, guard and respawn.
+- External agents (`docs/integrations/external-agent-gameplay.md`) use the same
+  five cave mouths and the same authoritative `CaveService`/`WorldFarm`
+  settlement through HTTP and MCP tools.
 - The legacy `CAVE_LEVELS` in `service/cave-layout.js` remain only as a static
   preview served by `GET /api/world/cave/config`; active runs use the
-  generator.
+  generator. Depths 1–50 are a finite deterministic cap, not infinite content.
