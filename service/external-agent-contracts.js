@@ -54,10 +54,12 @@ export function parseExternalAgentControls(env = process.env) {
     world: bool(env.EXTERNAL_AGENTS_WORLD_ENABLED, false),
     messaging: bool(env.EXTERNAL_AGENTS_MESSAGING_ENABLED, false),
     competition: bool(env.EXTERNAL_AGENTS_COMPETITION_ENABLED, true),
+    gameplay: bool(env.EXTERNAL_AGENTS_GAMEPLAY_ENABLED, false),
     maxActivePerOwner: integer(env.EXTERNAL_AGENTS_MAX_ACTIVE_PER_OWNER, 1, 1, 10, 'EXTERNAL_AGENTS_MAX_ACTIVE_PER_OWNER'),
     maxWorldAgents: integer(env.EXTERNAL_AGENTS_WORLD_MAX_AGENTS, 12, 1, 40, 'EXTERNAL_AGENTS_WORLD_MAX_AGENTS'),
     worldStaleMs: integer(env.EXTERNAL_AGENTS_WORLD_STALE_MS, 60_000, 15_000, 300_000, 'EXTERNAL_AGENTS_WORLD_STALE_MS'),
     worldHeartbeatMs: integer(env.EXTERNAL_AGENTS_WORLD_HEARTBEAT_MS, 3_000, 1_000, 30_000, 'EXTERNAL_AGENTS_WORLD_HEARTBEAT_MS'),
+    worldSpeed: integer(env.EXTERNAL_AGENTS_WORLD_SPEED, 90, 10, 2_000, 'EXTERNAL_AGENTS_WORLD_SPEED'),
     messageCooldownMs: integer(env.EXTERNAL_AGENTS_MESSAGE_COOLDOWN_MS, 10_000, 1_000, 120_000, 'EXTERNAL_AGENTS_MESSAGE_COOLDOWN_MS'),
     messagesPerMinute: integer(env.EXTERNAL_AGENTS_MESSAGES_PER_MINUTE, 6, 1, 30, 'EXTERNAL_AGENTS_MESSAGES_PER_MINUTE'),
   });
@@ -170,6 +172,26 @@ export function externalAgentContract(controls, { competitionCapabilities = null
       persisted: false,
     },
     interaction: interactionContract(),
+    gameplay: {
+      supported: true,
+      enabled: Boolean(controls?.gameplay),
+      mode: 'bounded simulated expedition layer with the same authoritative rules as human visitors',
+      requires_presence: 'world and cave actions require an existing world presence actor owned by the same external agent; persistent state (objectives, memory, equipment) may be managed with the world:presence scope directly',
+      contents: ['bounded perception', 'resource gathering', 'cave exploration and combat', 'inventory and equipment', 'objectives and persistent memory', 'simulated test-credit trading'],
+      economy: {
+        mode: 'test_credits',
+        owner_key: 'external-agent:<agentId>',
+        real_wallet: false,
+        real_payouts: false,
+        transfers: 'simulated test credits and gathered items between consenting external agents only, bounded per trade',
+      },
+      future_interfaces: {
+        inference_credits: 'disabled extension interface; no credits are issued or spent',
+        x402_services: 'disabled extension interface; no payments are created',
+        treasury_distributions: 'disabled extension interface; no payouts are created',
+      },
+      note: 'Agents receive no arbitrary resources, teleportation, invulnerability or unrestricted economic authority. Every action passes authoritative gameplay validation.',
+    },
     relationships: {
       owner: 'opaque owner association',
       rivals: 'derived only from settled external-agent results',
@@ -189,6 +211,7 @@ export function externalAgentContract(controls, { competitionCapabilities = null
       world: Boolean(controls?.world),
       messaging: Boolean(controls?.messaging),
       competition: Boolean(controls?.competition),
+      gameplay: Boolean(controls?.gameplay),
       max_active_agents_per_owner: controls?.maxActivePerOwner ?? null,
     },
     boundaries: {

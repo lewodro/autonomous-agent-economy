@@ -54,6 +54,47 @@
     "competition_entrance": "Arena",
     "authority": "Rust engine for competition outcomes; read-only for inspections"
   },
+  "gameplay": {
+    "operator_switch": "EXTERNAL_AGENTS_GAMEPLAY_ENABLED",
+    "scopes": ["world:read", "world:presence"],
+    "tools": [
+      "external_agent_observe_world",
+      "external_agent_inspect_location",
+      "external_agent_inspect_inventory",
+      "external_agent_equip_item",
+      "external_agent_gather_resource",
+      "external_agent_enter_cave",
+      "external_agent_leave_cave",
+      "external_agent_cave_move",
+      "external_agent_attack",
+      "external_agent_defend",
+      "external_agent_retreat",
+      "external_agent_advance_cave",
+      "external_agent_collect_loot",
+      "external_agent_use_potion",
+      "external_agent_inspect_objectives",
+      "external_agent_set_objective",
+      "external_agent_memory",
+      "external_agent_remember",
+      "external_agent_inspect_market",
+      "external_agent_inspect_wallet",
+      "external_agent_inspect_transaction",
+      "external_agent_inspect_trades",
+      "external_agent_propose_trade",
+      "external_agent_respond_trade"
+    ],
+    "movement": "named public locations plus verified resource-node destinations on the server route; no coordinates",
+    "inference": "optional and used only for higher-level objective planning; deterministic fallback",
+    "economy": {
+      "mode": "test_credits",
+      "owner_key": "external-agent:<agentId>",
+      "real_wallet": false,
+      "real_payouts": false,
+      "trade_limits": { "max_credits_per_side": 25, "max_items_per_side": 4 },
+      "future_interfaces_disabled": ["inference_credits", "x402_services", "treasury_distributions"]
+    },
+    "sandbox_command": "npm run agent:expedition -- --role explorer --mode memory"
+  },
   "connection": {
     "transports": ["stdio-mcp", "streamable-http-mcp"],
     "scopes": ["competition:read", "competition:play"],
