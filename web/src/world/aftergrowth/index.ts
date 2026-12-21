@@ -20,6 +20,8 @@ import { CAFE, BODY_RADIUS, CITY_WALLS, Locomotion, followPatrol, safeCityPositi
 import { HeldItem } from './items.js';
 import { itemPreviewCanvas } from '../item-preview.js';
 import { createWilderness, wildernessAreaAt } from './wilderness.js';
+import { CaveView } from './cave.js';
+import type { CaveFloorLayout, CaveRunView } from '../gameplay-contracts.js';
 export { CAFE };
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
 const element=(id:string)=>document.getElementById(id)!;
@@ -67,6 +69,9 @@ export class CityView implements WorldRenderer {
   private bob=0;
   private held=new HeldItem();
   private heldFrame=0;
+  private cave:CaveView;
+  private caveMode=false;
+  private caveState:{view:CaveRunView;player:{x:number;y:number}}|null=null;
   private width=0;
   private height=0;
   private skip=element('skip-sip');
@@ -81,6 +86,7 @@ export class CityView implements WorldRenderer {
     // The opening click unlocks Web Audio in browsers that block autoplay.
     this.waitForStart ||= this.intro;
     this.renderer=new T.WebGLRenderer({canvas,antialias:this.quality!=='low',powerPreference:this.quality==='low'?'low-power':'high-performance'});
+    this.cave=new CaveView(this.quality);
     // The view model lives under the camera, so the camera joins the scene.
     this.scene.add(this.camera);this.camera.add(this.held.group);this.held.group.visible=false;
     const gpu=this.renderer,scene=this.scene,sun=this.sun;
@@ -201,10 +207,39 @@ export class CityView implements WorldRenderer {
     opts.signal.addEventListener('abort',()=>observer.disconnect());
   }
   get speed(){return this.keys.has('ShiftLeft')||this.keys.has('ShiftRight')?100:54;}
+  get sprinting(){return this.keys.has('ShiftLeft')||this.keys.has('ShiftRight');}
+  /** Raw yaw for cave movement/HUD without exposing input internals. */
+  get headingYaw(){return this.yaw;}
+  /** True while the renderer is showing a cave floor instead of the city. */
+  get inCave(){return this.caveMode;}
+  /** Enter cave rendering mode for a server-provided floor layout. */
+  enterCave(layout:CaveFloorLayout):void{
+    this.caveMode=true;
+    this.caveState=null;
+    this.cave.setFloor(layout);
+    document.body.classList.add('in-cave');
+  }
+  /** Leave cave mode; the city scene and state were preserved untouched. */
+  leaveCave():void{
+    this.caveMode=false;
+    this.caveState=null;
+    this.lastFrame=0;
+    document.body.classList.remove('in-cave');
+  }
+  /** Update the cave view state; layout changes rebuild the bounded scene. */
+  updateCave(view:CaveRunView,player:{x:number;y:number}):void{
+    this.caveState={view,player:{...player}};
+  }
+  caveDiagnostics(){return this.cave.diagnostics();}
   get heading():Facing{
     return (['up','left','down','right'] as const)[((Math.round(this.yaw*2/Math.PI)%4)+4)%4]!;
   }
   controls(input:WorldInput,dt:number,position:Position):WorldInput{
+    if(this.caveMode){
+      const turn=Number(this.keys.has('ArrowLeft'))-Number(this.keys.has('ArrowRight'));
+      this.yaw+=turn*dt*1.85;
+      return relativeInput(turn?{...input,x:0}:input,this.yaw);
+    }
     this.motion.tick(position,dt);
     if(this.intro){
       if(input.x||input.y||input.interact)this.setIntro(false);
@@ -243,6 +278,27 @@ export class CityView implements WorldRenderer {
       camera.aspect=width/height;
       camera.fov=width<height?81:66;
       camera.updateProjectionMatrix();
+    }
+    // Cave mode renders its own procedural scene through the same renderer
+    // and camera. The city scene, sun and simulation state stay untouched.
+    if(this.caveMode&&this.caveState){
+      const {view,player}=this.caveState,time=frame.time;
+      const delta=this.heldFrame?Math.min(.1,Math.max(0,(time-this.heldFrame)/1000)):0;
+      this.heldFrame=time;this.lastFrame=time;
+      const {x,z}=worldToScene(player);
+      const moving=frame.actors[0]?.movementState==='walking';
+      this.bob+=((!reduced&&moving?1:0)-this.bob)*.14;
+      camera.position.set(x,1.62-.016*this.bob*Math.cos(time/380),z);
+      camera.rotation.set(this.pitch,this.yaw,0,'YXZ');
+      camera.updateMatrixWorld();
+      this.held.group.visible=Boolean(this.held.equipped);
+      this.held.update(delta,{moving});
+      this.cave.update({view,player,time,dt:delta||.016});
+      if(this.district.textContent!==`DEPTH ${view.depth} · ${view.level_name}`)this.district.textContent=`DEPTH ${view.depth} · ${view.level_name}`;
+      if(this.compass.textContent!=='CAVE')this.compass.textContent='CAVE';
+      renderer.info.reset();
+      renderer.render(this.cave.scene,camera);
+      return;
     }
     this.lastActors=frame.actors.map(a=>({id:a.id,type:a.type,name:a.name,position:{...a.position},archetype:a.agentAppearance}));
     if(!this.loading&&this.lastFrame){this.frameSamples.push(frame.time-this.lastFrame);if(this.frameSamples.length>300)this.frameSamples.shift();}
@@ -366,11 +422,12 @@ export class CityView implements WorldRenderer {
 
   diagnostics(){
     const info=this.renderer.info;const times=[...this.frameSamples].sort((a,b)=>a-b);
-    return {quality:this.quality,ready:!this.loading,actors:this.lastActors,entities:this.people.snapshot(),yaw:this.yaw,drawCalls:info.render.calls,triangles:info.render.triangles,geometries:info.memory.geometries,textures:info.memory.textures,programs:info.programs?.length,frames:times.length,meanMs:times.length?times.reduce((a,b)=>a+b,0)/times.length:null,p95Ms:times[Math.floor(times.length*.95)]??null};
+    return {quality:this.quality,ready:!this.loading,inCave:this.caveMode,cave:this.caveDiagnostics(),actors:this.lastActors,entities:this.people.snapshot(),yaw:this.yaw,drawCalls:info.render.calls,triangles:info.render.triangles,geometries:info.memory.geometries,textures:info.memory.textures,programs:info.programs?.length,frames:times.length,meanMs:times.length?times.reduce((a,b)=>a+b,0)/times.length:null,p95Ms:times[Math.floor(times.length*.95)]??null};
   }
 
   destroy(){
     this.lifetime.abort();
+    this.cave.dispose();
     this.held.dispose();
     this.wilderness.dispose();
     this.people.dispose();

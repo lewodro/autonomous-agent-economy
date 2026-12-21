@@ -121,6 +121,7 @@ export const BLOCKCHAIN_EXHIBITS: BlockchainExhibit[] = [
     body: [
       'The Last Seat treasury is a separate public house south of the plaza. Its page reports recorded accounting and links to the public Solana address for inspection.',
       'The Blockchain House does not hold a second ledger, sign payouts or offer withdrawals. It is a directory and an educational exhibit.',
+      'Four balances never mix: internal game credits (farming, Bazaar sales and cave extraction), payout-eligible credits (only after eligible produce sales with a verified wallet), public on-chain wallet assets (viewed in an explorer), and paper Agent Markets portfolios. Cave loot is carried until extraction banks it as internal game credit — never a token or SOL.',
       'Follow the directory to the Treasury page when you want the authoritative public snapshot. Real asset balances remain separate from in-game credits.',
     ],
     link: { label: 'OPEN PUBLIC TREASURY →', href: '/treasury' },

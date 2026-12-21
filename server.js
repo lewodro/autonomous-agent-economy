@@ -46,6 +46,9 @@ import { WorldEconomy } from './service/world-economy.js';
 import { WorldFarm } from './service/world-farm.js';
 import { CaveService } from './service/world-cave.js';
 import { publicCaveLayout } from './service/cave-layout.js';
+import {
+  CAVE_ACTIONS, CAVE_CONTRACT, CAVE_SITES, GAMEPLAY_CONTRACT_VERSION, caveSiteById, isCaveSiteId,
+} from './src/gameplay-contracts.js';
 import { WorldStore } from './service/world-store.js';
 import { DurableStateDatabase } from './service/durable-state.js';
 import { ExternalAgentRegistry } from './service/external-agent-registry.js';
@@ -330,12 +333,24 @@ function applyRuntimeInferenceConfig(){inferenceCreditConfig=effectiveInferenceC
 let payoutService=null;
 const payoutPreflight = new PayoutOperatorPreflight(worldStore);
 const caveService=new CaveService({
-  onDefeat: async({runId,credential})=>{
-    const farm=await worldFarm.forfeitCredits(credential.farmIdentity,{reason:'cave_defeat',request_id:runId});
-    const economy=await worldEconomy.forfeitCredits(credential.economyOwner,{run_id:runId});
-    return {farm,economy};
+  // Extraction is the durable commit point for carried loot and XP.
+  onExtract: async({runId,requestId,siteId,depth,carried,stats,credential})=>{
+    const result=await worldFarm.settleCaveExtraction(credential.farmIdentity,{
+      run_id:runId,request_id:requestId||runId,site_id:siteId,depth,
+      credits:carried.credits,xp:carried.xp,items:carried.items,relics:carried.relics,
+      kills:stats.kills,gathered:stats.gathered,
+    });
+    return result.settlement;
   },
-  onReward: async({runId,monsterId,amount,credential})=>worldEconomy.awardCave(credential.economyOwner,{run_id:runId,monster_id:monsterId,amount}),
+  // Defeat loses carried loot plus a small capped toll; gear and banked
+  // credits are preserved. Wallet/SOL/treasury balances are never touched.
+  onDefeat: async({runId,requestId,siteId,depth,carried,credential})=>{
+    const result=await worldFarm.settleCaveDeath(credential.farmIdentity,{
+      run_id:runId,request_id:requestId||runId,site_id:isCaveSiteId(siteId)?siteId:'cave-north',depth,
+      carried_credits:carried.credits,carried_items:carried.items,
+    });
+    return {lost_credits:result.lost_credits,credits:result.credits,carried_lost:result.carried_lost};
+  },
   onPotion: async({runId,credential,requestId})=>worldFarm.usePotion(credential.farmIdentity,{action:'use_potion',request_id:requestId,run_id:runId}),
 });
 const farmCommands=new SlidingWindowLimiter({limit:240,windowMs:60_000});
@@ -344,7 +359,8 @@ const progressCommands=new SlidingWindowLimiter({limit:180,windowMs:60_000});
 const scoutCommands=new SlidingWindowLimiter({limit:60,windowMs:60_000});
 const tableActions=new SlidingWindowLimiter({limit:120,windowMs:60_000});
 const challengeCommands=new SlidingWindowLimiter({limit:120,windowMs:60_000});
-const caveCommands=new SlidingWindowLimiter({limit:240,windowMs:60_000});
+const caveCommands=new SlidingWindowLimiter({limit:600,windowMs:60_000});
+const caveMoves=new SlidingWindowLimiter({limit:1800,windowMs:60_000});
 const duelCommands=new SlidingWindowLimiter({limit:600,windowMs:60_000});
 let shuttingDown=false;
 let worldStoreRestartScheduled=false;
@@ -1409,7 +1425,15 @@ const server = http.createServer(async (req, res) => {
     }
     if(route==='/api/world/cave/config'){
       if(req.method!=='GET')return json(res,405,{error:'Cave layout is read-only'});
-      return json(res,200,publicCaveLayout());
+      return json(res,200,{
+        ...publicCaveLayout(),
+        contract_version:GAMEPLAY_CONTRACT_VERSION,
+        actions:CAVE_ACTIONS,
+        sites:CAVE_SITES,
+        max_depth:CAVE_CONTRACT.max_depth,
+        player:CAVE_CONTRACT.player,
+        run:CAVE_CONTRACT.run,
+      });
     }
     if(route==='/api/world/cave'||route.startsWith('/api/world/cave/')){
       const visitor=visitorSession(req),cookie=visitor.cookie?{'Set-Cookie':visitor.cookie}:{};
@@ -1418,22 +1442,38 @@ const server = http.createServer(async (req, res) => {
       const credential={farmIdentity:identity,economyOwner:accountKey||visitor.id};
       if(req.method==='GET'&&route==='/api/world/cave')return json(res,200,await caveService.snapshot(visitor.id),cookie);
       if(req.method!=='POST')return json(res,405,{error:'Cave command requires POST'},cookie);
-      if(!caveCommands.allow())return json(res,429,{error:'Cave actions are temporarily limited'},cookie);
       const action=route.slice('/api/world/cave/'.length);
-      if(!['start','move','attack','descend','chest','potion','exit'].includes(action))return json(res,404,{error:'Unknown cave command'},cookie);
-      const data=await body(req,2048);
+      if(!CAVE_ACTIONS.includes(action))return json(res,404,{error:'Unknown cave command'},cookie);
+      if(!(action==='move'?caveMoves:caveCommands).allow())return json(res,429,{error:'Cave actions are temporarily limited'},cookie);
+      const data=await body(req,4096);
       try{
-        if(action==='start')return json(res,200,await caveService.start(visitor.id,{...data,credential,loadout:worldFarm.loadout(identity)}),cookie);
+        if(action==='start'){
+          const siteId=data.site_id??data.siteId??'cave-north';
+          if(!isCaveSiteId(siteId))return json(res,404,{error:'That cave entrance is not known',code:'CAVE_UNKNOWN_SITE'},cookie);
+          const site=caveSiteById(siteId);
+          const exterior=site&&data.exterior===undefined?{...site.exterior}:data.exterior;
+          const result=await caveService.start(visitor.id,{...data,site_id:siteId,exterior,credential,loadout:worldFarm.loadout(identity)});
+          // The starting view also carries the durable account snapshot so the
+          // HUD can show level/XP without a second round trip.
+          return json(res,200,{...result,account:worldFarm.view(identity)},cookie);
+        }
         if(action==='move')return json(res,200,await caveService.move(visitor.id,data),cookie);
         if(action==='attack')return json(res,200,await caveService.attack(visitor.id,data),cookie);
+        if(action==='gather')return json(res,200,await caveService.gather(visitor.id,data),cookie);
+        if(action==='relic')return json(res,200,await caveService.relic(visitor.id,data),cookie);
         if(action==='descend')return json(res,200,await caveService.descend(visitor.id,data),cookie);
         if(action==='chest')return json(res,200,await caveService.chest(visitor.id,data),cookie);
         if(action==='potion')return json(res,200,await caveService.potion(visitor.id,data),cookie);
-        return json(res,200,await caveService.exit(visitor.id,data),cookie);
+        if(action==='respawn')return json(res,200,await caveService.respawn(visitor.id,data),cookie);
+        const result=await caveService.exit(visitor.id,data);
+        return json(res,200,{...result,account:worldFarm.view(identity)},cookie);
       }catch(error){
-        if(error?.code?.startsWith('CAVE_')||error?.code==='INVALID_REQUEST_ID'||error?.code==='INVALID_EXTERIOR'||error?.code==='INVALID_CREDENTIAL'||error?.code==='INVALID_MOVE'||error?.code==='INVALID_VISITOR'||error?.code==='POTION_NOT_OWNED'){
-          return json(res,error.status||400,{error:error.message,code:error.code},cookie);
-        }
+        const known=typeof error?.code==='string'&&(error.code.startsWith('CAVE_')||[
+          'INVALID_REQUEST_ID','INVALID_EXTERIOR','INVALID_CREDENTIAL','INVALID_MOVE','INVALID_VISITOR',
+          'INVALID_CAVE_RUN','INVALID_CAVE_SITE','INVALID_CAVE_DEPTH','INVALID_CAVE_LOOT','INVALID_CAVE_RELIC',
+          'POTION_NOT_OWNED','SIGN_IN_REQUIRED',
+        ].includes(error.code));
+        if(known)return json(res,error.status||400,{error:error.message,code:error.code},cookie);
         throw error;
       }
     }

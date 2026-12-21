@@ -1858,3 +1858,8 @@ button[data-action="rematch"]:hover:not(:disabled){background:#4b5943;border-col
   .event-standings__head,.event-standings__row{grid-template-columns:32px 1fr 34px 22px 22px;font-size:9px}
   .event-share-card__actions .button,.event-share-card__actions button{flex:1;text-align:center}
 }
+
+/* Gameplay v2: 2D cave stamina, carried loot and respawn button */
+.cave-stamina .cave-health__bar i{background:linear-gradient(90deg,#a8883f,#efd37a)}
+.cave-stats #cave-carried{color:#f0cf75}
+#cave-respawn{font:inherit;cursor:pointer}

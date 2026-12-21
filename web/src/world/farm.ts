@@ -26,7 +26,8 @@ export interface FarmAccount {
   credits: number; payout_eligible_credits:number; payout_reserved_credits:number; xp: number; level: number; level_progress: number; xp_next: number;
   seconds_played: number; time_credits: number;
   inventory: Record<CropKind, number> & Record<string, number>;
-  stats: { planted: number; harvested: number; sold: number; credits_from_sales: number };
+  stats: { planted: number; harvested: number; sold: number; credits_from_sales: number; cave_kills?: number; cave_gathered?: number; cave_runs?: number; cave_deaths?: number };
+  cave?: { deepest_depth: number; entrances: Record<string, number>; relics: string[]; runs_extracted: number; deaths: number };
   discovery: { sites: string[]; rewarded_groups: string[] };
   equipment: { owned: Record<string, number>; equipped: { weapon: string | null; armor: string | null } };
   hotbar: Array<string | null>;

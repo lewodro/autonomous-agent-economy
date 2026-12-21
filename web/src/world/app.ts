@@ -30,7 +30,7 @@ import { loadLoot, openedChests, visitedCaves } from './frostgate-loot.js';
 import { COMING_SOON_CLAIM_PROVIDER, TROPHY_CATALOG, TROPHY_RARITY_LABELS, loadTrophyState, saveTrophyState, syncTrophyState, trophyClaimable, trophyView, unlockedTrophyCount, type TrophyDefinition, type TrophyEvidence, type TrophyState } from './trophies.js';
 import { trophyCanvas } from './trophy-art.js';
 import { hasRevealedRegion, loadRevealedRegions, showRegionReveal, type RegionRevealId } from './discovery-reveal.js';
-import { copyPublicSolanaAddress, shortPublicSolanaAddress, solscanAccountUrl } from './solscan.js';
+import { copyPublicSolanaAddress, shortPublicSolanaAddress, solscanAccountUrl, solscanTransactionUrl } from './solscan.js';
 import { SCENIC_SITE_BY_ID } from './scenery.js';
 import { HIDDEN_COMPANION } from './companion.js';
 import {
@@ -43,6 +43,8 @@ import { publishGameplay, syncGameplayProfile } from './gameplay-profile.js';
 import { loadProgress, loadProgressLeaderboards, loadRewards, reportActive, type AchievementView, type LeaderboardView, type RewardCampaign, type RewardsView, type SeasonObjective, type WorldProgress } from './progress.js';
 import { friendAction, inviteFriend, loadChatHistory, loadSocialMe, loadSocialProfile, markChatRead, relationAction, reportPlayer, sendChat, updateSocialSettings, type ChatChannel, type ChatMessage, type SocialMe, type SocialProfile } from './social.js';
 import { countdownLabel, loadEventBoard, registerForEvent, type WorldEventView } from './events.js';
+import { BALANCE_CLASSES, CAVE_CONTRACT, CAVE_RELICS, caveSiteLabel, type CaveRunView } from './gameplay-contracts.js';
+import { CaveSession, moveInCave, nearestCaveInteraction, type CaveInteraction } from './cave-session.js';
 const $=<T extends HTMLElement>(id:string)=>document.getElementById(id) as T;
 let canvas=$<HTMLCanvasElement>('world-canvas');
 const dialog=$<HTMLDialogElement>('interaction-dialog'),character=$<HTMLDialogElement>('character-dialog');
@@ -190,6 +192,12 @@ let moveTarget:{x:number;y:number}|null=null,lastFootstepAt=0,targetStuckMs=0,ta
 const farmClient=new FarmClient(),farmHud=new FarmHud();
 const itemHudRoot=$<HTMLDivElement>('item-hud'),hotbarRoot=$<HTMLDivElement>('hotbar');
 const resourceRoot=$<HTMLDivElement>('item-hud-resources'),hotbarPicker=$<HTMLDivElement>('hotbar-picker'),itemTooltip=$<HTMLDivElement>('item-tooltip');
+// First-person cave session. The 2D /cave page has its own controller; this
+// one drives the in-engine 3D cave through the same public contract.
+let cave:CaveSession|null=null,caveLocal:Position={x:0,y:0},caveFloorId='',caveOverlay:'none'|'dead'='none';
+let caveReturnPosition:Position={...player.position};
+let caveLastMoveAt=0,caveLastPoll=0,caveLastActionAt=0,caveLastAttackAt=0,caveMovePending=false,caveActionPending=false;
+let caveLastRunStatus='';
 let hotbarSelection=0,pickerSlot:number|null=null;
 let farmSnapshot:FarmSnapshot|null=null,lastPlayTick=0;
 let progressView:WorldProgress|null=null,progressRequest:Promise<WorldProgress|null>|null=null;
@@ -2191,13 +2199,27 @@ async function sellProduce(crop:CropKind,quantity:number):Promise<void>{
     await showBazaar();
   }catch(error){farmHud.notice(error instanceof Error?error.message:'Sale failed','warn');}
 }
+function balanceSection():void{
+  const account=farmSnapshot?.account;if(!account)return;
+  text('h3','YOUR BALANCES');
+  text('p',`${BALANCE_CLASSES.game_credits.label}: ${account.credits} CR total · ${account.payout_eligible_credits||0} payout-eligible · ${account.payout_reserved_credits||0} reserved. ${BALANCE_CLASSES.game_credits.description}`);
+  text('p',`${BALANCE_CLASSES.onchain.label}: public Solana balances belong to the linked wallet and are viewed on its explorer. ${BALANCE_CLASSES.onchain.description}`);
+  text('p',`${BALANCE_CLASSES.paper.label}: ${BALANCE_CLASSES.paper.description}`);
+  const cave=account.cave;
+  if(cave){
+    const relicNames=(cave.relics||[]).map((id:string)=>CAVE_RELICS.find(relic=>relic.id===id)?.name||id);
+    text('p',`Cave expeditions: deepest depth ${cave.deepest_depth||0} · ${cave.runs_extracted||0} extracted · ${cave.deaths||0} defeats · relics: ${relicNames.length?relicNames.join(', '):'none yet'}.`);
+  }
+  const produce=CROPS.reduce((sum,kind)=>sum+(account.inventory[kind]||0),0);
+  text('p',`Plots ${account.plots_used}/${account.plots_limit} · ${produce} produce in the bag · level ${account.level} (${account.xp} XP).`);
+}
 function accountSection():void{
   const account=farmSnapshot?.account;
   if(!account)return;
   if(account.signed_in){
     text('h3','ACCOUNT');
-    text('p',`Signed in as ${account.display_name}. Credits, crops and payout history follow this account.`);
-    text('p',`${account.credits} credits · ${account.plots_used}/${account.plots_limit} plots · ${CROPS.reduce((sum,kind)=>sum+(account.inventory[kind]||0),0)} produce in the bag.`);
+    text('p',`Signed in as ${account.display_name}. Credits, crops, wallet links and cave progress follow this account.`);
+    balanceSection();
     const out=document.createElement('button');out.type='button';out.textContent='Sign out';
     out.onclick=()=>{out.disabled=true;void auth.signOut().then(async()=>{await loadFarm();showAccount();});};
     content.append(out);
@@ -2205,9 +2227,9 @@ function accountSection():void{
   }
   text('h3','TEMPORARY ACCOUNT');
   text('p',`${account.display_name} · ${account.id}`);
-  text('p',`${account.credits} credits · ${account.plots_used}/${account.plots_limit} plots · ${CROPS.reduce((sum,kind)=>sum+(account.inventory[kind]||0),0)} produce in the bag.`);
-  text('p','Plant a plot, harvest the produce, then sell it at the bazaar to turn it into credits. Play time also earns credits.');
-  text('p','This browser keeps your temporary account automatically. Credits, growing crops and harvested produce are saved for your next visit — no sign-up needed.');
+  balanceSection();
+  text('p','Plant a plot, harvest the produce, sell it at the bazaar, or run a cave and extract to turn carried loot into credits and XP. Play time also earns credits.');
+  text('p','This browser keeps your temporary account automatically. Credits, cave progress, growing crops and harvested produce are saved for your next visit — no sign-up needed.');
   if(farmSnapshot?.auth.configured){
     text('p','Sign in with Google or GitHub to link this temporary account and keep it on other devices.');
     const sign=document.createElement('button');sign.type='button';sign.className='primary';sign.textContent='Sign in and link this account';
@@ -2225,6 +2247,9 @@ async function showAccount():Promise<void>{
   content.replaceChildren();
   accountSection();
   if(farmSnapshot?.account?.signed_in)walletSection(null,network,showAccount);
+  text('h3','PAPER TRADING');
+  text('p',`${BALANCE_CLASSES.paper.label} are kept apart from game credits and wallets. Inspect simulated Agent Markets portfolios in their own terminal.`);
+  link('Open Agent Markets (paper)','/market-research');
   rewardsSection(content);
 }
 async function loadTreasuryNetwork():Promise<string>{
@@ -2233,8 +2258,8 @@ async function loadTreasuryNetwork():Promise<string>{
 }
 function walletSection(payoutsEnabled:boolean|null,network:string,refresh:()=>Promise<void>):void{
   const account=farmSnapshot?.account;if(!account)return;
-  text('h3','YOUR SOLANA WALLET');
-  text('p','Credits are not SOL or wallet funds. Last Seat verifies wallet ownership only after a signed challenge. Viewing an address on Solscan does not verify it.');
+  text('h3','ON-CHAIN WALLET (VIEW ONLY)');
+  text('p','Credits are not SOL or wallet funds. Game credits from farming, gathering and cave extraction are internal only. Last Seat verifies wallet ownership only after a signed challenge and never holds your keys. Viewing an address on Solscan does not verify it.');
   const walletAddress=account.wallet.address;
   const verified=account.wallet.status==='verified';
   const status=text('p',walletAddress?`${shortPublicSolanaAddress(walletAddress)} · ${verified?'VERIFIED ✓':'UNVERIFIED'}`:'No linked wallet. Never enter a seed phrase or private key.');
@@ -2281,11 +2306,15 @@ function walletSection(payoutsEnabled:boolean|null,network:string,refresh:()=>Pr
   }else if(walletAddress&&payoutsEnabled!==null){
     text('p',payoutsEnabled?'This wallet is unverified. A signed challenge is required before payout requests.':'Real payouts are disabled. Linking an address does not convert credits into SOL or create a payable balance.');
   }
-  for(const withdrawal of farmSnapshot?.withdrawals||[]){
+  const withdrawals=farmSnapshot?.withdrawals||[];
+  if(withdrawals.length)text('h3','PAYOUT TRANSACTIONS');
+  for(const withdrawal of withdrawals){
     const labels:Record<string,string>={REQUESTED:'Pending review',RESERVED:'Credits reserved',REQUIRES_REVIEW:'Pending review',APPROVED:'Approved · awaiting signing',AWAITING_SIGNATURE:'Awaiting treasury signature',SUBMITTED:'Confirming on Solana',CONFIRMED:'Paid',REJECTED:'Rejected · credits released',REFUNDED:'Failed · credits returned',FAILED:'Failed'};
     const label=labels[withdrawal.status]||withdrawal.status;
-    text('p',`${withdrawal.credits} eligible credits · ${withdrawal.asset_amount||((withdrawal.lamports/1_000_000_000).toFixed(6))} ${withdrawal.asset_symbol||'SOL'} · ${label} · ${new Date(withdrawal.created_at).toLocaleDateString()}`);
-    if(withdrawal.explorer_url){const link=document.createElement('a');link.href=withdrawal.explorer_url;link.target='_blank';link.rel='noopener noreferrer';link.textContent='VIEW TRANSACTION';content.append(link);}
+    const signature=withdrawal.tx_signature?`${withdrawal.tx_signature.slice(0,8)}…${withdrawal.tx_signature.slice(-6)}`:'no transaction signature yet';
+    text('p',`${withdrawal.credits} eligible credits · ${withdrawal.asset_amount||((withdrawal.lamports/1_000_000_000).toFixed(6))} ${withdrawal.asset_symbol||'SOL'} · ${label} · ${new Date(withdrawal.created_at).toLocaleDateString()} · ${signature}`);
+    const explorer=withdrawal.explorer_url||solscanTransactionUrl(withdrawal.tx_signature,withdrawal.network||network);
+    if(explorer){const txLink=document.createElement('a');txLink.href=explorer;txLink.target='_blank';txLink.rel='noopener noreferrer';txLink.textContent='VIEW TRANSACTION ON SOLSCAN ↗';content.append(txLink);}
   }
   for(const payout of account.payouts)text('p',`${payout.amount_credits} CR · ${payout.status} · ${new Date(payout.requested_at).toLocaleDateString()}`);
 }
@@ -2438,15 +2467,260 @@ function portal(target?:Interactable):void {
   enterVenue(id,pos,'/world?return=arena',{avoidRadius:0});resetInput();void leavePresence();emit({type:'world:entered-arena',actorId:player.id});document.body.classList.add('leaving');
   setTimeout(()=>location.assign('/arena'),matchMedia('(prefers-reduced-motion: reduce)').matches?0:220);
 }
+function byId<T extends HTMLElement>(id:string):T|null{return document.getElementById(id) as T|null;}
+function updateVitals(hp:number,maxHp:number,stamina:number,maxStamina:number):void{
+  const hpFill=byId<HTMLElement>('vital-hp-fill'),hpText=byId<HTMLElement>('vital-hp-text');
+  const stFill=byId<HTMLElement>('vital-stamina-fill'),stText=byId<HTMLElement>('vital-stamina-text');
+  if(hpFill)hpFill.style.width=`${Math.max(0,Math.min(100,Math.round(hp/Math.max(1,maxHp)*100)))}%`;
+  if(hpText)hpText.textContent=`${Math.max(0,Math.round(hp))} / ${Math.round(maxHp)}`;
+  if(stFill)stFill.style.width=`${Math.max(0,Math.min(100,Math.round(stamina/Math.max(1,maxStamina)*100)))}%`;
+  if(stText)stText.textContent=`${Math.max(0,Math.round(stamina))} / ${Math.round(maxStamina)}`;
+  const vital=byId<HTMLElement>('vital-hud');
+  if(vital){vital.dataset.hp=String(Math.max(0,Math.round(hp)));vital.dataset.stamina=String(Math.max(0,Math.round(stamina)));}
+}
+function caveSettlementText(settlement:unknown):string{
+  if(!settlement||typeof settlement!=='object')return '';
+  const record=settlement as Record<string,unknown>;
+  if(record.kind==='death'){
+    const lost=record.carried_lost as {credits?:number}|undefined;
+    return `Carried ${lost?.credits||0} CR lost · rescue toll ${Number(record.lost_credits||0)} CR · gear, XP and banked credits kept`;
+  }
+  const credits=Number(record.credits||0),xp=Number(record.xp||0),depth=Number(record.depth||1);
+  return `Banked +${credits} CR · +${xp} XP at depth ${depth}`;
+}
+function drawCaveMap(view:CaveRunView,position:Position):void{
+  const canvas=byId<HTMLCanvasElement>('cave-map');if(!canvas)return;
+  const ctx=canvas.getContext('2d');if(!ctx)return;
+  const w=canvas.width,h=canvas.height,layout=view.level_layout;
+  const scale=Math.min(w/layout.bounds.width,h/layout.bounds.height);
+  const ox=(w-layout.bounds.width*scale)/2,oy=(h-layout.bounds.height*scale)/2;
+  ctx.clearRect(0,0,w,h);ctx.fillStyle='#0b110f';ctx.fillRect(0,0,w,h);
+  const paint=(rect:{x:number;y:number;width:number;height:number},color:string)=>{ctx.fillStyle=color;ctx.fillRect(ox+rect.x*scale,oy+rect.y*scale,Math.max(1,rect.width*scale),Math.max(1,rect.height*scale));};
+  for(const room of layout.rooms)paint(room,'#2d3b35');
+  for(const corridor of layout.corridors)paint(corridor,'#2d3b35');
+  for(const hazard of view.hazards){ctx.fillStyle='#b07cff88';ctx.beginPath();ctx.arc(ox+hazard.x*scale,oy+hazard.y*scale,Math.max(2,hazard.radius*scale),0,Math.PI*2);ctx.fill();}
+  for(const resource of view.resources){if(resource.gathered)continue;ctx.fillStyle='#9fe07c';ctx.fillRect(ox+resource.x*scale-1.5,oy+resource.y*scale-1.5,3,3);}
+  for(const monster of view.monsters){if(!monster.alive)continue;ctx.fillStyle=monster.boss?'#ff8a5c':'#e05a4a';ctx.beginPath();ctx.arc(ox+monster.x*scale,oy+monster.y*scale,monster.boss?3:2,0,Math.PI*2);ctx.fill();}
+  if(layout.exit){ctx.fillStyle='#7fe0ea';ctx.fillRect(ox+layout.exit.x*scale-2,oy+layout.exit.y*scale-2,4,4);}
+  if(layout.descent){ctx.fillStyle=view.cleared?'#ffcf80':'#8a7550';ctx.fillRect(ox+layout.descent.x*scale-2,oy+layout.descent.y*scale-2,4,4);}
+  if(view.relic&&!view.relic.collected){ctx.fillStyle='#ffe08a';ctx.fillRect(ox+view.relic.x*scale-2,oy+view.relic.y*scale-2,4,4);}
+  ctx.fillStyle='#fff1c8';ctx.beginPath();ctx.arc(ox+position.x*scale,oy+position.y*scale,2.5,0,Math.PI*2);ctx.fill();
+}
+function updateCaveHud(view:CaveRunView,interaction:CaveInteraction):void{
+  const root=byId<HTMLElement>('cave-hud');if(root)root.hidden=false;
+  updateVitals(view.player.hp,view.player.max_hp,view.player.stamina,view.player.max_stamina);
+  const depthEl=byId<HTMLElement>('cave-depth');if(depthEl)depthEl.textContent=`DEPTH ${view.depth}/${view.max_depth} · ${view.level_name}`;
+  const progress=byId<HTMLElement>('cave-progress');if(progress)progress.textContent=view.cleared?'FLOOR CLEAR':`MONSTERS ${view.kills}/${view.required}`;
+  const carried=byId<HTMLElement>('cave-carried');
+  if(carried){
+    const items=Object.entries(view.carried.items).filter(([kind,count])=>kind!=='relic'&&count>0).map(([kind,count])=>`${count} ${kind.toUpperCase()}`).join(' · ');
+    carried.textContent=`CARRIED ${view.carried.credits} CR · ${view.carried.xp} XP${items?` · ${items}`:''}${view.carried.relics.length?` · ${view.carried.relics.length} RELIC`:' · NOTHING BANKED'}`;
+  }
+  const hintEl=byId<HTMLElement>('cave-exit-hint');if(hintEl)hintEl.textContent=interaction.prompt||interaction.label;
+  const potion=byId<HTMLButtonElement>('cave-potion-btn');
+  if(potion){potion.textContent=`POTION × ${view.potion.available}`;potion.disabled=view.status!=='playing'||!(view.potion.available>0);}
+  drawCaveMap(view,caveLocal);
+}
+function showCaveDead(view:CaveRunView):void{
+  const overlay=byId<HTMLElement>('cave-result');if(!overlay)return;
+  overlay.hidden=false;
+  const title=byId<HTMLElement>('cave-result-title'),detail=byId<HTMLElement>('cave-result-text');
+  const respawn=byId<HTMLButtonElement>('cave-respawn'),leave=byId<HTMLButtonElement>('cave-leave');
+  if(title)title.textContent='FALLEN IN THE DARK';
+  if(detail)detail.textContent=caveSettlementText(view.settlement)||'Carried loot is lost. Gear, XP and banked credits are kept.';
+  if(respawn){respawn.hidden=false;respawn.disabled=false;}
+  if(leave){leave.hidden=false;leave.textContent='LEAVE CAVE';}
+  document.body.classList.remove('has-action');
+  const hintEl=byId<HTMLElement>('world-hint');if(hintEl){hintEl.hidden=false;hintEl.textContent='YOU FELL · RESPAWN AT THE ENTRANCE OR LEAVE THE CAVE';}
+}
+function leaveCave3D(settlement?:unknown,message?:string):void{
+  if(!cave||!city)return;
+  city.leaveCave();
+  cave=null;caveOverlay='none';caveFloorId='';caveLastRunStatus='';
+  caveLocal={...caveReturnPosition};player.position={...caveReturnPosition};player.movementState='idle';
+  document.body.classList.remove('in-cave','has-action');
+  const caveHud=byId<HTMLElement>('cave-hud');if(caveHud)caveHud.hidden=true;
+  const result=byId<HTMLElement>('cave-result');if(result)result.hidden=true;
+  const hintEl=byId<HTMLElement>('world-hint');if(hintEl)hintEl.hidden=true;
+  hint.hidden=true;
+  updateVitals(100,100,100,100);
+  resetInput();persist();
+  void startPresence();void loadFarm();
+  const text=message||caveSettlementText(settlement);
+  if(text)farmHud.notice(text.toUpperCase(),settlement?'good':'info');
+  canvas.focus();
+}
+async function enterCave3D(siteId:string,entrance:Position):Promise<void>{
+  if(!city)return;
+  try{
+    const session=new CaveSession();
+    const run=await session.start(siteId,{...player.position});
+    cave=session;caveReturnPosition={...player.position};caveLocal={x:run.player.x,y:run.player.y};
+    caveFloorId=run.level_layout.floor_id;caveOverlay='none';caveLastRunStatus=run.status;
+    caveLastMoveAt=0;caveLastPoll=performance.now();caveLastActionAt=0;caveLastAttackAt=0;caveMovePending=false;caveActionPending=false;
+    city.enterCave(run.level_layout);city.updateCave(run,caveLocal);
+    resetInput();void leavePresence();persist();
+    document.body.classList.add('in-cave');
+    if(dialog.open)dialog.close();
+    const interaction=nearestCaveInteraction(run,caveLocal);
+    updateCaveHud(run,interaction);
+    hint.hidden=false;hint.textContent=interaction.prompt?`E · ${interaction.prompt.toUpperCase()}`:interaction.label.toUpperCase();
+    farmHud.notice(`ENTERED ${(run.site_name||caveSiteLabel(siteId)).toUpperCase()} · DEPTH 1`,'info');
+  }catch(error){farmHud.notice(error instanceof Error?error.message.toUpperCase():'CAVE UNAVAILABLE','warn');}
+}
 async function enterCave(siteId:string,entrance:Position={...player.position}):Promise<void>{
+  if(city){await enterCave3D(siteId,entrance);return;}
+  // Overhead-map fallback keeps the 2D pixel cave page.
   try{
     const response=await fetch('/api/world/cave/start',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({exterior:{...player.position}}),credentials:'same-origin',signal:AbortSignal.timeout(6000)});
+      body:JSON.stringify({site_id:siteId,exterior:{...player.position}}),credentials:'same-origin',signal:AbortSignal.timeout(6000)});
     const result=await response.json().catch(()=>({})) as {run?:{run_id?:string};error?:string};
     if(!response.ok||!result.run?.run_id)throw new Error(result.error||'Cave is unavailable');
     enterVenue(siteId,entrance,'/world?return=cave',{});resetInput();void leavePresence();document.body.classList.add('leaving');
     setTimeout(()=>location.assign(`/cave?site=${encodeURIComponent(siteId)}`),reducedMotion?0:220);
   }catch(error){farmHud.notice(error instanceof Error?error.message.toUpperCase():'CAVE UNAVAILABLE','warn');}
+}
+function caveAfterAction(view:CaveRunView):void{
+  if(!cave||!city)return;
+  if(view.level_layout.floor_id!==caveFloorId){caveFloorId=view.level_layout.floor_id;city.enterCave(view.level_layout);caveLocal={x:view.player.x,y:view.player.y};}
+  city.updateCave(view,caveLocal);
+  if(view.status==='dead'){caveOverlay='dead';showCaveDead(view);}
+}
+async function caveAttack3D():Promise<void>{
+  if(!cave||!city||!cave.run||caveActionPending||caveOverlay!=='none'||cave.run.status!=='playing')return;
+  if(performance.now()-caveLastAttackAt<360)return;
+  caveActionPending=true;caveLastAttackAt=performance.now();
+  try{
+    const result=await cave.attack();
+    city.swingItem();city.audio.interact();
+    if(result.defeated&&result.reward)farmHud.notice(`DEFEATED · +${result.reward.credits} CR · +${result.reward.xp} XP CARRIED`,'good');
+    else if(result.exhausted)farmHud.notice('EXHAUSTED · WEAKENED STRIKE','warn');
+    caveAfterAction(result);
+  }catch(error){
+    const code=(error as {code?:string})?.code;
+    if(code!=='CAVE_NO_TARGET')farmHud.notice(error instanceof Error?error.message.toUpperCase():'STRIKE FAILED','warn');
+  }finally{caveActionPending=false;}
+}
+async function caveUsePotion3D():Promise<void>{
+  if(!cave||!city||!cave.run||caveActionPending||caveOverlay!=='none'||cave.run.status!=='playing')return;
+  caveActionPending=true;
+  try{
+    const result=await cave.potion();
+    farmHud.notice(`+${result.healed||0} HP · POTION USED`,'good');
+    caveAfterAction(result);
+  }catch(error){farmHud.notice(error instanceof Error?error.message.toUpperCase():'POTION FAILED','warn');}
+  finally{caveActionPending=false;}
+}
+async function caveRespawn3D():Promise<void>{
+  if(!cave||!city||caveActionPending)return;
+  caveActionPending=true;
+  try{
+    const view=await cave.respawn();
+    caveOverlay='none';caveLocal={x:view.player.x,y:view.player.y};
+    caveFloorId=view.level_layout.floor_id;city.enterCave(view.level_layout);city.updateCave(view,caveLocal);
+    const overlay=byId<HTMLElement>('cave-result');if(overlay)overlay.hidden=true;
+    farmHud.notice('RESPAWNED AT THE ENTRANCE · CARRIED LOOT LOST','info');
+  }catch(error){farmHud.notice(error instanceof Error?error.message.toUpperCase():'RESPAWN FAILED','warn');}
+  finally{caveActionPending=false;}
+}
+async function caveLeaveDead3D():Promise<void>{
+  if(!cave||!city||caveActionPending)return;
+  caveActionPending=true;
+  try{
+    await cave.exit();
+    leaveCave3D(undefined,'Left the cave after defeat');
+  }catch(error){farmHud.notice(error instanceof Error?error.message.toUpperCase():'COULD NOT LEAVE CAVE','warn');}
+  finally{caveActionPending=false;}
+}
+async function cavePerformInteraction():Promise<void>{
+  if(!cave||!city||!cave.run||caveActionPending||caveOverlay!=='none'||cave.run.status!=='playing')return;
+  const interaction=nearestCaveInteraction(cave.run,caveLocal);
+  if(interaction.action==='none')return;
+  if(interaction.action==='attack'){await caveAttack3D();return;}
+  caveActionPending=true;
+  try{
+    if(interaction.action==='chest'&&interaction.id){
+      const result=await cave.chest(interaction.id);
+      city.audio.interact();
+      if(result.found_weapon)farmHud.notice(`FOUND ${result.found_weapon.name.toUpperCase()}`,'good');
+      else if(result.loot)farmHud.notice(`CHEST · +${result.loot.credits} CR · +${result.loot.xp} XP`,'good');
+      caveAfterAction(result);
+    }else if(interaction.action==='relic'){
+      const result=await cave.relic();
+      if(result.relic_found)farmHud.notice(`RELIC · ${result.relic_found.name.toUpperCase()} · +${result.relic_found.credits} CR`,'good');
+      caveAfterAction(result);
+    }else if(interaction.action==='gather'&&interaction.id){
+      const result=await cave.gather(interaction.id);
+      if(result.loot)farmHud.notice(`+${result.loot.credits} CR · +${result.loot.xp} XP · ${result.loot.item.toUpperCase()}`,'good');
+      caveAfterAction(result);
+    }else if(interaction.action==='descent'){
+      const result=await cave.descend();
+      city.audio.interact();
+      farmHud.notice(`DEPTH ${result.depth} · ${result.level_name}`,'info');
+      caveAfterAction(result);
+    }else if(interaction.action==='exit'){
+      const result=await cave.exit();
+      if(result.ascended&&result.view){
+        city.audio.interact();
+        farmHud.notice(`CLIMBED TO DEPTH ${result.view.depth}`,'info');
+        caveAfterAction(result.view);
+      }else{
+        city.audio.interact();
+        leaveCave3D(result.settlement);
+      }
+    }
+  }catch(error){farmHud.notice(error instanceof Error?error.message.toUpperCase():'CAVE ACTION FAILED','warn');}
+  finally{caveActionPending=false;}
+}
+function updateCave3DFrame(time:number,dt:number,k:{x:number;y:number;interact:boolean},t:{x:number;y:number;interact:boolean}):void{
+  if(!cave||!city||!cave.run)return;
+  const run=cave.run;
+  const playing=run.status==='playing'&&caveOverlay==='none';
+  const raw=normalizeInput(k.x+t.x,k.y+t.y,k.interact||t.interact);
+  const input=city.controls({x:raw.x,y:raw.y,interact:false},dt,caveLocal);
+  let moved=false;
+  if(playing&&(input.x||input.y)){
+    const sprint=city.sprinting;
+    const speed=sprint?CAVE_CONTRACT.player.sprint_speed:CAVE_CONTRACT.player.speed;
+    const next=moveInCave(run.level_layout,caveLocal,input,dt,speed);
+    if(next.moved){caveLocal={x:next.x,y:next.y};moved=true;}
+    player.facing=Math.abs(input.x)>Math.abs(input.y)?(input.x>0?'right':'left'):(input.y>0?'down':'up');
+    if(moved&&time-caveLastMoveAt>90&&!caveMovePending){
+      caveLastMoveAt=time;caveMovePending=true;
+      const target={...caveLocal};
+      void cave.move(target.x,target.y,player.facing,sprint).then(view=>{
+        if(!cave||!city||!cave.run)return;
+        if(Math.hypot(view.player.x-caveLocal.x,view.player.y-caveLocal.y)>34)caveLocal={x:view.player.x,y:view.player.y};
+        caveAfterAction(view);
+      }).catch((error:{code?:string})=>{
+        if(cave?.run&&(error?.code==='CAVE_WALL'||error?.code==='CAVE_MOVE_TOO_FAR'))caveLocal={x:cave.run.player.x,y:cave.run.player.y};
+      }).finally(()=>{caveMovePending=false;});
+    }
+  }
+  player.movementState=playing&&moved?'walking':'idle';
+  if(playing&&raw.interact&&time-caveLastActionAt>320){caveLastActionAt=time;void cavePerformInteraction();}
+  if(time-caveLastPoll>230&&!caveMovePending&&!caveActionPending){
+    caveLastPoll=time;
+    void cave.poll().then(view=>{
+      if(!cave||!city||!view)return;
+      if(view.level_layout.floor_id!==caveFloorId){caveFloorId=view.level_layout.floor_id;city.enterCave(view.level_layout);caveLocal={x:view.player.x,y:view.player.y};}
+      else if(view.status==='playing'&&Math.hypot(view.player.x-caveLocal.x,view.player.y-caveLocal.y)>34)caveLocal={x:view.player.x,y:view.player.y};
+      caveAfterAction(view);
+    }).catch((error:{code?:string})=>{
+      if(error?.code==='CAVE_RUN_NOT_FOUND')leaveCave3D(undefined,'The cave run ended');
+    });
+  }
+  const interaction=nearestCaveInteraction(cave.run,caveLocal);
+  updateCaveHud(cave.run,interaction);
+  const message=playing
+    ? (interaction.action==='none'?interaction.prompt.toUpperCase():`${touchFirst?'TAP':'E'} · ${interaction.prompt.toUpperCase()}`)
+    : '';
+  const hintEl=byId<HTMLElement>('world-hint');
+  if(hintEl&&playing){hintEl.hidden=false;if(hintEl.textContent!==message)hintEl.textContent=message;}
+  document.body.classList.toggle('has-action',playing&&interaction.action!=='none');
+  const interact=byId<HTMLButtonElement>('interact');if(interact)interact.disabled=!playing||interaction.action==='none';
+  city.updateCave(cave.run,caveLocal);
+  city.render({actors:[player],camera:player.position,nearby:undefined,time,resources:[],particles:[],farmTiles:[],moveTarget:null});
 }
 /** Opponents who are both inside the ring and close enough for the server invite. */
 function colosseumCandidates():WorldActor[] {
@@ -2549,15 +2823,15 @@ async function interact(target:Interactable|undefined=nearby):Promise<void> {
     if(site){
       recordDiscovery(site.id);
       if(site.kind==='cave'){
-        const version=show('DANGEROUS AREA');
-        text('p','If you are defeated inside, you return to the plaza and lose your current internal game credits.');
-        text('p','A normal exit returns you to this exact spot. Wallet, SOL and treasury balances are never affected.');
+        const version=show(site.label.toUpperCase());
+        text('p','Dangerous depths. If you fall you lose carried loot and pay a small rescue toll of up to 10 internal credits. Banked credits, gear and XP are kept. Wallet, SOL and treasury balances are never affected.');
+        text('p','Fight, gather and descend for better loot, then return to the entrance on depth 1 to bank what you carry.');
         text('p',site.description);
         text('p',site.discovery);
         const actions=document.createElement('div');actions.className='cave-entry-actions';content.append(actions);
-        const enter=document.createElement('button');enter.type='button';enter.className='primary';enter.textContent='ENTER';
-        enter.onclick=()=>{void enterCave(site.id,site.position);};
-        const cancel=document.createElement('button');cancel.type='button';cancel.textContent='CANCEL';
+        const enter=document.createElement('button');enter.type='button';enter.className='primary';enter.textContent='ENTER CAVE';
+        enter.onclick=()=>{enter.disabled=true;if(dialog.open&&version===interactionVersion)dialog.close();void enterCave(site.id,site.position).finally(()=>{enter.disabled=false;});};
+        const cancel=document.createElement('button');cancel.type='button';cancel.textContent='NOT YET';
         cancel.onclick=()=>{if(dialog.open&&version===interactionVersion)dialog.close();};
         actions.append(enter,cancel);
         return;
@@ -2809,6 +3083,16 @@ if(worldMenu){
 $('hud-account').onclick=()=>{void showAccount();};
 $('hud-season').onclick=()=>{void showSeason();};
 $('minimap-journal').onclick=()=>{showDiary();};
+byId<HTMLButtonElement>('cave-potion-btn')?.addEventListener('click',()=>{void caveUsePotion3D();});
+byId<HTMLButtonElement>('cave-respawn')?.addEventListener('click',()=>{void caveRespawn3D();});
+byId<HTMLButtonElement>('cave-leave')?.addEventListener('click',()=>{void caveLeaveDead3D();});
+window.addEventListener('keydown',event=>{
+  if(!cave||!city)return;
+  const target=event.target;
+  if(target instanceof HTMLElement&&(target.matches('input,textarea,select')||target.isContentEditable))return;
+  if(event.metaKey||event.ctrlKey||event.altKey)return;
+  if(event.code==='KeyR'){event.preventDefault();void caveUsePotion3D();}
+});
 /* Chat controls: T toggles the dock, Escape closes it, and typing in the chat
    input is ignored by the movement handler. */
 chatToggle.onclick=()=>{if(chatOpen)closeChat();else openChat();};
@@ -2991,6 +3275,7 @@ function frame(time:number):void {
   const dt=Math.min(.1,(time-previous)/1000);previous=time;
   const k=keyboard.read(),t=touch.read();
   if(k.x||k.y||k.interact||t.x||t.y||t.interact)noteInputBurst();
+  if(cave&&city){updateCave3DFrame(time,dt,k,t);raf=requestAnimationFrame(frame);return;}
   // Start populating the city's resource meshes before the warm-up draw.
   if(city?.loading&&presenceClient?.player_id&&!presenceConnecting&&time>=resourceRefresh){
     resourceRefresh=time+5000;

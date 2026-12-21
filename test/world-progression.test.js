@@ -170,7 +170,8 @@ test('loadout from the account changes cave damage, mitigation and potion healin
     assert.equal(capped.potion.available, 9);
 
     const run = cave.runs.get('cave-visitor');
-    const monster = run.monsters[0];
+    const state = cave.current(run);
+    const monster = state.monsters[0];
     run.player.x = monster.x; run.player.y = monster.y + 20; run.player.facing = 'up';
     monster.lastAttack = ctx.now();
     const before = monster.hp;
