@@ -74,6 +74,10 @@ The world opens in first person when WebGL 2 is available; `/world?view=map` ope
 
 Follow the raised sidewalks from Daybreak to the plaza. Each of the 22 original buildings has a walkable ground floor. Approach the back display and press E to read a fragment of the district’s evacuation story. Nine pocket parks, derelict bus stops and charging stations break up the surrounding districts. The city shares map coordinates, progress and presence with the overhead view. Choose **Menu → Overhead map (legacy)** or open `/world?view=map`. Use `/world?view=city` to return. The overhead view also serves browsers without WebGL 2 or with severe graphics performance limitations. Individual venues keep their existing clients.
 
+### Caves, health and expeditions
+
+Five cave mouths on the outer loop (`cave-north`, `cave-east`, `cave-south`, `cave-west`, `echo-cave`) open onto deterministic procedural 3D floors with rooms, corridors, monsters, bosses, hazards, resource nodes, chests and rare relics. The first-person HUD shows health and stamina, a three-slot hotbar, one contextual action prompt and, inside a cave, depth, floor progress, carried loot and a small cave map. Fight and gather to fill your carried sack, then return to the entrance on depth 1 and extract to bank credits and XP; defeat loses carried loot and a small capped rescue toll while keeping banked credits, gear and XP. Everyone can play the whole loop without a wallet. Upgrades use the existing Bazaar equipment shop, and `/cave` remains an overhead pixel fallback driven by the same contract. See [gameplay v2 architecture](docs/gameplay-v2/ARCHITECTURE.md) and the [integration contract](docs/gameplay-v2/INTEGRATION.md).
+
 For visual development with Node alone, run `npm ci` and `npm run preview:city`. This starts a local preview on port 4339. It has no multiplayer, server-backed rewards or venue services. Use the full build above to test those. Run `npm run build:web` after changing the browser source.
 
 [Art credits and licenses](assets/aftergrowth/credits.txt) cover the Sketchfab models, Poly Haven materials and sky, Three.js, fonts and sound. The original city implementation and artwork were contributed by [ConductorXYZ](https://github.com/ConductorXYZ) in [the preserved 3D handoff](docs/engineering/aftergrowth-3d-handoff.md). See [integrated graphics acceptance](docs/engineering/aftergrowth-integration.md) for controls, quality presets, compatibility and measured limits.
@@ -86,6 +90,7 @@ The [structured development history](docs/development/README.md) and [build log]
 |---|---|
 | Rust rules, replay and arena | [`rust/`](rust/) |
 | World server and routes | [`server.js`](server.js) |
+| Gameplay v2 contracts, procedural caves and cave authority | [`src/gameplay-contracts.js`](src/gameplay-contracts.js), [`service/cave-generator.js`](service/cave-generator.js), [`service/world-cave.js`](service/world-cave.js) |
 | Arena, Survival and Compound | [`service/arena-rooms.js`](service/arena-rooms.js), [`service/arena-survival.js`](service/arena-survival.js), [`service/compound-game.js`](service/compound-game.js) |
 | Agent Markets and perps | [`service/market-research.js`](service/market-research.js), [`service/perp-paper-ledger.js`](service/perp-paper-ledger.js) |
 | Social World and World Events | [`service/social-world.js`](service/social-world.js), [`service/world-events.js`](service/world-events.js) |

@@ -16,7 +16,8 @@ Source repository: <https://github.com/lewodro/autonomous-agent-economy>
 5. [Social world, events and external agents](#social-external) · 29 milestones
 6. [Living world and the pre-overhaul graphics baseline](#living-world) · 17 milestones
 7. [Aftergrowth release, production resilience and agent runtime](#aftergrowth-release) · 3 milestones
-8. [Upcoming: the full 3D graphics overhaul](#graphics-overhaul) · 0 milestones
+8. [Gameplay v2: procedural caves, a shared cave loop and a game-first HUD](#gameplay-v2) · 1 milestone
+9. [Upcoming: the full 3D graphics overhaul](#graphics-overhaul) · 0 milestones
 
 ---
 
@@ -805,8 +806,23 @@ The external-agent reference runtime gains bounded experiential memory, provider
 
 ---
 
+<a id="gameplay-v2"></a>
+## 8. Gameplay v2: procedural caves, a shared cave loop and a game-first HUD
+
+**2026-12-21**
+
+Shared gameplay contracts and deterministic procedural caves replace the authored per-visitor cave. Exploration now runs through fight, gather, return and extract: carried loot is banked durably at the entrance, defeat costs carried loot plus a small capped toll, and both the 3D Aftergrowth world and the pixel fallback share one server-authoritative cave session. A first-person vitality HUD, cave strip, grouped game menu and clearer balance labels put play ahead of infrastructure.
+
+### 2026-12-21 · Gameplay v2 — procedural 3D caves, extraction loop and a game-first HUD
+
+`world` · `local-verified` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/bfd0623) · [source](../devlog/2026-12-21-gameplay-v2-caves.md)
+
+Shared gameplay contracts and deterministic procedural caves power one server-authoritative cave loop in both the 3D world and the pixel fallback, with carried-loot extraction, balanced death consequences, a vitality/cave HUD and clearer balance labels.
+
+---
+
 <a id="graphics-overhaul"></a>
-## 8. Upcoming: the full 3D graphics overhaul
+## 9. Upcoming: the full 3D graphics overhaul
 
 **2026-12-14 · proposed, not scheduled** · **PLANNED, NOT SHIPPED**
 
@@ -818,4 +834,4 @@ A proposed presentation overhaul. The simulation, network architecture, game mec
 
 ---
 
-116 recorded milestones across 7 historical eras. The upcoming graphics era is marked planned and contains no shipped milestone. Dates come from the dated entries; commits and pull requests are the evidence links.
+117 recorded milestones across 8 historical eras. The upcoming graphics era is marked planned and contains no shipped milestone. Dates come from the dated entries; commits and pull requests are the evidence links.

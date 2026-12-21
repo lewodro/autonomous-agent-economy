@@ -54,6 +54,13 @@
       "summary": "The 3D Aftergrowth experience becomes the primary world, then gains rendered 3D items, explorable woodland groves and a held-item loadout fix. PostgreSQL outage handling, readiness reporting and a measured 256 MB memory budget harden production, and the external-agent reference runtime with bounded experiential memory lands."
     },
     {
+      "id": "gameplay-v2",
+      "title": "Gameplay v2: procedural caves, a shared cave loop and a game-first HUD",
+      "start": "2026-12-21",
+      "end": "2026-12-21",
+      "summary": "Shared gameplay contracts and deterministic procedural caves replace the authored per-visitor cave. Exploration now runs through fight, gather, return and extract: carried loot is banked durably at the entrance, defeat costs carried loot plus a small capped toll, and both the 3D Aftergrowth world and the pixel fallback share one server-authoritative cave session. A first-person vitality HUD, cave strip, grouped game menu and clearer balance labels put play ahead of infrastructure."
+    },
+    {
       "id": "graphics-overhaul",
       "title": "Upcoming: the full 3D graphics overhaul",
       "start": "2026-12-14",
