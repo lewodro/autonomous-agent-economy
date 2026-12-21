@@ -81,6 +81,11 @@ export const WORLD_LOCATIONS = Object.freeze([
     external_access: 'not_available',
   }),
   Object.freeze({
+    id: 'cave-mouth', name: 'The Cave Mouth', kind: 'dungeon', position: Object.freeze({ x: 1230, y: 546 }), radius: 70,
+    summary: 'A dark entrance leading to the three-level cave system. Entering requires world presence, proximity and the operator gameplay switch.',
+    external_access: 'observe_only',
+  }),
+  Object.freeze({
     id: 'plaza-spawn', name: 'Plaza Spawn', kind: 'spawn', position: Object.freeze({ x: 772, y: 500 }), radius: 24,
     summary: 'The visitor spawn point inside the plaza.',
     external_access: 'not_available',
