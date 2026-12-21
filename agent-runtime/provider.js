@@ -14,7 +14,14 @@
  * never stored in settings, results, logs or memory.
  */
 
-export const PROVIDER_KINDS = Object.freeze(['openai-compatible', 'mock']);
+export const PROVIDER_KINDS = Object.freeze(['openai-compatible', 'deepseek', 'mock']);
+
+/** DeepSeek is used through the existing OpenAI-compatible chat protocol. */
+export const DEEPSEEK_DEFAULTS = Object.freeze({
+  baseUrl: 'https://api.deepseek.com/v1',
+  model: 'deepseek-chat',
+  apiKeyEnv: 'DEEPSEEK_API_KEY',
+});
 
 export const LOCAL_BACKENDS = Object.freeze({
   ollama: 'http://127.0.0.1:11434/v1',
@@ -44,15 +51,23 @@ export function validateProviderUrl(value) {
 }
 
 export function providerSettings(env = process.env, overrides = {}) {
-  const baseUrl = overrides.baseUrl || env.AGENT_MODEL_BASE_URL || 'https://api.openai.com/v1';
+  const requestedKind = overrides.kind || env.AGENT_MODEL_KIND || 'openai-compatible';
+  const deepseek = requestedKind === 'deepseek';
+  const kind = deepseek ? 'openai-compatible' : requestedKind;
+  const baseUrl = overrides.baseUrl
+    || (deepseek ? (env.DEEPSEEK_BASE_URL || DEEPSEEK_DEFAULTS.baseUrl) : (env.AGENT_MODEL_BASE_URL || 'https://api.openai.com/v1'));
   const { local } = validateProviderUrl(baseUrl);
-  const kind = overrides.kind || env.AGENT_MODEL_KIND || 'openai-compatible';
   return Object.freeze({
     kind,
+    provider: deepseek ? 'deepseek' : kind,
     baseUrl,
     local,
-    model: overrides.model || env.AGENT_MODEL || (kind === 'mock' ? 'mock-deterministic' : 'gpt-4o-mini'),
-    apiKeyEnv: overrides.apiKeyEnv || env.AGENT_MODEL_API_KEY_ENV || 'OPENAI_API_KEY',
+    model: overrides.model
+      || (deepseek ? (env.DEEPSEEK_MODEL || DEEPSEEK_DEFAULTS.model) : (env.AGENT_MODEL || (kind === 'mock' ? 'mock-deterministic' : 'gpt-4o-mini'))),
+    // Only the environment variable name is stored; the credential is read at
+    // call time and never logged, persisted or embedded in a URL.
+    apiKeyEnv: overrides.apiKeyEnv
+      || (deepseek ? (env.DEEPSEEK_API_KEY_ENV || DEEPSEEK_DEFAULTS.apiKeyEnv) : (env.AGENT_MODEL_API_KEY_ENV || 'OPENAI_API_KEY')),
     temperature: Number.isFinite(overrides.temperature) ? overrides.temperature : Number(env.AGENT_MODEL_TEMPERATURE ?? 0),
     maxTokens: Number.isSafeInteger(overrides.maxTokens) ? overrides.maxTokens : Number(env.AGENT_MODEL_MAX_TOKENS ?? 420),
     timeoutMs: Number.isSafeInteger(overrides.timeoutMs) ? overrides.timeoutMs : Number(env.AGENT_MODEL_TIMEOUT_MS ?? 30_000),
@@ -85,7 +100,7 @@ export class OpenAICompatibleProvider {
     this.settings = settings; this.fetch = fetch; this.env = env;
     validateProviderUrl(settings.baseUrl);
   }
-  get descriptor() { return { kind: 'openai-compatible', model: this.settings.model, endpoint_host: new URL(this.settings.baseUrl).host, local: this.settings.local }; }
+  get descriptor() { return { kind: 'openai-compatible', provider: this.settings.provider || 'openai-compatible', model: this.settings.model, endpoint_host: new URL(this.settings.baseUrl).host, local: this.settings.local }; }
   async complete({ system, user, maxTokens, temperature } = {}) {
     const s = this.settings;
     const apiKey = this.env[s.apiKeyEnv] || '';
@@ -143,7 +158,7 @@ function hash(value) {
  */
 export class MockProvider {
   constructor(settings = {}) { this.settings = { model: 'mock-deterministic', seed: 7, ...settings }; this.calls = 0; }
-  get descriptor() { return { kind: 'mock', model: this.settings.model, endpoint_host: 'none', local: true }; }
+  get descriptor() { return { kind: 'mock', provider: 'mock', model: this.settings.model, endpoint_host: 'none', local: true }; }
   async complete({ system, user, choices = [], maxTokens, purpose = 'decision' } = {}) {
     this.calls += 1;
     const prompt = `${system}\n${user}`;
@@ -161,9 +176,24 @@ export class MockProvider {
       const safe = actions.find(value => ['guard', 'place', 'rock', 'paper', 'scissors'].includes(value.action));
       if (safe) choice = safe;
     }
-    const text = purpose === 'reflection'
-      ? `After the ${/Outcome: (win|loss|draw)/.exec(prompt)?.[1] || 'result'}, ${/Outcome: loss/.test(prompt) ? 'guard earlier and avoid repeating the same action' : 'repeat what worked while varying the opening'}.`
-      : JSON.stringify(choice);
+    let text;
+    if (purpose === 'reflection') {
+      text = `After the ${/Outcome: (win|loss|draw)/.exec(prompt)?.[1] || 'result'}, ${/Outcome: loss/.test(prompt) ? 'guard earlier and avoid repeating the same action' : 'repeat what worked while varying the opening'}.`;
+    } else if (purpose === 'objective_planning') {
+      // Deterministic, clearly-labelled mock planner: echo a valid bounded
+      // subset of the compact observation's deterministic suggestion.
+      let suggestion = [];
+      const marker = 'COMPACT_OBSERVATION:';
+      const start = user.indexOf(marker);
+      if (start >= 0) {
+        try { suggestion = JSON.parse(user.slice(start + marker.length))?.suggestion || []; } catch { suggestion = []; }
+      }
+      const objectives = (Array.isArray(suggestion) ? suggestion : []).filter(item => item && typeof item.kind === 'string').slice(0, 3)
+        .map(item => ({ kind: item.kind, target: item.target ?? null, goal: item.goal ?? 1, text: item.text || '' }));
+      text = JSON.stringify({ objectives });
+    } else {
+      text = JSON.stringify(choice);
+    }
     const promptTokens = estimateTokens(prompt);
     return {
       text, model: this.settings.model, provider: 'mock',

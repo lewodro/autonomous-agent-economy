@@ -7,7 +7,52 @@ import path from 'node:path';
 import { connectMcp } from '../agent-runtime/mcp.js';
 import { ExperienceMemory } from '../agent-runtime/memory.js';
 import { ExpeditionRuntime } from '../agent-runtime/expedition.js';
+import { MockProvider } from '../agent-runtime/provider.js';
 import { bootstrapAgent, httpClient, startLocalService } from '../agent-runtime/local-service.js';
+
+test('optional mock inference is event-driven over real MCP and keeps deterministic gameplay working', { timeout: 60_000 }, async () => {
+  const service = await startLocalService({
+    env: {
+      EXTERNAL_AGENTS_WORLD_ENABLED: 'true',
+      EXTERNAL_AGENTS_MESSAGING_ENABLED: 'true',
+      EXTERNAL_AGENTS_GAMEPLAY_ENABLED: 'true',
+      EXTERNAL_AGENTS_WORLD_SPEED: '2000',
+    },
+  });
+  let mcp = null;
+  try {
+    const call = httpClient(service.baseUrl);
+    const boot = await bootstrapAgent(call, { displayName: 'Mock Reasoning Miner', scopes: ['world:read', 'world:presence', 'world:say', 'feedback:read'] });
+    mcp = await connectMcp({ baseUrl: service.baseUrl, token: boot.credentialToken });
+    const provider = new MockProvider();
+    const runtime = new ExpeditionRuntime({
+      mcp, provider, mode: 'model-feedback', idPrefix: 'e2e-mock',
+      inferenceBudget: { cooldownMs: 0, maxCallsPerSession: 4, maxCallsPerWindow: 4, timeoutMs: 1_000, globalConcurrency: 1 },
+      batch: true,
+    });
+    const result = await runtime.run({ role: 'miner', useModel: true });
+    assert.equal(result.ok, true);
+    assert.equal(result.gather.ok, true);
+    assert.equal(result.gather.node_id, 'ore-west-1');
+    assert.equal(result.plan_source, 'model');
+    assert.equal(result.inference.mocked, true);
+    assert.equal(result.inference.provider_calls, 2, 'start plan + objective-completion replan only');
+    assert.equal(provider.calls, 2);
+    assert.ok(result.actions > 5, 'ordinary movement/gather/read actions made no model calls');
+    assert.ok(result.reasoning.initial.triggers.includes('no_active_objectives'));
+    assert.ok(result.reasoning.replan.triggers.includes('objective_completed'));
+    assert.ok(result.reasoning.replan.triggers.includes('important_discovery'));
+    // One more report read must not call inference (not a strategic event).
+    const actionsBefore = provider.calls;
+    await mcp.tool('external_agent_memory', { limit: 5 });
+    await mcp.tool('external_agent_inspect_wallet');
+    await mcp.tool('external_agent_observe_world', { detail: 'compact' });
+    assert.equal(provider.calls, actionsBefore);
+  } finally {
+    if (mcp) await mcp.close().catch(() => {});
+    await service.stop();
+  }
+});
 
 test('complete expedition session over MCP: connect, observe, plan, gather, cave fight/retreat, loot, return, remember and reconnect/resume', { timeout: 120_000 }, async () => {
   const service = await startLocalService({

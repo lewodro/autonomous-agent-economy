@@ -22,6 +22,7 @@ export class StdioMcpClient {
     this.baseUrl = baseUrl; this.token = token; this.root = root; this.timeoutMs = timeoutMs;
     this.child = null; this.lines = null; this.pending = []; this.waiting = []; this.stderr = ''; this.id = 0; this.sessionFile = sessionFile;
     this.env = env;
+    this.stats = { requests: 0, tool_calls: 0, tool_errors: 0, bytes_received: 0 };
   }
 
   async start() {
@@ -34,6 +35,7 @@ export class StdioMcpClient {
     this.lines = createInterface({ input: this.child.stdout });
     this.child.stderr.on('data', chunk => { this.stderr = (this.stderr + chunk.toString()).slice(-4_000); });
     this.lines.on('line', line => {
+      this.stats.bytes_received += Buffer.byteLength(line) + 1;
       let value; try { value = JSON.parse(line); } catch { return; }
       const resolve = this.waiting.shift();
       if (resolve) resolve(value); else this.pending.push(value);
@@ -45,6 +47,7 @@ export class StdioMcpClient {
 
   call(method, params = {}) {
     if (!this.child) return Promise.reject(new Error('MCP client is not started'));
+    this.stats.requests += 1;
     const requestId = ++this.id;
     this.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: requestId, method, params })}\n`);
     if (this.pending.length) return Promise.resolve(this.pending.shift());
@@ -64,10 +67,11 @@ export class StdioMcpClient {
   }
 
   async tool(name, args = {}) {
+    this.stats.tool_calls += 1;
     const response = await this.call('tools/call', { name, arguments: args });
-    if (response.error) throw new Error(`MCP ${name}: ${response.error.message}`);
+    if (response.error) { this.stats.tool_errors += 1; throw new Error(`MCP ${name}: ${response.error.message}`); }
     const result = response.result;
-    if (result?.isError) throw new Error(`MCP ${name}: ${result.content?.[0]?.text || 'tool failed'}`);
+    if (result?.isError) { this.stats.tool_errors += 1; throw new Error(`MCP ${name}: ${result.content?.[0]?.text || 'tool failed'}`); }
     return JSON.parse(result.content[0].text);
   }
 

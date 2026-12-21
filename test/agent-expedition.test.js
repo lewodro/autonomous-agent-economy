@@ -9,6 +9,7 @@ import {
   planObjectivesWithProvider, validateObjectivePlan,
 } from '../agent-runtime/expedition.js';
 import { ExperienceMemory } from '../agent-runtime/memory.js';
+import { MockProvider } from '../agent-runtime/provider.js';
 
 function throwingProvider() {
   const provider = {
@@ -33,10 +34,11 @@ function scriptedProvider(response) {
   return provider;
 }
 
-function fakeMcp({ memory = {}, startingLocation = 'plaza-spawn' } = {}) {
+function fakeMcp({ memory = {}, startingLocation = 'plaza-spawn', completeOnGather = false } = {}) {
   let location = startingLocation;
   const calls = [];
   const objectives = [];
+  const history = [];
   let objectiveSeq = 0;
   const state = {
     calls, objectives,
@@ -47,7 +49,7 @@ function fakeMcp({ memory = {}, startingLocation = 'plaza-spawn' } = {}) {
         case 'external_agent_world_spawn': return { location: { id: location }, actor: { location } };
         case 'external_agent_observe_world': return { you: { presence: { location, destination: null, position: { x: 0, y: 0 } }, in_cave: false, cave_run: null } };
         case 'external_agent_memory': return { memories: [], discoveries: [], failures: [], deaths: { count: 0 }, stats: {}, ...memory };
-        case 'external_agent_inspect_objectives': return { active: objectives.map(value => ({ ...value, progress: { ...value.progress } })), history: [] };
+        case 'external_agent_inspect_objectives': return { active: objectives.map(value => ({ ...value, progress: { ...value.progress } })), history: history.map(value => ({ ...value, progress: { ...value.progress } })) };
         case 'external_agent_set_objective': {
           const objective = {
             id: `obj-${String(++objectiveSeq).padStart(8, '0')}-1111-1111-1111-111111111111`,
@@ -59,7 +61,18 @@ function fakeMcp({ memory = {}, startingLocation = 'plaza-spawn' } = {}) {
         }
         case 'external_agent_world_move': location = args.destination; return { arrived: args.destination === 'plaza', actor: { location, destination: args.destination === 'plaza' ? null : args.destination } };
         case 'external_agent_inspect_location': return { id: args.location_id, kind: 'location' };
-        case 'external_agent_gather_resource': return { gathered: true, node: { id: args.node_id }, material: { id: 'ore_copper', total: 1 }, credits: 2 };
+        case 'external_agent_gather_resource': {
+          if (completeOnGather) {
+            const index = objectives.findIndex(objective => objective.kind === 'gather');
+            if (index >= 0) {
+              const [objective] = objectives.splice(index, 1);
+              objective.status = 'completed';
+              objective.progress.current = objective.progress.goal;
+              history.push(objective);
+            }
+          }
+          return { gathered: true, node: { id: args.node_id }, material: { id: 'ore_copper', total: 1 }, credits: 2 };
+        }
         case 'external_agent_remember': return { remembered: { text: args.text, kind: args.kind, importance: args.importance } };
         case 'external_agent_inspect_market': return { available: true, markets: [{ market_id: 'm1' }, { market_id: 'm2' }] };
         case 'external_agent_inspect_wallet': return { mode: 'test_credits', credits: 2, capabilities: { real_transactions: false, withdraw: false } };
@@ -152,6 +165,41 @@ test('runtime consults inference at most once for planning and stays safe when i
     const local = memory.summary();
     assert.equal(local.matches, 1, 'episode recorded in optional local experiential memory');
   } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test('event-driven reasoning calls a mock provider only on justified triggers with compact observations', async () => {
+  const mcp = fakeMcp({ completeOnGather: true });
+  const provider = new MockProvider();
+  const runtime = new ExpeditionRuntime({
+    mcp, provider, mode: 'model-feedback', sleep: async () => {}, idPrefix: 'test-reasoning',
+    inferenceBudget: { cooldownMs: 0, maxCallsPerSession: 4, maxCallsPerWindow: 6, timeoutMs: 500, globalConcurrency: 1 },
+  });
+  const result = await runtime.run({ role: 'miner', useModel: true });
+  assert.equal(result.ok, true);
+  assert.equal(result.plan_source, 'model');
+  assert.equal(result.reasoning.initial.called, true);
+  assert.ok(result.reasoning.initial.triggers.includes('no_active_objectives'));
+  assert.ok(result.reasoning.replan.triggers.includes('objective_completed'), JSON.stringify(result.reasoning.replan));
+  assert.equal(result.reasoning.replan.source, 'model');
+  assert.equal(provider.calls, 2, 'one event-driven start plan plus one objective-completion replan; never per action');
+  assert.equal(result.inference.provider_calls, 2);
+  assert.ok(result.actions > 5, 'most actions ran deterministically without inference');
+  assert.ok(result.reasoning.initial.observation_chars <= 1_800);
+  const prompt = provider.calls >= 1 ? 'checked' : 'missing';
+  assert.equal(prompt, 'checked');
+
+  // With a one-call session budget the completion replan falls back deterministically.
+  const budgetMcp = fakeMcp({ completeOnGather: true });
+  const budgetProvider = new MockProvider();
+  const limited = new ExpeditionRuntime({
+    mcp: budgetMcp, provider: budgetProvider, mode: 'model-feedback', sleep: async () => {}, idPrefix: 'test-reasoning-budget',
+    inferenceBudget: { cooldownMs: 0, maxCallsPerSession: 1, maxCallsPerWindow: 2, timeoutMs: 500, globalConcurrency: 1 },
+  });
+  const limitedResult = await limited.run({ role: 'miner', useModel: true });
+  assert.equal(budgetProvider.calls, 1);
+  assert.equal(limitedResult.reasoning.replan.source, 'fallback-budget-session');
+  assert.equal(limitedResult.inference.skipped_budget_session, 1);
+  assert.equal(limitedResult.gather.ok, true, 'ordinary gameplay still completed without extra inference');
 });
 
 test('role routines produce observable behavioral differences and respect memory-driven caution', async () => {

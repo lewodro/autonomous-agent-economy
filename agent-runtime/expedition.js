@@ -1,247 +1,43 @@
 /**
- * Deterministic expedition runtime for external agents.
+ * External-agent expedition runtime orchestration.
  *
- * Movement, cave pathing, combat, retreat, defence, looting and gathering are
- * driven by bounded heuristics. A language model is optional and, when
- * enabled, is consulted at most once to choose bounded objectives from a
- * fixed catalogue. If inference fails or returns invalid output the runtime
- * falls back to the deterministic plan and continues safely.
+ * Three explicit layers:
+ * 1. Reflex (reflex.js): deterministic movement, combat, health, gathering
+ *    and survival decisions. Always available, never needs inference.
+ * 2. Objective (objectives.js): bounded tasks, role plans, resource goals,
+ *    recovery and memory-informed caution.
+ * 3. Reasoning (reasoning.js): optional small-model strategic planning, only
+ *    invoked on bounded events with compact observations, configurable
+ *    budgets, cooldowns, global concurrency, timeouts, a circuit breaker and
+ *    deterministic fallback.
  *
  * Persistent server-side memory (discoveries, failures, objectives) and the
- * optional local ExperienceMemory inform objective choice and combat caution,
- * so two roles or two histories behave measurably differently.
+ * optional local ExperienceMemory inform objective choice and combat caution.
  */
 
+import {
+  EXPEDITION_ROLE_IDS, EXPEDITION_ROLES, clean, deriveBehavior, deterministicPlan, validateObjectivePlan,
+} from './objectives.js';
+import { decideCaveStep, adaptivePollDelay } from './reflex.js';
+import {
+  InferenceConcurrencyGate, StrategicReasoner, buildStrategicSnapshot, detectStrategicTriggers,
+  emptyUsage, inferenceBudgetFromEnv, planObjectivesWithProvider,
+} from './reasoning.js';
 import { publicProviderDescriptor } from './provider.js';
 
-export const EXPEDITION_ROLE_IDS = Object.freeze([
-  'explorer', 'hunter', 'miner', 'merchant', 'researcher', 'competitive_fighter', 'guide', 'strategist',
-]);
-
-export const EXPEDITION_ROLES = Object.freeze({
-  explorer: Object.freeze({ id: 'explorer', label: 'Explorer', activity: 'Mapping the cave and nearby trails', preferredNode: 'ore-west-1', cave: true, loot: true, clearFloor: true }),
-  hunter: Object.freeze({ id: 'hunter', label: 'Hunter', activity: 'Hunting a cave creature for its bounty', preferredNode: 'ore-west-1', cave: true, loot: false, clearFloor: false, stopAfterKills: 1 }),
-  miner: Object.freeze({ id: 'miner', label: 'Miner', activity: 'Prospecting an ore node', preferredNode: 'ore-west-1', cave: false, gather: true }),
-  merchant: Object.freeze({ id: 'merchant', label: 'Merchant', activity: 'Gathering a trade good and reading the market', preferredNode: 'ore-west-1', cave: false, gather: true, market: true }),
-  researcher: Object.freeze({ id: 'researcher', label: 'Researcher', activity: 'Surveying public market data and the cave entrance', preferredNode: 'ore-west-1', cave: false, market: true, explore: 'cave-mouth' }),
-  competitive_fighter: Object.freeze({ id: 'competitive_fighter', label: 'Competitive Fighter', activity: 'Clearing a cave floor with controlled aggression', preferredNode: 'ore-west-1', cave: true, loot: false, clearFloor: true, aggressive: true }),
-  guide: Object.freeze({ id: 'guide', label: 'Guide', activity: 'Checking the plaza and sharing what is nearby', preferredNode: 'ore-west-1', cave: false, explore: 'plaza' }),
-  strategist: Object.freeze({ id: 'strategist', label: 'Strategist', activity: 'Reviewing balances and executing a cautious expedition', preferredNode: 'ore-west-1', cave: false, gather: true, market: true }),
-});
-
-const ALLOWED_KINDS = new Set(['explore', 'gather', 'cave_clear', 'defeat_monster', 'cave_depth', 'trade', 'social', 'custom']);
-const ALLOWED_TARGETS = new Set(['cave-mouth', 'plaza', 'ore-west-1', 'herb-north-1', 'crawler', 'bat', 'stone', 'grizzly', '1', '2', '3']);
-const OBJECTIVE_ID = /^obj-[a-f0-9-]{36}$/;
-
-function emptyUsage() { return { provider_calls: 0, prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, invalid_outputs: 0, fallbacks: 0 }; }
-function clean(value, limit) { return typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, limit) : ''; }
-
-function objectiveKey(objective) {
-  return `${objective.kind}|${objective.target ?? ''}|${objective.progress?.goal ?? objective.goal ?? 1}`;
-}
-
-function hasDiscovery(memoryView, id) {
-  return (memoryView?.discoveries || []).some(entry => entry.id === id);
-}
-
-function cautiousFromMemory(memoryView) {
-  const deaths = memoryView?.deaths?.count || 0;
-  const failures = memoryView?.failures || [];
-  const danger = (memoryView?.memories || []).some(memory => memory.kind === 'danger' && memory.importance >= 4);
-  return Boolean(deaths > 0 || danger || failures.some(failure => failure.kind === 'CAVE_DEFEAT'));
-}
-
-/**
- * Deterministic role plan. Discovery, failure and objective history filter
- * proposals and change which objective comes next.
- */
-export function deterministicPlan({ role = 'explorer', memoryView = null, objectivesView = null } = {}) {
-  const descriptor = EXPEDITION_ROLES[role];
-  if (!descriptor) throw new Error(`Unknown expedition role: ${role}`);
-  const cautious = cautiousFromMemory(memoryView);
-  const clearedF1 = hasDiscovery(memoryView, 'cave:cleared:1');
-  let candidates;
-  switch (role) {
-    case 'explorer':
-      candidates = cautious
-        ? [
-          { kind: 'explore', target: 'plaza', text: 'Return to the plaza and regroup' },
-          { kind: 'gather', target: 'ore-west-1', text: 'Gather ore at the west rocks' },
-        ]
-        : clearedF1
-          ? [
-            { kind: 'cave_depth', target: '2', goal: 2, text: 'Reach cave floor 2' },
-            { kind: 'explore', target: 'plaza', text: 'Return to the plaza and report' },
-            { kind: 'gather', target: 'ore-west-1', text: 'Gather ore at the west rocks' },
-          ]
-          : [
-            { kind: 'explore', target: 'cave-mouth', text: 'Find the cave mouth' },
-            { kind: 'cave_clear', target: '1', text: 'Clear cave floor 1' },
-            { kind: 'explore', target: 'plaza', text: 'Return to the plaza and report' },
-          ];
-      break;
-    case 'hunter':
-      candidates = cautious
-        ? [
-          { kind: 'explore', target: 'plaza', text: 'Regroup at the plaza' },
-          { kind: 'gather', target: 'ore-west-1', text: 'Gather ore and regroup' },
-        ]
-        : [
-          { kind: 'defeat_monster', target: 'crawler', text: 'Defeat a cave crawler' },
-          { kind: 'explore', target: 'cave-mouth', text: 'Find the cave mouth' },
-        ];
-      break;
-    case 'miner':
-    case 'merchant':
-      candidates = [
-        { kind: 'gather', target: descriptor.preferredNode, text: 'Gather ore at the west rocks' },
-        { kind: 'explore', target: 'plaza', text: 'Return to the plaza' },
-      ];
-      break;
-    case 'researcher':
-      candidates = [
-        { kind: 'explore', target: 'cave-mouth', text: 'Survey the cave mouth' },
-        { kind: 'gather', target: 'ore-west-1', text: 'Collect a field sample' },
-        { kind: 'explore', target: 'plaza', text: 'Review findings at the plaza' },
-      ];
-      break;
-    case 'competitive_fighter':
-      candidates = cautious
-        ? [{ kind: 'explore', target: 'plaza', text: 'Recover and study the last defeat' }, { kind: 'gather', target: 'ore-west-1', text: 'Resupply at the west rocks' }]
-        : [{ kind: 'cave_clear', target: '1', text: 'Clear cave floor 1' }, { kind: 'defeat_monster', target: 'crawler', text: 'Defeat a cave crawler' }];
-      break;
-    case 'guide':
-      candidates = [
-        { kind: 'explore', target: 'plaza', text: 'Check the plaza' },
-        { kind: 'explore', target: 'cave-mouth', text: 'Check the cave mouth route' },
-      ];
-      break;
-    case 'strategist':
-      candidates = [
-        { kind: 'gather', target: 'ore-west-1', text: 'Gather ore at the west rocks' },
-        { kind: 'explore', target: 'cave-mouth', text: 'Scout the cave mouth' },
-        { kind: 'explore', target: 'plaza', text: 'Return to the plaza' },
-      ];
-      break;
-    default:
-      candidates = [];
-  }
-  const known = new Set([
-    ...(objectivesView?.active || []),
-    ...(objectivesView?.history || []),
-  ].map(objectiveKey));
-  const completedDiscovery = objective => {
-    if (objective.kind === 'explore') {
-      const id = `location:${String(objective.target).replace(/^location:/, '')}`;
-      return hasDiscovery(memoryView, id) || (String(objective.target) === 'cave-mouth' && hasDiscovery(memoryView, 'cave:entrance'));
-    }
-    if (objective.kind === 'cave_clear') return hasDiscovery(memoryView, `cave:cleared:${objective.target}`);
-    if (objective.kind === 'defeat_monster') return hasDiscovery(memoryView, `monster:${objective.target}`);
-    if (objective.kind === 'gather') return hasDiscovery(memoryView, `resource:${objective.target}`);
-    return false;
-  };
-  return candidates
-    .map(candidate => ({ ...candidate, goal: candidate.goal ?? (candidate.kind === 'cave_depth' ? 2 : 1) }))
-    .filter(candidate => !known.has(objectiveKey(candidate)) && !completedDiscovery(candidate));
-}
-
-/** Strict validation of optional model-proposed objectives. */
-export function validateObjectivePlan(value) {
-  if (!value || !Array.isArray(value.objectives) || value.objectives.length > 3) return null;
-  const cleaned = [];
-  for (const raw of value.objectives) {
-    if (!raw || typeof raw !== 'object') return null;
-    const kind = String(raw.kind || '');
-    if (!ALLOWED_KINDS.has(kind)) return null;
-    const target = raw.target === undefined || raw.target === null || raw.target === '' ? null : String(raw.target);
-    if (target !== null && !ALLOWED_TARGETS.has(target)) return null;
-    const goal = raw.goal === undefined ? (kind === 'cave_depth' ? 2 : 1) : Number(raw.goal);
-    if (!Number.isInteger(goal) || goal < 1 || goal > 10) return null;
-    const text = clean(raw.text, 160) || `Objective: ${kind}${target ? ` ${target}` : ''}`;
-    if (kind === 'gather' && !target) return null;
-    if (kind === 'explore' && !target) return null;
-    if (kind === 'defeat_monster' && !target) return null;
-    cleaned.push({ kind, target, goal, text });
-  }
-  const keys = new Set(cleaned.map(objectiveKey));
-  return keys.size === cleaned.length ? cleaned : null;
-}
-
-function extractJson(text) {
-  if (typeof text !== 'string') return null;
-  try { return JSON.parse(text); } catch { /* look for an object */ }
-  const start = text.indexOf('{'), end = text.lastIndexOf('}');
-  if (start < 0 || end <= start) return null;
-  try { return JSON.parse(text.slice(start, end + 1)); } catch { return null; }
-}
-
-/**
- * Consult the provider once for a bounded objective plan. Any outage, timeout,
- * invalid JSON or disallowed objective falls back to the deterministic plan.
- */
-export async function planObjectivesWithProvider({ provider, role, identity = null, memoryView = null, objectivesView = null, usage = emptyUsage() } = {}) {
-  const deterministic = deterministicPlan({ role, memoryView, objectivesView });
-  if (!provider || typeof provider.complete !== 'function') return { plan: deterministic, source: 'deterministic', model_output: null, usage };
-  const fallback = (reason, invalid = false) => {
-    if (invalid) usage.invalid_outputs += 1;
-    usage.fallbacks += 1;
-    return { plan: deterministic, source: `fallback-${reason}`, model_output: null, usage };
-  };
-  usage.provider_calls += 1;
-  try {
-    const memoryLines = [
-      ...(memoryView?.memories || []).slice(0, 5).map(memory => `- [${memory.kind}/${memory.importance}] ${memory.text}`),
-      ...(memoryView?.failures || []).slice(0, 2).map(failure => `- failure ${failure.kind}: ${failure.detail || ''}`),
-      ...(memoryView?.discoveries || []).slice(0, 5).map(discovery => `- discovered ${discovery.name}`),
-    ].join('\n');
-    const result = await provider.complete({
-      purpose: 'objective_planning',
-      system: [
-        `You plan at most 3 objectives for ${identity?.label || 'an external agent'} in Last Seat.`,
-        `Role: ${role}. Choose only from allowed kinds: ${[...ALLOWED_KINDS].join(', ')}.`,
-        `Allowed targets: ${[...ALLOWED_TARGETS].join(', ')} or null.`,
-        'Return only compact JSON: {"objectives":[{"kind":"...","target":"...","goal":1,"text":"..."}]}.',
-        'Use only observed memory; do not invent locations, items or outcomes. Do not repeat completed objectives.',
-      ].join('\n'),
-      user: `ROLE: ${role}\nMEMORY:\n${memoryLines || '(none)'}\nACTIVE_OBJECTIVES: ${JSON.stringify(objectivesView?.active || [])}\nDETERMINISTIC_SUGGESTION: ${JSON.stringify(deterministic)}`,
-      maxTokens: 220,
-    });
-    const tokens = result?.usage || {};
-    usage.prompt_tokens += Number(tokens.prompt_tokens) || 0;
-    usage.completion_tokens += Number(tokens.completion_tokens) || 0;
-    usage.total_tokens += Number(tokens.total_tokens) || 0;
-    const parsed = extractJson(result?.text);
-    const validated = validateObjectivePlan(parsed);
-    if (!validated) return fallback('invalid-model-output', true);
-    const known = new Set([...(objectivesView?.active || []), ...(objectivesView?.history || [])].map(objectiveKey));
-    const novel = validated.filter(objective => !known.has(objectiveKey(objective)));
-    return { plan: novel, source: 'model', model_output: parsed, usage };
-  } catch (error) {
-    return fallback('provider-outage');
-  }
-}
-
-export function deriveBehavior({ role = 'explorer', memoryView = null, objectivesView = null } = {}) {
-  const descriptor = EXPEDITION_ROLES[role];
-  const cautious = cautiousFromMemory(memoryView);
-  const depthObjective = (objectivesView?.active || [])
-    .filter(objective => objective.kind === 'cave_depth')
-    .map(objective => Number(objective.progress?.goal) || 2)[0];
-  const base = descriptor.aggressive ? { retreatHp: 22, defendHp: 34, potionHp: 30 } : { retreatHp: 34, defendHp: 48, potionHp: 40 };
-  return {
-    role,
-    cautious,
-    retreatHp: Math.min(70, base.retreatHp + (cautious ? 16 : 0)),
-    defendHp: Math.min(85, base.defendHp + (cautious ? 12 : 0)),
-    potionHp: Math.min(70, base.potionHp + (cautious ? 10 : 0)),
-    deep: !cautious && (role === 'explorer' || role === 'competitive_fighter' || Boolean(depthObjective)),
-    targetDepth: cautious ? 1 : Math.max(1, depthObjective || 1),
-    cautiousNote: cautious ? 'Earlier defeat or danger memory raises defensive thresholds and keeps the run shallow.' : 'Standard defensive thresholds.',
-  };
-}
+export {
+  EXPEDITION_ROLE_IDS, EXPEDITION_ROLES, deriveBehavior, deterministicPlan, validateObjectivePlan,
+  planObjectivesWithProvider, InferenceConcurrencyGate, StrategicReasoner,
+  buildStrategicSnapshot, detectStrategicTriggers, inferenceBudgetFromEnv,
+};
 
 export class ExpeditionRuntime {
-  constructor({ mcp, provider = null, memory = null, mode = 'memory', now = () => Date.now(), sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), logger = null, idPrefix = null, maxActions = 120 } = {}) {
+  constructor({
+    mcp, provider = null, memory = null, mode = 'memory', now = () => Date.now(),
+    sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), logger = null,
+    idPrefix = null, maxActions = 120, inferenceBudget = null, concurrencyGate = null,
+    batch = false,
+  } = {}) {
     if (!mcp || typeof mcp.tool !== 'function') throw new Error('ExpeditionRuntime requires an MCP tool client');
     this.mcp = mcp;
     this.provider = provider;
@@ -255,26 +51,48 @@ export class ExpeditionRuntime {
     this.usage = emptyUsage();
     this.actions = [];
     this.seq = 0;
+    this.batch = Boolean(batch);
+    this.metrics = { tool_calls: 0, retries: 0, batch_requests: 0, batch_fallbacks: 0, compact_observations: 0, triggers_fired: 0 };
+    this.inferenceBudget = inferenceBudget || inferenceBudgetFromEnv(process.env);
+    this.gate = concurrencyGate || new InferenceConcurrencyGate({
+      maxConcurrent: this.inferenceBudget.globalConcurrency,
+      maxQueue: this.inferenceBudget.maxQueue,
+      queueTimeoutMs: this.inferenceBudget.queueTimeoutMs,
+      now,
+    });
+    this.reasoner = new StrategicReasoner({
+      provider, budget: this.inferenceBudget, gate: this.gate, usage: this.usage, now, logger,
+    });
+    this.lastSnapshot = null;
   }
 
   #id(label) { return `${this.idPrefix}-${label}-${++this.seq}`.slice(0, 96); }
 
   async tool(name, args = {}) {
     this.actions.push(name);
-    // Routine pacing: wait out authoritative stamina or cooldown windows and
-    // retry the same idempotent request instead of failing the expedition.
+    this.metrics.tool_calls += 1;
+    // Reflex pacing: wait out authoritative stamina, cooldown or transient
+    // rate windows and retry the same idempotent request. Queue saturation
+    // fails fast after the bounded retry budget instead of looping forever.
     for (let attempt = 0; attempt < 4; attempt++) {
       try {
         return await this.mcp.tool(name, args);
       } catch (error) {
         const message = String(error?.message || '');
         if (attempt < 3 && /Not enough stamina/.test(message)) {
+          this.metrics.retries += 1;
           await this.sleep(1_200);
           continue;
         }
         const cooldown = message.match(/Wait (\d+)ms before/);
         if (attempt < 3 && cooldown) {
+          this.metrics.retries += 1;
           await this.sleep(Math.min(2_500, Number(cooldown[1]) + 120));
+          continue;
+        }
+        if (attempt < 3 && /temporarily limited|rate limit|too many requests/i.test(message)) {
+          this.metrics.retries += 1;
+          await this.sleep(500 * (attempt + 1));
           continue;
         }
         throw error;
@@ -285,23 +103,27 @@ export class ExpeditionRuntime {
 
   log(message) { if (this.logger) this.logger(message); }
 
-  async observe() { return this.tool('external_agent_observe_world'); }
+  /** Full perception by default; compact polling view when requested. */
+  async observe(compact = false) {
+    if (compact) this.metrics.compact_observations += 1;
+    return this.tool('external_agent_observe_world', compact ? { detail: 'compact' } : {});
+  }
 
   async inspectObjectives() { return this.tool('external_agent_inspect_objectives'); }
 
   async readMemory(limit = 15) { return this.tool('external_agent_memory', { limit }); }
 
-  async waitForLocation(destination, { timeoutMs = 40_000, pollMs = 260 } = {}) {
+  async waitForLocation(destination, { timeoutMs = 40_000, basePollMs = 220, maxPollMs = 800 } = {}) {
     const started = this.now();
     let observation = null;
-    while (this.now() - started < timeoutMs) {
-      observation = await this.observe();
+    for (let attempt = 0; this.now() - started < timeoutMs; attempt++) {
+      observation = await this.observe(true);
       const presence = observation?.you?.presence;
       if (presence && presence.location === destination && (presence.destination === null || presence.destination === undefined)) {
         return { arrived: true, observation };
       }
       if (!presence) throw new Error('Presence expired before arrival');
-      await this.sleep(pollMs);
+      await this.sleep(adaptivePollDelay(attempt, basePollMs, maxPollMs));
     }
     return { arrived: false, observation };
   }
@@ -309,7 +131,7 @@ export class ExpeditionRuntime {
   async moveTo(destination, options = {}) {
     const moved = await this.tool('external_agent_world_move', { destination });
     if (moved?.arrived) {
-      const observation = await this.observe();
+      const observation = await this.observe(true);
       return { arrived: true, observation, moved: true };
     }
     const waited = await this.waitForLocation(destination, options);
@@ -349,9 +171,21 @@ export class ExpeditionRuntime {
     }
   }
 
+  /** Safe action batching; falls back to sequential calls when unavailable. */
+  async batchActions(actions) {
+    if (!this.batch || !actions.length) return null;
+    try {
+      const result = await this.tool('external_agent_actions_batch', { actions });
+      if (result?.batch) { this.metrics.batch_requests += 1; return result; }
+    } catch {
+      this.metrics.batch_fallbacks += 1;
+    }
+    return null;
+  }
+
   /**
-   * Run the authoritative cave loop with deterministic decisions.
-   * Returns a bounded summary; it never calls an inference provider.
+   * Authoritative cave loop driven by reflex directives. No inference call is
+   * ever made inside this loop.
    */
   async runCave({ behavior, role, clearFloor = true, loot = true, stopAfterKills = null, label = 'cave' } = {}) {
     const summary = {
@@ -365,14 +199,14 @@ export class ExpeditionRuntime {
     }
     let entered;
     try {
-      entered = await this.tool('external_agent_enter_cave', { request_id: this.#id('enter') });
+      entered = await this.tool('external_agent_enter_cave', { request_id: this.#id('enter'), detail: 'compact' });
     } catch (error) {
       if (String(error?.message || '').includes('Leave the current cave run first') || String(error?.message || '').includes('already')) {
         const observed = await this.observe();
         if (!observed?.you?.in_cave) throw error;
         const runId = observed.you.cave_run?.run_id;
-        await this.tool('external_agent_leave_cave', { request_id: this.#id('leave') });
-        entered = await this.tool('external_agent_enter_cave', { request_id: this.#id('enter') });
+        await this.tool('external_agent_leave_cave', { run_id: runId, request_id: this.#id('leave') });
+        entered = await this.tool('external_agent_enter_cave', { request_id: this.#id('enter'), detail: 'compact' });
       } else throw error;
     }
     summary.entered = true;
@@ -384,147 +218,124 @@ export class ExpeditionRuntime {
     let demoDone = false;
     let lastAction = 'enter';
     const maxSteps = Math.min(80, this.maxActions);
+    const goalDepth = Math.max(1, behavior?.targetDepth || 1);
+
     for (let step = 0; step < maxSteps; step++) {
-      if (state.status === 'dead' || state.player_defeated) { summary.died = true; break; }
-      const level = state.level;
-      const cleared = Boolean(state.cleared);
-      const living = (state.monsters || []).filter(monster => monster.alive);
-      const chestsLeft = (state.chests || []).some(chest => !chest.opened);
-      const hp = state.player?.hp ?? 0;
-      const potions = state.potion?.available ?? 0;
-      const weapon = state.weapon || { range: 62 };
-      const goalDepth = Math.max(1, behavior?.targetDepth || 1);
-
-      if (cleared && level > summary.deepest_level) summary.deepest_level = level;
-
-      // Loot any chest on the current floor before continuing deeper.
-      if (chestsLeft && (level >= 2 || level > goalDepth)) {
+      const directive = decideCaveStep({ state, behavior, goalDepth, loot, stopAfterKills, clearedFloors: summary.cleared_floors });
+      if (directive.type === 'dead') { summary.died = true; break; }
+      if (directive.type === 'cease') break;
+      if (directive.type === 'floor_cleared') { markCleared(directive.level); break; }
+      if (directive.type === 'descend') {
         await this.sleep(140);
-        state = await this.tool('external_agent_cave_move', { run_id: runId, target: 'chest', request_id: this.#id('move') });
+        state = await this.tool('external_agent_cave_move', { run_id: runId, target: 'descent', request_id: this.#id('move'), detail: 'compact' });
+        for (let attempt = 0; !state.travel?.arrived && attempt < 8 && state.status !== 'dead'; attempt++) {
+          await this.sleep(300);
+          state = await this.tool('external_agent_cave_move', { run_id: runId, target: 'descent', request_id: this.#id('move'), detail: 'compact' });
+        }
+        if (state.travel?.distance_to_target !== undefined && state.travel.distance_to_target > 82) break;
+        await this.sleep(900);
+        state = await this.tool('external_agent_advance_cave', { run_id: runId, request_id: this.#id('advance'), detail: 'compact' });
+        summary.deepest_level = Math.max(summary.deepest_level, state.level);
+        markCleared(directive.level);
+        continue;
+      }
+      if (directive.type === 'loot_chest') {
+        await this.sleep(140);
+        state = await this.tool('external_agent_cave_move', { run_id: runId, target: 'chest', request_id: this.#id('move'), detail: 'compact' });
         if (state.status === 'dead' || state.player_defeated) { summary.died = true; break; }
         if (state.travel?.arrived) {
           await this.sleep(150);
-          const lootResult = await this.tool('external_agent_collect_loot', { run_id: runId, request_id: this.#id('loot') });
+          const lootResult = await this.tool('external_agent_collect_loot', { run_id: runId, request_id: this.#id('loot'), detail: 'compact' });
           const weaponFound = lootResult.found_weapon || null;
           if (weaponFound) summary.loot.push(weaponFound.id);
           state = lootResult;
           lastAction = 'loot';
         }
-        if (state.level > goalDepth && !(state.chests || []).some(chest => !chest.opened)) break;
+        if (directive.finishIfBeyondGoal && !(state.chests || []).some(chest => !chest.opened)) break;
         continue;
       }
-
-      if (cleared || living.length === 0) {
-        if (level < goalDepth && state.can_descend) {
-          await this.sleep(140);
-          state = await this.tool('external_agent_cave_move', { run_id: runId, target: 'descent', request_id: this.#id('move') });
-          for (let attempt = 0; !state.travel?.arrived && attempt < 8 && state.status !== 'dead'; attempt++) {
-            await this.sleep(300);
-            state = await this.tool('external_agent_cave_move', { run_id: runId, target: 'descent', request_id: this.#id('move') });
-          }
-          if (state.travel?.distance_to_target !== undefined && state.travel.distance_to_target > 82) break;
-          await this.sleep(900);
-          state = await this.tool('external_agent_advance_cave', { run_id: runId, request_id: this.#id('advance') });
-          summary.deepest_level = Math.max(summary.deepest_level, state.level);
-          markCleared(level);
-          continue;
-        }
-        if (loot && level === 1 && state.can_descend && behavior?.deep) {
-          // Briefly descend to the next floor to collect its weapon chest.
-          await this.sleep(140);
-          state = await this.tool('external_agent_cave_move', { run_id: runId, target: 'descent', request_id: this.#id('move') });
-          for (let attempt = 0; !state.travel?.arrived && attempt < 8 && state.status !== 'dead'; attempt++) {
-            await this.sleep(300);
-            state = await this.tool('external_agent_cave_move', { run_id: runId, target: 'descent', request_id: this.#id('move') });
-          }
-          if (state.travel?.distance_to_target !== undefined && state.travel.distance_to_target > 82) break;
-          await this.sleep(900);
-          state = await this.tool('external_agent_advance_cave', { run_id: runId, request_id: this.#id('advance') });
-          summary.deepest_level = Math.max(summary.deepest_level, state.level);
-          markCleared(level);
-          continue;
-        }
-        if (chestsLeft) {
-          await this.sleep(140);
-          state = await this.tool('external_agent_cave_move', { run_id: runId, target: 'chest', request_id: this.#id('move') });
-          continue;
-        }
-        if (state.cleared && !summary.cleared_floors.includes(state.level)) markCleared(state.level);
-        break;
+      if (directive.type === 'move_chest') {
+        await this.sleep(140);
+        state = await this.tool('external_agent_cave_move', { run_id: runId, target: 'chest', request_id: this.#id('move'), detail: 'compact' });
+        continue;
       }
-
-      // Hunter objective: stop after the requested kills.
-      if (stopAfterKills !== null && state.kills >= stopAfterKills) break;
-
-      // Defensive policy: potion, then retreat, then guard.
-      if (hp <= (behavior?.potionHp ?? 40) && potions > 0) {
+      if (directive.type === 'use_potion') {
         try {
-          state = await this.tool('external_agent_use_potion', { run_id: runId, request_id: this.#id('potion') });
+          state = await this.tool('external_agent_use_potion', { run_id: runId, request_id: this.#id('potion'), detail: 'compact' });
           summary.potions_used += 1;
           lastAction = 'potion';
           await this.sleep(120);
-          continue;
-        } catch { /* fall through to guard/retreat */ }
-      }
-      if (hp <= (behavior?.retreatHp ?? 34)) {
-        await this.sleep(480);
-        try {
-          state = await this.tool('external_agent_retreat', { run_id: runId, request_id: this.#id('retreat') });
-          if (state.retreated) summary.retreats += 1;
-          lastAction = 'retreat';
-        } catch { /* walls may block retreat; guard instead */ }
-        await this.sleep(150);
-        state = await this.tool('external_agent_cave_move', { run_id: runId, target: 'nearest_monster', request_id: this.#id('move') });
+        } catch { /* fall through to guard/retreat on the next reflex step */ }
         continue;
       }
-      if (hp <= (behavior?.defendHp ?? 48)) {
+      if (directive.type === 'retreat') {
+        await this.sleep(480);
+        try {
+          state = await this.tool('external_agent_retreat', { run_id: runId, request_id: this.#id('retreat'), detail: 'compact' });
+          if (state.retreated) summary.retreats += 1;
+        } catch { /* walls may block retreat; reposition instead */ }
+        lastAction = 'retreat';
+        await this.sleep(150);
+        state = await this.tool('external_agent_cave_move', { run_id: runId, target: 'nearest_monster', request_id: this.#id('move'), detail: 'compact' });
+        continue;
+      }
+      if (directive.type === 'defend') {
         await this.sleep(520);
-        state = await this.tool('external_agent_defend', { run_id: runId, request_id: this.#id('defend') });
+        state = await this.tool('external_agent_defend', { run_id: runId, request_id: this.#id('defend'), detail: 'compact' });
         summary.defends += 1;
         lastAction = 'defend';
         continue;
       }
-
-      const nearest = living.reduce((best, monster) => {
-        const distance = Math.hypot(monster.x - state.player.x, monster.y - state.player.y);
-        return !best || distance < best.distance ? { monster, distance } : best;
-      }, null);
-      if (!nearest) continue;
-      if (nearest.distance > weapon.range - 4) {
+      if (directive.type === 'move_monster') {
         await this.sleep(150);
-        state = await this.tool('external_agent_cave_move', { run_id: runId, target: 'nearest_monster', request_id: this.#id('move') });
+        state = await this.tool('external_agent_cave_move', { run_id: runId, target: 'nearest_monster', request_id: this.#id('move'), detail: 'compact' });
         summary.fights += 1;
-        // Demonstrate guard + retreat once on the first approach.
+        // Demonstrate guard + retreat once on the first approach. When enabled
+        // and safe, both fire as one bounded batch request.
         if (!demoDone && state.travel?.in_range && state.status !== 'dead') {
           demoDone = true;
+          const hp = state.player?.hp ?? 0;
+          if (this.batch && hp > (behavior?.defendHp ?? 48) && summary.defends === 0 && summary.retreats === 0) {
+            const batched = await this.batchActions([
+              { action: 'defend', run_id: runId, request_id: this.#id('defend'), detail: 'compact' },
+              { action: 'retreat', run_id: runId, request_id: this.#id('retreat'), detail: 'compact' },
+            ]);
+            if (batched) {
+              for (const entry of batched.results || []) {
+                if (!entry.ok) continue;
+                if (entry.action === 'defend') summary.defends += 1;
+                if (entry.action === 'retreat') summary.retreats += 1;
+              }
+              if (batched.state) state = batched.state;
+              lastAction = 'retreat';
+              continue;
+            }
+          }
           await this.sleep(520);
-          state = await this.tool('external_agent_defend', { run_id: runId, request_id: this.#id('defend') });
+          state = await this.tool('external_agent_defend', { run_id: runId, request_id: this.#id('defend'), detail: 'compact' });
           summary.defends += 1;
           await this.sleep(480);
-          state = await this.tool('external_agent_retreat', { run_id: runId, request_id: this.#id('retreat') });
+          state = await this.tool('external_agent_retreat', { run_id: runId, request_id: this.#id('retreat'), detail: 'compact' });
           if (state.retreated) summary.retreats += 1;
           lastAction = 'retreat';
         }
         continue;
       }
-      await this.sleep(380);
-      const beforeKills = state.kills;
-      state = await this.tool('external_agent_attack', { run_id: runId, request_id: this.#id('attack') });
-      summary.attacks += 1;
-      lastAction = 'attack';
-      if (state.status === 'dead' || state.player_defeated) { summary.died = true; break; }
-      if (state.kills > beforeKills) {
-        summary.kills = state.kills;
-        summary.fights += 1;
-        if (stopAfterKills !== null && state.kills >= stopAfterKills) break;
-      }
-      if (state.cleared && state.level >= goalDepth) {
-        // Finish looting before exiting.
-        if (!(state.chests || []).some(chest => !chest.opened)) {
-          markCleared(state.level);
-          if (!loot || !(state.can_descend && behavior?.deep)) break;
+      if (directive.type === 'attack') {
+        await this.sleep(380);
+        const beforeKills = state.kills;
+        state = await this.tool('external_agent_attack', { run_id: runId, request_id: this.#id('attack'), detail: 'compact' });
+        summary.attacks += 1;
+        lastAction = 'attack';
+        if (state.status === 'dead' || state.player_defeated) { summary.died = true; break; }
+        if (state.kills > beforeKills) {
+          summary.kills = state.kills;
+          summary.fights += 1;
         }
+        continue;
       }
+      // Unknown directive: stop safely.
+      break;
     }
     // Leave (also recovers a defeated run to the cave mouth).
     const left = await this.tool('external_agent_leave_cave', { request_id: this.#id('leave') });
@@ -539,7 +350,7 @@ export class ExpeditionRuntime {
   async executeObjective(objective, { behavior, role } = {}) {
     const result = { objective_id: objective.id, kind: objective.kind, target: objective.target ?? null, completed_action: null };
     if (objective.kind === 'explore') {
-      let locationId = String(objective.target || 'plaza').replace(/^location:/, '');
+      const locationId = String(objective.target || 'plaza').replace(/^location:/, '');
       if (locationId.startsWith('resource-')) {
         const moved = await this.moveTo(locationId);
         result.completed_action = moved.arrived ? 'arrived' : 'not_arrived';
@@ -577,48 +388,62 @@ export class ExpeditionRuntime {
     return result;
   }
 
-  async run({ role = 'explorer', resume = false, useModel = false, topUpObjectives = true } = {}) {
+  async #applyObjectives(plan, objectivesView, capacityBase = 0) {
+    const added = [];
+    const activeCount = () => (objectivesView.active || []).length;
+    for (const objective of plan || []) {
+      if (capacityBase + added.length >= 3) break;
+      if (activeCount() >= 3) break;
+      try {
+        const set = await this.setObjective(objective);
+        added.push(objective);
+        objectivesView.active = set.active || objectivesView.active;
+      } catch { /* objective limit or completion race */ }
+    }
+    return added;
+  }
+
+  async run({ role = 'explorer', resume = false, useModel = false, topUpObjectives = true, preferredNode = null } = {}) {
     const descriptor = EXPEDITION_ROLES[role];
     if (!descriptor) throw new Error(`Unknown expedition role: ${role} (expected ${EXPEDITION_ROLE_IDS.join(', ')})`);
     this.actions = [];
+    const initialToolStart = this.metrics.tool_calls;
     const identity = await this.tool('external_agent_identity');
     const spawned = await this.tool('external_agent_world_spawn', { activity: descriptor.activity });
-    let observation = await this.observe();
-    const memoryView = await this.readMemory(15);
+    const initialObservation = await this.observe();
+    const initialMemory = await this.readMemory(15);
     const objectivesView = await this.inspectObjectives();
     const initialActive = objectivesView.active || [];
-    const behavior = deriveBehavior({ role, memoryView, objectivesView });
+    const initialHistoryCount = objectivesView.history?.length || 0;
+    const initialDiscoveryCount = initialMemory.discoveries?.length || 0;
+    const initialFailureCount = initialMemory.failures?.length || 0;
+    const initialDeathCount = initialMemory.deaths?.count || 0;
+    const behavior = deriveBehavior({ role, memoryView: initialMemory, objectivesView });
+    const initialSnapshot = buildStrategicSnapshot({ observation: initialObservation, memoryView: initialMemory, objectivesView });
+    const initialDeterministic = deterministicPlan({ role, memoryView: initialMemory, objectivesView, preferredNode });
+    const initialTriggers = detectStrategicTriggers({ previous: this.lastSnapshot, current: initialSnapshot });
     const addedObjectives = [];
     let planSource = 'existing';
+    let initialReasoning = { triggers: initialTriggers, called: false, source: null, observation_chars: 0 };
 
-    // Optional single inference call for objective planning; never per action.
-    if (useModel) {
-      const planned = await planObjectivesWithProvider({
-        provider: this.provider, role, identity, memoryView, objectivesView, usage: this.usage,
+    if (useModel && initialTriggers.length) {
+      // Event-driven reasoning: one compact planning call only when justified.
+      const planned = await this.reasoner.decide({
+        triggers: initialTriggers, role, identity, snapshot: initialSnapshot,
+        memoryView: initialMemory, objectivesView, deterministicSuggestion: initialDeterministic, preferredNode,
       });
-      this.usage = planned.usage;
+      this.usage = this.reasoner.usage;
       planSource = planned.source;
-      const activeCount = () => initialActive.length + addedObjectives.length;
-      for (const objective of planned.plan) {
-        if (activeCount() >= 3) break;
-        try {
-          const set = await this.setObjective(objective);
-          addedObjectives.push(objective);
-          objectivesView.active = set.active || objectivesView.active;
-        } catch { /* bound or validation fallback */ }
+      initialReasoning = { triggers: initialTriggers, called: planned.called, source: planned.source, observation_chars: planned.observation_chars || 0 };
+      if (initialTriggers.includes('strategic_trade_opportunity')) {
+        // Trade opportunity triggers strategic reconsideration; no automatic
+        // transfer or acceptance is ever performed by the runtime.
+        try { await this.tool('external_agent_inspect_trades'); } catch { /* optional read */ }
       }
+      addedObjectives.push(...await this.#applyObjectives(planned.plan, objectivesView, initialActive.length));
     } else if (!initialActive.length || (resume && topUpObjectives)) {
-      const planned = deterministicPlan({ role, memoryView, objectivesView });
       planSource = 'deterministic';
-      const activeCount = () => (objectivesView.active || []).length;
-      for (const objective of planned) {
-        if (activeCount() >= 3) break;
-        try {
-          const set = await this.setObjective(objective);
-          addedObjectives.push(objective);
-          objectivesView.active = set.active || objectivesView.active;
-        } catch { /* objective limit or completion race */ }
-      }
+      addedObjectives.push(...await this.#applyObjectives(initialDeterministic, objectivesView, 0));
     }
 
     const actions = [];
@@ -627,63 +452,58 @@ export class ExpeditionRuntime {
     let market = null;
     let wallet = null;
     let inspected = null;
-    let outcome = { progress: false, died: false };
+    const outcome = { progress: false, died: false };
+    const noPendingObjectives = resume && initialActive.length === 0 && addedObjectives.length === 0;
 
     const executeList = resume && initialActive.length ? initialActive : null;
-    if (executeList) {
-      // Reconnect/resume: continue the objectives that were active before connecting.
+    if (noPendingObjectives) {
+      actions.push({ type: 'no_pending_objectives' });
+    } else if (executeList) {
       for (const objective of executeList.slice(0, 3)) {
         const result = await this.executeObjective(objective, { behavior, role });
         actions.push({ type: 'resume_objective', ...result });
         if (result.cave) { cave = result.cave; if (result.cave.died) outcome.died = true; else outcome.progress = true; }
         else if (result.completed_action === 'gathered' || result.completed_action === 'inspected' || result.completed_action === 'arrived') outcome.progress = true;
       }
+    } else if (descriptor.cave && !behavior.cautious) {
+      cave = await this.runCave({
+        behavior: { ...behavior }, role,
+        clearFloor: descriptor.clearFloor, loot: descriptor.loot,
+        stopAfterKills: descriptor.stopAfterKills ?? null,
+      });
+      actions.push({ type: 'cave', ...cave });
+      if (cave.died) outcome.died = true; else if (cave.attacks > 0 || cave.loot.length) outcome.progress = true;
+      if (cave.died) {
+        await this.remember(`Cave attempt as ${role} ended in defeat. Retreat earlier and keep potions ready.`, { kind: 'danger', importance: 5 });
+      } else if (role === 'explorer' || descriptor.clearFloor) {
+        gather = await this.gatherNode(preferredNode || descriptor.preferredNode);
+        actions.push({ type: 'gather', ...gather });
+        if (gather.ok) outcome.progress = true;
+      }
     } else {
-      // Role routine. Danger memory makes a cautious agent avoid repeating the
-      // cave immediately, changing observable behavior for the same role.
-      if (descriptor.cave && !behavior.cautious) {
-        const caveBehavior = { ...behavior };
-        cave = await this.runCave({
-          behavior: caveBehavior, role,
-          clearFloor: descriptor.clearFloor,
-          loot: descriptor.loot,
-          stopAfterKills: descriptor.stopAfterKills ?? null,
-        });
-        actions.push({ type: 'cave', ...cave });
-        if (cave.died) outcome.died = true; else if (cave.attacks > 0 || cave.loot.length) outcome.progress = true;
-        if (cave.died) {
-          await this.remember(`Cave attempt as ${role} ended in defeat. Retreat earlier and keep potions ready.`, { kind: 'danger', importance: 5 });
-        } else if (role === 'explorer' || descriptor.clearFloor) {
-          gather = await this.gatherNode(descriptor.preferredNode);
-          actions.push({ type: 'gather', ...gather });
-          if (gather.ok) outcome.progress = true;
+      const exploreTarget = descriptor.explore || (behavior.cautious && descriptor.cave ? 'plaza' : null);
+      if (exploreTarget) {
+        const moved = await this.moveTo(exploreTarget);
+        if (moved.arrived) {
+          inspected = await this.inspectLocation(exploreTarget);
+          outcome.progress = true;
+          actions.push({ type: 'explore', location: exploreTarget, inspected: true });
         }
-      } else {
-        const exploreTarget = descriptor.explore || (behavior.cautious && descriptor.cave ? 'plaza' : null);
-        if (exploreTarget) {
-          const moved = await this.moveTo(exploreTarget);
-          if (moved.arrived) {
-            inspected = await this.inspectLocation(exploreTarget);
-            outcome.progress = true;
-            actions.push({ type: 'explore', location: exploreTarget, inspected: true });
-          }
-        }
-        if (descriptor.market) {
-          market = await this.tool('external_agent_inspect_market');
-          actions.push({ type: 'market', available: market?.available !== false, markets: market?.markets?.length ?? 0 });
-        }
-        if (descriptor.gather || (behavior.cautious && descriptor.cave)) {
-          gather = await this.gatherNode(descriptor.preferredNode);
-          actions.push({ type: 'gather', ...gather });
-          if (gather.ok) outcome.progress = true;
-        }
-        if (behavior.cautious && descriptor.cave) {
-          await this.remember(`Stayed cautious after an earlier cave defeat: scouted the plaza and gathered instead of re-entering the cave.`, { kind: 'lesson', importance: 4 });
-        }
+      }
+      if (descriptor.market) {
+        market = await this.tool('external_agent_inspect_market');
+        actions.push({ type: 'market', available: market?.available !== false, markets: market?.markets?.length ?? 0 });
+      }
+      if (descriptor.gather || (behavior.cautious && descriptor.cave)) {
+        gather = await this.gatherNode(preferredNode || descriptor.preferredNode);
+        actions.push({ type: 'gather', ...gather });
+        if (gather.ok) outcome.progress = true;
+      }
+      if (behavior.cautious && descriptor.cave) {
+        await this.remember('Stayed cautious after an earlier cave defeat: scouted the plaza and gathered instead of re-entering the cave.', { kind: 'lesson', importance: 4 });
       }
     }
 
-    // Persist a bounded lesson and return to the plaza when a cave run was involved.
     let lesson = null;
     if (cave) {
       lesson = cave.died
@@ -703,26 +523,50 @@ export class ExpeditionRuntime {
       actions.push({ type: 'return', arrived: returned.arrived });
     }
 
-    if (this.memory && typeof this.memory.record === 'function') {
+    if (!noPendingObjectives && this.memory && typeof this.memory.record === 'function') {
       try {
         await this.memory.record({
-          game: `expedition:${role}`,
-          opponent: null,
+          game: `expedition:${role}`, opponent: null,
           action: cave ? 'cave-run' : gather?.ok ? 'gather' : 'survey',
           outcome: outcome.died ? 'loss' : outcome.progress ? 'win' : 'draw',
-          turns: this.actions.length,
-          competitionId: cave?.run_id || null,
-          reflection: lesson,
+          turns: this.actions.length, competitionId: cave?.run_id || null, reflection: lesson,
         });
       } catch { /* local memory is optional */ }
     }
 
-    observation = await this.observe();
+    const observation = await this.observe();
     const finalMemory = await this.readMemory(10);
     const finalObjectives = await this.inspectObjectives();
+    const finalSnapshot = buildStrategicSnapshot({ observation, memoryView: finalMemory, objectivesView: finalObjectives });
+    const events = [];
+    if ((finalObjectives.history?.length || 0) > initialHistoryCount) events.push('objective_completed');
+    if ((finalMemory.discoveries?.length || 0) > initialDiscoveryCount) events.push('important_discovery');
+    if ((finalMemory.failures?.length || 0) > initialFailureCount || (finalMemory.deaths?.count || 0) > initialDeathCount) events.push('repeated_failure');
+    if (cave?.died) events.push('significant_risk_change');
+    const postTriggers = detectStrategicTriggers({ previous: initialSnapshot, current: finalSnapshot, events });
+    let replan = null;
+    if (useModel && postTriggers.length && (finalObjectives.active?.length || 0) < 3) {
+      const deterministicNext = deterministicPlan({ role, memoryView: finalMemory, objectivesView: finalObjectives, preferredNode });
+      const next = await this.reasoner.decide({
+        triggers: postTriggers, role, identity, snapshot: finalSnapshot,
+        memoryView: finalMemory, objectivesView: finalObjectives, deterministicSuggestion: deterministicNext, preferredNode,
+      });
+      this.usage = this.reasoner.usage;
+      const addedNext = await this.#applyObjectives(next.plan, finalObjectives, finalObjectives.active?.length || 0);
+      if (addedNext.length) {
+        const refreshed = await this.inspectObjectives();
+        finalObjectives.active = refreshed.active || finalObjectives.active;
+        finalObjectives.history = refreshed.history || finalObjectives.history;
+      }
+      replan = { triggers: postTriggers, called: next.called, source: next.source, added: addedNext.map(objective => ({ kind: objective.kind, target: objective.target ?? null, text: objective.text })) };
+    } else if (postTriggers.length) {
+      replan = { triggers: postTriggers, called: false, source: this.reasoner.enabled ? 'no-trigger' : 'deterministic', added: [] };
+    }
+    if (initialTriggers.length || postTriggers.length) this.metrics.triggers_fired = Number(this.metrics.triggers_fired) + 1;
+    this.lastSnapshot = finalSnapshot;
     wallet = await this.tool('external_agent_inspect_wallet');
     const inventory = await this.tool('external_agent_inspect_inventory');
-    const lessonRecorded = this.actions.length;
+    const reasonerSnapshot = this.reasoner.snapshot();
 
     return {
       ok: true,
@@ -730,13 +574,15 @@ export class ExpeditionRuntime {
       role,
       mode: this.mode,
       resumed: Boolean(resume && initialActive.length),
+      no_pending_objectives: noPendingObjectives,
       spawned_at: spawned?.location?.id || spawned?.actor?.location || null,
       behavior,
       plan_source: planSource,
       added_objectives: addedObjectives.map(objective => ({ kind: objective.kind, target: objective.target ?? null, text: objective.text })),
       initial_objective_ids: initialActive.map(objective => objective.id),
       actions_executed: actions,
-      cave, gather: gather ? { ok: gather.ok, error: gather.error || null, node_id: gather.node_id || gather.result?.node?.id || null } : null,
+      cave,
+      gather: gather ? { ok: gather.ok, error: gather.error || null, node_id: gather.node_id || gather.result?.node?.id || null } : null,
       inspected: inspected ? { location_id: inspected.id, kind: inspected.kind } : null,
       market: market ? { available: market.available !== false, markets: market.markets?.length ?? 0 } : null,
       wallet: wallet ? { mode: wallet.mode, credits: wallet.credits, real_transactions: wallet.capabilities?.real_transactions } : null,
@@ -753,12 +599,18 @@ export class ExpeditionRuntime {
         recent_history: (finalObjectives.history || []).slice(0, 4).map(objective => ({ kind: objective.kind, text: objective.text, status: objective.status })),
       },
       presence: observation?.you?.presence ? { location: observation.you.presence.location, position: observation.you.presence.position } : null,
-      inference: { ...this.usage, ...(this.provider ? publicProviderDescriptor(this.provider) : { kind: 'none', model: 'deterministic' }), planning_only: true },
+      inference: {
+        ...this.usage,
+        ...(this.provider ? publicProviderDescriptor(this.provider) : { kind: 'none', model: 'deterministic' }),
+        mocked: Boolean(this.provider?.descriptor?.kind === 'mock'),
+        planning_only: true,
+      },
+      reasoning: { initial: initialReasoning, replan, controller: reasonerSnapshot },
+      runtime_metrics: { ...this.metrics, tool_calls: this.actions.length, session_tool_calls: this.actions.length - initialToolStart, wall_ms: null },
       actions: this.actions.length,
       action_log: this.actions.slice(-30),
       lesson,
-      note: 'Movement, combat, retreat, loot and gathering are deterministic heuristics. Inference is optional and used at most once for objective planning.',
+      note: 'Reflex movement/combat/gathering is deterministic and needs no inference. Optional reasoning is event-driven, budgeted and always falls back to deterministic objectives.',
     };
   }
 }
-
