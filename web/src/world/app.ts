@@ -7,7 +7,7 @@ import { moveActor, moveToward, followCamera } from './movement.js';
 import { EXPLORATION_PROBES, EXPLORATION_SITES, MAP, LANDMARKS, PLAZA_TOUR, QUEST_GIVER, WALLS, WORLD_BOUNDS, safePosition, CAMP_SITES } from './map.js';
 import { COLOSSEUM, insideColosseum } from './colosseum.js';
 import { nearestInteraction, normalizeInput, type WorldActor, type WorldEvent, type Interactable, type WorldSpeech, type WorldParticle, type WorldResource, type Facing, type Position } from './model.js';
-import { DISCOVERY_SITES, REGIONS, discoveryGroups, loadDiscoveries, minimapMarkers, nearbyHumans, regionAt, saveDiscoveries } from './explore.js';
+import { DISCOVERY_SITES, REGIONS, discoveryGroups, loadDiscoveries, minimapMarkers, nearbyHumans, quietSigns, regionAt, saveDiscoveries } from './explore.js';
 import { CAVE_CREATURES, loadBestiary } from './bestiary.js';
 import { QUESTS, questById, questEvidence, questProgress, type QuestDefinition } from './quests.js';
 import { addMetAgent, loadDiary, mergeServerQuests, saveDiary, setQuestStatus, type DiaryState } from './diary.js';
@@ -227,11 +227,16 @@ function enterVenue(entranceId:string,entrance:Position,returnUrl:string,opts?:{
   saveReturnLocation(location);persistAt(location.position);
 }
 function updateDiscoverySummary():void {minimap.setSummary(`DIARY ${discoveries.size}/${DISCOVERY_SITES.length}`);}
-function showDiscoveryToast(label:string,secret=false):void {
+function showDiscoveryToast(label:string,secret=false,detail?:string):void {
   const title=discoveryToast.querySelector('strong');
   if(title)title.textContent=label.toUpperCase();
   const tag=discoveryToast.querySelector('span');
   if(tag)tag.textContent=secret?'SECRET FOUND':'DISCOVERED';
+  let note=discoveryToast.querySelector('small');
+  if(detail){
+    if(!note){note=document.createElement('small');discoveryToast.append(note);}
+    note.textContent=detail;
+  }else note?.remove();
   discoveryToast.dataset.reward='';
   if(discoveryToastTimer)window.clearTimeout(discoveryToastTimer);
   discoveryToast.hidden=false;
@@ -239,8 +244,8 @@ function showDiscoveryToast(label:string,secret=false):void {
   requestAnimationFrame(()=>discoveryToast.classList.add('is-visible'));
   discoveryToastTimer=window.setTimeout(()=>{
     discoveryToast.classList.remove('is-visible');
-    discoveryToastTimer=window.setTimeout(()=>{discoveryToast.hidden=true;discoveryToastTimer=0;},220);
-  },1_350);
+    discoveryToastTimer=window.setTimeout(()=>{discoveryToast.hidden=true;discoveryToast.querySelector('small')?.remove();discoveryToastTimer=0;},220);
+  },detail?2_600:1_350);
 }
 function showRewardToast(label:string,credits:number):void {
   const tag=discoveryToast.querySelector('span'),title=discoveryToast.querySelector('strong');
@@ -351,7 +356,8 @@ function recordDiscovery(id:string):void {
   discoveryMarkers=minimapMarkers(discoveries);
   updateDiscoverySummary();
   updateQuestGiverMarker();
-  showDiscoveryToast(site.label,site.hidden===true);
+  const note=site.discovery?.split(/(?<=[.!?])\s/)[0];
+  showDiscoveryToast(site.label,site.hidden===true,site.hidden?note:undefined);
   refreshTrophies(true);
   scheduleDiscoveryReport();
 }
@@ -816,9 +822,11 @@ function showDiary():void {
   const quiet=EXPLORATION_SITES.filter(site=>site.hidden);
   if(quiet.length){
     const section=document.createElement('section');section.className='diary-section';section.dataset.section='secrets';
-    const found=quiet.filter(site=>recorded.has(site.id)).length;
-    text('h3',`QUIET SIGNS · ${found} / ${quiet.length}`,section);
+    const round=quietSigns(recorded);
+    text('h3',`QUIET SIGNS · ${round.found} / ${round.total}`,section);
     text('p','Some places only reveal themselves to a visitor who stops and looks. Nothing marks them on the map.',section).className='diary-note';
+    if(round.next)text('p',`NEXT · ${round.next.hint||round.next.label}`,section).className='diary-next-sign';
+    else text('p','Every quiet sign answered. The groves keep no more riddles.',section).className='diary-next-sign is-complete';
     for(const site of quiet){
       const known=recorded.has(site.id);
       const row=text('p',known?`✓ ${site.label} · ${site.discovery}`:`? · ${site.hint||site.description}`,section);
