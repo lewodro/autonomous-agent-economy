@@ -93,6 +93,18 @@ test('SSE sends one shared snapshot and ordered movement deltas to every viewer'
   for(const viewer of [first,second])assert.match(viewer.events.at(-1),/PlayerMoved/);first.emit('close');second.emit('close');assert.equal(service.health().event_streams,0);
 });
 
+test('SSE viewers share one keepalive timer and one serialized frame per event',()=>{
+  const service=serviceAt({maxViewers:5}),viewers=Array.from({length:5},()=>new Response());
+  for(const viewer of viewers)assert.equal(service.connect('main',viewer),true);
+  assert.equal(service.heartbeats.size,1,'one keepalive timer serves every viewer');
+  service.emit('main','PlayerMoved',{player:{player_id:'visitor_x'}});
+  for(const viewer of viewers)assert.equal(viewer.events.at(-1),viewers[0].events.at(-1),'every viewer receives the same frame');
+  service.heartbeat('main');
+  for(const viewer of viewers)assert.equal(viewer.events.at(-1),': keepalive\n\n');
+  for(const viewer of viewers)viewer.emit('close');
+  assert.equal(service.heartbeats.size,0,'the keepalive timer stops with the last viewer');
+});
+
 test('presence capacity is bounded and health exposes counts without identities',()=>{
   const service=serviceAt({maxPlayers:2,maxViewers:1});service.join('main',alice);service.join('main',bob);assert.throws(()=>service.join('main','33333333-3333-4333-8333-333333333333'),{code:'WORLD_FULL'});
   assert.deepEqual(service.health(),{status:'ok',mode:'single_process_authoritative',configured_worlds:1,active_players:2,active_agents:0,active_external_agents:0,event_streams:0,limits:{players_per_world:2,event_streams_per_world:1}});
