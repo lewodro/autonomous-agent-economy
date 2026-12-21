@@ -35,6 +35,10 @@ export const CAVE_CONTRACT = {
     stamina_regen_delay_ms: 700,
     attack_stamina: 6,
     gather_stamina: 2,
+    defend_stamina: 2,
+    guard_ms: 1400,
+    guard_mitigation: 0.5,
+    guard_max_mitigation: 0.8,
     interact_radius: 96,
     gather_radius: 88,
   },
@@ -90,7 +94,7 @@ export const CAVE_RELICS = [
 
 export const CAVE_LOOT_ITEMS = ['ore', 'crystal', 'herb', 'relic'] as const;
 
-export const CAVE_ACTIONS = ['start', 'move', 'attack', 'descend', 'chest', 'potion', 'gather', 'relic', 'exit', 'respawn'] as const;
+export const CAVE_ACTIONS = ['start', 'move', 'attack', 'defend', 'descend', 'chest', 'potion', 'gather', 'relic', 'exit', 'respawn'] as const;
 
 export const BALANCE_CLASSES = {
   game_credits: {
@@ -185,6 +189,8 @@ export interface CaveRunView {
   potion: { available: number; heal: number }; carried: CaveCarried;
   stats: { kills: number; gathered: number; depth_reached: number; relics: number; deaths: number };
   reset_at: string;
+  guarding?: boolean;
+  guard_ms_remaining?: number;
   settlement?: Record<string, unknown>;
   respawn?: { available: boolean; deaths: number };
   banked?: Record<string, unknown>;

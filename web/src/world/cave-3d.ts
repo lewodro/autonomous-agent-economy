@@ -1,41 +1,19 @@
 /**
- * 3D presentation for the authoritative cave run.
+ * Single 3D presentation for the authoritative cave simulation.
  *
- * The cave page already owns the gameplay: CaveService decides position,
- * health, monster state, damage and rewards, and `cave.ts` sends intents and
- * paints the returned view. This module only paints that same view in three
- * dimensions. It never invents a hit, a kill or a reward; every visual
- * reaction is derived from a change the server already reported.
+ * One renderer module serves both clients:
+ *  - `diorama` mode overlays /cave (third-person orthographic view, DOM floats).
+ *  - `first-person` mode renders inside the Aftergrowth world through
+ *    CityView's existing WebGLRenderer and camera rig.
  *
- * Geometry is generated from the shared level layout (room rectangles) and
- * streamed per chunk, so the underground is never built or held in memory all
- * at once. Materials, props and creature shapes are procedural and reused.
+ * Geometry is generated from the public CaveFloorLayout (rooms + corridors)
+ * and streamed in bounded chunks around the viewer; chunks out of range are
+ * disposed. It never sends gameplay intents and never decides damage, loot or
+ * rewards: every reaction derives from the authoritative CaveRunView.
  */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-
-export interface CaveRoom { x: number; y: number; width: number; height: number }
-export interface CaveTorch { x: number; y: number; radius: number }
-export interface CaveProp { kind: string; x: number; y: number }
-export interface CaveLevel {
-  level: number; name: string; ambient: number; bounds: CaveRoom;
-  entry: { x: number; y: number }; exit: { x: number; y: number } | null;
-  descent: { x: number; y: number } | null; rooms: CaveRoom[];
-  torches: CaveTorch[]; props: CaveProp[];
-}
-export interface CaveMonster {
-  id: string; kind: string; boss: boolean; x: number; y: number;
-  hp: number; max_hp: number; alive: boolean; state: string; hit: boolean; hit_until: number;
-}
-export interface CaveChest { id: string; x: number; y: number; opened: boolean }
-export interface CaveView {
-  level: number; status: string;
-  player: { x: number; y: number; facing: string; hp: number; max_hp: number };
-  monsters: CaveMonster[]; chests: CaveChest[];
-  kills: number; required: number; cleared: boolean; can_descend: boolean;
-  weapon: { id: string; name: string; damage: number; range: number } | null;
-  potion?: { available: number; heal: number };
-}
+import type { CaveChestView, CaveFloorLayout, CaveMonsterView, CaveRunView } from './gameplay-contracts.js';
 
 export type CaveQualityName = 'low' | 'balanced' | 'high';
 export interface CaveQuality {
@@ -59,16 +37,26 @@ export function caveQuality(width: number, height: number, coarse: boolean, pref
   return { name, ...table[name] };
 }
 
-export interface CaveGrid { cell: number; cols: number; rows: number; walk: Uint8Array }
+export interface CaveGrid {
+  cell: number; cols: number; rows: number; walk: Uint8Array;
+}
 
-/** Walkable cells of the room union. Walls are generated on their boundary. */
-export function caveGrid(bounds: CaveRoom, rooms: CaveRoom[], cell = 20): CaveGrid {
+/**
+ * Walkable cells of the room+corridor union. Walls are generated only on
+ * boundaries where a walkable cell touches rock, so a corridor can never be
+ * sealed by wall geometry.
+ */
+export function caveGrid(
+  bounds: { x: number; y: number; width: number; height: number },
+  areas: ReadonlyArray<{ x: number; y: number; width: number; height: number }>,
+  cell = 20,
+): CaveGrid {
   const cols = Math.ceil(bounds.width / cell), rows = Math.ceil(bounds.height / cell);
   const walk = new Uint8Array(cols * rows);
   for (let row = 0; row < rows; row += 1) {
     for (let col = 0; col < cols; col += 1) {
       const x = bounds.x + (col + 0.5) * cell, y = bounds.y + (row + 0.5) * cell;
-      if (rooms.some(room => x >= room.x && x <= room.x + room.width && y >= room.y && y <= room.y + room.height)) {
+      if (areas.some(area => x >= area.x && x <= area.x + area.width && y >= area.y && y <= area.y + area.height)) {
         walk[row * cols + col] = 1;
       }
     }
@@ -76,8 +64,31 @@ export function caveGrid(bounds: CaveRoom, rooms: CaveRoom[], cell = 20): CaveGr
   return { cell, cols, rows, walk };
 }
 
+export interface CaveStreamWindow {
+  keep: Array<{ key: string; col: number; row: number }>;
+  evict: string[];
+}
+
+/** Pure chunk streaming window used by the renderer and Node tests. */
+export function caveStreamWindow(
+  grid: CaveGrid, chunkCols: number, chunkRows: number, centerX: number, centerZ: number, radius: number,
+): CaveStreamWindow {
+  const columns = Math.ceil(grid.cols / chunkCols), rows = Math.ceil(grid.rows / chunkRows);
+  const centerCol = Math.floor(centerX / (chunkCols * grid.cell)), centerRow = Math.floor(centerZ / (chunkRows * grid.cell));
+  const keep: Array<{ key: string; col: number; row: number }> = [], evict: string[] = [];
+  for (let row = 0; row < rows; row += 1) {
+    for (let col = 0; col < columns; col += 1) {
+      const key = `${col},${row}`;
+      const distance = Math.max(Math.abs(col - centerCol), Math.abs(row - centerRow));
+      if (distance <= radius) keep.push({ key, col, row });
+      else if (distance > radius + 1) evict.push(key);
+    }
+  }
+  return { keep, evict };
+}
+
 function hash(x: number, y: number, seed = 0): number {
-  let value = Math.imul(x ^ seed, 374761393) + Math.imul(y, 668265263);
+  let value = Math.imul(x ^ seed, 374761393) + Math.imul(y ^ seed, 668265263);
   value = Math.imul(value ^ (value >>> 13), 1274126177);
   return ((value ^ (value >>> 16)) >>> 0) / 4294967296;
 }
@@ -92,6 +103,8 @@ function tinted(geometry: THREE.BufferGeometry, hex: number): THREE.BufferGeomet
 }
 
 const ROCK = 0x6b7267, ROCK_DARK = 0x545a50, ROCK_LIGHT = 0x808878, MOSS = 0x6b7a4f, MUD = 0x5c6055;
+const CHUNK_COLS = 12, CHUNK_ROWS = 9;
+const HAZARD_COLORS: Record<string, number> = { spores: 0x7fc46a, cold: 0x8fd8ff, lava: 0xff7a3c, pit: 0xb07cff };
 
 function noiseTexture(): THREE.DataTexture {
   const size = 64, data = new Uint8Array(size * size * 4);
@@ -125,26 +138,51 @@ function glowTexture(): THREE.CanvasTexture {
 
 interface MonsterVisual {
   group: THREE.Group; body: THREE.Object3D; bar: THREE.Group; fill: THREE.Mesh;
-  materials: THREE.MeshStandardMaterial[]; hp: number; alive: boolean; state: string;
+  materials: THREE.MeshStandardMaterial[]; geometries: THREE.BufferGeometry[];
+  hp: number; alive: boolean; state: string; boss: boolean; kind: string;
   dyingAt: number; hitUntil: number; phase: number;
 }
 interface Chunk { group: THREE.Group; mesh: THREE.Mesh }
 interface TorchVisual { x: number; z: number; flame: THREE.Mesh; glow: THREE.Sprite; phase: number }
 interface Spark { x: number; y: number; z: number; vx: number; vy: number; vz: number; life: number }
+interface PickupVisual { group: THREE.Group; visible: boolean; glowed: boolean }
+interface ChestVisual { group: THREE.Group; lid: THREE.Object3D; glow: THREE.Sprite; opened: boolean }
+interface HazardVisual { mesh: THREE.Mesh; halo: THREE.Sprite; x: number; z: number; phase: number }
+
+export type Cave3DMode = 'diorama' | 'first-person';
 
 export interface Cave3DOptions {
   overlay?: HTMLElement | null;
   quality?: CaveQualityName | null;
   reduced?: boolean;
+  mode?: Cave3DMode;
+  /** Borrow the host renderer (first-person inside CityView). */
+  renderer?: THREE.WebGLRenderer | null;
 }
+
+export interface CaveRenderState {
+  time: number;
+  view: CaveRunView | null;
+  local: { x: number; y: number };
+  /** Diorama camera top-left in cave units (ignored in first-person). */
+  camera?: { x: number; y: number };
+  moving: boolean;
+  yaw?: number;
+  pitch?: number;
+}
+
+const EYE_HEIGHT = 30;
 
 export class Cave3D {
   readonly mode = '3d' as const;
+  readonly viewMode: Cave3DMode;
   private canvas: HTMLCanvasElement;
   private overlay: HTMLElement | null;
   private renderer: THREE.WebGLRenderer;
+  private rendererOwned: boolean;
   private scene = new THREE.Scene();
-  private camera = new THREE.OrthographicCamera(-240, 240, 180, -180, 0.1, 1600);
+  private orthoCamera = new THREE.OrthographicCamera(-240, 240, 180, -180, 0.1, 1600);
+  private fpCamera = new THREE.PerspectiveCamera(72, 1, 0.5, 1600);
   private qualityName: CaveQualityName | null;
   private quality: CaveQuality;
   private reduced: boolean;
@@ -152,7 +190,8 @@ export class Cave3D {
   private clock = 0; private lastFrame = 0; private fps = 60; private metricsAt = 0;
 
   private grid: CaveGrid | null = null;
-  private level: CaveLevel | null = null;
+  private layout: CaveFloorLayout | null = null;
+  private levelId = '';
   private chunks = new Map<string, Chunk>();
   private torchVisuals: TorchVisual[] = [];
   private torchLights: THREE.PointLight[] = [];
@@ -161,9 +200,18 @@ export class Cave3D {
   private playerBody = new THREE.Group();
   private swordPivot = new THREE.Group();
   private slash: THREE.Mesh;
+  private fpRig = new THREE.Group();
+  private fpWeapon = new THREE.Group();
+  private fpSlash: THREE.Mesh;
   private slashAt = -Infinity;
   private monsters = new Map<string, MonsterVisual>();
-  private chests = new Map<string, { group: THREE.Group; lid: THREE.Object3D; glow: THREE.Sprite; opened: boolean }>();
+  private chests = new Map<string, ChestVisual>();
+  private resources = new Map<string, PickupVisual>();
+  private hazards: HazardVisual[] = [];
+  private relicGroup: THREE.Group | null = null;
+  private relicCollected = false;
+  private descentGlow: THREE.Sprite | null = null;
+  private exitGlow: THREE.Sprite | null = null;
   private dynamic = new THREE.Group();
   private dust: THREE.Points;
   private dustPositions: Float32Array;
@@ -178,19 +226,29 @@ export class Cave3D {
   private facing = 0; private targetFacing = 0;
   private swing = -Infinity;
   private labels: Array<{ element: HTMLElement; x: number; z: number; until: number }> = [];
+  private lastSyncedView: CaveRunView | null = null;
+  private lastView: CaveRunView | null = null;
+  private lastLocal = { x: 0, y: 0 };
 
   constructor(canvas: HTMLCanvasElement, options: Cave3DOptions = {}) {
     this.canvas = canvas;
     this.overlay = options.overlay ?? null;
     this.qualityName = options.quality ?? null;
     this.reduced = options.reduced ?? false;
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.35;
-    this.renderer.setClearColor(0x05080a, 1);
+    this.viewMode = options.mode ?? 'diorama';
+    this.rendererOwned = !options.renderer;
+    if (options.renderer) {
+      this.renderer = options.renderer;
+    } else {
+      this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+      this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+      this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      this.renderer.toneMappingExposure = 1.35;
+      this.renderer.setClearColor(0x05080a, 1);
+    }
     const coarse = typeof matchMedia === 'function' && matchMedia('(pointer:coarse)').matches;
     this.quality = caveQuality(480, 360, coarse, this.qualityName);
+    this.scene.background = new THREE.Color(0x05080a);
     this.scene.fog = new THREE.FogExp2(0x060a0b, this.quality.fogDensity);
     this.scene.add(new THREE.AmbientLight(0x7a8c7d, 2.1));
     this.scene.add(new THREE.HemisphereLight(0x4c6a60, 0x1d241d, 1.2));
@@ -210,6 +268,16 @@ export class Cave3D {
     this.buildPlayer();
     this.slash = this.buildSlash();
     this.player.add(this.slash);
+    this.player.visible = this.viewMode === 'diorama';
+    // First-person rig is attached to the perspective camera, which joins the
+    // scene so its children render through the shared host renderer.
+    this.scene.add(this.fpCamera);
+    this.fpCamera.add(this.fpRig);
+    this.fpRig.add(this.fpWeapon);
+    this.buildFirstPersonWeapon();
+    this.fpSlash = this.buildFirstPersonSlash();
+    this.fpRig.add(this.fpSlash);
+    this.fpRig.visible = this.viewMode === 'first-person';
     const dust = this.buildDust();
     this.dust = dust.points; this.dustPositions = dust.positions;
     const sparks = this.buildSparks();
@@ -218,6 +286,8 @@ export class Cave3D {
   }
 
   get qualityNameValue(): CaveQualityName { return this.quality.name; }
+  get floorId(): string { return this.levelId; }
+  get rendererInstance(): THREE.WebGLRenderer { return this.renderer; }
 
   private track<T extends { dispose(): void }>(value: T): T { this.disposables.add(value); return value; }
 
@@ -244,12 +314,47 @@ export class Cave3D {
     this.swordPivot.add(blade, guard, grip);
     this.swordPivot.rotation.x = -0.35;
     this.playerBody.add(this.swordPivot);
-    for (const mesh of [cloak, torso, head, hood, arm, blade, guard, grip]) this.track(mesh.geometry as unknown as { dispose(): void });
+    for (const mesh of [cloak, torso, head, hood, arm, blade, guard, grip]) {
+      this.track(mesh.geometry as unknown as { dispose(): void });
+      this.track(mesh.material as unknown as { dispose(): void });
+    }
+  }
+
+  private buildFirstPersonWeapon() {
+    const bladeMaterial = new THREE.MeshStandardMaterial({ color: 0xc3d0d4, metalness: 0.7, roughness: 0.28, flatShading: true });
+    const guardMaterial = new THREE.MeshStandardMaterial({ color: 0x8a6f43, metalness: 0.55, roughness: 0.45, flatShading: true });
+    const gripMaterial = new THREE.MeshStandardMaterial({ color: 0x3a2f22, roughness: 0.9 });
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(1.7, 22, 0.45), bladeMaterial);
+    blade.position.y = 10;
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(1.15, 4.4, 4), bladeMaterial);
+    tip.position.y = 23.2; tip.rotation.y = Math.PI / 4;
+    const guard = new THREE.Mesh(new THREE.BoxGeometry(5.6, 1.1, 1.2), guardMaterial);
+    const grip = new THREE.Mesh(new THREE.BoxGeometry(1.3, 5.4, 1.3), gripMaterial);
+    grip.position.y = -3.1;
+    const pommel = new THREE.Mesh(new THREE.SphereGeometry(0.9, 6, 5), guardMaterial);
+    pommel.position.y = -6;
+    this.fpWeapon.add(blade, tip, guard, grip, pommel);
+    this.fpWeapon.position.set(11, -13, -26);
+    this.fpWeapon.rotation.set(-0.22, 0.32, -0.35);
+    for (const mesh of [blade, tip, guard, grip, pommel]) this.track(mesh.geometry as unknown as { dispose(): void });
+    this.track(bladeMaterial); this.track(guardMaterial); this.track(gripMaterial);
+  }
+
+  private buildFirstPersonSlash(): THREE.Mesh {
+    const geometry = new THREE.RingGeometry(7, 19, 18, 1, Math.PI * 0.15, Math.PI * 0.7);
+    const material = new THREE.MeshBasicMaterial({ color: 0xd9ecbf, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.position.set(4, -8, -34);
+    mesh.rotation.set(-0.2, 0.25, 0);
+    mesh.visible = false;
+    this.track(geometry); this.track(material);
+    return mesh;
   }
 
   private buildSlash(): THREE.Mesh {
     const geometry = new THREE.RingGeometry(12, 30, 20, 1, Math.PI * 0.08, Math.PI * 0.84);
     const material = new THREE.MeshBasicMaterial({ color: 0xd9ecbf, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
+    this.track(geometry); this.track(material);
     const mesh = new THREE.Mesh(geometry, material);
     mesh.rotation.x = -Math.PI / 2;
     mesh.position.y = 22;
@@ -284,49 +389,72 @@ export class Cave3D {
     return { points, positions, colors };
   }
 
-  resize(): void {
-    const width = this.canvas.clientWidth || 480, height = this.canvas.clientHeight || 360;
-    this.width = width; this.height = height;
-    const ratio = Math.min(window.devicePixelRatio || 1, this.quality.pixelRatio);
-    this.renderer.setPixelRatio(ratio);
-    this.renderer.setSize(width, height, false);
-    const aspect = width / Math.max(1, height);
-    const viewWidth = 480, viewHeight = 360;
-    const tilt = 0.42;
-    let w = viewWidth, h = viewHeight;
-    if (aspect > viewWidth / viewHeight) w = viewHeight * aspect; else h = viewWidth / aspect;
-    this.camera.left = -w / 2; this.camera.right = w / 2;
-    this.camera.top = h / 2 * Math.cos(tilt); this.camera.bottom = -h / 2 * Math.cos(tilt);
-    this.camera.updateProjectionMatrix();
+  resize(widthOverride?: number, heightOverride?: number): void {
+    const width = widthOverride || this.canvas.clientWidth || 480;
+    const height = heightOverride || this.canvas.clientHeight || 360;
+    this.width = Math.max(1, width); this.height = Math.max(1, height);
+    const aspect = this.width / Math.max(1, this.height);
+    if (this.viewMode === 'diorama') {
+      if (this.rendererOwned) {
+        const ratio = Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, this.quality.pixelRatio);
+        this.renderer.setPixelRatio(ratio);
+        this.renderer.setSize(this.width, this.height, false);
+      }
+      const viewWidth = 480, viewHeight = 360;
+      const tilt = 0.42;
+      let w = viewWidth, h = viewHeight;
+      if (aspect > viewWidth / viewHeight) w = viewHeight * aspect; else h = viewWidth / aspect;
+      this.orthoCamera.left = -w / 2; this.orthoCamera.right = w / 2;
+      this.orthoCamera.top = h / 2 * Math.cos(tilt); this.orthoCamera.bottom = -h / 2 * Math.cos(tilt);
+      this.orthoCamera.updateProjectionMatrix();
+    } else {
+      this.fpCamera.aspect = aspect;
+      this.fpCamera.fov = this.height > this.width ? 82 : 72;
+      this.fpCamera.updateProjectionMatrix();
+    }
+  }
+
+  private get activeCamera(): THREE.Camera {
+    return this.viewMode === 'first-person' ? this.fpCamera : this.orthoCamera;
   }
 
   /** Rebuild streamed geometry for a new floor. The old floor is disposed. */
-  setLevel(level: CaveLevel): void {
-    this.level = level;
-    this.grid = caveGrid(level.bounds, level.rooms);
+  setLevel(layout: CaveFloorLayout): void {
+    if (this.levelId === layout.floor_id && this.layout) return;
+    this.layout = layout;
+    this.levelId = layout.floor_id;
+    this.grid = caveGrid(layout.bounds, [...layout.rooms, ...layout.corridors], 20);
     for (const chunk of this.chunks.values()) this.disposeChunk(chunk);
     this.chunks.clear();
-    this.disposeGroup(this.dynamic);
+    this.disposeDynamic();
     this.dynamic.clear();
     this.monsters.clear();
     this.chests.clear();
+    this.resources.clear();
+    this.hazards = [];
+    this.relicGroup = null; this.relicCollected = false;
+    this.descentGlow = null; this.exitGlow = null;
     this.torchVisuals = [];
-    this.scene.fog = new THREE.FogExp2(0x060a0b, this.quality.fogDensity * (0.7 + (1 - Math.min(0.3, level.ambient)) * 1.4));
-    const backdrop = new THREE.Mesh(new THREE.PlaneGeometry(level.bounds.width + 240, level.bounds.height + 240),
+    this.lastView = null; this.lastSyncedView = null;
+    this.scene.fog = new THREE.FogExp2(0x060a0b, this.quality.fogDensity * (0.7 + (1 - Math.min(0.3, layout.ambient)) * 1.4));
+    const backdrop = new THREE.Mesh(new THREE.PlaneGeometry(layout.bounds.width + 240, layout.bounds.height + 240),
       new THREE.MeshStandardMaterial({ color: 0x1c211d, roughness: 1 }));
     backdrop.rotation.x = -Math.PI / 2;
-    backdrop.position.set(level.bounds.x + level.bounds.width / 2, -7, level.bounds.y + level.bounds.height / 2);
+    backdrop.position.set(layout.bounds.x + layout.bounds.width / 2, -7, layout.bounds.y + layout.bounds.height / 2);
     this.dynamic.add(backdrop);
     this.buildTorches();
     this.buildProps();
     this.buildDressing();
     this.buildPortals();
     this.buildPuddles();
+    this.buildResources();
+    this.buildHazards();
+    this.buildRelic();
   }
 
   private buildTorches() {
-    if (!this.level) return;
-    for (const torch of this.level.torches) {
+    if (!this.layout) return;
+    for (const torch of this.layout.torches) {
       const group = new THREE.Group();
       group.position.set(torch.x, 0, torch.y);
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 2, 26, 5), new THREE.MeshStandardMaterial({ color: 0x3b2d20, roughness: 0.9 }));
@@ -345,9 +473,9 @@ export class Cave3D {
   }
 
   private buildProps() {
-    if (!this.level) return;
-    for (const [index, prop] of this.level.props.entries()) {
-      const seed = hash(prop.x, prop.y, this.level.level + index);
+    if (!this.layout) return;
+    for (const [index, prop] of this.layout.props.entries()) {
+      const seed = hash(prop.x, prop.y, (this.layout.depth || 1) + index);
       let mesh: THREE.Mesh | null = null;
       if (prop.kind === 'crystal') {
         const geometry = new THREE.OctahedronGeometry(7 + seed * 5, 0);
@@ -360,8 +488,7 @@ export class Cave3D {
         halo.position.set(prop.x, 12, prop.y);
         this.dynamic.add(halo);
       } else if (prop.kind === 'pillar') {
-        const geometry = new THREE.CylinderGeometry(9, 11, 58, 6);
-        mesh = new THREE.Mesh(geometry, this.rockMaterial());
+        mesh = new THREE.Mesh(new THREE.CylinderGeometry(9, 11, 58, 6), this.rockMaterial());
         mesh.position.set(prop.x, 29, prop.y);
       } else if (prop.kind === 'crate') {
         mesh = new THREE.Mesh(new THREE.BoxGeometry(18, 16, 18), new THREE.MeshStandardMaterial({ color: 0x5a4a33, roughness: 0.85, flatShading: true }));
@@ -381,9 +508,25 @@ export class Cave3D {
         skull.translate(prop.x + 6, 3, prop.y - 4);
         parts.push(tinted(skull, 0xc6c0a6));
         const merged = mergeGeometries(parts, false);
+        for (const part of parts) part.dispose();
         if (merged) mesh = new THREE.Mesh(merged, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }));
+      } else if (prop.kind === 'water') {
+        mesh = new THREE.Mesh(new THREE.CircleGeometry(26, 18), new THREE.MeshStandardMaterial({ color: 0x18312f, roughness: 0.2, metalness: 0.35, transparent: true, opacity: 0.72 }));
+        mesh.rotation.x = -Math.PI / 2;
+        mesh.position.set(prop.x, 0.8, prop.y);
+      } else if (prop.kind === 'support') {
+        const parts: THREE.BufferGeometry[] = [];
+        for (const side of [-18, 18]) {
+          const post = new THREE.BoxGeometry(5, 52, 5); post.translate(prop.x + side, 26, prop.y); parts.push(tinted(post, 0x4a3826));
+        }
+        const lintel = new THREE.BoxGeometry(48, 5, 6); lintel.translate(prop.x, 52, prop.y); parts.push(tinted(lintel, 0x4a3826));
+        const merged = mergeGeometries(parts, false);
+        for (const part of parts) part.dispose();
+        if (merged) mesh = new THREE.Mesh(merged, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }));
+      } else if (prop.kind === 'stalagmite') {
+        mesh = new THREE.Mesh(new THREE.ConeGeometry(6, 24, 6), this.rockMaterial());
+        mesh.position.set(prop.x, 12, prop.y);
       } else {
-        // rubble and unknown kinds share one weathered cluster
         const parts: THREE.BufferGeometry[] = [];
         for (let i = 0; i < 5; i += 1) {
           const stone = new THREE.DodecahedronGeometry(2 + hash(i, index, 6) * 4, 0);
@@ -392,32 +535,29 @@ export class Cave3D {
           parts.push(tinted(stone, i % 2 ? 0x4a4f47 : 0x3b403a));
         }
         const merged = mergeGeometries(parts, false);
+        for (const part of parts) part.dispose();
         if (merged) mesh = new THREE.Mesh(merged, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }));
       }
       if (mesh) { mesh.rotation.y = seed * 0.8; this.dynamic.add(mesh); }
     }
   }
 
-  /**
-   * Deterministic set dressing per chamber: crystal seams, stalagmites, mine
-   * timber, fallen columns and nests. Purely visual, never collidable, and
-   * seeded by room and floor so a descent feels like a different place.
-   */
   private buildDressing() {
-    if (!this.level) return;
-    const level = this.level;
+    if (!this.layout) return;
+    const layout = this.layout, level = layout.depth || 1;
     const crystal = new THREE.MeshStandardMaterial({ color: 0x5c9a8f, emissive: 0x35c8b4, emissiveIntensity: 0.7, roughness: 0.28, flatShading: true });
     const timber = new THREE.MeshStandardMaterial({ color: 0x4a3826, roughness: 0.9, flatShading: true });
     const bone = new THREE.MeshStandardMaterial({ color: 0xbdb598, roughness: 0.9, flatShading: true });
     const rock = new THREE.MeshStandardMaterial({ color: ROCK_DARK, roughness: 0.98, flatShading: true });
-    const avoid = [level.entry, level.exit, level.descent].filter(Boolean) as Array<{ x: number; y: number }>;
-    for (const [index, room] of level.rooms.entries()) {
-      const seed = hash(room.x, room.y, level.level + index);
-      const clusters = 1 + Math.floor(hash(room.y, room.x, level.level + 3) * 2);
+    const avoid = [layout.entry, layout.exit, layout.descent].filter(Boolean) as Array<{ x: number; y: number }>;
+    for (const [index, room] of layout.rooms.entries()) {
+      const seed = hash(room.x, room.y, level + index);
+      void seed;
+      const clusters = 1 + Math.floor(hash(room.y, room.x, level + 3) * 2);
       for (let cluster = 0; cluster < clusters; cluster += 1) {
         const x = room.x + 40 + hash(index, cluster, 81) * Math.max(1, room.width - 80);
         const y = room.y + 40 + hash(cluster, index, 82) * Math.max(1, room.height - 80);
-        if (avoid.some(point => Math.hypot(point.x - x, point.y - y) < 56)) continue;
+        if (avoid.some(point => point && Math.hypot(point.x - x, point.y - y) < 56)) continue;
         const kind = hash(index, cluster, 83);
         if (kind < 0.28) {
           for (let i = 0; i < 4; i += 1) {
@@ -437,7 +577,6 @@ export class Cave3D {
             this.dynamic.add(spike);
           }
         } else if (kind < 0.68) {
-          // Abandoned mining frame with a tipped cart.
           for (const side of [-1, 1]) {
             const post = new THREE.Mesh(new THREE.BoxGeometry(5, 40, 5), timber);
             post.position.set(x + side * 18, 20, y);
@@ -450,7 +589,6 @@ export class Cave3D {
           cart.rotation.z = 0.4;
           this.dynamic.add(lintel, cart);
         } else if (kind < 0.84) {
-          // Fallen column and its capital.
           const shaft = new THREE.Mesh(new THREE.CylinderGeometry(7, 7, 40, 7), rock);
           shaft.rotation.z = Math.PI / 2;
           shaft.rotation.y = hash(index, cluster, 95) * 3;
@@ -460,7 +598,6 @@ export class Cave3D {
           capital.rotation.y = 0.5;
           this.dynamic.add(shaft, capital);
         } else {
-          // A nest: bones ringed around pale eggs.
           for (let i = 0; i < 5; i += 1) {
             const rib = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 12 + hash(i, cluster, 96) * 8, 4), bone);
             rib.rotation.z = Math.PI / 2;
@@ -480,15 +617,16 @@ export class Cave3D {
   }
 
   private buildPortals() {
-    if (!this.level) return;
+    if (!this.layout) return;
     const beacon = (x: number, y: number, color: number, scale: number) => {
       const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glow, color, transparent: true, opacity: 0.6, depthWrite: false, blending: THREE.AdditiveBlending }));
       sprite.position.set(x, 16, y);
       sprite.scale.setScalar(scale);
       this.dynamic.add(sprite);
+      return sprite;
     };
-    if (this.level.exit) {
-      const exit = this.level.exit;
+    if (this.layout.exit) {
+      const exit = this.layout.exit;
       const left = new THREE.Mesh(new THREE.BoxGeometry(8, 30, 8), this.rockMaterial());
       left.position.set(exit.x - 14, 15, exit.y);
       const right = left.clone();
@@ -496,11 +634,12 @@ export class Cave3D {
       const lintel = new THREE.Mesh(new THREE.BoxGeometry(38, 7, 9), this.rockMaterial());
       lintel.position.set(exit.x, 33, exit.y);
       this.dynamic.add(left, right, lintel);
-      beacon(exit.x, exit.y, 0xbfffb0, 70);
+      this.exitGlow = beacon(exit.x, exit.y, 0xbfffb0, 70);
     }
-    if (this.level.descent) {
-      const descent = this.level.descent;
+    if (this.layout.descent) {
+      const descent = this.layout.descent;
       const ring = new THREE.Mesh(new THREE.RingGeometry(16, 24, 20), new THREE.MeshBasicMaterial({ color: 0xf0cf75, transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false }));
+      ring.name = 'cave-descent-ring';
       ring.rotation.x = -Math.PI / 2;
       ring.position.set(descent.x, 1.2, descent.y);
       this.dynamic.add(ring);
@@ -509,17 +648,17 @@ export class Cave3D {
         step.position.set(descent.x, -2 - i * 2.4, descent.y + i * 6);
         this.dynamic.add(step);
       }
-      beacon(descent.x, descent.y, 0xffb968, 64);
+      this.descentGlow = beacon(descent.x, descent.y, 0xffb968, 64);
     }
   }
 
   private buildPuddles() {
-    if (!this.level) return;
+    if (!this.layout) return;
     const material = new THREE.MeshStandardMaterial({ color: 0x132825, metalness: 0.72, roughness: 0.16, transparent: true, opacity: 0.78 });
     let placed = 0;
-    for (const [index, room] of this.level.rooms.entries()) {
+    for (const [index, room] of this.layout.rooms.entries()) {
       if (placed >= 2 || room.width < 160 || room.height < 120) continue;
-      if (hash(index, this.level.level, 11) < 0.45) continue;
+      if (hash(index, this.layout.depth || 1, 11) < 0.45) continue;
       const x = room.x + room.width * (0.3 + hash(index, 2, 12) * 0.4);
       const y = room.y + room.height * (0.3 + hash(index, 3, 12) * 0.4);
       const radius = 22 + hash(index, 4, 12) * 26;
@@ -535,6 +674,97 @@ export class Cave3D {
     }
   }
 
+  private buildResources() {
+    if (!this.layout) return;
+    for (const resource of this.layout.resources) {
+      const group = new THREE.Group();
+      group.position.set(resource.x, 0, resource.y);
+      const kind = resource.kind;
+      if (kind === 'ore') {
+        const veinColor = resource.variant === 'silver' ? 0xdfe7ec : resource.variant === 'copper' ? 0xd68b52 : 0xd3b56b;
+        const rock = new THREE.MeshStandardMaterial({ color: 0x4d564f, roughness: 0.95, flatShading: true });
+        const vein = new THREE.MeshStandardMaterial({ color: veinColor, emissive: 0x3a2a10, emissiveIntensity: 0.55, roughness: 0.4, metalness: 0.35, flatShading: true });
+        for (let i = 0; i < 5; i += 1) {
+          const chunk = new THREE.Mesh(new THREE.DodecahedronGeometry(4.5 + hash(i, resource.x, 1) * 4, 0), i === 0 ? vein : rock);
+          chunk.position.set(Math.cos(i * 1.9) * 7, 3 + (i % 2) * 5, Math.sin(i * 1.9) * 7);
+          chunk.rotation.set(i, i * 0.7, i * 0.3);
+          group.add(chunk);
+        }
+        const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glow, color: veinColor, transparent: true, opacity: 0.22, depthWrite: false, blending: THREE.AdditiveBlending }));
+        halo.position.y = 10; halo.scale.setScalar(30);
+        group.add(halo);
+      } else if (kind === 'crystal') {
+        const material = new THREE.MeshStandardMaterial({ color: 0x8fe8f2, emissive: 0x3fa6b8, emissiveIntensity: 0.9, roughness: 0.25, metalness: 0.15, flatShading: true });
+        for (let i = 0; i < 4; i += 1) {
+          const shard = new THREE.Mesh(new THREE.OctahedronGeometry(3.6 + (i % 2) * 2.2, 0), material);
+          shard.position.set((i - 1.5) * 5, 7 + (i % 2) * 4, (i % 2 ? 4 : -3));
+          shard.scale.y = 2.1;
+          shard.rotation.z = (i - 1.5) * 0.12;
+          group.add(shard);
+        }
+        const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glow, color: 0x8fe8f2, transparent: true, opacity: 0.34, depthWrite: false, blending: THREE.AdditiveBlending }));
+        halo.position.y = 12; halo.scale.setScalar(42);
+        group.add(halo);
+      } else {
+        const stem = new THREE.MeshStandardMaterial({ color: 0x5b7a4f, roughness: 0.9 });
+        const cap = new THREE.MeshStandardMaterial({ color: 0x9fe07c, emissive: 0x3f6a2a, emissiveIntensity: 0.8, roughness: 0.7, flatShading: true });
+        for (let i = 0; i < 4; i += 1) {
+          const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.3, 7, 5), stem);
+          stalk.position.set((i - 1.5) * 4.4, 3.5, i % 2 ? 3 : -2.5);
+          const top = new THREE.Mesh(new THREE.SphereGeometry(3.4, 7, 5), cap);
+          top.position.set(stalk.position.x, 8, stalk.position.z);
+          top.scale.y = 0.7;
+          group.add(stalk, top);
+        }
+        const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glow, color: 0x9fe07c, transparent: true, opacity: 0.25, depthWrite: false, blending: THREE.AdditiveBlending }));
+        halo.position.y = 9; halo.scale.setScalar(28);
+        group.add(halo);
+      }
+      group.name = `cave-resource:${resource.id}`;
+      this.dynamic.add(group);
+      this.resources.set(resource.id, { group, visible: true, glowed: true });
+    }
+  }
+
+  private buildHazards() {
+    if (!this.layout) return;
+    for (const hazard of this.layout.hazards) {
+      const radius = Math.max(10, hazard.radius);
+      const color = HAZARD_COLORS[hazard.kind] ?? 0xb07cff;
+      const material = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.26, depthWrite: false, side: THREE.DoubleSide });
+      const disc = new THREE.Mesh(new THREE.CircleGeometry(radius, 24), material);
+      disc.rotation.x = -Math.PI / 2;
+      disc.position.set(hazard.x, 1.5, hazard.y);
+      disc.name = `cave-hazard:${hazard.kind}`;
+      const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glow, color, transparent: true, opacity: 0.3, depthWrite: false, blending: THREE.AdditiveBlending }));
+      halo.position.set(hazard.x, 6, hazard.y); halo.scale.setScalar(radius * 3.2);
+      this.dynamic.add(disc, halo);
+      this.hazards.push({ mesh: disc, halo, x: hazard.x, z: hazard.y, phase: (hazard.x + hazard.y) * 0.01 });
+    }
+  }
+
+  private buildRelic() {
+    if (!this.layout?.relic) return;
+    const relic = this.layout.relic;
+    const group = new THREE.Group();
+    group.position.set(relic.x, 16, relic.y);
+    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(7, 0), new THREE.MeshStandardMaterial({ color: 0xffe08a, emissive: 0xffb84d, emissiveIntensity: 1.3, roughness: 0.25, metalness: 0.35, flatShading: true }));
+    gem.name = 'cave-relic-gem';
+    gem.scale.y = 1.5;
+    group.add(gem);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(12, 1.2, 6, 22), new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.55, depthWrite: false }));
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = -14.5;
+    group.add(ring);
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glow, color: 0xffd27a, transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending }));
+    halo.scale.setScalar(64);
+    group.add(halo);
+    this.dynamic.add(group);
+    this.relicGroup = group;
+    this.relicCollected = false;
+    this.relicGroup.visible = true;
+  }
+
   private rockMaterial(): THREE.MeshStandardMaterial {
     return new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0.02, flatShading: true, bumpMap: this.noise, bumpScale: 0.6 });
   }
@@ -543,8 +773,8 @@ export class Cave3D {
     const grid = this.grid!;
     const cell = grid.cell;
     const parts: THREE.BufferGeometry[] = [];
-    for (let r = row * 9; r < Math.min(grid.rows, (row + 1) * 9); r += 1) {
-      for (let c = col * 12; c < Math.min(grid.cols, (col + 1) * 12); c += 1) {
+    for (let r = row * CHUNK_ROWS; r < Math.min(grid.rows, (row + 1) * CHUNK_ROWS); r += 1) {
+      for (let c = col * CHUNK_COLS; c < Math.min(grid.cols, (col + 1) * CHUNK_COLS); c += 1) {
         if (grid.walk[r * grid.cols + c] !== 1) continue;
         const x = (c + 0.5) * cell, z = (r + 0.5) * cell;
         const grain = hash(c, r, 21);
@@ -600,21 +830,15 @@ export class Cave3D {
 
   private stream(cx: number, cz: number) {
     if (!this.grid) return;
-    const cell = this.grid.cell, columns = Math.ceil(this.grid.cols / 12), rows = Math.ceil(this.grid.rows / 9);
-    const centerCol = Math.floor(cx / (12 * cell)), centerRow = Math.floor(cz / (9 * cell));
-    const radius = this.quality.chunkRadius;
-    for (let row = 0; row < rows; row += 1) {
-      for (let col = 0; col < columns; col += 1) {
-        const key = `${col},${row}`;
-        const distance = Math.max(Math.abs(col - centerCol), Math.abs(row - centerRow));
-        const existing = this.chunks.get(key);
-        if (distance <= radius) {
-          if (!existing) this.chunks.set(key, this.buildChunk(key, col, row));
-        } else if (existing && distance > radius + 1) {
-          this.disposeChunk(existing);
-          this.chunks.delete(key);
-        }
-      }
+    const window = caveStreamWindow(this.grid, CHUNK_COLS, CHUNK_ROWS, cx, cz, this.quality.chunkRadius);
+    for (const entry of window.keep) {
+      if (!this.chunks.has(entry.key)) this.chunks.set(entry.key, this.buildChunk(entry.key, entry.col, entry.row));
+    }
+    for (const key of window.evict) {
+      const existing = this.chunks.get(key);
+      if (!existing) continue;
+      this.disposeChunk(existing);
+      this.chunks.delete(key);
     }
   }
 
@@ -628,8 +852,29 @@ export class Cave3D {
     });
   }
 
+  private disposeDynamic() {
+    for (const visual of this.monsters.values()) this.disposeVisual(visual);
+    this.disposeGroup(this.dynamic);
+    for (const chest of this.chests.values()) { /* materials are owned by the dynamic group */ void chest; }
+  }
+
+  private disposeVisual(visual: MonsterVisual) {
+    visual.group.removeFromParent();
+    for (const geometry of visual.geometries) geometry.dispose();
+    for (const material of visual.materials) material.dispose();
+    const barMaterials = visual.bar.children.map(node => (node as THREE.Mesh).material);
+    for (const material of barMaterials) {
+      if (Array.isArray(material)) material.forEach(value => value.dispose());
+      else material?.dispose?.();
+    }
+    for (const node of visual.bar.children) (node as THREE.Mesh).geometry?.dispose();
+    visual.bar.removeFromParent();
+  }
+
   /** Called whenever an authoritative view arrives. */
-  sync(view: CaveView): void {
+  sync(view: CaveRunView): void {
+    if (!view) return;
+    if (view.level_layout && view.level_layout.floor_id !== this.levelId) this.setLevel(view.level_layout);
     const seen = new Set<string>();
     for (const monster of view.monsters) {
       seen.add(monster.id);
@@ -638,62 +883,96 @@ export class Cave3D {
         visual = this.buildMonster(monster);
         this.monsters.set(monster.id, visual);
         this.dynamic.add(visual.group);
+      } else {
+        if (monster.hp < visual.hp && monster.alive) {
+          visual.hitUntil = performance.now() + 180;
+          this.spawnSparks(monster.x, 12, monster.y, 10);
+          this.feedback(monster.x, monster.y, `-${visual.hp - monster.hp}`, 'damage');
+        }
+        if (!monster.alive && visual.alive) {
+          visual.dyingAt = performance.now();
+          this.spawnSparks(monster.x, 12, monster.y, 16);
+        }
       }
-      if (monster.hp < visual.hp && monster.alive) {
-        visual.hitUntil = performance.now() + 180;
-        this.spawnSparks(monster.x, 12, monster.y, 10);
-        this.feedback(monster.x, monster.y, `-${visual.hp - monster.hp}`, 'damage');
-      }
-      if (!monster.alive && visual.alive) {
-        visual.dyingAt = performance.now();
-        this.spawnSparks(monster.x, 12, monster.y, 16);
-      }
-      visual.hp = monster.hp;
-      visual.alive = monster.alive;
-      visual.state = monster.state;
+      visual.hp = monster.hp; visual.alive = monster.alive; visual.state = monster.state;
       visual.group.position.set(monster.x, 0, monster.y);
       const ratio = Math.max(0, monster.hp / Math.max(1, monster.max_hp));
       visual.fill.scale.x = Math.max(0.001, ratio);
       visual.fill.position.x = -(1 - ratio) * (monster.boss ? 19 : 11);
-      visual.bar.visible = monster.alive;
+      visual.bar.visible = monster.alive && (monster.boss || monster.hp < monster.max_hp);
     }
     for (const [id, visual] of this.monsters) {
       if (seen.has(id)) continue;
-      visual.group.removeFromParent();
+      this.disposeVisual(visual);
       this.monsters.delete(id);
     }
     for (const chest of view.chests) {
       let item = this.chests.get(chest.id);
       if (!item) {
-        item = this.buildChest(chest.x, chest.y);
+        item = this.buildChest(chest);
         this.chests.set(chest.id, item);
-      }
-      if (chest.opened && !item.opened) {
+      } else if (chest.opened && !item.opened) {
         item.opened = true;
         item.lid.rotation.x = -1.15;
         item.glow.material.opacity = 0.12;
         this.spawnSparks(chest.x, 12, chest.y, 18, 0xf0cf75);
-        this.feedback(chest.x, chest.y, view.weapon ? view.weapon.name.toUpperCase() : 'CHEST OPENED', 'loot');
+        const label = view.weapon ? view.weapon.name.toUpperCase() : 'CHEST OPENED';
+        this.feedback(chest.x, chest.y, label, 'loot');
       }
     }
+    for (const resource of view.resources) {
+      const item = this.resources.get(resource.id);
+      if (!item) continue;
+      if (resource.gathered && item.visible) {
+        item.group.visible = false; item.visible = false;
+        this.spawnSparks(resource.x, 8, resource.y, 12, 0x9fe07c);
+        this.feedback(resource.x, resource.y, `+${resource.credits} CR`, 'loot');
+      }
+    }
+    if (this.relicGroup && view.relic) {
+      if (view.relic.collected && !this.relicCollected) {
+        this.relicCollected = true;
+        this.relicGroup.visible = false;
+        this.spawnSparks(view.relic.x, 14, view.relic.y, 22, 0xffe08a);
+        this.feedback(view.relic.x, view.relic.y, `RELIC · ${view.relic.name.toUpperCase()}`, 'loot');
+      } else if (!view.relic.collected) {
+        this.relicGroup.visible = true;
+      }
+    }
+    if (this.descentGlow) {
+      const material = this.descentGlow.material as THREE.SpriteMaterial;
+      material.opacity = view.cleared ? 0.72 : 0.34;
+      material.color.setHex(view.cleared ? 0xffd27a : 0x9a7b4a);
+    }
+    if (this.exitGlow) {
+      const material = this.exitGlow.material as THREE.SpriteMaterial;
+      material.opacity = view.depth > 1 ? 0.42 : 0.62;
+    }
+    this.lastSyncedView = view;
+    this.lastView = view;
   }
 
-  private buildMonster(monster: CaveMonster): MonsterVisual {
+  private buildMonster(monster: CaveMonsterView): MonsterVisual {
     const group = new THREE.Group();
     const body = new THREE.Group();
     group.add(body);
     const materials: THREE.MeshStandardMaterial[] = [];
+    const geometries: THREE.BufferGeometry[] = [];
     const material = (color: number, emissive = 0x000000) => {
       const value = new THREE.MeshStandardMaterial({ color, emissive, flatShading: true, roughness: 0.85 });
       materials.push(value);
       return value;
     };
+    const mesh = (geometry: THREE.BufferGeometry, mat: THREE.Material) => {
+      geometries.push(geometry);
+      return new THREE.Mesh(geometry, mat);
+    };
     const boss = monster.boss;
     if (monster.kind === 'bat') {
-      const core = new THREE.Mesh(new THREE.SphereGeometry(5.5, 7, 5), material(0x66506b));
-      core.position.y = 22;
-      core.scale.set(1, 0.85, 1.2);
+      const core = mesh(new THREE.SphereGeometry(5.5, 7, 5), material(0x66506b));
+      core.position.y = 22; core.scale.set(1, 0.85, 1.2);
       const wingGeometry = new THREE.PlaneGeometry(18, 9);
+      geometries.push(wingGeometry);
       const wingMaterial = new THREE.MeshStandardMaterial({ color: 0x5c4658, side: THREE.DoubleSide, roughness: 0.9, flatShading: true });
       materials.push(wingMaterial);
       for (const side of [-1, 1]) {
@@ -703,69 +982,73 @@ export class Cave3D {
         wing.name = side < 0 ? 'wing-left' : 'wing-right';
         body.add(wing);
       }
-      const eyes = new THREE.Mesh(new THREE.SphereGeometry(1.1, 5, 4), material(0x120808, 0xff5a3a));
+      const eyes = mesh(new THREE.SphereGeometry(1.1, 5, 4), material(0x120808, 0xff5a3a));
       eyes.position.set(1.8, 23, 4);
-      const eye = eyes.clone();
-      eye.position.x = -1.8;
+      const eye = eyes.clone(); eye.position.x = -1.8;
       body.add(core, eyes, eye);
     } else if (monster.kind === 'stone') {
-      const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(12, 0), material(0x707768, 0x1d2a26));
-      rock.position.y = 13;
-      rock.scale.set(1.15, 0.95, 1.05);
+      const rock = mesh(new THREE.DodecahedronGeometry(12, 0), material(0x707768, 0x1d2a26));
+      rock.position.y = 13; rock.scale.set(1.15, 0.95, 1.05);
       for (let i = 0; i < 3; i += 1) {
-        const crack = new THREE.Mesh(new THREE.BoxGeometry(1.4, 7 + i * 3, 1.4), material(0x4a5249, 0x66d8c2));
-        crack.position.set((i - 1) * 5, 12 + i * 2, 9);
-        crack.rotation.z = (i - 1) * 0.5;
+        const crack = mesh(new THREE.BoxGeometry(1.4, 7 + i * 3, 1.4), material(0x4a5249, 0x66d8c2));
+        crack.position.set((i - 1) * 5, 12 + i * 2, 9); crack.rotation.z = (i - 1) * 0.5;
         body.add(crack);
       }
       body.add(rock);
-    } else if (monster.kind === 'grizzly') {
-      const torso = new THREE.Mesh(new THREE.SphereGeometry(15, 8, 6), material(0x8a6242));
-      torso.position.y = 18;
-      torso.scale.set(1.2, 0.95, 1.4);
-      const head = new THREE.Mesh(new THREE.SphereGeometry(8, 7, 5), material(0x9a6f4a));
+    } else if (monster.kind === 'grizzly' || monster.kind === 'warden') {
+      const dark = monster.kind === 'warden';
+      const torso = mesh(new THREE.SphereGeometry(15, 8, 6), material(dark ? 0x3f4458 : 0x8a6242));
+      torso.position.y = 18; torso.scale.set(1.2, dark ? 1.15 : 0.95, 1.4);
+      const head = mesh(new THREE.SphereGeometry(8, 7, 5), material(dark ? 0x59607a : 0x9a6f4a));
       head.position.set(0, 27, 14);
-      const eyes = new THREE.Mesh(new THREE.SphereGeometry(1.3, 5, 4), material(0x180808, 0xff6a3a));
+      const eyes = mesh(new THREE.SphereGeometry(1.3, 5, 4), material(0x180808, dark ? 0x8fe8ff : 0xff6a3a));
       eyes.position.set(3, 29, 20);
       const eye = eyes.clone(); eye.position.x = -3;
       body.add(torso, head, eyes, eye);
+      if (dark) {
+        const core = mesh(new THREE.OctahedronGeometry(4.4, 0), material(0xbfe9ff, 0x4fc6ff));
+        core.position.set(0, 18, 22);
+        const hornL = mesh(new THREE.ConeGeometry(2.2, 12, 5), material(0x7d6ee0, 0x3a2c99));
+        hornL.position.set(-5, 34, 10); hornL.rotation.z = 0.3;
+        const hornR = hornL.clone(); hornR.position.x = 5; hornR.rotation.z = -0.3;
+        body.add(core, hornL, hornR);
+      }
     } else {
-      // crawler
-      const torso = new THREE.Mesh(new THREE.SphereGeometry(8, 7, 5), material(0x8a5f40));
-      torso.position.y = 8;
-      torso.scale.set(1.25, 0.7, 1.5);
-      const head = new THREE.Mesh(new THREE.SphereGeometry(4.6, 6, 5), material(0x9a6a44));
+      const torso = mesh(new THREE.SphereGeometry(8, 7, 5), material(0x8a5f40));
+      torso.position.y = 8; torso.scale.set(1.25, 0.7, 1.5);
+      const head = mesh(new THREE.SphereGeometry(4.6, 6, 5), material(0x9a6a44));
       head.position.set(0, 9, 11);
-      const eyes = new THREE.Mesh(new THREE.SphereGeometry(1, 5, 4), material(0x160808, 0xff7040));
+      const eyes = mesh(new THREE.SphereGeometry(1, 5, 4), material(0x160808, 0xff7040));
       eyes.position.set(2, 10, 14);
       const eye = eyes.clone(); eye.position.x = -2;
       body.add(torso, head, eyes, eye);
       for (let i = 0; i < 3; i += 1) {
         for (const side of [-1, 1]) {
-          const leg = new THREE.Mesh(new THREE.BoxGeometry(1.4, 8, 1.4), material(0x573a28));
-          leg.position.set(side * 8, 4, (i - 1) * 7);
-          leg.rotation.z = side * 0.5;
+          const leg = mesh(new THREE.BoxGeometry(1.4, 8, 1.4), material(0x573a28));
+          leg.position.set(side * 8, 4, (i - 1) * 7); leg.rotation.z = side * 0.5;
           leg.name = `leg:${i}:${side}`;
           body.add(leg);
         }
       }
     }
-    if (boss) body.scale.setScalar(1.25);
+    if (boss) body.scale.setScalar(monster.kind === 'warden' ? 1.35 : 1.25);
     const bar = new THREE.Group();
     const width = boss ? 40 : 24;
-    const background = new THREE.Mesh(new THREE.PlaneGeometry(width, 4), new THREE.MeshBasicMaterial({ color: 0x120a0a, transparent: true, opacity: 0.9, depthWrite: false }));
-    const fill = new THREE.Mesh(new THREE.PlaneGeometry(width, 3), new THREE.MeshBasicMaterial({ color: boss ? 0xff7a55 : 0xffc65f, depthWrite: false }));
+    const bgGeometry = new THREE.PlaneGeometry(width, 4);
+    const fillGeometry = new THREE.PlaneGeometry(width, 3);
+    const background = new THREE.Mesh(bgGeometry, new THREE.MeshBasicMaterial({ color: 0x120a0a, transparent: true, opacity: 0.9, depthWrite: false }));
+    const fill = new THREE.Mesh(fillGeometry, new THREE.MeshBasicMaterial({ color: boss ? 0xff7a55 : 0xffc65f, depthWrite: false }));
     fill.position.z = 0.1;
     bar.add(background, fill);
-    bar.position.y = monster.kind === 'grizzly' ? 48 : monster.kind === 'bat' ? 32 : 26;
+    bar.position.y = monster.kind === 'grizzly' ? 48 : monster.kind === 'warden' ? 54 : monster.kind === 'bat' ? 32 : 26;
     group.add(bar);
     group.position.set(monster.x, 0, monster.y);
-    return { group, body, bar, fill, materials, hp: monster.hp, alive: monster.alive, state: monster.state, dyingAt: -Infinity, hitUntil: -Infinity, phase: hash(monster.x, monster.y, 7) * 6.28 };
+    return { group, body, bar, fill, materials, geometries, hp: monster.hp, alive: monster.alive, state: monster.state, boss, kind: monster.kind, dyingAt: -Infinity, hitUntil: -Infinity, phase: hash(monster.x, monster.y, 7) * 6.28 };
   }
 
-  private buildChest(x: number, y: number) {
+  private buildChest(chest: CaveChestView) {
     const group = new THREE.Group();
-    group.position.set(x, 0, y);
+    group.position.set(chest.x, 0, chest.y);
     const wood = new THREE.MeshStandardMaterial({ color: 0x5a4327, roughness: 0.8 });
     const copper = new THREE.MeshStandardMaterial({ color: 0x8a6a3f, metalness: 0.55, roughness: 0.4 });
     const base = new THREE.Mesh(new THREE.BoxGeometry(18, 10, 12), wood);
@@ -783,24 +1066,25 @@ export class Cave3D {
     const lock = new THREE.Mesh(new THREE.BoxGeometry(3, 4, 1.4), copper);
     lock.position.set(0, 8, 6.6);
     group.add(base, lid, lock);
-    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glow, color: 0xf0cf75, transparent: true, opacity: 0.45, depthWrite: false, blending: THREE.AdditiveBlending }));
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glow, color: 0xf0cf75, transparent: true, opacity: chest.opened ? 0.12 : 0.45, depthWrite: false, blending: THREE.AdditiveBlending }));
     glow.position.y = 12; glow.scale.setScalar(48);
     group.add(glow);
     this.dynamic.add(group);
-    return { group, lid, glow, opened: false };
+    if (chest.opened) lid.rotation.x = -1.15;
+    return { group, lid, glow, opened: chest.opened };
   }
 
   private spawnSparks(x: number, y: number, z: number, count: number, color = 0xffb066) {
     const tint = new THREE.Color(color);
     for (let i = 0; i < count; i += 1) {
       const spark = this.sparkData[this.sparkCursor]!;
+      const index = this.sparkCursor;
       this.sparkCursor = (this.sparkCursor + 1) % this.sparkData.length;
       spark.x = x; spark.y = y; spark.z = z;
-      spark.vx = (hash(i, this.sparkCursor, 71) - 0.5) * 90;
-      spark.vy = 30 + hash(i, this.sparkCursor, 72) * 80;
-      spark.vz = (hash(i, this.sparkCursor, 73) - 0.5) * 90;
-      spark.life = 0.55 + hash(i, this.sparkCursor, 74) * 0.35;
-      const index = this.sparkData.indexOf(spark);
+      spark.vx = (hash(i, index, 71) - 0.5) * 90;
+      spark.vy = 30 + hash(i, index, 72) * 80;
+      spark.vz = (hash(i, index, 73) - 0.5) * 90;
+      spark.life = 0.55 + hash(i, index, 74) * 0.35;
       this.sparkColors[index * 3] = tint.r; this.sparkColors[index * 3 + 1] = tint.g; this.sparkColors[index * 3 + 2] = tint.b;
     }
     this.sparks.geometry.getAttribute('color').needsUpdate = true;
@@ -812,14 +1096,19 @@ export class Cave3D {
     this.slashAt = this.clock;
   }
 
-  potion(): void {
-    this.spawnSparks(this.player.position.x, 18, this.player.position.z, 20, 0x8ff0a0);
-    this.feedback(this.player.position.x, this.player.position.z, '+ HP', 'heal');
+  defend(): void {
+    this.spawnSparks(this.lastLocal.x, 20, this.lastLocal.y, 10, 0x8fd8ff);
+    this.feedback(this.lastLocal.x, this.lastLocal.y, 'GUARD', 'heal');
   }
 
-  /** Screen position of a world point, for DOM feedback labels. */
-  project(x: number, z: number): { x: number; y: number } | null {
-    const vector = new THREE.Vector3(x, 14, z).project(this.camera);
+  potion(): void {
+    this.spawnSparks(this.lastLocal.x, 18, this.lastLocal.y, 20, 0x8ff0a0);
+    this.feedback(this.lastLocal.x, this.lastLocal.y, '+ HP', 'heal');
+  }
+
+  /** Screen position of a world point, for DOM feedback labels and tests. */
+  project(x: number, z: number, y = 14): { x: number; y: number } | null {
+    const vector = new THREE.Vector3(x, y, z).project(this.activeCamera);
     if (vector.z > 1) return null;
     return { x: (vector.x * 0.5 + 0.5) * this.width, y: (-vector.y * 0.5 + 0.5) * this.height };
   }
@@ -837,15 +1126,15 @@ export class Cave3D {
     this.labels.push({ element: label, x, z, until: performance.now() + 950 });
   }
 
-  /** Pointer plane intersection in level coordinates. */
+  /** Pointer plane intersection in cave coordinates (diorama mode only). */
   screenToWorld(clientX: number, clientY: number, box: DOMRect): { x: number; y: number } | null {
-    if (box.width <= 0 || box.height <= 0) return null;
+    if (this.viewMode !== 'diorama' || box.width <= 0 || box.height <= 0) return null;
     const ndc = new THREE.Vector2(
       ((clientX - box.left) / box.width) * 2 - 1,
       -((clientY - box.top) / box.height) * 2 + 1,
     );
     const raycaster = new THREE.Raycaster();
-    raycaster.setFromCamera(ndc, this.camera);
+    raycaster.setFromCamera(ndc, this.orthoCamera);
     const point = new THREE.Vector3();
     if (!raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), point)) return null;
     return { x: point.x, y: point.z };
@@ -858,46 +1147,83 @@ export class Cave3D {
     this.resize();
   }
 
-  render(time: number, view: CaveView | null, local: { x: number; y: number }, camera: { x: number; y: number }, moving: boolean): void {
+  render(state: CaveRenderState): void {
+    const { time, view, local, moving } = state;
+    const canvasWidth = this.canvas.clientWidth, canvasHeight = this.canvas.clientHeight;
+    if (canvasWidth > 0 && canvasHeight > 0 && (canvasWidth !== this.width || canvasHeight !== this.height)) {
+      this.resize(canvasWidth, canvasHeight);
+    }
+    if (view && view !== this.lastSyncedView) this.sync(view);
     const dt = this.lastFrame ? Math.min(0.05, (time - this.lastFrame) / 1000) : 0.016;
     this.lastFrame = time;
     this.clock += dt;
+    this.lastLocal = local;
     this.fps += ((dt > 0 ? 1 / dt : 60) - this.fps) * 0.06;
-    const centerX = camera.x + 240, centerZ = camera.y + 180;
+    const firstPerson = this.viewMode === 'first-person';
+    const centerX = firstPerson ? local.x : (state.camera?.x ?? 0) + 240;
+    const centerZ = firstPerson ? local.y : (state.camera?.y ?? 0) + 180;
     this.stream(centerX, centerZ);
-    const tilt = 0.42, distance = 420;
-    this.camera.position.set(centerX, Math.cos(tilt) * distance, centerZ + Math.sin(tilt) * distance);
-    this.camera.lookAt(centerX, 0, centerZ);
-    this.camera.updateMatrixWorld();
 
-    this.player.position.set(local.x, 0, local.y);
-    this.targetFacing = view ? { up: Math.PI, down: 0, left: -Math.PI / 2, right: Math.PI / 2 }[view.player.facing as 'up' | 'down' | 'left' | 'right'] ?? 0 : 0;
-    let delta = this.targetFacing - this.facing;
-    while (delta > Math.PI) delta -= Math.PI * 2;
-    while (delta < -Math.PI) delta += Math.PI * 2;
-    this.facing += delta * Math.min(1, dt * 12);
-    this.playerBody.rotation.y = this.facing;
-    this.playerBody.position.y = moving ? Math.abs(Math.sin(this.clock * 9)) * 1.6 : 0;
-    this.playerLight.position.set(local.x, 26, local.y);
-    const swingAge = this.clock - this.swing;
-    if (swingAge < 0.3) {
-      const progress = swingAge / 0.3;
-      this.swordPivot.rotation.x = -0.35 - Math.sin(progress * Math.PI) * 2.1;
-      this.swordPivot.rotation.z = Math.sin(progress * Math.PI) * 1.3;
+    if (firstPerson) {
+      this.player.visible = false;
+      this.fpRig.visible = true;
+      this.fpCamera.position.set(local.x, EYE_HEIGHT - 0.8 + Math.sin(this.clock * 8) * (moving ? 0.5 : 0.12), local.y);
+      this.fpCamera.rotation.set(state.pitch ?? 0, state.yaw ?? 0, 0, 'YXZ');
+      this.fpCamera.updateMatrixWorld();
+      const swingAge = this.clock - this.swing;
+      if (swingAge < 0.3) {
+        const progress = swingAge / 0.3;
+        this.fpWeapon.position.set(11 - Math.sin(progress * Math.PI) * 9, -13 + Math.sin(progress * Math.PI) * 2.5, -26 - Math.sin(progress * Math.PI) * 8);
+        this.fpWeapon.rotation.set(-0.22 - Math.sin(progress * Math.PI) * 0.9, 0.32 + Math.sin(progress * Math.PI) * 0.7, -0.35 + Math.sin(progress * Math.PI) * 1.3);
+      } else {
+        this.fpWeapon.position.lerp(new THREE.Vector3(11, -13 + Math.sin(this.clock * 4) * 0.4, -26), Math.min(1, dt * 8));
+        this.fpWeapon.rotation.set(-0.22, 0.32, -0.35);
+      }
     } else {
-      this.swordPivot.rotation.x += (-0.35 - this.swordPivot.rotation.x) * Math.min(1, dt * 10);
-      this.swordPivot.rotation.z += (0 - this.swordPivot.rotation.z) * Math.min(1, dt * 10);
+      const tilt = 0.42, distance = 420;
+      this.orthoCamera.position.set(centerX, Math.cos(tilt) * distance, centerZ + Math.sin(tilt) * distance);
+      this.orthoCamera.lookAt(centerX, 0, centerZ);
+      this.orthoCamera.updateMatrixWorld();
+      this.player.visible = true;
+      this.fpRig.visible = false;
+      this.player.position.set(local.x, 0, local.y);
+      this.targetFacing = view ? ({ up: Math.PI, down: 0, left: -Math.PI / 2, right: Math.PI / 2 }[view.player.facing as 'up' | 'down' | 'left' | 'right'] ?? 0) : 0;
+      let delta = this.targetFacing - this.facing;
+      while (delta > Math.PI) delta -= Math.PI * 2;
+      while (delta < -Math.PI) delta += Math.PI * 2;
+      this.facing += delta * Math.min(1, dt * 12);
+      this.playerBody.rotation.y = this.facing;
+      this.playerBody.position.y = moving ? Math.abs(Math.sin(this.clock * 9)) * 1.6 : 0;
+      const swingAge = this.clock - this.swing;
+      if (swingAge < 0.3) {
+        const progress = swingAge / 0.3;
+        this.swordPivot.rotation.x = -0.35 - Math.sin(progress * Math.PI) * 2.1;
+        this.swordPivot.rotation.z = Math.sin(progress * Math.PI) * 1.3;
+      } else {
+        this.swordPivot.rotation.x += (-0.35 - this.swordPivot.rotation.x) * Math.min(1, dt * 10);
+        this.swordPivot.rotation.z += (0 - this.swordPivot.rotation.z) * Math.min(1, dt * 10);
+      }
     }
+    const camera = this.activeCamera;
+    const playerLightX = firstPerson ? local.x : local.x, playerLightZ = firstPerson ? local.y : local.y;
+    this.playerLight.position.set(playerLightX, 26, playerLightZ);
     const slashAge = this.clock - this.slashAt;
     const slashMaterial = this.slash.material as THREE.MeshBasicMaterial;
-    if (slashAge < 0.28) {
+    if (!firstPerson && slashAge < 0.28) {
       slashMaterial.opacity = 0.55 * (1 - slashAge / 0.28);
       this.slash.rotation.z = -0.6 + slashAge / 0.28 * 1.2;
       this.slash.visible = true;
     } else this.slash.visible = false;
+    const fpSlashMaterial = this.fpSlash.material as THREE.MeshBasicMaterial;
+    if (firstPerson && slashAge < 0.28) {
+      fpSlashMaterial.opacity = 0.5 * (1 - slashAge / 0.28);
+      this.fpSlash.visible = true;
+      this.fpSlash.rotation.z = -0.5 + slashAge / 0.28 * 1.1;
+    } else this.fpSlash.visible = false;
 
+    const nowMs = performance.now();
     for (const visual of this.monsters.values()) {
-      const age = performance.now() - visual.dyingAt;
+      const age = nowMs - visual.dyingAt;
       if (!visual.alive) {
         if (age < 600) {
           const k = 1 - age / 600;
@@ -910,16 +1236,19 @@ export class Cave3D {
         visual.group.scale.setScalar(hunting ? 1 + Math.sin(this.clock * 6 + visual.phase) * 0.03 : 1);
         visual.group.position.y = Math.sin(this.clock * (hunting ? 6 : 2.4) + visual.phase) * (hunting ? 2.1 : 1.2);
       }
-      const hitAge = visual.hitUntil - performance.now();
+      const hitAge = visual.hitUntil - nowMs;
       if (hitAge > 0) {
         visual.body.position.x = Math.sin(hitAge * 0.22) * 3;
         for (const material of visual.materials) material.emissive.setHex(0x8a3a2a);
       } else {
         visual.body.position.x = 0;
-        for (const material of visual.materials) material.emissive.setHex(0x000000);
+        for (const material of visual.materials) {
+          const isGlow = material.color.r > 0.7 && material.color.g > 0.6 && material.color.b > 0.6;
+          material.emissive.setHex(isGlow ? 0x2a5a66 : 0x000000);
+        }
       }
-      visual.bar.quaternion.copy(this.camera.quaternion);
-      if (visual.group.visible) {
+      visual.bar.quaternion.copy(camera.quaternion);
+      if (visual.bar.visible && visual.group.visible) {
         const wingPhase = Math.sin(this.clock * 10 + visual.phase);
         visual.body.traverse(node => {
           if (node.name.startsWith('wing')) node.rotation.z = wingPhase * 0.5 * (node.name.endsWith('left') ? 1 : -1);
@@ -927,10 +1256,20 @@ export class Cave3D {
         });
       }
     }
-
-    const viewCenterX = centerX, viewCenterZ = centerZ;
+    for (const hazard of this.hazards) {
+      const pulse = this.reduced ? 1 : 1 + 0.06 * Math.sin(this.clock * 2.2 + hazard.phase);
+      hazard.mesh.scale.setScalar(pulse);
+      hazard.halo.material.opacity = 0.24 + 0.08 * pulse;
+    }
+    if (this.relicGroup && this.relicGroup.visible) {
+      const gem = this.relicGroup.getObjectByName('cave-relic-gem');
+      if (gem) {
+        gem.position.y = Math.sin(this.clock * 2.1) * 2.2;
+        gem.rotation.y = this.clock * 1.1;
+      }
+    }
     const torches = [...this.torchVisuals].sort((a, b) =>
-      (a.x - viewCenterX) ** 2 + (a.z - viewCenterZ) ** 2 - ((b.x - viewCenterX) ** 2 + (b.z - viewCenterZ) ** 2));
+      (a.x - centerX) ** 2 + (a.z - centerZ) ** 2 - ((b.x - centerX) ** 2 + (b.z - centerZ) ** 2));
     for (const [index, light] of this.torchLights.entries()) {
       const torch = torches[index];
       if (!torch) { light.intensity = 0; continue; }
@@ -944,7 +1283,6 @@ export class Cave3D {
       torch.glow.material.opacity = 0.38 + 0.16 * flicker;
     }
 
-    // Dust drifts around the camera; wrapping keeps it local.
     for (let i = 0; i < this.dustPositions.length / 3; i += 1) {
       const index = i * 3;
       this.dustPositions[index] = this.dustPositions[index]! + Math.sin(this.clock * 0.3 + i) * dt * 2;
@@ -973,35 +1311,51 @@ export class Cave3D {
     this.sparks.geometry.getAttribute('position').needsUpdate = true;
     this.sparks.geometry.getAttribute('color').needsUpdate = true;
 
-    // Labels track their world point instead of freezing at the spawn pixel.
     for (let i = this.labels.length - 1; i >= 0; i -= 1) {
       const item = this.labels[i]!;
-      if (performance.now() > item.until) { item.element.remove(); this.labels.splice(i, 1); continue; }
+      if (nowMs > item.until) { item.element.remove(); this.labels.splice(i, 1); continue; }
       const point = this.project(item.x, item.z);
       if (point) { item.element.style.left = `${point.x}px`; item.element.style.top = `${point.y}px`; }
     }
 
-    this.renderer.render(this.scene, this.camera);
+    this.renderer.render(this.scene, camera);
 
     if (time - this.metricsAt > 500) {
       this.metricsAt = time;
       const info = this.renderer.info.render;
-      (window as unknown as { __caveGraphics?: unknown }).__caveGraphics = {
-        mode: '3d', quality: this.quality.name, fps: Math.round(this.fps),
+      const metrics = {
+        mode: '3d', viewMode: this.viewMode, quality: this.quality.name, fps: Math.round(this.fps),
         drawCalls: info.calls, triangles: info.triangles,
         chunks: this.chunks.size, lights: this.torchLights.length + 1,
-        monsters: this.monsters.size, level: view?.level ?? this.level?.level ?? 1,
+        monsters: this.monsters.size, level: view?.depth ?? this.layout?.depth ?? 1,
+        depth: view?.depth ?? this.layout?.depth ?? 1, floorId: this.levelId,
+        gridCells: this.grid ? this.grid.cols * this.grid.rows : 0,
       };
+      if (typeof window !== 'undefined') (window as unknown as { __caveGraphics?: unknown }).__caveGraphics = metrics;
     }
+  }
+
+  diagnostics(): { floorId: string; quality: CaveQualityName; viewMode: Cave3DMode; chunks: number; monsters: number; cells: number } {
+    return {
+      floorId: this.levelId, quality: this.quality.name, viewMode: this.viewMode,
+      chunks: this.chunks.size, monsters: this.monsters.size,
+      cells: this.grid ? this.grid.cols * this.grid.rows : 0,
+    };
   }
 
   dispose(): void {
     for (const chunk of this.chunks.values()) this.disposeChunk(chunk);
     this.chunks.clear();
+    this.disposeDynamic();
+    this.dynamic.clear();
+    for (const item of this.labels) item.element.remove();
+    this.labels = [];
     for (const disposable of this.disposables) disposable.dispose();
     this.disposables.clear();
     this.glow.dispose();
     this.noise.dispose();
-    this.renderer.dispose();
+    this.scene.remove(this.fpCamera);
+    if (this.rendererOwned) this.renderer.dispose();
   }
 }
+

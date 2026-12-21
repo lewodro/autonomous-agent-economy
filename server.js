@@ -1520,6 +1520,7 @@ const server = http.createServer(async (req, res) => {
         }
         if(action==='move')return json(res,200,await caveService.move(visitor.id,data),cookie);
         if(action==='attack')return json(res,200,await caveService.attack(visitor.id,data),cookie);
+        if(action==='defend')return json(res,200,await caveService.defend(visitor.id,data),cookie);
         if(action==='gather')return json(res,200,await caveService.gather(visitor.id,data),cookie);
         if(action==='relic')return json(res,200,await caveService.relic(visitor.id,data),cookie);
         if(action==='descend')return json(res,200,await caveService.descend(visitor.id,data),cookie);

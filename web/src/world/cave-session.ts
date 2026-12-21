@@ -177,6 +177,7 @@ export class CaveSession {
   }
 
   attack() { return this.action<CaveRunView & { target_id?: string; defeated?: boolean; exhausted?: boolean; reward?: { credits: number; xp: number } | null }>('attack', { request_id: this.requestId('strike') }); }
+  defend() { return this.action<CaveRunView & { guarding?: boolean; guard_ms?: number }>('defend', { request_id: this.requestId('defend') }); }
   gather(resourceId: string) { return this.action<CaveRunView & { loot?: { credits: number; xp: number; item: string } }>('gather', { resource_id: resourceId, request_id: this.requestId('gather') }); }
   relic() { return this.action<CaveRunView & { relic_found?: { id: string; name: string; credits: number; xp: number } }>('relic', { request_id: this.requestId('relic') }); }
   chest(chestId: string) { return this.action<CaveRunView & { found_weapon?: { id: string; name: string } | null; loot?: { credits: number; xp: number } | null }>('chest', { chest_id: chestId }); }

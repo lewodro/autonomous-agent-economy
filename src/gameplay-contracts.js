@@ -37,6 +37,10 @@ export const CAVE_CONTRACT = Object.freeze({
     stamina_regen_delay_ms: 700,
     attack_stamina: 6,
     gather_stamina: 2,
+    defend_stamina: 2,
+    guard_ms: 1400,
+    guard_mitigation: 0.5,
+    guard_max_mitigation: 0.8,
     interact_radius: 96,
     gather_radius: 88,
   }),
@@ -93,7 +97,7 @@ export const CAVE_RELICS = Object.freeze([
 export const CAVE_LOOT_ITEMS = Object.freeze(['ore', 'crystal', 'herb', 'relic']);
 
 /** Server-side allowlist for cave HTTP commands. */
-export const CAVE_ACTIONS = Object.freeze(['start', 'move', 'attack', 'descend', 'chest', 'potion', 'gather', 'relic', 'exit', 'respawn']);
+export const CAVE_ACTIONS = Object.freeze(['start', 'move', 'attack', 'defend', 'descend', 'chest', 'potion', 'gather', 'relic', 'exit', 'respawn']);
 
 /**
  * Player-facing balance classes. The account panel, Bazaar and Blockchain

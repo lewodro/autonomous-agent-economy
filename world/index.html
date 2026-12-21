@@ -94,8 +94,9 @@
         <div class="cave-hud__head"><span id="cave-depth">DEPTH 1 · ENTRANCE</span><strong id="cave-progress">MONSTERS 0 / 0</strong></div>
         <canvas id="cave-map" width="168" height="126" aria-label="Cave minimap showing rooms, exits, resources and monsters"></canvas>
         <div class="cave-hud__foot"><span id="cave-carried">CARRIED 0 CR · 0 XP · NOTHING BANKED</span><span id="cave-exit-hint">Explore the floor</span></div>
-        <button id="cave-potion-btn" type="button" disabled>POTION × 0</button>
+        <div class="cave-hud__actions"><button id="cave-potion-btn" type="button" disabled>POTION × 0</button><button id="cave-defend-btn" type="button">GUARD · F</button></div>
       </section>
+      <div id="cave-floats" class="cave-floats" aria-hidden="true"></div>
       <section id="cave-result" class="cave-result" hidden role="dialog" aria-modal="true" aria-labelledby="cave-result-title">
         <div class="cave-result__card">
           <p class="eyebrow">CAVE EXPEDITION</p>

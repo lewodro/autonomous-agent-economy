@@ -2600,7 +2600,7 @@ async function caveAttack3D():Promise<void>{
   caveActionPending=true;caveLastAttackAt=performance.now();
   try{
     const result=await cave.attack();
-    city.swingItem();city.audio.interact();
+    city.caveAttack();
     if(result.defeated&&result.reward)farmHud.notice(`DEFEATED · +${result.reward.credits} CR · +${result.reward.xp} XP CARRIED`,'good');
     else if(result.exhausted)farmHud.notice('EXHAUSTED · WEAKENED STRIKE','warn');
     caveAfterAction(result);
@@ -2614,9 +2614,21 @@ async function caveUsePotion3D():Promise<void>{
   caveActionPending=true;
   try{
     const result=await cave.potion();
+    city.cavePotion();
     farmHud.notice(`+${result.healed||0} HP · POTION USED`,'good');
     caveAfterAction(result);
   }catch(error){farmHud.notice(error instanceof Error?error.message.toUpperCase():'POTION FAILED','warn');}
+  finally{caveActionPending=false;}
+}
+async function caveDefend3D():Promise<void>{
+  if(!cave||!city||!cave.run||caveActionPending||caveOverlay!=='none'||cave.run.status!=='playing')return;
+  caveActionPending=true;
+  try{
+    const result=await cave.defend();
+    city.caveDefend();
+    farmHud.notice('GUARD RAISED · INCOMING DAMAGE REDUCED','info');
+    caveAfterAction(result);
+  }catch(error){farmHud.notice(error instanceof Error?error.message.toUpperCase():'GUARD FAILED','warn');}
   finally{caveActionPending=false;}
 }
 async function caveRespawn3D():Promise<void>{
@@ -3092,6 +3104,7 @@ $('hud-account').onclick=()=>{void showAccount();};
 $('hud-season').onclick=()=>{void showSeason();};
 $('minimap-journal').onclick=()=>{showDiary();};
 byId<HTMLButtonElement>('cave-potion-btn')?.addEventListener('click',()=>{void caveUsePotion3D();});
+byId<HTMLButtonElement>('cave-defend-btn')?.addEventListener('click',()=>{void caveDefend3D();});
 byId<HTMLButtonElement>('cave-respawn')?.addEventListener('click',()=>{void caveRespawn3D();});
 byId<HTMLButtonElement>('cave-leave')?.addEventListener('click',()=>{void caveLeaveDead3D();});
 window.addEventListener('keydown',event=>{
@@ -3100,6 +3113,7 @@ window.addEventListener('keydown',event=>{
   if(target instanceof HTMLElement&&(target.matches('input,textarea,select')||target.isContentEditable))return;
   if(event.metaKey||event.ctrlKey||event.altKey)return;
   if(event.code==='KeyR'){event.preventDefault();void caveUsePotion3D();}
+  if(event.code==='KeyF'){event.preventDefault();void caveDefend3D();}
 });
 /* Chat controls: T toggles the dock, Escape closes it, and typing in the chat
    input is ignored by the movement handler. */

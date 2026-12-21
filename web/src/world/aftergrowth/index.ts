@@ -20,7 +20,8 @@ import { CAFE, BODY_RADIUS, CITY_WALLS, Locomotion, followPatrol, safeCityPositi
 import { HeldItem } from './items.js';
 import { itemPreviewCanvas } from '../item-preview.js';
 import { createWilderness, wildernessAreaAt } from './wilderness.js';
-import { CaveView } from './cave.js';
+import { Cave3D, type CaveQualityName } from '../cave-3d.js';
+import { createCaveAudio, type CaveAudio } from '../cave-audio.js';
 import type { CaveFloorLayout, CaveRunView } from '../gameplay-contracts.js';
 export { CAFE };
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -69,7 +70,8 @@ export class CityView implements WorldRenderer {
   private bob=0;
   private held=new HeldItem();
   private heldFrame=0;
-  private cave:CaveView;
+  private cave:Cave3D|null=null;
+  private caveAudio:CaveAudio|null=null;
   private caveMode=false;
   private caveState:{view:CaveRunView;player:{x:number;y:number}}|null=null;
   private width=0;
@@ -86,7 +88,6 @@ export class CityView implements WorldRenderer {
     // The opening click unlocks Web Audio in browsers that block autoplay.
     this.waitForStart ||= this.intro;
     this.renderer=new T.WebGLRenderer({canvas,antialias:this.quality!=='low',powerPreference:this.quality==='low'?'low-power':'high-performance'});
-    this.cave=new CaveView(this.quality);
     // The view model lives under the camera, so the camera joins the scene.
     this.scene.add(this.camera);this.camera.add(this.held.group);this.held.group.visible=false;
     const gpu=this.renderer,scene=this.scene,sun=this.sun;
@@ -214,9 +215,17 @@ export class CityView implements WorldRenderer {
   get inCave(){return this.caveMode;}
   /** Enter cave rendering mode for a server-provided floor layout. */
   enterCave(layout:CaveFloorLayout):void{
+    if(!this.cave){
+      this.cave=new Cave3D(this.canvas,{
+        renderer:this.renderer,mode:'first-person',quality:this.quality as CaveQualityName,
+        reduced,overlay:document.getElementById('cave-floats'),
+      });
+      this.caveAudio=createCaveAudio();
+      this.cave.resize(this.width||this.canvas.clientWidth,this.height||this.canvas.clientHeight);
+    }
     this.caveMode=true;
     this.caveState=null;
-    this.cave.setFloor(layout);
+    this.cave.setLevel(layout);
     document.body.classList.add('in-cave');
   }
   /** Leave cave mode; the city scene and state were preserved untouched. */
@@ -224,13 +233,20 @@ export class CityView implements WorldRenderer {
     this.caveMode=false;
     this.caveState=null;
     this.lastFrame=0;
+    this.cave?.dispose();this.cave=null;
+    this.caveAudio?.dispose();this.caveAudio=null;
     document.body.classList.remove('in-cave');
   }
   /** Update the cave view state; layout changes rebuild the bounded scene. */
   updateCave(view:CaveRunView,player:{x:number;y:number}):void{
     this.caveState={view,player:{...player}};
+    this.cave?.sync(view);
   }
-  caveDiagnostics(){return this.cave.diagnostics();}
+  caveDiagnostics(){return this.cave?.diagnostics()??null;}
+  /** Presentation-only cave combat feedback; the server owns the result. */
+  caveAttack(){this.cave?.attack();this.caveAudio?.attack();}
+  cavePotion(){this.cave?.potion();}
+  caveDefend(){this.cave?.defend();}
   get heading():Facing{
     return (['up','left','down','right'] as const)[((Math.round(this.yaw*2/Math.PI)%4)+4)%4]!;
   }
@@ -278,26 +294,25 @@ export class CityView implements WorldRenderer {
       camera.aspect=width/height;
       camera.fov=width<height?81:66;
       camera.updateProjectionMatrix();
+      this.cave?.resize(width,height);
     }
-    // Cave mode renders its own procedural scene through the same renderer
-    // and camera. The city scene, sun and simulation state stay untouched.
-    if(this.caveMode&&this.caveState){
+    // Cave mode renders the shared streamed 3D cave through the same WebGL
+    // renderer. The city scene, sun and simulation state stay untouched.
+    if(this.caveMode&&this.caveState&&this.cave){
       const {view,player}=this.caveState,time=frame.time;
-      const delta=this.heldFrame?Math.min(.1,Math.max(0,(time-this.heldFrame)/1000)):0;
       this.heldFrame=time;this.lastFrame=time;
-      const {x,z}=worldToScene(player);
       const moving=frame.actors[0]?.movementState==='walking';
-      this.bob+=((!reduced&&moving?1:0)-this.bob)*.14;
-      camera.position.set(x,1.62-.016*this.bob*Math.cos(time/380),z);
-      camera.rotation.set(this.pitch,this.yaw,0,'YXZ');
-      camera.updateMatrixWorld();
-      this.held.group.visible=Boolean(this.held.equipped);
-      this.held.update(delta,{moving});
-      this.cave.update({view,player,time,dt:delta||.016});
+      this.held.group.visible=false;
+      const nearest=view.monsters.filter(monster=>monster.alive)
+        .reduce((best,monster)=>Math.min(best,Math.hypot(monster.x-player.x,monster.y-player.y)),Infinity);
+      this.caveAudio?.update({
+        x:player.x,y:player.y,hp:view.player.hp,moving,
+        monsterDistance:Number.isFinite(nearest)?nearest:9999,level:view.depth,
+      },time);
       if(this.district.textContent!==`DEPTH ${view.depth} · ${view.level_name}`)this.district.textContent=`DEPTH ${view.depth} · ${view.level_name}`;
       if(this.compass.textContent!=='CAVE')this.compass.textContent='CAVE';
       renderer.info.reset();
-      renderer.render(this.cave.scene,camera);
+      this.cave.render({time,view,local:player,moving,yaw:this.yaw,pitch:this.pitch});
       return;
     }
     this.lastActors=frame.actors.map(a=>({id:a.id,type:a.type,name:a.name,position:{...a.position},archetype:a.agentAppearance}));
@@ -427,7 +442,8 @@ export class CityView implements WorldRenderer {
 
   destroy(){
     this.lifetime.abort();
-    this.cave.dispose();
+    this.cave?.dispose();this.cave=null;
+    this.caveAudio?.dispose();this.caveAudio=null;
     this.held.dispose();
     this.wilderness.dispose();
     this.people.dispose();
