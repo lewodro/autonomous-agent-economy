@@ -105,6 +105,12 @@ export class PerpPaperLedger {
 
   async tick() {
     if (!this.enabled || this.disabledByConflict) return this.snapshot();
+    // Positions need fresh marks and due research needs observations; an idle
+    // ledger between research windows must not poll the venue.
+    const now = this.clock();
+    const hasPositions = AGENTS.some(agent => this.state.agents[agent.id].positions.length);
+    const researchDue = !this.state.lastResearchAt || now - Date.parse(this.state.lastResearchAt) >= RESEARCH_MS;
+    if (!hasPositions && !researchDue) return this.snapshot();
     const task = async () => {
       const observation = await this.fetchMarkets({now: this.clock});
       const at = this.clock();
