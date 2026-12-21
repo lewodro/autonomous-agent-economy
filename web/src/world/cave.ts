@@ -12,6 +12,8 @@ import { drawActorSprite } from './renderer.js';
 import { caveFloorCanvas, drawCaveChest, drawCaveMonster } from './cave-art.js';
 import { caveActionFor } from './cave-controls.js';
 import { loadBestiary, recordCreature } from './bestiary.js';
+import { Cave3D, type CaveQualityName } from './cave-3d.js';
+import { createCaveAudio } from './cave-audio.js';
 
 interface RectLike extends Rect {}
 interface Torch { x: number; y: number; radius: number }
@@ -40,6 +42,14 @@ interface View {
 }
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const canvas = $<HTMLCanvasElement>('cave-canvas'), overlay = $<HTMLDivElement>('cave-overlay');
+const stage = document.querySelector('.cave-stage') as HTMLElement;
+const webgl = $<HTMLCanvasElement>('cave-webgl'), floats = $<HTMLDivElement>('cave-floats');
+const qualityButton = $<HTMLButtonElement>('cave-quality'), floorFill = $<HTMLElement>('cave-floor-fill');
+const soundButton = $<HTMLButtonElement>('cave-sound');
+const audio = createCaveAudio();
+function soundLabel(): void { soundButton.textContent = `SOUND · ${audio.muted ? 'OFF' : 'ON'}`; }
+soundLabel();
+soundButton.addEventListener('click', () => { audio.toggle(); soundLabel(); });
 const message = $<HTMLElement>('cave-message'), depth = $<HTMLElement>('cave-depth');
 const healthFill = $<HTMLElement>('cave-health-fill'), healthText = $<HTMLElement>('cave-health-text');
 const hint = $<HTMLElement>('cave-hint'), notice = $<HTMLElement>('cave-notice');
@@ -48,6 +58,25 @@ const actionButton = $<HTMLButtonElement>('cave-action'), attackButton = $<HTMLB
 const keyboard = new KeyboardInput(canvas);
 const touch = new TouchJoystickInput($('cave-joystick'), $('cave-joystick-knob'), actionButton);
 const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+// The 3D layer paints the same authoritative view. Any WebGL failure leaves
+// the original 2D canvas in place, so the cave stays playable everywhere.
+const qualityKey = 'agent-cave-quality-v1';
+let preferredQuality: CaveQualityName | null = null;
+try { const stored = localStorage.getItem(qualityKey); if (stored === 'low' || stored === 'balanced' || stored === 'high') preferredQuality = stored; } catch { /* storage is optional */ }
+let scene3d: Cave3D | null = null;
+try { scene3d = new Cave3D(webgl, { overlay: floats, quality: preferredQuality, reduced: reduced.matches }); stage.dataset.mode = '3d'; }
+catch (error) { console.warn('Cave 3D unavailable', error); stage.dataset.mode = '2d'; }
+function qualityLabel(): void { qualityButton.textContent = `QUALITY · ${(scene3d?.qualityNameValue ?? '2d').toUpperCase()}`; }
+qualityLabel();
+qualityButton.addEventListener('click', () => {
+  if (!scene3d) return;
+  const order: CaveQualityName[] = ['low', 'balanced', 'high'];
+  const next = order[(order.indexOf(scene3d.qualityNameValue) + 1) % order.length]!;
+  scene3d.setQuality(next);
+  try { localStorage.setItem(qualityKey, next); } catch { /* storage is optional */ }
+  qualityLabel();
+});
+window.addEventListener('resize', () => scene3d?.resize());
 const ctx = canvas.getContext('2d')!;
 const mask = document.createElement('canvas'); mask.width = canvas.width; mask.height = canvas.height;
 const maskCtx = mask.getContext('2d')!;
@@ -113,21 +142,38 @@ function showOverlay(text: string, returnLabel: string): void {
 }
 function applyView(next: View): void {
   const changedLevel = !view || view.level !== next.level;
+  const hadView = Boolean(view);
   const passageJustUnlocked = Boolean(view && view.level === next.level && !view.cleared && next.cleared && next.can_descend);
   view = next;
+  const newKinds: string[] = [];
   for (const monster of next.monsters) {
     if (recordedKinds.has(monster.kind)) continue;
-    if (recordCreature(monster.kind)) recordedKinds.add(monster.kind);
+    if (recordCreature(monster.kind)) { recordedKinds.add(monster.kind); newKinds.push(monster.kind); }
   }
-  if (changedLevel) { local = { x: next.player.x, y: next.player.y }; camera = cameraFor(local); }
+  if (changedLevel) {
+    local = { x: next.player.x, y: next.player.y }; camera = cameraFor(local);
+    const current = level();
+    if (current) scene3d?.setLevel(current);
+    if (hadView) {
+      stage.classList.add('is-descending');
+      window.setTimeout(() => stage.classList.remove('is-descending'), reduced.matches ? 0 : 420);
+    }
+  }
+  scene3d?.sync(next);
+  if (newKinds.length) flash(`BESTIARY · ${newKinds.map(kind => kind.toUpperCase()).join(' · ')}`);
   depth.textContent = `CAVE · LEVEL ${next.level} · ${next.level_name}`;
   canvas.dataset.monsters = next.monsters.map(monster => monster.kind).join(',');
   canvas.dataset.hitMonsters = next.monsters.filter(monster => monster.hit).map(monster => monster.id).join(',');
   healthFill.style.width = `${Math.max(0, Math.round(next.player.hp / next.player.max_hp * 100))}%`;
   healthText.textContent = `${next.player.hp} / ${next.player.max_hp}`;
-  if (lastSeenHp !== null && next.player.hp < lastSeenHp && !reduced.matches) playerHitUntil = performance.now() + 180;
+  if (lastSeenHp !== null && next.player.hp < lastSeenHp && !reduced.matches) {
+    playerHitUntil = performance.now() + 180;
+    stage.classList.add('is-hit');
+    window.setTimeout(() => stage.classList.remove('is-hit'), 200);
+  }
   lastSeenHp = next.player.hp;
   monstersText.textContent = `MONSTERS ${next.kills} / ${next.required}`;
+  floorFill.style.width = `${Math.round(Math.min(1, next.kills / Math.max(1, next.required)) * 100)}%`;
   if (passageJustUnlocked) flash('PASSAGE UNLOCKED');
   weaponText.textContent = `${next.weapon ? next.weapon.name.toUpperCase() : 'STARTER BLADE'}${next.armor ? ` · ${next.armor.name.toUpperCase()}` : ''}`;
   potionButton.textContent = `POTION × ${next.potion?.available || 0}`;
@@ -161,6 +207,7 @@ function applyView(next: View): void {
   }
   if (next.status === 'dead') {
     const settings = loadSettings(); settings.position = { ...MAP.spawn }; saveSettings(settings);
+    overlay.dataset.kind = 'dead';
     showOverlay('DEFEATED · RETURNING TO THE PLAZA · ALL INTERNAL GAME CREDITS LOST', 'RETURN TO PLAZA');
     $<HTMLAnchorElement>('cave-return').href = '/world';
     setTimeout(() => {
@@ -170,6 +217,7 @@ function applyView(next: View): void {
     }, reduced.matches ? 0 : 900);
     stopped = true;
   } else if (next.status === 'exited') {
+    overlay.dataset.kind = 'ended';
     showOverlay('CAVE RUN ENDED', 'RETURN TO WORLD');
     stopped = true;
   }
@@ -184,6 +232,7 @@ function rect(c: CanvasRenderingContext2D, x: number, y: number, w: number, h: n
 }
 function drawScene(time: number): void {
   const current = level(); if (!current) return;
+  if (scene3d) { scene3d.render(time, view, local, camera, moving); return; }
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   rect(ctx, 0, 0, VIEW_W, VIEW_H, '#080c0a');
   ctx.save(); ctx.translate(-Math.round(camera.x), -Math.round(camera.y));
@@ -275,6 +324,8 @@ async function send(action: string, body: Record<string, unknown>): Promise<void
 async function attack(): Promise<void> {
   if (!view || view.status !== 'playing' || stopped || performance.now() - lastAttack < 420) return;
   lastAttack = performance.now();
+  scene3d?.attack();
+  audio.attack();
   await send('attack', { request_id: `strike-${Date.now()}-${++sequence}` });
 }
 function nearbyChest(): View['chests'][number] | null {
@@ -368,7 +419,7 @@ function pointerTarget(event: PointerEvent): void {
   if (!view || view.status !== 'playing' || stopped || event.button !== 0) return;
   canvas.focus({ preventScroll: true });
   const box = canvas.getBoundingClientRect();
-  const point = {
+  const point = scene3d?.screenToWorld(event.clientX, event.clientY, box) ?? {
     x: camera.x + (event.clientX - box.left) * VIEW_W / Math.max(1, box.width),
     y: camera.y + (event.clientY - box.top) * VIEW_H / Math.max(1, box.height),
   };
@@ -455,6 +506,11 @@ function frame(time: number): void {
     void request<{ run: View | null }>('/api/world/cave').then(result => { if (result.run && !stopped) applyView(result.run); }).catch(() => {});
   }
   if (noticeUntil && time > noticeUntil) { notice.textContent = ''; noticeUntil = 0; }
+  const nearest = view?.monsters.filter(monster => monster.alive)
+    .reduce((best, monster) => Math.min(best, Math.hypot(monster.x - local.x, monster.y - local.y)), Infinity);
+  audio.update({ x: local.x, y: local.y, hp: view?.player.hp ?? 0, moving,
+    monsterDistance: nearest === undefined || !Number.isFinite(nearest) ? 9999 : nearest,
+    level: view?.level ?? 1 }, time);
   drawScene(time);
   requestAnimationFrame(frame);
 }
@@ -464,13 +520,14 @@ async function usePotion():Promise<void> {
   try{
     const result=await request<View & { healed: number }>('/api/world/cave/potion',{run_id:view.run_id,request_id:crypto.randomUUID()});
     applyView(result);
+    scene3d?.potion();
     flash(`+${result.healed} HP · POTION USED`);
   }catch(error){flash(error instanceof Error?error.message:'Potion failed');}
 }
 attackButton.addEventListener('click', () => void attack());
 potionButton.addEventListener('click', () => void usePotion());
 canvas.addEventListener('pointerdown', pointerTarget);
-window.addEventListener('pagehide', () => { stopped = true; keyboard.read(); touch.destroy(); });
+window.addEventListener('pagehide', () => { stopped = true; scene3d?.dispose(); audio.dispose(); keyboard.read(); touch.destroy(); });
 
 try {
   config = await request<Config>('/api/world/cave/config');

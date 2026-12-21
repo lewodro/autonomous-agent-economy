@@ -84,11 +84,51 @@ credited by cave code.
 
 ## Lighting
 
-The cave canvas is a bounded 480×360 pixel viewport. One small darkness mask
-uses soft radial holes around the visitor and each torch. Ambient darkness
+The 2D fallback canvas is a bounded 480×360 pixel viewport. One small darkness
+mask uses soft radial holes around the visitor and each torch. Ambient darkness
 increases on deeper levels; torch flicker is bounded and disabled under
-`prefers-reduced-motion`. There is no permanent particle system or real-time
-lighting engine.
+`prefers-reduced-motion`.
+
+## 3D presentation layer
+
+`web/src/world/cave-3d.ts` paints the same authoritative view with three.js
+while `cave.ts` keeps every rule, input and server intent. The original 2D
+canvas stays in the DOM at 480×360 as the layout surface and fallback: if WebGL
+or the renderer cannot start, the existing canvas art keeps playing unchanged.
+
+- **Geometry** comes only from the shared layout (`rooms`, `bounds`, `torches`,
+  `props`) already used for collision. The room union is sampled on a 20-unit
+  grid; floor cells and their boundary walls are merged per chunk with
+  `BufferGeometryUtils`, using the Aftergrowth stone/moss palette and a
+  procedural bump texture. No external models, textures or audio are added.
+- **Streaming**: a floor is split into 240×180-unit chunks. Only chunks within
+  the quality preset's radius of the camera are built; farther chunks are
+  disposed. Descending to a new floor disposes the previous floor's chunks,
+  props, creatures and materials. Deeper floors are the server's `caveLevel`
+  scaling, delivered as `level_layout`, so the underground continues without
+  holding all of it in memory.
+- **Presentation only**: creature health bars, hit flashes, sparks, floating
+  damage numbers, death fades, chest openings and the sword arc are driven by
+  server fields (`hp`, `alive`, `state`, `hit`, `opened`, `weapon`). The 3D
+  layer never calls a cave endpoint and never decides a hit, kill or reward.
+- **Camera and input**: an orthographic camera is tilted 24° over the same
+  480×360 region as the 2D camera. Pointer coordinates are ray-cast onto the
+  floor plane, so click-to-walk, chase and interact keep their existing
+  semantics; keyboard and touch still target the original canvas.
+- **Quality**: `caveQuality()` chooses low/balanced/high from viewport size and
+  pointer type, and can be lowered or raised from the cave HUD. It bounds pixel
+  ratio, torch light count, dust/spark particles and chunk radius. The choice is
+  stored locally; low quality keeps a single pixel ratio and two torch lights.
+- **Metrics**: `window.__caveGraphics` reports mode, quality, FPS, draw calls,
+  triangles, streamed chunks, lights, monsters and level for measurements.
+
+`npm run test:browser:cave` starts an isolated server and a real cave run, loads
+the page in headless Chrome, asserts the 3D mode, bounded draw calls and
+triangles, streamed chunks, a walk-to-monster attack that reduces authoritative
+HP, and no console errors. It writes screenshots and metrics to
+`CAVE_MEDIA_DIR` (default: a temporary directory). Measured at 1280×900 on
+balanced quality: ~57 draw calls, ~10k triangles, 16 streamed chunks; at
+390×844 on low quality: ~54 draw calls, ~8k triangles, 9 chunks.
 
 ## Distance scale
 
