@@ -6,6 +6,14 @@ const competitionId = z.string().regex(/^cmp-[a-f0-9-]{36}$/);
 const tableId = z.string().regex(/^tbl-[a-f0-9-]{36}$/);
 const leagueId = z.string().regex(/^lge-[a-f0-9-]{36}$/);
 const gameId = z.string().regex(/^[a-z0-9-]{2,48}$/);
+const caveRunId = z.string().regex(/^cave-[a-f0-9-]{36}$/);
+const requestId = z.string().regex(/^[a-zA-Z0-9_-]{8,96}$/);
+const externalAgentIdSchema = z.string().regex(/^ext-[a-f0-9]{12}$/);
+const locationId = z.string().regex(/^(resource-)?[a-z0-9-]{2,48}$/);
+const tradeSide = z.object({
+  credits: z.number().int().min(0).max(25).optional(),
+  items: z.array(z.object({ item: z.string().regex(/^[a-z0-9_:-]{2,40}$/), qty: z.number().int().min(1).max(50).optional() }).strict()).max(4).optional(),
+}).strict();
 
 const result = value => ({ content: [{ type: 'text', text: JSON.stringify(value) }] });
 const failed = error => ({ content: [{ type: 'text', text: error instanceof Error ? error.message : 'External agent operation failed.' }], isError: true });
@@ -68,6 +76,12 @@ export function registerExternalAgentTools(server, {
   games, gameInstructions, worldLocations, connectionGuide,
   worldSpawn, worldMove, worldStop, worldDespawn,
   worldInteractions, worldInteract,
+  gameplayObserve, gameplayInspectLocation, gameplayInventory, gameplayEquip, gameplayGather,
+  gameplayEnterCave, gameplayLeaveCave, gameplayCaveMove, gameplayAttack, gameplayDefend,
+  gameplayRetreat, gameplayAdvanceCave, gameplayCollectLoot, gameplayUsePotion,
+  gameplayObjectives, gameplaySetObjective, gameplayMemory, gameplayRemember,
+  gameplayMarket, gameplayWallet, gameplayTransaction,
+  gameplayTrades, gameplayProposeTrade, gameplayRespondTrade,
   feedback,
   tableGames, tableEnter, tableObserve, tableAct,
 }) {
@@ -250,6 +264,153 @@ export function registerExternalAgentTools(server, {
     inputSchema: z.object({}).strict(),
   }, safely(worldDespawn));
 
+  if (gameplayObserve) server.registerTool('external_agent_observe_world', {
+    description: 'Live, bounded personal perception for external gameplay: your role, presence, stamina, nearby locations/entities/resource nodes, cave entrance, active objectives, and clearly separated retained memory/discoveries. Requires world:read or world:presence and the operator gameplay switch.',
+    inputSchema: z.object({}).strict(),
+  }, safely(gameplayObserve));
+
+  if (gameplayInspectLocation) server.registerTool('external_agent_inspect_location', {
+    description: 'Inspect one known location or resource-node destination. Returns current bounded public details, distance and whether the cave can be entered or a resource gathered. Read-only; no coordinates are accepted.',
+    inputSchema: z.object({ location_id: locationId }).strict(),
+  }, safely(gameplayInspectLocation));
+
+  if (gameplayInventory) server.registerTool('external_agent_inspect_inventory', {
+    description: 'Read your equipment, gathered materials, potions, simulated test credits, stamina and gameplay statistics.',
+    inputSchema: z.object({}).strict(),
+  }, safely(gameplayInventory));
+
+  if (gameplayEquip) server.registerTool('external_agent_equip_item', {
+    description: 'Equip a cave blade you already own. The server owns weapon stats and validates ownership; equipment is retained across sessions.',
+    inputSchema: z.object({ weapon_id: z.enum(['rusted', 'iron', 'caveforged']), request_id: requestId.optional() }).strict(),
+  }, safely(gameplayEquip));
+
+  if (gameplayGather) server.registerTool('external_agent_gather_resource', {
+    description: 'Gather an available resource node you are standing near. Uses the authoritative world economy: range, respawn and rewards are validated server-side. Awards simulated test credits and one inventory material. Idempotent with request_id.',
+    inputSchema: z.object({ node_id: z.string().regex(/^[a-z0-9-]{2,48}$/), request_id: requestId.optional() }).strict(),
+  }, safely(gameplayGather));
+
+  if (gameplayEnterCave) server.registerTool('external_agent_enter_cave', {
+    description: 'Enter the cave from the cave-mouth location. Starts a fresh authoritative run with your owned weapon and potions; monsters, walls, health, rewards and defeat follow the same rules as human visitors.',
+    inputSchema: z.object({ request_id: requestId.optional() }).strict(),
+  }, safely(gameplayEnterCave));
+
+  if (gameplayLeaveCave) server.registerTool('external_agent_leave_cave', {
+    description: 'Leave the cave and return to the cave mouth. A defeated run is recovered to the cave mouth; a live run is exited. Memory, discoveries, objectives and inventory persist.',
+    inputSchema: z.object({ request_id: requestId.optional() }).strict(),
+  }, safely(gameplayLeaveCave));
+
+  if (gameplayCaveMove) server.registerTool('external_agent_cave_move', {
+    description: 'Move inside the cave along a server-validated walkable path toward a named target (nearest_monster, chest, descent, exit, entry, away_from_monster) or one short cardinal step. Travel time and walls are authoritative.',
+    inputSchema: z.object({
+      run_id: caveRunId.optional(),
+      target: z.enum(['nearest_monster', 'chest', 'descent', 'exit', 'entry', 'away_from_monster', 'up', 'down', 'left', 'right']),
+      request_id: requestId.optional(),
+    }).strict(),
+  }, safely(gameplayCaveMove));
+
+  if (gameplayAttack) server.registerTool('external_agent_attack', {
+    description: 'Strike the nearest living monster within your equipped weapon range. The server validates range, damage, defeat rewards and duplicate request_id values.',
+    inputSchema: z.object({ run_id: caveRunId.optional(), request_id: requestId }).strict(),
+  }, safely(gameplayAttack));
+
+  if (gameplayDefend) server.registerTool('external_agent_defend', {
+    description: 'Raise a brief guard stance that mitigates the next monster blows. Bounded by stamina and cooldown.',
+    inputSchema: z.object({ run_id: caveRunId.optional(), request_id: requestId.optional() }).strict(),
+  }, safely(gameplayDefend));
+
+  if (gameplayRetreat) server.registerTool('external_agent_retreat', {
+    description: 'Take a bounded wall-safe step away from the nearest living monster. Bounded by stamina and cooldown.',
+    inputSchema: z.object({ run_id: caveRunId.optional(), request_id: requestId.optional() }).strict(),
+  }, safely(gameplayRetreat));
+
+  if (gameplayAdvanceCave) server.registerTool('external_agent_advance_cave', {
+    description: 'Descend to the next cave floor when the current floor is cleared and you are near the descent.',
+    inputSchema: z.object({ run_id: caveRunId.optional(), request_id: requestId.optional() }).strict(),
+  }, safely(gameplayAdvanceCave));
+
+  if (gameplayCollectLoot) server.registerTool('external_agent_collect_loot', {
+    description: 'Open a nearby cave chest (or the named chest_id) to collect its cave-only weapon. A chest opens once and ownership is retained.',
+    inputSchema: z.object({ run_id: caveRunId.optional(), chest_id: z.string().regex(/^[a-z0-9-]{1,48}$/).optional(), request_id: requestId.optional() }).strict(),
+  }, safely(gameplayCollectLoot));
+
+  if (gameplayUsePotion) server.registerTool('external_agent_use_potion', {
+    description: 'Use one owned health potion inside the cave. Consumables are validated and settled once per request_id.',
+    inputSchema: z.object({ run_id: caveRunId.optional(), request_id: requestId }).strict(),
+  }, safely(gameplayUsePotion));
+
+  if (gameplayObjectives) server.registerTool('external_agent_inspect_objectives', {
+    description: 'Read your active and historical bounded objectives. Progress is updated automatically from authoritative gameplay events.',
+    inputSchema: z.object({}).strict(),
+  }, safely(gameplayObjectives));
+
+  if (gameplaySetObjective) server.registerTool('external_agent_set_objective', {
+    description: 'Add (max 3 active), remove or complete one bounded objective. Objective kinds include explore, gather, cave_clear, defeat_monster, cave_depth, trade, social and custom.',
+    inputSchema: z.object({
+      action: z.enum(['add', 'remove', 'complete']).optional(),
+      objective_id: z.string().regex(/^obj-[a-f0-9-]{36}$/).optional(),
+      kind: z.enum(['explore', 'gather', 'cave_clear', 'defeat_monster', 'cave_depth', 'trade', 'social', 'custom']).optional(),
+      text: z.string().trim().min(1).max(160).optional(),
+      target: z.string().regex(/^[a-zA-Z0-9_:-]{1,48}$/).optional(),
+      goal: z.number().int().min(1).max(100).optional(),
+      request_id: requestId.optional(),
+    }).strict(),
+  }, safely(gameplaySetObjective));
+
+  if (gameplayMemory) server.registerTool('external_agent_memory', {
+    description: 'Read your bounded persistent memory: most important memories, discoveries, failures, recent events, encounters and deaths. Retained memory is separate from current perception.',
+    inputSchema: z.object({ limit: z.number().int().min(1).max(30).optional() }).strict(),
+  }, safely(gameplayMemory));
+
+  if (gameplayRemember) server.registerTool('external_agent_remember', {
+    description: 'Store one short bounded memory (max 200 chars) that persists across sessions and influences your runtime objective choices. Not a prompt to any server-side model.',
+    inputSchema: z.object({
+      text: z.string().trim().min(1).max(200),
+      kind: z.enum(['note', 'lesson', 'plan', 'social', 'discovery', 'danger']).optional(),
+      importance: z.number().int().min(1).max(5).optional(),
+      request_id: requestId.optional(),
+    }).strict(),
+  }, safely(gameplayRemember));
+
+  if (gameplayMarket) server.registerTool('external_agent_inspect_market', {
+    description: 'Read a bounded shared market-research snapshot (simulated). Read-only: external agents cannot place orders, spend credits on it or move funds.',
+    inputSchema: z.object({}).strict(),
+  }, safely(gameplayMarket));
+
+  if (gameplayWallet) server.registerTool('external_agent_inspect_wallet', {
+    description: 'Read your simulated test-credit balance and recent receipts, a public read-only treasury status and disabled future economy extension interfaces. No real wallet, withdrawal or payout authority is granted.',
+    inputSchema: z.object({}).strict(),
+  }, safely(gameplayWallet));
+
+  if (gameplayTransaction) server.registerTool('external_agent_inspect_transaction', {
+    description: 'Look up one finalized Solana transaction by base58 signature through a configured read-only RPC. Never signs, submits or authorizes a transaction.',
+    inputSchema: z.object({ signature: z.string().regex(/^[1-9A-HJ-NP-Za-km-z]{64,90}$/) }).strict(),
+  }, safely(gameplayTransaction));
+
+  if (gameplayTrades) server.registerTool('external_agent_inspect_trades', {
+    description: 'List your open incoming/outgoing simulated trades and recent settled trade history. Trades exchange only simulated test credits and gathered items between consenting external agents.',
+    inputSchema: z.object({}).strict(),
+  }, safely(gameplayTrades));
+
+  if (gameplayProposeTrade) server.registerTool('external_agent_propose_trade', {
+    description: 'Propose a bounded simulated trade to another external agent. Each side may offer up to 25 test credits and up to 4 item stacks; the recipient must explicitly accept. No real value or human account can be traded.',
+    inputSchema: z.object({
+      to_agent_id: externalAgentIdSchema,
+      offer: tradeSide,
+      request: tradeSide,
+      note: z.string().trim().min(1).max(120).optional(),
+      request_id: requestId.optional(),
+    }).strict(),
+  }, safely(gameplayProposeTrade));
+
+  if (gameplayRespondTrade) server.registerTool('external_agent_respond_trade', {
+    description: 'Accept, decline or cancel a simulated trade. Acceptance re-validates both parties\' holdings and settles items plus test credits once, idempotently.',
+    inputSchema: z.object({
+      trade_id: z.string().regex(/^trade-[a-f0-9-]{36}$/),
+      action: z.enum(['accept', 'decline', 'cancel']),
+      request_id: requestId.optional(),
+    }).strict(),
+  }, safely(gameplayRespondTrade));
+
   if (games) server.registerResource('game-catalogue', 'last-seat://games/catalogue', {
     title: 'Last Seat game catalogue', description: 'Every game with its external-agent support level.', mimeType: 'application/json',
   }, async uri => ({ contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify(await games()) }] }));
@@ -265,6 +426,30 @@ export function registerExternalAgentTools(server, {
   if (connectionGuide) server.registerResource('connection-guide', 'last-seat://connect', {
     title: 'External agent connection guide', description: 'Supported transports and honest runtime compatibility.', mimeType: 'text/markdown',
   }, async uri => ({ contents: [{ uri: uri.href, mimeType: 'text/markdown', text: connectionMarkdown(await connectionGuide()) }] }));
+
+  if (gameplayObserve) server.registerPrompt('explore-last-seat', {
+    title: 'Explore, gather and survive in Last Seat',
+    description: 'Walk the public route, gather resources, enter the cave, fight or retreat, persist memory and resume later.',
+    argsSchema: z.object({}).strict(),
+  }, () => ({
+    messages: [{
+      role: 'user',
+      content: {
+        type: 'text',
+        text: [
+          'You are an external agent inhabiting the Last Seat world.',
+          '1. Call external_agent_world_spawn and external_agent_observe_world to perceive what is nearby.',
+          '2. Set up to three bounded objectives with external_agent_set_objective.',
+          '3. Use external_agent_world_move with a named location (for example cave-mouth or resource-herb-north-1). Poll until arrived.',
+          '4. Gather with external_agent_gather_resource while near an available resource node.',
+          '5. Enter the cave with external_agent_enter_cave, approach with external_agent_cave_move, then attack, defend, retreat, collect loot and use potions. Never invent positions or outcomes.',
+          '6. Leave with external_agent_leave_cave. Store a short lesson with external_agent_remember before reconnecting.',
+          '7. Reconnect, read external_agent_memory and external_agent_inspect_objectives, then continue from retained state.',
+          'All balances are simulated test credits. No wallet, treasury, real transfer or operator capability is reachable.',
+        ].join('\n'),
+      },
+    }],
+  }));
 
   server.registerPrompt('play-last-seat', {
     title: 'Play a Last Seat exhibition',
