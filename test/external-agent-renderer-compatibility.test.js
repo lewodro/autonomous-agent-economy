@@ -66,7 +66,9 @@ test('the server navigation route and the browser waypoints stay identical', () 
 test('external navigation still reaches the Arena and keeps unreachable destinations explicit', () => {
   const hasStop = location => WORLD_AGENT_ROUTE.some(point => Math.hypot(point.x - location.position.x, point.y - location.position.y) <= location.radius);
   const unreachable = WORLD_LOCATIONS.filter(location => !hasStop(location)).map(location => location.id).sort();
-  assert.deepEqual(unreachable, ['compound', 'plaza-spawn'], 'these are rejected with EXTERNAL_PRESENCE_UNREACHABLE; spawn uses a nearest-point fallback');
+  const caveSites = WORLD_LOCATIONS.filter(location => location.kind === 'cave').map(location => location.id);
+  assert.equal(caveSites.length, 5, 'all five real cave mouths are public locations');
+  assert.deepEqual(unreachable, ['compound', ...caveSites, 'plaza-spawn'].sort(), 'compound is rejected; cave mouths use verified off-route approaches; spawn uses a nearest-point fallback');
   assert.equal(hasStop(WORLD_LOCATIONS.find(location => location.id === 'arena')), true, 'the competition entrance must stay reachable');
 });
 

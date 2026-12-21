@@ -38,7 +38,7 @@ import { WorldAgentPresenceService } from './service/world-agent-presence.js';
 import { ExternalAgentPresenceService } from './service/external-agent-presence.js';
 import { ExternalAgentInteractionService } from './service/external-agent-interactions.js';
 import { ExternalAgentGameplayService } from './service/external-agent-gameplay.js';
-import { createResourceTargetResolver } from './service/external-agent-expedition.js';
+import { createResourceTargetResolver, createCaveApproachResolver } from './service/external-agent-expedition.js';
 import { RoomSpectators } from './service/room-spectators.js';
 import { ArenaSurvivalService } from './service/arena-survival.js';
 import { ensureProductionStorage } from './service/production-storage.js';
@@ -208,6 +208,7 @@ const agentFeedback=new AgentFeedback(agentFeedbackStore,{registry:externalAgent
 const externalAgentWorld=new ExternalAgentPresenceService({
   registry:externalAgents,controls:externalControls,
   resourceTargets:createResourceTargetResolver(worldEconomy),
+  approachTargets:createCaveApproachResolver(),
   onError:error=>console.error(JSON.stringify(error)),
 });
 const externalTable=new ExternalTableService({registry:externalAgents,store:externalTableStore,presence:externalAgentWorld,onResult:result=>agentRelationships.recordEncounter(result),onError:error=>console.error(JSON.stringify(error))});
@@ -257,34 +258,6 @@ const marketResearch=new MarketResearchService({
   autoRounds:process.env.MARKET_RESEARCH_AUTO_ROUNDS==='1',
   quoteMonitorMs:Number(process.env.MARKET_QUOTE_REFRESH_MS||0),
   discoveryMs:Number(process.env.MARKET_DISCOVERY_MS||600000),
-});
-// Bounded external-agent gameplay: perception, gathering, cave play, memory,
-// inventory and simulated test-credit trading. Operator-gated by its own switch.
-const externalGameplay=new ExternalAgentGameplayService({
-  registry:externalAgents,presence:externalAgentWorld,economy:worldEconomy,
-  store:externalGameplayStore,controls:externalControls,
-  market:marketResearch,treasury,
-  inspectTransaction:revenueRpcUrl?(signature=>new SolanaRpc({url:revenueRpcUrl}).transaction(signature)):null,
-  onError:error=>console.error(JSON.stringify(error)),
-});
-// Closures resolve services constructed later in the startup sequence.
-externalGameplay.setWorldView(agent=>externalWorldView.observe(agent));
-const externalAgentMcp=createExternalAgentMcpHandler({
-  registry:externalAgents,competitions:externalCompetitions,league:externalLeague,
-  world:externalAgentWorld,interactions:externalInteractions,feedback:agentFeedback,table:externalTable,
-  gameplay:externalGameplay,
-  // The world view is constructed after world presence exists; the closure
-  // keeps the MCP handler independent of startup ordering.
-  worldView:{observe:agent=>externalWorldView.observe(agent)},
-  capabilities:()=>externalAgentCapabilities(),
-  presence:{
-    spawn:(agent,input)=>externalAgentWorld.spawn(agent,input),
-    heartbeat:(agent,input)=>externalAgentWorld.heartbeat(agent,input),
-    despawn:agentId=>externalAgentWorld.despawn(agentId),
-    move:(agent,input)=>externalAgentWorld.move(agent,input),
-    stop:agent=>externalAgentWorld.stop(agent),
-  },
-  onError:error=>console.error(JSON.stringify(error)),
 });
 const marketRefreshes=new SlidingWindowLimiter({limit:6,windowMs:60_000});
 const marketRounds=new SlidingWindowLimiter({limit:2,windowMs:60_000});
@@ -387,6 +360,33 @@ const worldAgents=new WorldAgentPresenceService({profiles:()=>arenaRooms.profile
 const externalPresence=externalAgentWorld;
 const worldPresence=new WorldPresenceService({allowedAvatars:approvedAvatarIds,identitySecret:process.env.HOST_SESSION_SECRET||'local-world-presence-identity-secret',agentPresence:worldAgents,externalPresence});
 const externalWorldView=new ExternalAgentWorldView({presence:worldPresence,externalPresence});
+// Bounded external-agent gameplay: perception, gathering, shared cave play,
+// memory and simulated test-credit trading. Uses the same CaveService and
+// WorldFarm ledger as human visitors; operator-gated by its own switch.
+const externalGameplay=new ExternalAgentGameplayService({
+  registry:externalAgents,presence:externalAgentWorld,economy:worldEconomy,
+  cave:caveService,farm:worldFarm,
+  store:externalGameplayStore,controls:externalControls,
+  market:marketResearch,treasury,
+  inspectTransaction:revenueRpcUrl?(signature=>new SolanaRpc({url:revenueRpcUrl}).transaction(signature)):null,
+  onError:error=>console.error(JSON.stringify(error)),
+});
+externalGameplay.setWorldView(agent=>externalWorldView.observe(agent));
+const externalAgentMcp=createExternalAgentMcpHandler({
+  registry:externalAgents,competitions:externalCompetitions,league:externalLeague,
+  world:externalAgentWorld,interactions:externalInteractions,feedback:agentFeedback,table:externalTable,
+  gameplay:externalGameplay,
+  worldView:{observe:agent=>externalWorldView.observe(agent)},
+  capabilities:()=>externalAgentCapabilities(),
+  presence:{
+    spawn:(agent,input)=>externalAgentWorld.spawn(agent,input),
+    heartbeat:(agent,input)=>externalAgentWorld.heartbeat(agent,input),
+    despawn:agentId=>externalAgentWorld.despawn(agentId),
+    move:(agent,input)=>externalAgentWorld.move(agent,input),
+    stop:agent=>externalAgentWorld.stop(agent),
+  },
+  onError:error=>console.error(JSON.stringify(error)),
+});
 const worldChallenges=new WorldChallengeService({
   presence:worldPresence,
   challengeTtlMs:Number(process.env.WORLD_CHALLENGE_TTL_MS||15_000),
@@ -423,7 +423,7 @@ async function settleProgressScouting(){
 /* ----------------------------- Social World ----------------------------- */
 const socialCommands=new SlidingWindowLimiter({limit:90,windowMs:60_000});
 const socialFriendCommands=new SlidingWindowLimiter({limit:40,windowMs:60_000});
-const externalAgentCommands=new KeyedSlidingWindowLimiter({limit:120,windowMs:60_000});
+const externalAgentCommands=new KeyedSlidingWindowLimiter({limit:360,windowMs:60_000});
 const eventCommands=new SlidingWindowLimiter({limit:30,windowMs:60_000});
 function socialOnlineCounts(){return socialWorld.onlineCounts(worldPresence,'main');}
 function socialOnlineRefs(){
@@ -918,6 +918,8 @@ async function handleExternalAgentRoutes(req, res, route) {
         'POST cave/retreat': ['mutate', (agent, data) => externalGameplay.retreat(agent, data)],
         'POST cave/advance': ['mutate', (agent, data) => externalGameplay.advanceCave(agent, data)],
         'POST cave/loot': ['mutate', (agent, data) => externalGameplay.collectLoot(agent, data)],
+        'POST cave/gather': ['mutate', (agent, data) => externalGameplay.gatherCave(agent, data)],
+        'POST cave/respawn': ['mutate', (agent, data) => externalGameplay.respawnCave(agent, data)],
         'POST cave/potion': ['mutate', (agent, data) => externalGameplay.usePotion(agent, data)],
         'GET objectives': ['read', agent => externalGameplay.inspectObjectives(agent)],
         'POST objectives/set': ['mutate', (agent, data) => externalGameplay.setObjective(agent, data)],

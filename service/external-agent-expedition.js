@@ -8,6 +8,41 @@
  * authoritative world economy still validates gather range.
  */
 
+import { CAVE_SITES, caveSiteById, isCaveSiteId } from '../src/gameplay-contracts.js';
+
+/**
+ * Collision-verified straight approaches from an existing route waypoint to
+ * each of the five real cave mouths. Verified by test/external-agent-presence-approach
+ * using the same overworld collision model as the browser.
+ */
+export const SAFE_CAVE_WAYPOINTS = Object.freeze({
+  'cave-north': 115,
+  'cave-east': 45,
+  'cave-south': 134,
+  'cave-west': 20,
+  'echo-cave': 49,
+});
+
+export function createCaveApproachResolver() {
+  return function resolve(locationId) {
+    if (!isCaveSiteId(locationId)) return null;
+    if (!(locationId in SAFE_CAVE_WAYPOINTS)) return null;
+    const site = caveSiteById(locationId);
+    if (!site) return null;
+    return {
+      location_id: site.id, site_id: site.id, name: site.label,
+      waypoint: SAFE_CAVE_WAYPOINTS[locationId], point: { ...site.exterior },
+    };
+  };
+}
+
+export function caveEntrances() {
+  return CAVE_SITES.map(site => ({
+    id: site.id, name: site.label, position: { ...site.exterior },
+    waypoint: SAFE_CAVE_WAYPOINTS[site.id],
+  }));
+}
+
 export const SAFE_RESOURCE_WAYPOINTS = Object.freeze({
   'herb-north-1': 102,
   'ore-west-1': 20,

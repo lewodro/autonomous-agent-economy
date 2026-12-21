@@ -2,12 +2,13 @@
  * Bounded gameplay layer for external agents.
  *
  * External agents perceive a bounded view of the shared world, travel only on
- * the server-owned route (plus verified approaches to safe resource nodes),
- * gather through the authoritative WorldEconomy, and explore the same cave
- * system human visitors use. Cave combat, health, walls, rewards and death are
- * validated by the existing CaveService rules; this layer adds stamina,
- * cooldowns, idempotency, objectives, bounded persistent memory, inventory and
- * simulated test-credit trades between consenting external agents.
+ * the server-owned route (plus verified approaches to resource nodes and the
+ * five real cave mouths), gather through the authoritative WorldEconomy, and
+ * play the same cave expedition as human visitors through the shared
+ * CaveService and WorldFarm. Cave floors, combat, stamina, hazards, loot,
+ * extraction and death settlement are identical for humans and agents; this
+ * layer adds idempotency, objectives, bounded persistent memory, discoveries
+ * and simulated test-credit trades between consenting external agents.
  *
  * No arbitrary resources, teleportation, invulnerability, human-wallet access,
  * real payouts or unrestricted economic authority are granted.
@@ -18,11 +19,9 @@ import { createDirtyPersister } from './dirty-persister.js';
 import { KeyedSlidingWindowLimiter } from './rate-limit.js';
 import { disabledCapability } from './external-agent-contracts.js';
 import { publicEconomyExtensions } from './agent-economy-extensions.js';
-import {
-  CAVE_INTERACT_RADIUS, CAVE_MAX_HP, CAVE_PLAYER_RADIUS, CAVE_PLAYER_SPEED,
-  CAVE_WEAPONS, caveLevel, isCaveWalkable,
-} from './cave-layout.js';
-import { CaveService } from './world-cave.js';
+import { CAVE_CONTRACT, CAVE_SITES, caveSiteById, isCaveSiteId } from '../src/gameplay-contracts.js';
+import { isFloorWalkable } from './cave-generator.js';
+import { EQUIPMENT } from '../src/world-equipment.js';
 import { RESOURCE_NODES } from './world-economy.js';
 import { WORLD_LOCATIONS } from '../src/world-locations.js';
 
@@ -30,11 +29,8 @@ export const GAMEPLAY_VERSION = 1;
 export const GAMEPLAY_ROLES = Object.freeze([
   'explorer', 'hunter', 'miner', 'merchant', 'researcher', 'competitive_fighter', 'guide', 'strategist',
 ]);
-export const CAVE_MOUTH = 'cave-mouth';
 export const OWNER_PREFIX = 'external-agent:';
-export const POTION_HEAL = 25;
-export const MAX_STAMINA = 100;
-export const MAX_POTIONS = 9;
+export const MAX_STAMINA = CAVE_CONTRACT.player.max_stamina;
 export const MAX_OBJECTIVES = 3;
 export const MAX_MEMORIES = 50;
 export const MAX_DISCOVERIES = 80;
@@ -76,10 +72,6 @@ function cleanText(value, limit, { required = false, label = 'text' } = {}) {
 function materialIdForNode(node) {
   return node.kind === 'ore' ? `ore_${node.variant || 'common'}` : node.kind;
 }
-function publicWeapon(id) {
-  const weapon = CAVE_WEAPONS[id];
-  return weapon ? { ...weapon } : null;
-}
 function hashPayload(action, payload) {
   return createHash('sha256').update(`${action}:${JSON.stringify(payload ?? {})}`).digest('hex').slice(0, 20);
 }
@@ -100,12 +92,10 @@ function emptyProfile(agentId, now) {
     objectives: [], objective_history: [],
     memories: [], discoveries: [], failures: [],
     encounters: { total: 0, kills: 0, last: null },
-    deaths: { count: 0, last_at: null, last_level: null, recovered: 0, last_run_id: null },
+    deaths: { count: 0, last_at: null, last_level: null, last_depth: null, recovered: 0, last_run_id: null },
     stats: { gathers: 0, kills: 0, cave_runs: 0, cave_clears: 0, deepest_level: 0, potions_used: 0, trades: 0, retreats: 0, defends: 0 },
-    inventory: { materials: {}, weapons: ['rusted'] },
-    equipped_weapon: 'rusted',
-    potions: 2,
-    in_cave: false, cave_run_id: null, cave_status: null,
+    inventory: { materials: {} },
+    in_cave: false, cave_run_id: null, cave_site_id: null, cave_status: null,
     stamina: { current: MAX_STAMINA, updated_at: now },
     cooldowns: {},
     recent_events: [],
@@ -133,12 +123,11 @@ function normalizeProfile(agentId, saved, now) {
     materials: saved.inventory && typeof saved.inventory.materials === 'object' && !Array.isArray(saved.inventory.materials)
       ? Object.fromEntries(Object.entries(saved.inventory.materials).filter(([key, value]) => MATERIALS.has(key) && Number.isInteger(value) && value > 0).map(([key, value]) => [key, Math.min(9_999, value)]))
       : {},
-    weapons: Array.isArray(saved.inventory?.weapons)
-      ? [...new Set(['rusted', ...saved.inventory.weapons.filter(id => id === 'rusted' || id === 'iron' || id === 'caveforged')])]
-      : ['rusted'],
   };
-  if (saved.equipped_weapon && profile.inventory.weapons.includes(saved.equipped_weapon)) profile.equipped_weapon = saved.equipped_weapon;
-  profile.potions = clampInt(saved.potions, 2, 0, MAX_POTIONS);
+  // Legacy snapshots may contain agent-local potions/weapons. Those are
+  // superseded by the shared WorldFarm equipment and consumables.
+  delete profile.equipped_weapon;
+  delete profile.potions;
   profile.stamina = {
     current: clampInt(saved.stamina?.current, MAX_STAMINA, 0, MAX_STAMINA),
     updated_at: Number.isFinite(saved.stamina?.updated_at) ? saved.stamina.updated_at : now,
@@ -149,7 +138,8 @@ function normalizeProfile(agentId, saved, now) {
   profile.stats = { ...base.stats, ...(saved.stats && typeof saved.stats === 'object' ? saved.stats : {}) };
   profile.in_cave = Boolean(saved.in_cave);
   profile.cave_run_id = typeof saved.cave_run_id === 'string' && CAVE_RUN_ID.test(saved.cave_run_id) ? saved.cave_run_id : null;
-  profile.cave_status = ['active', 'dead', 'out'].includes(saved.cave_status) ? saved.cave_status : null;
+  profile.cave_status = ['active', 'dead', 'out', 'exited'].includes(saved.cave_status) ? saved.cave_status : null;
+  profile.cave_site_id = typeof saved.cave_site_id === 'string' && isCaveSiteId(saved.cave_site_id) ? saved.cave_site_id : null;
   return profile;
 }
 
@@ -158,66 +148,73 @@ function normalizeProfile(agentId, saved, now) {
 /* ------------------------------------------------------------------ */
 
 const CELL = 16;
-function cavePath(level, from, to) {
-  const config = caveLevel(level);
-  if (!config) return null;
-  const bounds = config.bounds;
+function cavePath(floor, from, to) {
+  if (!floor) return null;
+  const radius = CAVE_CONTRACT.player.radius;
+  const bounds = floor.bounds;
   const cols = Math.floor(bounds.width / CELL), rows = Math.floor(bounds.height / CELL);
   const walkable = new Uint8Array(cols * rows);
   const center = (cx, cy) => ({ x: bounds.x + cx * CELL + CELL / 2, y: bounds.y + cy * CELL + CELL / 2 });
   for (let cy = 0; cy < rows; cy++) for (let cx = 0; cx < cols; cx++) {
-    if (isCaveWalkable(level, center(cx, cy), CAVE_PLAYER_RADIUS)) walkable[cy * cols + cx] = 1;
+    if (isFloorWalkable(floor, center(cx, cy), radius)) walkable[cy * cols + cx] = 1;
   }
   const nearestCell = point => {
     let best = -1, bestDistance = Infinity;
     const approxX = Math.max(0, Math.min(cols - 1, Math.floor((point.x - bounds.x) / CELL)));
     const approxY = Math.max(0, Math.min(rows - 1, Math.floor((point.y - bounds.y) / CELL)));
-    const radius = 6;
-    for (let cy = Math.max(0, approxY - radius); cy <= Math.min(rows - 1, approxY + radius); cy++) {
-      for (let cx = Math.max(0, approxX - radius); cx <= Math.min(cols - 1, approxX + radius); cx++) {
+    const scan = 6;
+    for (let cy = Math.max(0, approxY - scan); cy <= Math.min(rows - 1, approxY + scan); cy++) {
+      for (let cx = Math.max(0, approxX - scan); cx <= Math.min(cols - 1, approxX + scan); cx++) {
         const index = cy * cols + cx;
         if (!walkable[index]) continue;
         const p = center(cx, cy);
-        const d = Math.hypot(p.x - point.x, p.y - point.y);
-        if (d < bestDistance) { bestDistance = d; best = index; }
+        const distance = Math.hypot(p.x - point.x, p.y - point.y);
+        if (distance < bestDistance) { bestDistance = distance; best = index; }
       }
     }
     return best;
   };
   const start = nearestCell(from), goal = nearestCell(to);
   if (start < 0 || goal < 0) return null;
-  if (start === goal) return [{ x: from.x, y: from.y }, { x: to.x, y: to.y }];
   const came = new Int32Array(cols * rows).fill(-1);
-  const queue = new Int32Array(cols * rows);
-  let head = 0, tail = 0;
-  queue[tail++] = start; came[start] = start;
-  while (head < tail) {
-    const current = queue[head++];
+  came[start] = start;
+  const queue = [start];
+  for (let head = 0; head < queue.length; head++) {
+    const current = queue[head];
     if (current === goal) break;
-    const cx = current % cols, cy = (current - cx) / cols;
+    const cx = current % cols, cy = Math.floor(current / cols);
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
       const nx = cx + dx, ny = cy + dy;
       if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
       const next = ny * cols + nx;
       if (!walkable[next] || came[next] !== -1) continue;
-      came[next] = current; queue[tail++] = next;
+      came[next] = current; queue.push(next);
     }
   }
   if (came[goal] === -1) return null;
   const cells = [];
   for (let index = goal; index !== start; index = came[index]) cells.push(index);
   cells.reverse();
-  const points = [{ x: from.x, y: from.y }, ...cells.map(index => center(index % cols, Math.floor(index / cols)))];
-  if (isCaveWalkable(level, to, CAVE_PLAYER_RADIUS)) points.push({ x: to.x, y: to.y });
+  const raw = [
+    { x: from.x, y: from.y },
+    center(start % cols, Math.floor(start / cols)),
+    ...cells.map(index => center(index % cols, Math.floor(index / cols))),
+  ];
+  if (isFloorWalkable(floor, to, radius)) raw.push({ x: to.x, y: to.y });
+  const points = [];
+  for (const point of raw) {
+    const last = points[points.length - 1];
+    if (!last || Math.hypot(point.x - last.x, point.y - last.y) > 0.5) points.push(point);
+  }
   return points;
 }
 
-function segmentWalkable(level, from, to) {
+function segmentWalkable(floor, from, to) {
   const distance = Math.hypot(to.x - from.x, to.y - from.y);
   const steps = Math.max(1, Math.ceil(distance / 6));
   for (let index = 1; index <= steps; index++) {
     const point = { x: from.x + (to.x - from.x) * index / steps, y: from.y + (to.y - from.y) * index / steps };
-    if (!isCaveWalkable(level, point, CAVE_PLAYER_RADIUS)) return false;
+    if (!isFloorWalkable(floor, point, CAVE_CONTRACT.player.radius)) return false;
   }
   return true;
 }
@@ -233,23 +230,16 @@ function tradeSide(raw, label) {
     if (!entry || typeof entry !== 'object') throw failure('INVALID_TRADE', 'Each trade item must be an object', 400);
     const item = typeof entry.item === 'string' ? entry.item : '';
     const quantity = entry.qty === undefined ? 1 : Number(entry.qty);
-    if (item.startsWith('weapon:')) {
-      const weaponId = item.slice('weapon:'.length);
-      if (!['iron', 'caveforged'].includes(weaponId) || quantity !== 1) throw failure('INVALID_TRADE', 'Only iron or caveforged weapons can be traded, one at a time', 400);
-    } else if (item === 'potion') {
-      if (!Number.isInteger(quantity) || quantity < 1 || quantity > MAX_POTIONS) throw failure('INVALID_TRADE', 'Potion quantity must be 1-9', 400);
-    } else if (MATERIALS.has(item)) {
-      if (!Number.isInteger(quantity) || quantity < 1 || quantity > 50) throw failure('INVALID_TRADE', 'Material quantity must be 1-50', 400);
-    } else {
-      throw failure('INVALID_TRADE', 'Unknown trade item', 400);
-    }
+    // Only gathered materials and simulated test credits are tradable. Cave
+    // loot, equipment and potions stay on the shared WorldFarm ledger and are
+    // never transferred through external-agent trades.
+    if (!MATERIALS.has(item)) throw failure('INVALID_TRADE', 'Unknown trade item', 400);
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 50) throw failure('INVALID_TRADE', 'Material quantity must be 1-50', 400);
     const existing = items.find(value => value.item === item);
     if (existing) existing.qty += quantity; else items.push({ item, qty: quantity });
   }
   for (const entry of items) {
-    if (entry.item === 'potion' && entry.qty > MAX_POTIONS) throw failure('INVALID_TRADE', 'Potion quantity must be 1-9', 400);
     if (MATERIALS.has(entry.item) && entry.qty > 50) throw failure('INVALID_TRADE', 'Material quantity must be 1-50', 400);
-    if (entry.item.startsWith('weapon:') && entry.qty !== 1) throw failure('INVALID_TRADE', 'Weapons trade one at a time', 400);
   }
   if (!credits && !items.length) throw failure('INVALID_TRADE', `${label} must offer or request at least one credit or item`, 400);
   return { credits, items };
@@ -257,17 +247,21 @@ function tradeSide(raw, label) {
 
 export class ExternalAgentGameplayService {
   constructor({
-    registry = null, presence, economy, store, controls = null,
+    registry = null, presence, economy, store, controls = null, cave = null, farm = null,
     market = null, treasury = null, inspectTransaction = null,
     now = () => Date.now(), logger = console, onError = () => {},
     maxMemories = MAX_MEMORIES, persistRetryMs = 2_000,
   } = {}) {
     if (!presence || typeof presence.actor !== 'function') throw new Error('External gameplay requires world presence');
     if (!economy || typeof economy.gather !== 'function') throw new Error('External gameplay requires the world economy');
+    if (!cave || typeof cave.start !== 'function' || !cave.runs) throw new Error('External gameplay requires the authoritative CaveService');
+    if (!farm || typeof farm.loadout !== 'function' || typeof farm.view !== 'function') throw new Error('External gameplay requires WorldFarm');
     if (!store || typeof store.load !== 'function' || typeof store.save !== 'function') throw new Error('External gameplay requires a persistent store');
     this.registry = registry;
     this.presence = presence;
     this.economy = economy;
+    this.cave = cave;
+    this.farm = farm;
     this.store = store;
     this.controls = controls;
     this.market = market;
@@ -281,17 +275,23 @@ export class ExternalAgentGameplayService {
     this.persister = createDirtyPersister({ save: () => this.store.save(this.state), event: 'external_agent_gameplay_save_failed', logger, retryMs: persistRetryMs });
     this.limiter = new KeyedSlidingWindowLimiter({ limit: 360, windowMs: 60_000, now });
     this.tradeQueue = Promise.resolve();
-    this.caveOffset = 0;
-    this.cave = new CaveService({
-      now: () => this.now() + this.caveOffset,
-      onDefeat: async ({ visitorId, runId, credential }) => {
-        try { await this.economy.forfeitCredits(credential.economyOwner, { run_id: runId }); }
-        catch (error) { this.onError({ event: 'external_gameplay_forfeit_failed', code: error?.code || 'UNKNOWN' }); }
-        await this.#handleCaveDefeat(visitorId, runId);
-      },
-      onReward: async ({ runId, monster_id: monsterId, amount, credential }) => this.economy.awardCave(credential.economyOwner, { run_id: runId, monster_id: monsterId, amount }),
-      onPotion: async () => ({ heal: POTION_HEAL }),
-    });
+  }
+
+  farmIdentity(agentId) {
+    return { key: `external:${agentId}`, provider: 'external_agent', subject: agentId, name: `Agent ${agentId.slice(-4).toUpperCase()}` };
+  }
+
+  #farmView(agentId) { return this.farm.view(this.farmIdentity(agentId)); }
+
+  #farmLoadout(agentId) { return this.farm.loadout(this.farmIdentity(agentId)); }
+
+  #gameCredits(agentId) {
+    try { return this.#farmView(agentId).credits; } catch { return 0; }
+  }
+
+  #publicWeapon(weapon) {
+    if (!weapon || !weapon.id) return null;
+    return { id: weapon.id, name: weapon.name, damage: weapon.damage, range: weapon.range };
   }
 
   ownerKey(agentId) { return `${OWNER_PREFIX}${agentId}`; }
@@ -331,7 +331,7 @@ export class ExternalAgentGameplayService {
       cave_active_runs: this.cave.runs.size,
       persistence: this.persister.status(),
       limits: {
-        max_stamina: MAX_STAMINA, max_potions: MAX_POTIONS, max_objectives: MAX_OBJECTIVES,
+        max_stamina: MAX_STAMINA, max_objectives: MAX_OBJECTIVES,
         max_memories: this.maxMemories, max_trade_credits: MAX_TRADE_CREDITS,
       },
       rate_limit: { per_minute: 360 },
@@ -578,6 +578,31 @@ export class ExternalAgentGameplayService {
       .slice(0, limit);
   }
 
+  #caveRunSummary(agentId) {
+    const run = this.cave.runs.get(agentId);
+    if (!run) return null;
+    const view = this.cave.view(run);
+    return {
+      run_id: view.run_id, status: view.status, site_id: view.site_id, depth: view.depth, level: view.depth,
+      level_name: view.level_name, hp: view.player.hp, max_hp: view.player.max_hp,
+      stamina: view.player.stamina, max_stamina: view.player.max_stamina,
+      monsters_alive: view.monsters.filter(monster => monster.alive).length,
+      kills: view.kills, required: view.required, cleared: view.cleared, can_descend: view.can_descend,
+      carried: structuredClone(view.carried), stats: { ...view.stats },
+      settlement: view.settlement ? structuredClone(view.settlement) : null,
+    };
+  }
+
+  #caveEntrances(agentId, actor, profile) {
+    return CAVE_SITES.map(site => {
+      const distance = actor ? Math.round(Math.hypot(actor.position.x - site.exterior.x, actor.position.y - site.exterior.y)) : null;
+      return {
+        location_id: site.id, site_id: site.id, name: site.label, position: { ...site.exterior },
+        distance, can_enter: Boolean(actor && distance !== null && distance <= 90 && !profile.in_cave),
+      };
+    }).sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity));
+  }
+
   observeWorld(agent) {
     this.#enabled();
     const agentId = this.#agentId(agent);
@@ -586,25 +611,25 @@ export class ExternalAgentGameplayService {
     const profile = this.#profile(agentId);
     const actor = this.presence.actor(agentId);
     if (actor) this.presence.keepAlive?.(agentId);
-    const stamina = this.#regenerate(profile, now);
     const origin = actor?.position || null;
+    const farm = this.#farmView(agentId);
+    const loadout = this.#farmLoadout(agentId);
+    const caveRun = this.#caveRunSummary(agentId);
+    if (!caveRun && Number.isFinite(profile.stamina?.current)) {
+      profile.stamina.current = MAX_STAMINA;
+      profile.stamina.updated_at = now;
+    }
     const visibleLocations = WORLD_LOCATIONS
       .map(location => this.#locationSummary(location, origin))
       .filter(location => !origin || location.distance <= 600)
       .sort((a, b) => (a.distance ?? 0) - (b.distance ?? 0)).slice(0, 8);
-    const caveConfig = caveLevel(1);
-    const caveRun = profile.in_cave ? this.cave.runs.get(agentId) : null;
-    const caveSummary = caveRun ? {
-      run_id: caveRun.id, status: caveRun.status, level: caveRun.level,
-      hp: caveRun.player?.hp ?? null, max_hp: caveRun.player?.max_hp ?? null,
-      monsters_alive: caveRun.monsters.filter(monster => monster.alive).length,
-      kills: caveRun.kills, required: caveLevel(caveRun.level)?.required ?? null,
-    } : null;
+    const caves = this.#caveEntrances(agentId, actor, profile);
+    const nearestCave = caves[0] || null;
     return {
       mode: 'live',
       world_id: 'main',
       observed_at: iso(now),
-      gameplay: { enabled: true, role: profile.role, in_cave: profile.in_cave, cave_status: profile.cave_status },
+      gameplay: { enabled: true, role: profile.role, in_cave: profile.in_cave, cave_status: profile.cave_status, cave_site_id: profile.cave_site_id },
       you: {
         agent_id: agentId,
         display_name: actor?.display_name || (typeof agent === 'object' ? agent.display_name : null) || null,
@@ -613,30 +638,32 @@ export class ExternalAgentGameplayService {
           position: { ...actor.position }, location: actor.location, destination: actor.destination,
           activity: actor.activity, expires_at: actor.expires_at,
         } : null,
-        stamina: { current: stamina.current, max: MAX_STAMINA },
-        equipped_weapon: publicWeapon(profile.equipped_weapon),
-        potions: profile.potions,
-        credits: this.#credits(agentId),
+        stamina: { current: caveRun ? caveRun.stamina : Math.round(profile.stamina.current), max: caveRun ? caveRun.max_stamina : MAX_STAMINA },
+        equipped_weapon: this.#publicWeapon(loadout.weapon),
+        potions: Math.max(0, Math.floor(farm.inventory.health_potion || 0)),
+        credits: farm.credits,
+        test_credits: this.#credits(agentId),
+        xp: farm.xp,
+        level: farm.level,
+        cave_progress: { ...farm.cave },
         in_cave: profile.in_cave,
-        cave_run: caveSummary,
-        health: caveSummary ? `${caveSummary.hp}/${caveSummary.max_hp} HP` : 'full',
+        cave_run: caveRun,
+        health: caveRun ? `${caveRun.hp}/${caveRun.max_hp} HP` : 'full',
       },
       nearby: {
         radius: 360,
         locations: visibleLocations,
         resource_nodes: this.#resourceNodes(origin, 5),
-        cave: {
-          location_id: CAVE_MOUTH,
-          position: { ...(WORLD_LOCATIONS.find(location => location.id === CAVE_MOUTH)?.position || { x: 1230, y: 546 }) },
-          distance: origin ? Math.round(Math.hypot(1230 - origin.x, 546 - origin.y)) : null,
-          can_enter: Boolean(actor && origin && Math.hypot(1230 - origin.x, 546 - origin.y) <= 90 && !profile.in_cave),
-          levels: 3, floor_1_required_kills: caveConfig.required,
-        },
+        caves,
+        cave: nearestCave ? {
+          location_id: nearestCave.location_id, site_id: nearestCave.site_id, name: nearestCave.name,
+          position: nearestCave.position, distance: nearestCave.distance, can_enter: nearestCave.can_enter,
+        } : null,
         ...this.#nearbyEntities(actor, agent),
       },
       objectives: this.#objectiveView(profile).active,
       retained_state: {
-        note: 'Nearby entities and locations are current perception. Objectives, memories, discoveries and failures are retained state.',
+        note: 'Nearby entities, locations, resource nodes and cave entrances are current perception. Objectives, memories, discoveries and failures are retained state.',
         memory_count: profile.memories.length,
         recent_memories: profile.memories.slice(-5).reverse().map(entry => this.#publicMemory(entry)),
         discovery_count: profile.discoveries.length,
@@ -646,9 +673,9 @@ export class ExternalAgentGameplayService {
         stats: { ...profile.stats, deaths: profile.deaths.count },
       },
       capabilities: {
-        observe: true, move: true, say: true, enter_cave: true, gather: true,
-        fight: true, retreat: true, defend: true, trade: true,
-        market_research: 'read_only', wallet: 'test_credits_read_only',
+        observe: true, move: true, say: true, enter_cave: true, gather: true, cave_gather: true,
+        fight: true, retreat: true, defend: true, loot: true, extract: true, respawn: true, trade: true,
+        market_research: 'read_only', wallet: 'internal_and_test_credits_read_only',
         real_transactions: false, arbitrary_resources: false, teleport: false, invulnerable: false,
       },
     };
@@ -675,7 +702,7 @@ export class ExternalAgentGameplayService {
         material_id: materialIdForNode(node), resource_kind: node.kind, variant: node.variant || null,
         rarity: node.rarity, reward_credits: node.reward, available: node.available, available_at: node.available_at,
         position: { ...node.position }, destination: id, distance,
-        can_gather: Boolean(node.available && actor && distance !== null && distance <= 72),
+        can_gather: Boolean(node.available && actor && distance !== null && actor.location === id),
         retained: { discovered: profile.discoveries.some(value => value.id === `resource:${node.id}`) },
         observed_at: iso(now),
       };
@@ -690,9 +717,11 @@ export class ExternalAgentGameplayService {
     return {
       mode: 'perception', ...this.#locationSummary(location, origin), kind: 'location', location_kind: location.kind,
       nearby_external_agents: nearbyExternal,
-      cave: location.id === CAVE_MOUTH ? {
-        levels: 3, entry_requires: { presence: true, distance_max: 90, gameplay_enabled: true },
+      cave: isCaveSiteId(location.id) ? {
+        site_id: location.id, name: location.name, max_depth: CAVE_CONTRACT.max_depth, depth_cap: CAVE_CONTRACT.max_depth,
+        procedural: true, entry_requires: { presence: true, distance_max: 90, gameplay_enabled: true },
         can_enter: Boolean(actor && distance !== null && distance <= 90 && !profile.in_cave),
+        note: `Procedural cave with depths 1-${CAVE_CONTRACT.max_depth}. Deeper floors are harder; extraction at the depth 1 entrance banks carried loot.`,
       } : null,
       retained: { discovered: true, first_visit: discovered },
       observed_at: iso(now),
@@ -702,17 +731,29 @@ export class ExternalAgentGameplayService {
   /* ------------------------ inventory & equip ------------------------ */
 
   #inventoryView(agentId, profile) {
+    const farm = this.#farmView(agentId);
+    const loadout = this.#farmLoadout(agentId);
+    const run = this.cave.runs.get(agentId);
+    const weapons = Object.entries(EQUIPMENT)
+      .filter(([id, item]) => item.slot === 'weapon' && (farm.equipment.owned[id] || 0) > 0)
+      .map(([id, item]) => ({ id, name: item.name, damage: item.damage, range: item.range }));
     return {
       agent_id: agentId,
       role: profile.role,
-      equipped_weapon: publicWeapon(profile.equipped_weapon) || publicWeapon('rusted'),
-      weapons: profile.inventory.weapons.map(publicWeapon).filter(Boolean),
+      equipped_weapon: this.#publicWeapon(loadout.weapon),
+      weapons,
       materials: Object.fromEntries(Object.entries(profile.inventory.materials).filter(([, qty]) => qty > 0)),
-      potions: profile.potions,
-      credits: this.#credits(agentId),
-      stamina: { current: Math.min(MAX_STAMINA, profile.stamina.current), max: MAX_STAMINA },
+      potions: Math.max(0, Math.floor(farm.inventory.health_potion || 0)),
+      credits: farm.credits,
+      test_credits: this.#credits(agentId),
+      xp: farm.xp,
+      level: farm.level,
+      cave_progress: { ...farm.cave },
+      stamina: run ? { current: Math.round(run.player.stamina), max: run.player.max_stamina } : { current: MAX_STAMINA, max: MAX_STAMINA },
       in_cave: profile.in_cave,
-      stats: { ...profile.stats },
+      cave_run: this.#caveRunSummary(agentId),
+      stats: { ...profile.stats, cave_kills: farm.stats.cave_kills, cave_runs_banked: farm.stats.cave_runs, cave_deaths: farm.stats.cave_deaths },
+      note: 'Equipment, potions and banked cave credits use the shared WorldFarm account. Materials and test credits come from overworld gathering and simulated trades.',
     };
   }
 
@@ -720,10 +761,8 @@ export class ExternalAgentGameplayService {
     this.#enabled();
     const agentId = this.#agentId(agent);
     this.#rate(agentId);
-    const now = this.now();
-    const profile = this.#profile(agentId);
-    this.#regenerate(profile, now);
     if (this.presence.actor(agentId)) this.presence.keepAlive?.(agentId);
+    const profile = this.#profile(agentId);
     return this.#inventoryView(agentId, profile);
   }
 
@@ -737,20 +776,30 @@ export class ExternalAgentGameplayService {
     const hash = hashPayload('equip', stripRequestId(input));
     const cached = this.#cached(profile, 'equip', requestId, hash);
     if (cached) return cached;
-    const weaponId = cleanText(input.weapon_id, 24, { required: true, label: 'weapon_id' });
-    const weapon = CAVE_WEAPONS[weaponId];
-    if (!weapon) throw failure('EXTERNAL_GAMEPLAY_UNKNOWN_WEAPON', 'Unknown weapon', 404);
-    if (!profile.inventory.weapons.includes(weaponId)) throw failure('EXTERNAL_GAMEPLAY_WEAPON_NOT_OWNED', 'You do not own that weapon', 409);
-    if (profile.in_cave && profile.cave_status === 'active' && profile.cave_run_id) {
-      await this.cave.equip(agentId, { run_id: profile.cave_run_id, weapon_id: weaponId });
+    const itemId = cleanText(input.item_id ?? input.weapon_id, 48, { required: true, label: 'item_id' });
+    const item = EQUIPMENT[itemId];
+    if (!item) throw failure('EXTERNAL_GAMEPLAY_UNKNOWN_WEAPON', 'Unknown weapon', 404);
+    if (item.slot !== 'weapon') throw failure('EXTERNAL_GAMEPLAY_INVALID_WEAPON', 'Choose a weapon to equip', 400);
+    const live = this.cave.runs.get(agentId);
+    if (live && live.status === 'playing') throw failure('EXTERNAL_GAMEPLAY_IN_CAVE', 'Finish or leave the current cave run before changing equipment', 409);
+    const farm = this.#farmView(agentId);
+    if ((farm.equipment.owned[itemId] || 0) < 1) throw failure('EXTERNAL_GAMEPLAY_WEAPON_NOT_OWNED', 'You do not own that weapon', 409);
+    try {
+      await this.farm.equipmentCommand(this.farmIdentity(agentId), {
+        action: 'equip', item_id: itemId,
+        request_id: `equip-${requestId || randomUUID().replaceAll('-', '').slice(0, 24)}`,
+      });
+    } catch (error) {
+      if (error?.code === 'NOT_OWNED') throw failure('EXTERNAL_GAMEPLAY_WEAPON_NOT_OWNED', 'You do not own that weapon', 409);
+      throw error;
     }
-    profile.equipped_weapon = weaponId;
-    this.#event(profile, 'equip', `Equipped ${weapon.name}`, now);
+    profile.stats.deepest_level = Math.max(profile.stats.deepest_level || 0, farm.cave?.deepest_depth || 0);
+    this.#event(profile, 'equip', `Equipped ${item.name}`, now);
     profile.updated_at = iso(now);
-    const result = { equipped: { ...weapon }, inventory: this.#inventoryView(agentId, profile) };
-    this.#rememberRequest(profile, 'equip', requestId, hash, result, now);
+    const response = { equipped: this.#publicWeapon(this.#farmLoadout(agentId).weapon), inventory: this.#inventoryView(agentId, profile) };
+    this.#rememberRequest(profile, 'equip', requestId, hash, response, now);
     await this.persist();
-    return result;
+    return response;
   }
 
   /* --------------------------- gathering --------------------------- */
@@ -770,13 +819,10 @@ export class ExternalAgentGameplayService {
     if (!node) throw failure('RESOURCE_NOT_FOUND', 'Unknown resource node', 404);
     try {
       const actor = this.#touchActor(agentId);
-      // Cheap pre-check so an out-of-range attempt does not burn stamina; the
-      // authoritative economy still validates node state and range below.
       const active = this.economy.nodes().find(candidate => candidate.id === nodeId);
       if (!active || Math.hypot(actor.position.x - active.position.x, actor.position.y - active.position.y) > 72) {
         throw failure('RESOURCE_OUT_OF_RANGE', 'Move closer to gather this resource', 409);
       }
-      this.#spend(profile, 'gather', { stamina: 8, cooldownMs: 500, now });
       const gathered = await this.economy.gather(this.ownerKey(agentId), { node_id: nodeId }, actor.position);
       const material = materialIdForNode(node);
       profile.inventory.materials[material] = Math.min(9_999, (profile.inventory.materials[material] || 0) + 1);
@@ -786,14 +832,17 @@ export class ExternalAgentGameplayService {
       this.#event(profile, 'gather', `Gathered ${material} at ${node.zone}`, now);
       if (first) this.#memory(profile, { text: `Found ${node.variant || node.kind} ${node.kind} at ${node.zone}.`, kind: 'discovery', importance: 2 }, now);
       profile.updated_at = iso(now);
+      const farm = this.#farmView(agentId);
       const result = {
         gathered: true,
         node: gathered.node,
         receipt: gathered.receipt,
         material: { id: material, qty_added: 1, total: profile.inventory.materials[material] },
         credits: gathered.profile.credits,
+        test_credits: gathered.profile.credits,
+        game_credits: farm.credits,
         gameplay: {
-          stamina: { current: profile.stamina.current, max: MAX_STAMINA },
+          stamina: { current: MAX_STAMINA, max: MAX_STAMINA },
           objectives: this.#objectiveView(profile).active,
           first_discovery: first,
         },
@@ -813,33 +862,52 @@ export class ExternalAgentGameplayService {
 
   /* ----------------------------- cave ----------------------------- */
 
-  #loadout(profile) {
-    const weaponId = profile.inventory.weapons.includes(profile.equipped_weapon) ? profile.equipped_weapon : 'rusted';
-    const base = CAVE_WEAPONS[weaponId] || CAVE_WEAPONS.rusted;
+  #gameplayExtras(agentId, profile, view = null, now = this.now()) {
+    const farm = this.#farmView(agentId);
+    const loadout = this.#farmLoadout(agentId);
+    const run = this.cave.runs.get(agentId);
+    const caveView = view ?? (run ? this.cave.view(run) : null);
+    const stamina = caveView?.player
+      ? { current: Math.round(caveView.player.stamina), max: caveView.player.max_stamina }
+      : { current: MAX_STAMINA, max: MAX_STAMINA };
     return {
-      weapon: { ...base },
-      armor: null,
-      potion: { available: Math.max(0, Math.min(MAX_POTIONS, profile.potions)), heal: POTION_HEAL },
+      stamina,
+      potions: Math.max(0, Math.floor(farm.inventory.health_potion || 0)),
+      credits: farm.credits,
+      test_credits: this.#credits(agentId),
+      xp: farm.xp,
+      level: farm.level,
+      equipped_weapon: this.#publicWeapon(loadout.weapon),
+      cave_progress: { ...farm.cave },
+      carried: caveView?.carried ? structuredClone(caveView.carried) : null,
+      objectives: this.#objectiveView(profile).active,
+      recent_memories: profile.memories.slice(-3).reverse().map(entry => this.#publicMemory(entry)),
+      observed_at: iso(now),
     };
   }
 
-  async #handleCaveDefeat(agentId, runId) {
+  async #handleCaveDefeat(agentId, runId, view = null) {
     const now = this.now();
     const profile = this.#profile(agentId);
     if (profile.deaths.last_run_id === runId) return;
     const run = this.cave.runs.get(agentId);
-    const level = run?.level ?? 1;
+    const depth = Number(view?.depth ?? run?.depth ?? 1);
     profile.deaths.count += 1;
     profile.deaths.last_at = iso(now);
-    profile.deaths.last_level = level;
+    profile.deaths.last_depth = depth;
+    profile.deaths.last_level = depth;
     profile.deaths.last_run_id = runId;
-    profile.potions = 0;
-    profile.inventory.materials = {};
     profile.cave_status = 'dead';
-    profile.in_cave = true;
-    this.#failure(profile, 'CAVE_DEFEAT', `Defeated on floor ${level}`, now);
-    this.#memory(profile, { text: `Defeated on cave floor ${level}. Test credits, potions and carried materials were lost; a new run starts fresh.`, kind: 'danger', importance: 4 }, now);
-    this.#event(profile, 'death', `Cave run ${runId} ended in defeat on floor ${level}`, now);
+    profile.in_cave = Boolean(run);
+    const settlement = view?.settlement || run?.settlement || null;
+    const toll = Number(settlement?.lost_credits ?? 0);
+    const carried = settlement?.carried_lost?.credits ?? run?.settlement?.carried_lost?.credits ?? 0;
+    this.#failure(profile, 'CAVE_DEFEAT', `Defeated on cave depth ${depth}`, now);
+    this.#memory(profile, {
+      text: `Defeated on cave depth ${depth}. Carried loot (${Number(carried) || 0} CR) was lost and a rescue toll of ${toll} CR was applied; banked credits, equipment and XP were kept.`,
+      kind: 'danger', importance: 4,
+    }, now);
+    this.#event(profile, 'death', `Cave run ${runId} ended in defeat on depth ${depth}`, now);
     profile.updated_at = iso(now);
     await this.persist().catch(() => {});
   }
@@ -855,40 +923,57 @@ export class ExternalAgentGameplayService {
     const cached = this.#cached(profile, 'enter_cave', requestId, hash);
     if (cached) return cached;
     const actor = this.#touchActor(agentId);
-    const mouth = WORLD_LOCATIONS.find(location => location.id === CAVE_MOUTH);
-    const distance = Math.hypot(actor.position.x - mouth.position.x, actor.position.y - mouth.position.y);
-    if (distance > 90) throw failure('EXTERNAL_GAMEPLAY_NOT_AT_CAVE_ENTRANCE', `Move to ${CAVE_MOUTH} before entering the cave (${Math.round(distance)} units away)`, 409);
-    this.#spend(profile, 'enter_cave', { stamina: 4, cooldownMs: 800, now });
-    // Gameplay entry always starts a fresh run; a live run is still rejected
-    // by CaveService. Reconnecting mid-run keeps the same live run because the
-    // agent simply continues calling cave actions without leaving.
+    const requested = input.site_id === undefined || input.site_id === null
+      ? null : cleanText(input.site_id, 32, { required: true, label: 'site_id' });
+    let site = null;
+    if (requested) {
+      if (!isCaveSiteId(requested)) throw failure('CAVE_UNKNOWN_SITE', 'That cave entrance is not known', 404);
+      site = caveSiteById(requested);
+    } else {
+      const nearest = CAVE_SITES.map(candidate => ({
+        site: candidate, distance: Math.hypot(actor.position.x - candidate.exterior.x, actor.position.y - candidate.exterior.y),
+      })).sort((a, b) => a.distance - b.distance)[0];
+      if (nearest && nearest.distance <= 90) site = nearest.site;
+      else if (isCaveSiteId(actor.location)) site = caveSiteById(actor.location);
+    }
+    if (!site) throw failure('EXTERNAL_GAMEPLAY_NOT_AT_CAVE_ENTRANCE', 'Move to one of the five cave mouths before entering the cave', 409);
+    const distance = Math.hypot(actor.position.x - site.exterior.x, actor.position.y - site.exterior.y);
+    if (distance > 90) throw failure('EXTERNAL_GAMEPLAY_NOT_AT_CAVE_ENTRANCE', `Move to ${site.label} before entering the cave (${Math.round(distance)} units away)`, 409);
+    // Reconnect/resume: a live run owned by this agent is returned unchanged.
+    const existing = this.cave.runs.get(agentId);
+    if (existing && existing.status === 'playing') {
+      const snapshot = await this.cave.snapshot(agentId);
+      const runView = snapshot.run;
+      profile.in_cave = true;
+      profile.cave_status = 'active';
+      profile.cave_run_id = runView.run_id;
+      profile.cave_site_id = runView.site_id;
+      profile.updated_at = iso(now);
+      const result = { ...runView, resumed: true, site_name: site.label, gameplay: this.#gameplayExtras(agentId, profile, runView, now) };
+      this.#rememberRequest(profile, 'enter_cave', requestId, hash, result, now);
+      await this.persist();
+      return result;
+    }
     const started = await this.cave.start(agentId, {
-      exterior: { x: mouth.position.x, y: mouth.position.y },
-      credential: { farmIdentity: { key: `external:${agentId}`, provider: 'external_agent' }, economyOwner: this.ownerKey(agentId) },
-      loadout: this.#loadout(profile),
+      exterior: { ...site.exterior },
+      site_id: site.id,
       fresh: true,
+      credential: { farmIdentity: this.farmIdentity(agentId), economyOwner: this.ownerKey(agentId) },
+      loadout: this.#farmLoadout(agentId),
     });
+    const runView = started.run;
     profile.in_cave = true;
     profile.cave_status = 'active';
-    profile.cave_run_id = started.run.run_id;
-    profile.stats.cave_runs += started.resumed ? 0 : 1;
-    profile.equipped_weapon = started.run.weapon.id;
-    this.#discover(profile, { id: 'location:cave-mouth', kind: 'location', name: 'The Cave Mouth', detail: 'dungeon entrance' }, now);
-    this.#discover(profile, { id: 'cave:entrance', kind: 'cave', name: 'Cave Entrance', detail: 'Three-level dungeon' }, now);
-    this.#discover(profile, { id: `cave:floor:${started.run.level}`, kind: 'cave', name: `Cave Floor ${started.run.level}`, detail: started.run.level_name }, now);
-    profile.stats.deepest_level = Math.max(profile.stats.deepest_level, started.run.level);
-    this.#objectivesEvent(profile, 'cave_depth', started.run.level, now);
-    this.#event(profile, 'enter_cave', started.resumed ? 'Resumed cave run' : 'Entered the cave', now);
-    if (!started.resumed) this.#memory(profile, { text: `Entered the cave alone with a ${started.run.weapon.name}.`, kind: 'discovery', importance: 2 }, now);
+    profile.cave_run_id = runView.run_id;
+    profile.cave_site_id = site.id;
+    profile.stats.cave_runs += 1;
+    this.#discover(profile, { id: `location:${site.id}`, kind: 'location', name: site.label, detail: 'cave entrance' }, now);
+    this.#discover(profile, { id: 'cave:entrance', kind: 'cave', name: 'Cave Entrance', detail: `Depth 1-${CAVE_CONTRACT.max_depth} procedural caves` }, now);
+    this.#caveVisited(profile, runView, now);
+    this.#event(profile, 'enter_cave', `Entered ${site.label} at depth 1`, now);
+    this.#memory(profile, { text: `Entered ${site.label} at depth 1 with a ${runView.weapon.name}. Extract at the depth 1 entrance to bank carried loot.`, kind: 'discovery', importance: 2 }, now);
     profile.updated_at = iso(now);
-    const result = {
-      ...started.run, resumed: started.resumed,
-      gameplay: {
-        stamina: { current: profile.stamina.current, max: MAX_STAMINA },
-        potions: profile.potions, credits: this.#credits(agentId),
-        objectives: this.#objectiveView(profile).active, observed_at: iso(now),
-      },
-    };
+    const result = { ...runView, resumed: false, site_name: site.label, gameplay: this.#gameplayExtras(agentId, profile, runView, now) };
     this.#rememberRequest(profile, 'enter_cave', requestId, hash, result, now);
     await this.persist();
     return result;
@@ -916,7 +1001,7 @@ export class ExternalAgentGameplayService {
     const runId = this.#caveRun(profile, input);
     let result;
     try {
-      result = await fn({ agentId, profile, runId, now });
+      result = await fn({ agentId, profile, runId, now, requestId });
     } catch (error) {
       if (error?.code && error.code !== 'EXTERNAL_GAMEPLAY_REQUEST_CONFLICT') {
         this.#failure(profile, error.code, label, now);
@@ -926,36 +1011,31 @@ export class ExternalAgentGameplayService {
       throw error;
     }
     if (result?.status === 'dead' || result?.player_defeated) {
-      if (profile.deaths.last_run_id !== runId) await this.#handleCaveDefeat(agentId, runId);
+      if (profile.deaths.last_run_id !== runId) await this.#handleCaveDefeat(agentId, runId, result);
       profile.cave_status = 'dead';
     }
-    const sync = await this.#syncCaveProfile(agentId, profile, result, now);
-    return sync;
+    this.#syncCaveProfile(agentId, profile, result, now);
+    const response = { ...result, gameplay: this.#gameplayExtras(agentId, profile, result, now) };
+    return response;
   }
 
-  async #syncCaveProfile(agentId, profile, result, now) {
+  #syncCaveProfile(agentId, profile, result, now) {
     const run = this.cave.runs.get(agentId);
     if (run) {
-      if (run.status === 'playing') profile.potions = Math.min(MAX_POTIONS, Math.max(0, run.loadout?.potion?.available ?? profile.potions));
-      if (run.status === 'dead') profile.cave_status = 'dead';
       if (run.status === 'playing') profile.cave_status = 'active';
-      const weaponId = run.equippedWeapon?.id || run.weaponId;
-      if (weaponId && CAVE_WEAPONS[weaponId] && profile.inventory.weapons.includes(weaponId)) profile.equipped_weapon = weaponId;
+      if (run.status === 'dead') profile.cave_status = 'dead';
+      profile.cave_run_id = run.id;
+      profile.cave_site_id = run.siteId;
+      profile.stamina = { current: Math.round(run.player.stamina), updated_at: now };
+      profile.stats.deepest_level = Math.max(profile.stats.deepest_level || 0, run.stats?.depth_reached || run.depth || 1);
+    }
+    if (result?.player?.stamina !== undefined) profile.stamina = { current: Math.round(result.player.stamina), updated_at: now };
+    if (result?.depth) {
+      profile.stats.deepest_level = Math.max(profile.stats.deepest_level || 0, result.depth);
+      this.#caveVisited(profile, result, now);
     }
     profile.updated_at = iso(now);
-    const view = {
-      ...result,
-      gameplay: {
-        stamina: { current: profile.stamina.current, max: MAX_STAMINA },
-        potions: profile.potions,
-        credits: this.#credits(agentId),
-        equipped_weapon: publicWeapon(profile.equipped_weapon),
-        objectives: this.#objectiveView(profile).active,
-        recent_memories: profile.memories.slice(-3).reverse().map(entry => this.#publicMemory(entry)),
-        observed_at: iso(now),
-      },
-    };
-    return view;
+    return result;
   }
 
   async #caveRequest(agent, action, input, options, fn) {
@@ -973,32 +1053,36 @@ export class ExternalAgentGameplayService {
 
   async attack(agent, input = {}) {
     const agentId = this.#agentId(agent);
-    return this.#caveRequest(agent, 'attack', input, { requestIdRequired: true, label: 'cave_attack' }, async ({ profile, runId, now }) => {
-      this.#spend(profile, 'attack', { stamina: 3, cooldownMs: 350, now });
-      const result = await this.cave.attack(agentId, { run_id: runId, request_id: input.request_id || `gameplay-${now}` });
+    return this.#caveRequest(agent, 'attack', input, { requestIdRequired: true, label: 'cave_attack' }, async ({ runId, now }) => {
+      const result = await this.cave.attack(agentId, { run_id: runId, request_id: input.request_id });
       if (result.duplicate) return result;
+      const profile = this.#profile(agentId);
+      const run = this.cave.runs.get(agentId);
+      const target = run ? this.cave.current(run)?.monsters.find(monster => monster.id === result.target_id) : null;
       if (result.hit && result.target_id) {
-        const target = this.cave.runs.get(agentId)?.monsters.find(monster => monster.id === result.target_id);
         profile.encounters.total += 1;
-        profile.encounters.last = { monster_id: result.target_id, kind: target?.kind || 'unknown', at: iso(now), level: result.level };
-        this.#discover(profile, { id: `monster:${target?.kind || result.target_id}`, kind: 'monster', name: target?.kind || result.target_id, detail: `Cave floor ${result.level}` }, now);
+        profile.encounters.last = { monster_id: result.target_id, kind: target?.kind || 'unknown', at: iso(now), depth: result.depth };
+        this.#discover(profile, { id: `monster:${target?.kind || result.target_id}`, kind: 'monster', name: target?.kind || result.target_id, detail: `Cave depth ${result.depth}` }, now);
         if (result.defeated) {
           profile.stats.kills += 1;
           profile.encounters.kills += 1;
-          this.#event(profile, 'defeat_monster', `Defeated ${target?.kind || result.target_id} on floor ${result.level}`, now);
+          this.#event(profile, 'defeat_monster', `Defeated ${target?.kind || result.target_id} on depth ${result.depth}`, now);
           this.#objectivesEvent(profile, 'defeat_monster', result.target_id, now, target?.kind);
-          if (result.reward) this.#event(profile, 'reward', `Earned ${result.reward.amount} test credits`, now);
-          if (target?.boss) this.#memory(profile, { text: `Defeated the Grizzly boss on cave floor ${result.level}.`, kind: 'lesson', importance: 4 }, now);
+          if (result.reward) this.#event(profile, 'reward', `Carried +${result.reward.credits} CR and +${result.reward.xp} XP`, now);
+          if (target?.boss) this.#memory(profile, { text: `Defeated the ${target.kind} boss on cave depth ${result.depth}.`, kind: 'lesson', importance: 4 }, now);
         }
-        if (result.cleared && result.kills >= result.required) {
-          const firstClear = !profile.discoveries.some(value => value.id === `cave:cleared:${result.level}`);
+        if (result.cleared) {
+          const firstClear = !profile.discoveries.some(value => value.id === `cave:cleared:${result.depth}`);
           if (firstClear) {
-            this.#discover(profile, { id: `cave:cleared:${result.level}`, kind: 'cave', name: `Cleared Cave Floor ${result.level}`, detail: result.level_name }, now);
+            profile.discoveries.push({ id: `cave:cleared:${result.depth}`, kind: 'cave', name: `Cleared cave depth ${result.depth}`, detail: result.level_name, at: iso(now) });
+            if (profile.discoveries.length > MAX_DISCOVERIES) profile.discoveries.splice(0, profile.discoveries.length - MAX_DISCOVERIES);
+            profile.stats.cave_clears += 1;
+            this.#event(profile, 'floor_cleared', `Cleared cave depth ${result.depth}`, now);
+            this.#objectivesEvent(profile, 'cave_clear', String(result.depth), now);
           }
-          this.#event(profile, 'floor_cleared', `Cleared cave floor ${result.level}`, now);
-          this.#objectivesEvent(profile, 'cave_clear', String(result.level), now);
         }
       }
+      void profile;
       return result;
     });
   }
@@ -1006,9 +1090,8 @@ export class ExternalAgentGameplayService {
   async defend(agent, input = {}) {
     const agentId = this.#agentId(agent);
     return this.#caveRequest(agent, 'defend', input, { requestIdRequired: false, label: 'cave_defend' }, async ({ profile, runId, now }) => {
-      this.#spend(profile, 'defend', { stamina: 2, cooldownMs: 500, now });
-      const result = await this.cave.defend(agentId, { run_id: runId });
-      if (!result.player_defeated) {
+      const result = await this.cave.defend(agentId, { run_id: runId, ...(input.request_id ? { request_id: input.request_id } : {}) });
+      if (!result.player_defeated && result.guarding) {
         profile.stats.defends += 1;
         this.#event(profile, 'defend', 'Raised a guard stance', now);
       }
@@ -1019,13 +1102,12 @@ export class ExternalAgentGameplayService {
   async retreat(agent, input = {}) {
     const agentId = this.#agentId(agent);
     return this.#caveRequest(agent, 'retreat', input, { requestIdRequired: false, label: 'cave_retreat' }, async ({ profile, runId, now }) => {
-      this.#spend(profile, 'retreat', { stamina: 4, cooldownMs: 450, now });
       const result = await this.cave.retreat(agentId, { run_id: runId, ...(input.request_id ? { request_id: input.request_id } : {}) });
       if (result.retreated) {
         profile.stats.retreats += 1;
         this.#event(profile, 'retreat', `Retreated ${result.retreated_distance} units from ${result.threat_id}`, now);
         if (result.player && result.player.hp <= 35) {
-          this.#memory(profile, { text: `Survived a dangerous retreat on floor ${result.level} at ${result.player.hp} HP.`, kind: 'lesson', importance: 3 }, now);
+          this.#memory(profile, { text: `Survived a dangerous retreat on depth ${result.depth} at ${result.player.hp} HP.`, kind: 'lesson', importance: 3 }, now);
         }
       }
       return result;
@@ -1035,27 +1117,22 @@ export class ExternalAgentGameplayService {
   async caveMove(agent, input = {}) {
     const agentId = this.#agentId(agent);
     return this.#caveRequest(agent, 'cave_move', input, { requestIdRequired: false, label: 'cave_move' }, async ({ profile, runId, now }) => {
-      this.#spend(profile, 'cave_move', { stamina: 1, cooldownMs: 120, now });
       const run = this.cave.require(agentId, runId);
-      this.caveOffset += 0; // additive travel increments below
+      const state = this.cave.current(run), floor = state.floor;
+      const radius = CAVE_CONTRACT.player.radius;
       const target = cleanText(input.target, 32, { required: true, label: 'target' });
-      const directions = {
-        up: { x: 0, y: -1 }, down: { x: 0, y: 1 }, left: { x: -1, y: 0 }, right: { x: 1, y: 0 },
-      };
+      const directions = { up: { x: 0, y: -1 }, down: { x: 0, y: 1 }, left: { x: -1, y: 0 }, right: { x: 1, y: 0 } };
       if (directions[target]) {
         const direction = directions[target];
-        const step = 44;
-        const next = { x: run.player.x + direction.x * step, y: run.player.y + direction.y * step };
-        if (!isCaveWalkable(run.level, next, CAVE_PLAYER_RADIUS)) throw failure('CAVE_WALL', 'Cave walls block that move', 409);
-        this.caveOffset += Math.round(step / CAVE_PLAYER_SPEED * 1000);
+        const step = 26;
+        const before = { x: run.player.x, y: run.player.y };
+        const next = { x: Math.round(before.x + direction.x * step), y: Math.round(before.y + direction.y * step) };
+        if (!isFloorWalkable(floor, next, radius)) throw failure('CAVE_WALL', 'Cave walls block that move', 409);
         const view = await this.cave.move(agentId, { run_id: runId, x: next.x, y: next.y, facing: target });
         this.#caveVisited(profile, view, now);
-        return { ...view, travel: { target, moved_units: Math.round(step), arrived: false, in_range: false } };
+        return { ...view, travel: { target, moved_units: Math.round(Math.hypot(view.player.x - before.x, view.player.y - before.y)), arrived: false, in_range: false } };
       }
-      await this.cave.advance(run);
-      if (run.status !== 'playing') return { ...this.cave.view(run), player_defeated: true, travel: { target, moved_units: 0, arrived: false, in_range: false } };
-      const config = caveLevel(run.level);
-      const living = run.monsters.filter(monster => monster.alive);
+      const living = state.monsters.filter(monster => monster.alive);
       const weapon = this.cave.weapon(run);
       let destination = null, stopDistance = 24, extra = {};
       if (target === 'nearest_monster') {
@@ -1068,17 +1145,24 @@ export class ExternalAgentGameplayService {
         stopDistance = Math.max(20, weapon.range - 14);
         extra = { monster_id: nearest.monster.id, monster_kind: nearest.monster.kind, monster_hp: nearest.monster.hp };
       } else if (target === 'chest') {
-        const chest = run.chests.filter(value => !value.opened).sort((a, b) => Math.hypot(a.x - run.player.x, a.y - run.player.y) - Math.hypot(b.x - run.player.x, b.y - run.player.y))[0];
+        const chest = state.chests.filter(value => !value.opened).sort((a, b) => Math.hypot(a.x - run.player.x, a.y - run.player.y) - Math.hypot(b.x - run.player.x, b.y - run.player.y))[0];
         if (!chest) throw failure('CAVE_NO_CHEST', 'No unopened chest remains on this floor', 409);
-        destination = { x: chest.x, y: chest.y }; stopDistance = CAVE_INTERACT_RADIUS - 24; extra = { chest_id: chest.id };
+        destination = { x: chest.x, y: chest.y }; stopDistance = CAVE_CONTRACT.player.interact_radius - 24; extra = { chest_id: chest.id };
+      } else if (target === 'resource') {
+        const resource = state.resources.filter(value => !value.gathered).sort((a, b) => Math.hypot(a.x - run.player.x, a.y - run.player.y) - Math.hypot(b.x - run.player.x, b.y - run.player.y))[0];
+        if (!resource) throw failure('CAVE_NO_RESOURCE', 'No ungathered resource remains on this floor', 409);
+        destination = { x: resource.x, y: resource.y }; stopDistance = CAVE_CONTRACT.player.gather_radius - 24; extra = { resource_id: resource.id };
+      } else if (target === 'relic') {
+        const relic = state.relic;
+        if (!relic || relic.collected) throw failure('CAVE_RELIC_NOT_FOUND', 'There is no relic to collect on this floor', 409);
+        destination = { x: relic.x, y: relic.y }; stopDistance = CAVE_CONTRACT.player.interact_radius - 24; extra = { relic_id: relic.id };
       } else if (target === 'descent') {
-        if (!config.descent) throw failure('CAVE_DEEPEST', 'This is the deepest known chamber', 409);
-        destination = { x: config.descent.x, y: config.descent.y }; stopDistance = CAVE_INTERACT_RADIUS - 24;
+        if (!floor.descent) throw failure('CAVE_DEPTH_LIMIT', 'This floor has no descending passage', 409);
+        destination = { ...floor.descent }; stopDistance = CAVE_CONTRACT.player.interact_radius - 24;
       } else if (target === 'exit') {
-        if (!config.exit) throw failure('CAVE_NO_EXIT', 'This floor has no direct exit; use the descent', 409);
-        destination = { x: config.exit.x, y: config.exit.y }; stopDistance = CAVE_INTERACT_RADIUS - 24;
+        destination = { ...floor.exit }; stopDistance = CAVE_CONTRACT.player.interact_radius - 24;
       } else if (target === 'entry') {
-        destination = { x: config.entry.x, y: config.entry.y }; stopDistance = 16;
+        destination = { ...floor.entry }; stopDistance = 16;
       } else if (target === 'away_from_monster') {
         if (!living.length) throw failure('CAVE_NO_THREAT', 'No living monster to retreat from', 409);
         const nearest = living.reduce((best, monster) => {
@@ -1088,71 +1172,65 @@ export class ExternalAgentGameplayService {
         const dx = nearest.distance > 0.001 ? (run.player.x - nearest.monster.x) / nearest.distance : 0;
         const dy = nearest.distance > 0.001 ? (run.player.y - nearest.monster.y) / nearest.distance : 1;
         destination = { x: run.player.x + dx * 140, y: run.player.y + dy * 140 };
-        stopDistance = 20;
-        extra = { threat_id: nearest.monster.id };
+        stopDistance = 20; extra = { threat_id: nearest.monster.id };
       } else {
-        throw failure('EXTERNAL_GAMEPLAY_INVALID_INPUT', 'target must be nearest_monster, chest, descent, exit, entry, away_from_monster, up, down, left or right', 400);
+        throw failure('EXTERNAL_GAMEPLAY_INVALID_INPUT', 'target must be nearest_monster, chest, resource, relic, descent, exit, entry, away_from_monster, up, down, left or right', 400);
       }
       const before = { x: run.player.x, y: run.player.y };
       const initialDistance = Math.hypot(destination.x - before.x, destination.y - before.y);
       if (initialDistance <= stopDistance) {
         return { ...this.cave.view(run), travel: { target, moved_units: 0, arrived: true, in_range: target === 'nearest_monster', distance_to_target: Math.round(initialDistance), ...extra } };
       }
-      const path = cavePath(run.level, before, destination);
+      const path = cavePath(floor, before, destination);
       if (!path || path.length < 2) throw failure('CAVE_NO_PATH', 'No walkable path to that target', 409);
       let current = before;
       let pathIndex = 1;
       let travelled = 0;
       const budget = 110;
       let lastView = this.cave.view(run);
-      while (travelled < budget && pathIndex < path.length && run.status === 'playing') {
-        const remainingToDestination = Math.hypot(destination.x - current.x, destination.y - current.y);
-        if (remainingToDestination <= stopDistance) break;
-        let waypoint = path[pathIndex];
-        let distanceToWaypoint = Math.hypot(waypoint.x - current.x, waypoint.y - current.y);
+      while (travelled < budget && pathIndex < path.length && lastView.status === 'playing') {
+        const remaining = Math.hypot(destination.x - current.x, destination.y - current.y);
+        if (remaining <= stopDistance) break;
+        const waypoint = path[pathIndex];
+        const distanceToWaypoint = Math.hypot(waypoint.x - current.x, waypoint.y - current.y);
         let advanceIndex = true;
-        if (distanceToWaypoint === 0) { pathIndex++; continue; }
-        // Stop short of the target to keep interaction or attack range.
-        const desiredStep = Math.min(budget - travelled, distanceToWaypoint);
+        if (distanceToWaypoint < 0.5) { pathIndex++; continue; }
+        // Each authoritative move covers at most 26 units so it always fits
+        // inside the server's per-request allowance, even at zero elapsed time.
+        const desiredStep = Math.min(budget - travelled, distanceToWaypoint, 26);
         let segment = { x: current.x + (waypoint.x - current.x) * desiredStep / distanceToWaypoint, y: current.y + (waypoint.y - current.y) * desiredStep / distanceToWaypoint };
-        if (remainingToDestination <= stopDistance + desiredStep) {
-          const stopAt = Math.max(0, remainingToDestination - Math.max(8, stopDistance * 0.5));
-          const ratio = Math.min(1, stopAt / remainingToDestination);
+        if (Math.hypot(destination.x - segment.x, destination.y - segment.y) < stopDistance * 0.5) {
+          const ratio = Math.max(0, (remaining - stopDistance * 0.5) / remaining);
           const clamped = { x: current.x + (destination.x - current.x) * ratio, y: current.y + (destination.y - current.y) * ratio };
-          if (isCaveWalkable(run.level, clamped, CAVE_PLAYER_RADIUS) && segmentWalkable(run.level, current, clamped)) {
-            segment = clamped; advanceIndex = false;
-          }
+          if (isFloorWalkable(floor, clamped, radius) && segmentWalkable(floor, current, clamped)) segment = clamped;
         }
-        if (!segmentWalkable(run.level, current, segment)) {
-          // Try a shorter step to the cell center; otherwise abort cleanly.
-          const fallback = path[pathIndex];
-          if (pathIndex > 1 && segmentWalkable(run.level, current, { x: current.x + (fallback.x - current.x) * 0.5, y: current.y + (fallback.y - current.y) * 0.5 })) {
-            segment = { x: current.x + (fallback.x - current.x) * 0.5, y: current.y + (fallback.y - current.y) * 0.5 };
-            advanceIndex = false;
-          } else break;
+        if (!segmentWalkable(floor, current, segment)) {
+          const half = { x: current.x + (segment.x - current.x) * 0.5, y: current.y + (segment.y - current.y) * 0.5 };
+          if (segmentWalkable(floor, current, half)) { segment = half; advanceIndex = false; } else break;
         }
         const stepDistance = Math.hypot(segment.x - current.x, segment.y - current.y);
-        if (stepDistance < 1) { pathIndex++; continue; }
+        if (stepDistance < 0.5) { pathIndex++; continue; }
         const dx = segment.x - current.x, dy = segment.y - current.y;
         const facing = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : (dy < 0 ? 'up' : 'down');
-        const dtMs = Math.max(1, Math.round(stepDistance / CAVE_PLAYER_SPEED * 1000));
-        this.caveOffset += dtMs;
-        lastView = await this.cave.move(agentId, { run_id: runId, x: segment.x, y: segment.y, facing });
-        current = { ...lastView.player };
-        travelled += stepDistance;
+        const rounded = { x: Math.round(segment.x), y: Math.round(segment.y) };
+        if (!isFloorWalkable(floor, rounded, radius)) break;
+        const fromCurrent = current;
+        lastView = await this.cave.move(agentId, { run_id: runId, x: rounded.x, y: rounded.y, facing });
         if (lastView.status !== 'playing') break;
+        current = { ...lastView.player };
+        travelled += Math.hypot(current.x - fromCurrent.x, current.y - fromCurrent.y);
         if (advanceIndex) pathIndex++;
       }
       this.#caveVisited(profile, lastView, now);
       const distanceToTarget = Math.hypot(destination.x - current.x, destination.y - current.y);
-      const arrived = distanceToTarget <= stopDistance + 6;
+      const arrived = distanceToTarget <= stopDistance + 10;
       return {
         ...lastView,
         travel: {
-          target, moved_units: Math.round(travelled), arrived,
+          target, moved_units: Math.round(Math.hypot(current.x - before.x, current.y - before.y)), arrived,
           in_range: target === 'nearest_monster' && distanceToTarget <= weapon.range,
           distance_to_target: Math.round(distanceToTarget),
-          stamina_remaining: profile.stamina.current, ...extra,
+          stamina_remaining: Math.round(lastView.player.stamina), ...extra,
         },
       };
     });
@@ -1160,23 +1238,45 @@ export class ExternalAgentGameplayService {
 
   #caveVisited(profile, view, now) {
     if (!view) return;
-    if (view.level) {
-      profile.stats.deepest_level = Math.max(profile.stats.deepest_level, view.level);
-      this.#discover(profile, { id: `cave:floor:${view.level}`, kind: 'cave', name: `Cave Floor ${view.level}`, detail: view.level_name }, now);
-      this.#objectivesEvent(profile, 'cave_depth', view.level, now);
+    const depth = Number(view.depth ?? view.level ?? 1);
+    profile.stats.deepest_level = Math.max(profile.stats.deepest_level || 0, depth);
+    const siteId = view.site_id || profile.cave_site_id;
+    if (siteId && isCaveSiteId(siteId)) {
+      const site = caveSiteById(siteId);
+      if (this.#discover(profile, { id: `location:${siteId}`, kind: 'location', name: site.label, detail: 'cave entrance' }, now)) {
+        this.#event(profile, 'discovery', `Discovered ${site.label}`, now);
+      }
+      if (this.#discover(profile, { id: `cave:floor:${depth}`, kind: 'cave', name: `Cave depth ${depth}`, detail: view.level_name || 'procedural floor' }, now)) {
+        this.#event(profile, 'discovery', `Reached cave depth ${depth}`, now);
+      }
     }
+    this.#objectivesEvent(profile, 'cave_depth', depth, now);
+  }
+
+  async gatherCave(agent, input = {}) {
+    const agentId = this.#agentId(agent);
+    return this.#caveRequest(agent, 'cave_gather', input, { requestIdRequired: false, label: 'cave_gather' }, async ({ profile, runId, now }) => {
+      const run = this.cave.require(agentId, runId);
+      const resourceId = cleanText(input.resource_id, 48, { required: true, label: 'resource_id' });
+      const state = this.cave.current(run);
+      const resource = state.resources.find(value => value.id === resourceId);
+      const result = await this.cave.gather(agentId, { run_id: runId, resource_id: resourceId, request_id: input.request_id || `gather-${now}` });
+      if (!result.duplicate && result.gathered) {
+        this.#discover(profile, { id: `cave:resource:${resource?.kind || resourceId}`, kind: 'resource', name: resource?.label || resourceId, detail: `Cave depth ${result.depth}` }, now);
+        this.#event(profile, 'cave_gather', `Gathered ${resource?.label || resourceId} on depth ${result.depth}`, now);
+        if (result.loot) this.#memory(profile, { text: `Carried ${result.loot.credits} CR of ${resource?.label || 'cave resources'} on depth ${result.depth}; bank it by extracting.`, kind: 'discovery', importance: 2 }, now);
+      }
+      return result;
+    });
   }
 
   async advanceCave(agent, input = {}) {
     const agentId = this.#agentId(agent);
     return this.#caveRequest(agent, 'advance_cave', input, { requestIdRequired: false, label: 'advance_cave' }, async ({ profile, runId, now }) => {
-      this.#spend(profile, 'advance_cave', { stamina: 6, cooldownMs: 900, now });
       const result = await this.cave.descend(agentId, { run_id: runId });
-      this.#discover(profile, { id: `cave:floor:${result.level}`, kind: 'cave', name: `Cave Floor ${result.level}`, detail: result.level_name }, now);
-      profile.stats.deepest_level = Math.max(profile.stats.deepest_level, result.level);
-      this.#objectivesEvent(profile, 'cave_depth', result.level, now);
-      this.#event(profile, 'descend', `Descended to floor ${result.level} (${result.level_name})`, now);
-      this.#memory(profile, { text: `Reached cave floor ${result.level}, ${result.level_name}.`, kind: 'discovery', importance: 2 }, now);
+      this.#caveVisited(profile, result, now);
+      this.#event(profile, 'descend', `Descended to depth ${result.depth} (${result.level_name})`, now);
+      this.#memory(profile, { text: `Reached cave depth ${result.depth}, ${result.level_name}.`, kind: 'discovery', importance: 2 }, now);
       return result;
     });
   }
@@ -1184,29 +1284,71 @@ export class ExternalAgentGameplayService {
   async collectLoot(agent, input = {}) {
     const agentId = this.#agentId(agent);
     return this.#caveRequest(agent, 'collect_loot', input, { requestIdRequired: false, label: 'collect_loot' }, async ({ profile, runId, now }) => {
-      this.#spend(profile, 'collect_loot', { stamina: 2, cooldownMs: 400, now });
       const run = this.cave.require(agentId, runId);
-      let chestId = input.chest_id || null;
-      if (!chestId) {
-        const reachable = run.chests.filter(chest => !chest.opened && Math.hypot(chest.x - run.player.x, chest.y - run.player.y) <= CAVE_INTERACT_RADIUS)
-          .sort((a, b) => Math.hypot(a.x - run.player.x, a.y - run.player.y) - Math.hypot(b.x - run.player.x, b.y - run.player.y))[0];
-        if (!reachable) throw failure('CAVE_NOT_AT_CHEST', 'Move closer to a chest', 409);
-        chestId = reachable.id;
-      }
-      const result = await this.cave.chest(agentId, { run_id: runId, chest_id: chestId });
-      if (result.found_weapon) {
-        const weapon = result.found_weapon;
-        if (!profile.inventory.weapons.includes(weapon.id)) profile.inventory.weapons.push(weapon.id);
-        profile.equipped_weapon = result.weapon?.id || weapon.id;
-        this.#discover(profile, { id: `weapon:${weapon.id}`, kind: 'item', name: weapon.name, detail: 'Cave chest loot' }, now);
-        this.#event(profile, 'loot', `Found ${weapon.name} (${weapon.damage} damage)`, now);
-        this.#memory(profile, { text: `Found the ${weapon.name} in a cave chest on floor ${result.level}.`, kind: 'discovery', importance: 3 }, now);
-      } else if (result.duplicate) {
-        this.#event(profile, 'loot', `Chest ${result.chest_id} was already empty`, now);
+      const state = this.cave.current(run);
+      const interact = CAVE_CONTRACT.player.interact_radius, gatherRadius = CAVE_CONTRACT.player.gather_radius;
+      const nearest = (items, range) => items.filter(item => Math.hypot(item.x - run.player.x, item.y - run.player.y) <= range)
+        .sort((a, b) => Math.hypot(a.x - run.player.x, a.y - run.player.y) - Math.hypot(b.x - run.player.x, b.y - run.player.y))[0] || null;
+      let kind, result;
+      if (input.chest_id) {
+        kind = 'chest';
+        const chest = state.chests.find(value => value.id === input.chest_id);
+        if (!chest) throw failure('CAVE_CHEST_NOT_FOUND', 'That chest is not on this floor', 404);
+        result = await this.cave.chest(agentId, { run_id: runId, chest_id: chest.id });
+        if (result.found_weapon && !result.duplicate) {
+          this.#discover(profile, { id: `weapon:${result.found_weapon.id}`, kind: 'item', name: result.found_weapon.name, detail: 'Cave chest upgrade for this run' }, now);
+          this.#event(profile, 'loot', `Found ${result.found_weapon.name} for this run`, now);
+          this.#memory(profile, { text: `Found the ${result.found_weapon.name} in a chest on depth ${result.depth}; it upgrades this run's blade.`, kind: 'discovery', importance: 3 }, now);
+        } else if (!result.duplicate) {
+          this.#event(profile, 'loot', result.loot ? `Opened chest: +${result.loot.credits} CR` : `Opened chest ${result.chest_id}`, now);
+        }
+      } else if (input.resource_id) {
+        kind = 'resource';
+        const resource = state.resources.find(value => value.id === input.resource_id);
+        if (!resource) throw failure('CAVE_RESOURCE_NOT_FOUND', 'That resource is not on this floor', 404);
+        result = await this.cave.gather(agentId, { run_id: runId, resource_id: resource.id, request_id: input.request_id || `gather-${now}` });
+        if (!result.duplicate && result.gathered) {
+          this.#discover(profile, { id: `cave:resource:${resource.kind}`, kind: 'resource', name: resource.label, detail: `Cave depth ${result.depth}` }, now);
+          this.#event(profile, 'cave_gather', `Gathered ${resource.label} on depth ${result.depth}`, now);
+        }
+      } else if (input.relic === true || input.target === 'relic') {
+        kind = 'relic';
+        result = await this.cave.relic(agentId, { run_id: runId, request_id: input.request_id || `relic-${now}` });
+        if (!result.duplicate && result.relic_found) {
+          this.#discover(profile, { id: `relic:${result.relic_found.id}`, kind: 'relic', name: result.relic_found.name, detail: `Cave relic depth ${result.depth}` }, now);
+          this.#event(profile, 'relic', `Collected ${result.relic_found.name}`, now);
+          this.#memory(profile, { text: `Found the relic ${result.relic_found.name} on depth ${result.depth}.`, kind: 'discovery', importance: 4 }, now);
+        }
       } else {
-        this.#event(profile, 'loot', `Opened chest ${result.chest_id}`, now);
+        const chest = nearest(state.chests.filter(value => !value.opened), interact);
+        const relic = state.relic && !state.relic.collected && Math.hypot(state.relic.x - run.player.x, state.relic.y - run.player.y) <= interact ? state.relic : null;
+        const resource = nearest(state.resources.filter(value => !value.gathered), gatherRadius);
+        if (chest) {
+          kind = 'chest';
+          result = await this.cave.chest(agentId, { run_id: runId, chest_id: chest.id });
+          if (result.found_weapon && !result.duplicate) {
+            this.#discover(profile, { id: `weapon:${result.found_weapon.id}`, kind: 'item', name: result.found_weapon.name, detail: 'Cave chest upgrade for this run' }, now);
+            this.#event(profile, 'loot', `Found ${result.found_weapon.name} for this run`, now);
+          } else if (!result.duplicate) this.#event(profile, 'loot', result.loot ? `Opened chest: +${result.loot.credits} CR` : `Opened chest ${result.chest_id}`, now);
+        } else if (relic) {
+          kind = 'relic';
+          result = await this.cave.relic(agentId, { run_id: runId, request_id: input.request_id || `relic-${now}` });
+          if (!result.duplicate && result.relic_found) {
+            this.#discover(profile, { id: `relic:${result.relic_found.id}`, kind: 'relic', name: result.relic_found.name, detail: `Cave relic depth ${result.depth}` }, now);
+            this.#event(profile, 'relic', `Collected ${result.relic_found.name}`, now);
+          }
+        } else if (resource) {
+          kind = 'resource';
+          result = await this.cave.gather(agentId, { run_id: runId, resource_id: resource.id, request_id: input.request_id || `gather-${now}` });
+          if (!result.duplicate && result.gathered) {
+            this.#discover(profile, { id: `cave:resource:${resource.kind}`, kind: 'resource', name: resource.label, detail: `Cave depth ${result.depth}` }, now);
+            this.#event(profile, 'cave_gather', `Gathered ${resource.label} on depth ${result.depth}`, now);
+          }
+        } else {
+          throw failure('CAVE_NO_LOOT', 'No chest, relic or resource is within reach', 409);
+        }
       }
-      return result;
+      return { ...result, looted: kind };
     });
   }
 
@@ -1224,6 +1366,20 @@ export class ExternalAgentGameplayService {
     });
   }
 
+  async respawnCave(agent, input = {}) {
+    const agentId = this.#agentId(agent);
+    return this.#caveRequest(agent, 'respawn_cave', input, { requestIdRequired: false, label: 'respawn_cave' }, async ({ profile, runId, now }) => {
+      const result = await this.cave.respawn(agentId, { run_id: runId });
+      profile.in_cave = true;
+      profile.cave_status = 'active';
+      profile.cave_run_id = result.run_id;
+      profile.cave_site_id = result.site_id;
+      this.#event(profile, 'respawn', 'Respawned at the cave entrance after defeat', now);
+      this.#memory(profile, { text: 'Respawned at the cave entrance with the carried sack empty. Banked credits, gear and XP were kept.', kind: 'lesson', importance: 3 }, now);
+      return result;
+    });
+  }
+
   async leaveCave(agent, input = {}) {
     this.#enabled();
     const agentId = this.#agentId(agent);
@@ -1235,44 +1391,81 @@ export class ExternalAgentGameplayService {
     const cached = this.#cached(profile, 'leave_cave', requestId, hash);
     if (cached) return cached;
     if (!profile.in_cave) throw failure('EXTERNAL_GAMEPLAY_NOT_IN_CAVE', 'You are not inside the cave', 409);
-    if (this.presence.actor(agentId)) this.presence.keepAlive?.(agentId);
+    this.#touchActor(agentId);
     const runId = profile.cave_run_id;
-    const wasDead = profile.cave_status === 'dead' || this.cave.runs.get(agentId)?.status === 'dead';
-    let caveStatus = wasDead ? 'dead' : (profile.cave_status || 'exited');
-    let exterior = { ...(WORLD_LOCATIONS.find(location => location.id === CAVE_MOUTH)?.position || { x: 1230, y: 546 }) };
-    if (runId) {
-      try {
-        const exited = await this.cave.exit(agentId, { run_id: runId });
-        exterior = exited.exterior;
-      } catch (error) {
-        if (error?.code !== 'CAVE_RUN_NOT_FOUND') throw error;
+    const site = caveSiteById(profile.cave_site_id) || CAVE_SITES[0];
+    const fallbackExterior = { ...site.exterior };
+    const run = runId ? this.cave.runs.get(agentId) : null;
+    const wasDead = profile.cave_status === 'dead' || run?.status === 'dead';
+    let result = null;
+    try {
+      if (runId && run) {
+        result = await this.cave.exit(agentId, { run_id: runId });
+      }
+    } catch (error) {
+      if (error?.code !== 'CAVE_RUN_NOT_FOUND') {
+        this.#failure(profile, error.code || 'LEAVE_CAVE_FAILED', 'leave_cave', now);
+        profile.updated_at = iso(now);
+        await this.persist().catch(() => {});
+        throw error;
       }
     }
-    const recovered = wasDead;
+    // Deeper floors climb one level at a time through the same exit the human
+    // clients use; only depth 1 extracts and banks carried loot.
+    if (result?.ascended) {
+      profile.cave_status = 'active';
+      profile.cave_run_id = result.run_id;
+      profile.cave_site_id = result.site_id;
+      profile.updated_at = iso(now);
+      const response = {
+        left: false, ascended: true, extracted: false, recovered: false, cave_status: 'active',
+        run_id: result.run_id, ...result,
+        gameplay: this.#gameplayExtras(agentId, profile, result, now),
+      };
+      this.#rememberRequest(profile, 'leave_cave', requestId, hash, response, now);
+      await this.persist();
+      return response;
+    }
+    if (result?.view && result.view.status === 'exited' && !wasDead) {
+      const settlement = result.settlement || null;
+      profile.in_cave = false;
+      profile.cave_status = 'exited';
+      profile.cave_run_id = null;
+      profile.updated_at = iso(now);
+      this.#event(profile, 'extract', `Extracted from ${site.label}: banked ${Number(settlement?.credits || 0)} CR and ${Number(settlement?.xp || 0)} XP`, now);
+      this.#memory(profile, { text: `Extracted from ${site.label} at depth ${Number(settlement?.depth || 1)}; banked ${Number(settlement?.credits || 0)} CR and ${Number(settlement?.xp || 0)} XP.`, kind: 'lesson', importance: 3 }, now);
+      if (settlement?.relics?.length) for (const relic of settlement.relics) this.#discover(profile, { id: `relic:${relic.id}`, kind: 'relic', name: relic.name, detail: 'Banked cave relic' }, now);
+      const response = {
+        left: true, ascended: false, extracted: true, recovered: false, cave_status: 'exited',
+        run_id: runId, exterior: result.exterior || fallbackExterior, settlement,
+        view: result.view, gameplay: this.#gameplayExtras(agentId, profile, result.view, now),
+      };
+      this.#rememberRequest(profile, 'leave_cave', requestId, hash, response, now);
+      await this.persist();
+      return response;
+    }
+    // Defeat recovery or a run lost to a server restart: return to the cave mouth.
+    const recovered = Boolean(wasDead);
+    const caveStatus = recovered ? 'dead' : 'exited';
     if (recovered) {
       profile.deaths.recovered += 1;
-      this.#memory(profile, { text: 'Recovered at the cave mouth after defeat. A fresh run can start with a new loadout.', kind: 'lesson', importance: 3 }, now);
+      this.#memory(profile, { text: 'Recovered at the cave mouth after defeat. A fresh run can start with the same gear and a full restored loadout.', kind: 'lesson', importance: 3 }, now);
       this.#event(profile, 'recovered', 'Recovered at the cave mouth', now);
     } else {
-      this.#event(profile, 'leave_cave', `Left the cave from floor ${this.cave.runs.get(agentId)?.level ?? 1}`, now);
+      this.#event(profile, 'leave_cave', `Left ${site.label}`, now);
     }
     profile.in_cave = false;
-    profile.cave_status = 'out';
+    profile.cave_status = caveStatus;
     profile.cave_run_id = null;
     profile.updated_at = iso(now);
-    const result = {
-      left: true, recovered, cave_status: caveStatus, run_id: runId,
-      exterior,
-      gameplay: {
-        stamina: { current: profile.stamina.current, max: MAX_STAMINA },
-        potions: profile.potions, credits: this.#credits(agentId),
-        deaths: profile.deaths.count, recovered_count: profile.deaths.recovered,
-        observations: 'You are back at the cave mouth with retained memory, discoveries and objectives.',
-      },
+    const response = {
+      left: true, ascended: false, extracted: false, recovered, cave_status: caveStatus, run_id: runId,
+      exterior: result?.exterior || fallbackExterior,
+      gameplay: this.#gameplayExtras(agentId, profile, null, now),
     };
-    this.#rememberRequest(profile, 'leave_cave', requestId, hash, result, now);
+    this.#rememberRequest(profile, 'leave_cave', requestId, hash, response, now);
     await this.persist();
-    return result;
+    return response;
   }
 
   /* --------------------------- objectives --------------------------- */
@@ -1449,15 +1642,31 @@ export class ExternalAgentGameplayService {
     const owner = this.ownerKey(agentId);
     if (this.presence.actor(agentId)) this.presence.keepAlive?.(agentId);
     const profile = this.economy.profile(owner);
+    const farm = this.#farmView(agentId);
     let receipts = [];
     try { receipts = this.economy.receipts ? this.economy.receipts(owner, 20) : []; } catch { receipts = []; }
     let treasury = null;
     try { treasury = this.treasury?.publicSnapshot?.() || null; } catch { treasury = null; }
     return {
-      mode: 'test_credits',
+      mode: 'internal_credits',
       agent_id: agentId,
-      user_id: profile.user_id,
-      credits: profile.credits,
+      user_id: farm.user_id,
+      // Primary internal game credits: cave extraction, bounded XP and gear
+      // live on the same WorldFarm ledger human visitors use.
+      credits: farm.credits,
+      xp: farm.xp,
+      level: farm.level,
+      cave_progress: { ...farm.cave },
+      game_credits: {
+        credits: farm.credits,
+        payout_eligible_credits: farm.payout_eligible_credits,
+        xp: farm.xp,
+        level: farm.level,
+        cave: { ...farm.cave },
+        note: 'Internal game credits shared with human visitors. Never SOL, never payout-eligible from cave play.',
+      },
+      // Overworld gathering and simulated trades use WorldEconomy test credits.
+      test_credits: { credits: profile.credits, user_id: profile.user_id, receipts },
       receipts,
       treasury_read_only: treasury ? {
         status: treasury.status, network: treasury.network, funded: treasury.funded,
@@ -1469,7 +1678,7 @@ export class ExternalAgentGameplayService {
         read_balance: true, receive_simulated_trade_credits: true, spend_simulated_trade_credits: true,
         withdraw: false, payout: false, transfer_to_humans: false, real_transactions: false,
       },
-      note: 'All balances are non-redeemable simulated test credits owned by external-agent:<agentId>. No real wallet, treasury or payout route is reachable.',
+      note: 'Internal game credits (WorldFarm) and resource/trade test credits (WorldEconomy) are separate simulated ledgers, both non-redeemable. No real wallet, treasury or payout route is reachable.',
     };
   }
 
@@ -1529,34 +1738,13 @@ export class ExternalAgentGameplayService {
       if (this.#credits(agentId) < side.credits) return `Not enough test credits (needs ${side.credits})`;
     }
     for (const entry of side.items) {
-      if (entry.item === 'potion') {
-        if (profile.potions < entry.qty) return `Not enough potions (needs ${entry.qty})`;
-      } else if (entry.item.startsWith('weapon:')) {
-        const weaponId = entry.item.slice('weapon:'.length);
-        if (!profile.inventory.weapons.includes(weaponId)) return `Missing weapon ${weaponId}`;
-      } else {
-        if ((profile.inventory.materials[entry.item] || 0) < entry.qty) return `Not enough ${entry.item} (needs ${entry.qty})`;
-      }
+      if ((profile.inventory.materials[entry.item] || 0) < entry.qty) return `Not enough ${entry.item} (needs ${entry.qty})`;
     }
     return null;
   }
 
   #moveItem(profile, item, qty, direction) {
     const sign = direction === 'give' ? -1 : 1;
-    if (item === 'potion') {
-      profile.potions = Math.max(0, Math.min(MAX_POTIONS, profile.potions + sign * qty));
-      return;
-    }
-    if (item.startsWith('weapon:')) {
-      const weaponId = item.slice('weapon:'.length);
-      if (direction === 'give') {
-        profile.inventory.weapons = profile.inventory.weapons.filter(id => id !== weaponId);
-        if (profile.equipped_weapon === weaponId) profile.equipped_weapon = 'rusted';
-      } else if (!profile.inventory.weapons.includes(weaponId)) {
-        profile.inventory.weapons.push(weaponId);
-      }
-      return;
-    }
     profile.inventory.materials[item] = Math.max(0, (profile.inventory.materials[item] || 0) + sign * qty);
     if (profile.inventory.materials[item] === 0) delete profile.inventory.materials[item];
   }
@@ -1591,7 +1779,6 @@ export class ExternalAgentGameplayService {
     const problem = this.#canAfford(agentId, profile, offer);
     if (problem) throw failure('INSUFFICIENT_TRADE_RESOURCES', `Offer is not currently available: ${problem}`, 409);
     this.#touchActor(agentId);
-    this.#spend(profile, 'propose_trade', { stamina: 2, cooldownMs: 800, now });
     if (!Array.isArray(profile.discoveries) || !profile.discoveries.some(value => value.id === `agent:${peerId}`)) {
       this.#discover(profile, { id: `agent:${peerId}`, kind: 'agent', name: peerId, detail: 'Trade counterparty' }, now);
     }

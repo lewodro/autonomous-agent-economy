@@ -85,7 +85,7 @@ function defaultControls(overrides = {}) {
  * without a heartbeat.
  */
 export class ExternalAgentPresenceService {
-  constructor({ registry = null, controls = null, now = () => Date.now(), onError = () => {}, maxAgents = null, ttlMs = null, sweepMs = 15_000, speed = null, tickMs = TICK_MS, resourceTargets = null } = {}) {
+  constructor({ registry = null, controls = null, now = () => Date.now(), onError = () => {}, maxAgents = null, ttlMs = null, sweepMs = 15_000, speed = null, tickMs = TICK_MS, resourceTargets = null, approachTargets = null } = {}) {
     this.registry = registry;
     this.controls = controls ? { ...defaultControls(), ...controls } : defaultControls({ maxWorldAgents: maxAgents ?? 8, worldStaleMs: ttlMs ?? 2 * 60_000 });
     this.now = now;
@@ -100,6 +100,9 @@ export class ExternalAgentPresenceService {
     // absent (unit tests, restricted deployments) resource destinations are
     // simply unknown and no off-route movement is possible.
     this.resourceTargets = typeof resourceTargets === 'function' ? resourceTargets : null;
+    // Off-route straight approaches to real cave mouths (and any future
+    // verified landmark) share the same bounded route+approach machinery.
+    this.approachTargets = typeof approachTargets === 'function' ? approachTargets : null;
     this.tickMs = Math.max(50, Math.min(1_000, Number(tickMs) || TICK_MS));
     this.actors = new Map();
     this.messages = [];
@@ -125,6 +128,12 @@ export class ExternalAgentPresenceService {
         if (target) return { id, name: target.name, kind: 'resource', position: { ...target.point }, radius: 24, resource: target };
       }
       throw failure('EXTERNAL_PRESENCE_LOCATION_UNKNOWN', 'Unknown world location', 404);
+    }
+    if (this.approachTargets) {
+      const target = this.approachTargets(location.id);
+      if (target && Number.isInteger(target.waypoint)) {
+        return { ...location, position: { ...location.position }, resource: { ...target, point: { ...location.position }, name: location.name } };
+      }
     }
     return location;
   }
@@ -318,7 +327,7 @@ export class ExternalAgentPresenceService {
     }
     actor.targetWaypoint = target;
     actor.destination = location.id;
-    actor.destinationResource = resource ? location.id.slice('resource-'.length) : null;
+    actor.destinationResource = resource ? (location.id.startsWith('resource-') ? location.id.slice('resource-'.length) : location.id) : null;
     actor.activity = `Walking toward ${location.name}`;
     actor.updated_at = iso(this.now());
     this.emit('ExternalAgentUpdated', { agent: this.#view(actor) });

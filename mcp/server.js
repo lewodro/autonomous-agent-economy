@@ -290,6 +290,8 @@ function createServer() {
     gameplayRetreat: async input => gameplayRequest('POST', 'cave/retreat', input),
     gameplayAdvanceCave: async input => gameplayRequest('POST', 'cave/advance', input),
     gameplayCollectLoot: async input => gameplayRequest('POST', 'cave/loot', input),
+    gameplayGatherCave: async input => gameplayRequest('POST', 'cave/gather', input),
+    gameplayRespawnCave: async input => gameplayRequest('POST', 'cave/respawn', input),
     gameplayUsePotion: async input => gameplayRequest('POST', 'cave/potion', input),
     gameplayObjectives: async () => gameplayRequest('GET', 'objectives'),
     gameplaySetObjective: async input => gameplayRequest('POST', 'objectives/set', input),

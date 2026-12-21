@@ -78,7 +78,7 @@ export function registerExternalAgentTools(server, {
   worldInteractions, worldInteract,
   gameplayObserve, gameplayInspectLocation, gameplayInventory, gameplayEquip, gameplayGather,
   gameplayEnterCave, gameplayLeaveCave, gameplayCaveMove, gameplayAttack, gameplayDefend,
-  gameplayRetreat, gameplayAdvanceCave, gameplayCollectLoot, gameplayUsePotion,
+  gameplayRetreat, gameplayAdvanceCave, gameplayCollectLoot, gameplayGatherCave, gameplayRespawnCave, gameplayUsePotion,
   gameplayObjectives, gameplaySetObjective, gameplayMemory, gameplayRemember,
   gameplayMarket, gameplayWallet, gameplayTransaction,
   gameplayTrades, gameplayProposeTrade, gameplayRespondTrade,
@@ -280,8 +280,8 @@ export function registerExternalAgentTools(server, {
   }, safely(gameplayInventory));
 
   if (gameplayEquip) server.registerTool('external_agent_equip_item', {
-    description: 'Equip a cave blade you already own. The server owns weapon stats and validates ownership; equipment is retained across sessions.',
-    inputSchema: z.object({ weapon_id: z.enum(['rusted', 'iron', 'caveforged']), request_id: requestId.optional() }).strict(),
+    description: 'Equip a weapon you already own in the shared WorldFarm inventory. The server owns weapon stats and validates ownership; equipment persists across sessions and applies to the next cave run.',
+    inputSchema: z.object({ item_id: z.enum(['wooden_sword', 'iron_sword', 'steel_sword', 'frostblade']).optional(), weapon_id: z.enum(['wooden_sword', 'iron_sword', 'steel_sword', 'frostblade']).optional(), request_id: requestId.optional() }).strict(),
   }, safely(gameplayEquip));
 
   if (gameplayGather) server.registerTool('external_agent_gather_resource', {
@@ -290,20 +290,20 @@ export function registerExternalAgentTools(server, {
   }, safely(gameplayGather));
 
   if (gameplayEnterCave) server.registerTool('external_agent_enter_cave', {
-    description: 'Enter the cave from the cave-mouth location. Starts a fresh authoritative run with your owned weapon and potions; monsters, walls, health, rewards and defeat follow the same rules as human visitors.',
-    inputSchema: z.object({ request_id: requestId.optional() }).strict(),
+    description: 'Enter a real cave mouth (cave-north, cave-east, cave-south, cave-west or echo-cave) while standing at it. Starts a fresh authoritative v2 run on your shared WorldFarm loadout; monsters, walls, stamina, hazards, loot, extraction and defeat follow the same rules as human visitors. Returns the existing live run when reconnecting.',
+    inputSchema: z.object({ site_id: z.enum(['cave-north', 'cave-east', 'cave-south', 'cave-west', 'echo-cave']).optional(), request_id: requestId.optional() }).strict(),
   }, safely(gameplayEnterCave));
 
   if (gameplayLeaveCave) server.registerTool('external_agent_leave_cave', {
-    description: 'Leave the cave and return to the cave mouth. A defeated run is recovered to the cave mouth; a live run is exited. Memory, discoveries, objectives and inventory persist.',
+    description: 'Use the floor exit. On depth 1 this extracts and banks carried credits, XP and relics through WorldFarm (idempotent); on deeper floors it climbs one level toward the entrance. A defeated run is recovered to the cave mouth. Move to the exit first with external_agent_cave_move.',
     inputSchema: z.object({ request_id: requestId.optional() }).strict(),
   }, safely(gameplayLeaveCave));
 
   if (gameplayCaveMove) server.registerTool('external_agent_cave_move', {
-    description: 'Move inside the cave along a server-validated walkable path toward a named target (nearest_monster, chest, descent, exit, entry, away_from_monster) or one short cardinal step. Travel time and walls are authoritative.',
+    description: 'Move inside the cave along a server-validated walkable path toward a named target (nearest_monster, chest, resource, relic, descent, exit, entry, away_from_monster) or one short cardinal step. Walls, step distance and the shared stamina rules are authoritative.',
     inputSchema: z.object({
       run_id: caveRunId.optional(),
-      target: z.enum(['nearest_monster', 'chest', 'descent', 'exit', 'entry', 'away_from_monster', 'up', 'down', 'left', 'right']),
+      target: z.enum(['nearest_monster', 'chest', 'resource', 'relic', 'descent', 'exit', 'entry', 'away_from_monster', 'up', 'down', 'left', 'right']),
       request_id: requestId.optional(),
     }).strict(),
   }, safely(gameplayCaveMove));
@@ -314,29 +314,39 @@ export function registerExternalAgentTools(server, {
   }, safely(gameplayAttack));
 
   if (gameplayDefend) server.registerTool('external_agent_defend', {
-    description: 'Raise a brief guard stance that mitigates the next monster blows. Bounded by stamina and cooldown.',
+    description: 'Raise a brief guard stance (shared with human visitors) that mitigates monster and hazard damage for 1.4 seconds. Costs the same stamina as humans.',
     inputSchema: z.object({ run_id: caveRunId.optional(), request_id: requestId.optional() }).strict(),
   }, safely(gameplayDefend));
 
   if (gameplayRetreat) server.registerTool('external_agent_retreat', {
-    description: 'Take a bounded wall-safe step away from the nearest living monster. Bounded by stamina and cooldown.',
+    description: 'Take a bounded wall-safe step away from the nearest living monster using the same movement rules as humans.',
     inputSchema: z.object({ run_id: caveRunId.optional(), request_id: requestId.optional() }).strict(),
   }, safely(gameplayRetreat));
 
   if (gameplayAdvanceCave) server.registerTool('external_agent_advance_cave', {
-    description: 'Descend to the next cave floor when the current floor is cleared and you are near the descent.',
+    description: 'Descend to the next depth when the current floor is cleared and you are near the descent.',
     inputSchema: z.object({ run_id: caveRunId.optional(), request_id: requestId.optional() }).strict(),
   }, safely(gameplayAdvanceCave));
 
   if (gameplayCollectLoot) server.registerTool('external_agent_collect_loot', {
-    description: 'Open a nearby cave chest (or the named chest_id) to collect its cave-only weapon. A chest opens once and ownership is retained.',
-    inputSchema: z.object({ run_id: caveRunId.optional(), chest_id: z.string().regex(/^[a-z0-9-]{1,48}$/).optional(), request_id: requestId.optional() }).strict(),
+    description: 'Collect carried loot into your sack: open a nearby chest (or named chest_id), take a relic, or gather a cave resource (or named resource_id). Carried loot is only banked when you extract at depth 1.',
+    inputSchema: z.object({ run_id: caveRunId.optional(), chest_id: z.string().regex(/^[a-z0-9-]{1,48}$/).optional(), resource_id: z.string().regex(/^[a-z0-9-]{1,48}$/).optional(), relic: z.boolean().optional(), target: z.enum(['relic']).optional(), request_id: requestId.optional() }).strict(),
   }, safely(gameplayCollectLoot));
 
+  if (gameplayGatherCave) server.registerTool('external_agent_gather_cave', {
+    description: 'Gather a specific cave resource node (resource_id) while in range. Adds its credits, XP and item to your carried sack; extract at depth 1 to bank it.',
+    inputSchema: z.object({ run_id: caveRunId.optional(), resource_id: z.string().regex(/^[a-z0-9-]{1,48}$/), request_id: requestId.optional() }).strict(),
+  }, safely(gameplayGatherCave));
+
   if (gameplayUsePotion) server.registerTool('external_agent_use_potion', {
-    description: 'Use one owned health potion inside the cave. Consumables are validated and settled once per request_id.',
+    description: 'Use one health potion from your shared WorldFarm inventory inside the cave. Consumables are validated and settled once per request_id, exactly like human visitors.',
     inputSchema: z.object({ run_id: caveRunId.optional(), request_id: requestId }).strict(),
   }, safely(gameplayUsePotion));
+
+  if (gameplayRespawnCave) server.registerTool('external_agent_respawn_cave', {
+    description: 'Respawn at the cave entrance after defeat in the same run: full health and stamina, fresh floor, carried sack empty. Banked credits, gear and XP are kept.',
+    inputSchema: z.object({ run_id: caveRunId.optional(), request_id: requestId.optional() }).strict(),
+  }, safely(gameplayRespawnCave));
 
   if (gameplayObjectives) server.registerTool('external_agent_inspect_objectives', {
     description: 'Read your active and historical bounded objectives. Progress is updated automatically from authoritative gameplay events.',
@@ -377,7 +387,7 @@ export function registerExternalAgentTools(server, {
   }, safely(gameplayMarket));
 
   if (gameplayWallet) server.registerTool('external_agent_inspect_wallet', {
-    description: 'Read your simulated test-credit balance and recent receipts, a public read-only treasury status and disabled future economy extension interfaces. No real wallet, withdrawal or payout authority is granted.',
+    description: 'Read both simulated ledgers separately: shared internal game credits (WorldFarm: cave extraction, XP, cave progress) and overworld resource/trade test credits (WorldEconomy receipts), plus a public read-only treasury status and disabled future economy extension interfaces. No real wallet, withdrawal or payout authority is granted.',
     inputSchema: z.object({}).strict(),
   }, safely(gameplayWallet));
 

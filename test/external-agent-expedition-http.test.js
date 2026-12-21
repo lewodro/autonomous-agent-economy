@@ -36,7 +36,7 @@ test('complete expedition session over MCP: connect, observe, plan, gather, cave
     assert.equal(first.ok, true);
     assert.equal(first.resumed, false);
     assert.equal(first.plan_source, 'deterministic');
-    assert.deepEqual(first.added_objectives.map(objective => `${objective.kind}:${objective.target}`), ['explore:cave-mouth', 'cave_clear:1', 'explore:plaza']);
+    assert.deepEqual(first.added_objectives.map(objective => `${objective.kind}:${objective.target}`), ['explore:cave-south', 'cave_clear:1', 'explore:plaza']);
     assert.ok(first.cave, 'cave expedition ran');
     assert.equal(first.cave.entered, true);
     assert.ok(first.cave.attacks >= 4, `attacked creatures: ${first.cave.attacks}`);
@@ -45,10 +45,17 @@ test('complete expedition session over MCP: connect, observe, plan, gather, cave
     assert.equal(first.cave.died, false);
     assert.ok(first.cave.cleared_floors.includes(1), `cleared floor 1: ${JSON.stringify(first.cave.cleared_floors)}`);
     assert.ok(first.cave.loot.includes('iron'), `looted iron chest: ${JSON.stringify(first.cave.loot)}`);
+    assert.equal(first.cave.extracted, true, `extracted at the entrance: ${JSON.stringify(first.cave)}
+${JSON.stringify(first.cave.banked)}`);
+    assert.equal(first.cave.recovered, false, 'a careful deterministic run survives depth 1');
+    assert.ok(first.cave.banked && first.cave.banked.credits > 0, 'carried loot was banked on extraction');
+    assert.equal(first.cave.banked.depth, 2, 'the extraction records the deepest depth reached');
     assert.equal(first.gather.ok, true, `gathered after leaving the cave: ${JSON.stringify(first.gather)}`);
-    assert.ok(first.wallet.credits > 0, 'test credits awarded by authoritative economy');
+    assert.ok(first.wallet.credits > 0, 'cave extraction banked internal game credits in WorldFarm');
+    assert.equal(first.wallet.test_credits.credits, 2, 'overworld gather paid separate WorldEconomy test credits');
     assert.equal(first.wallet.real_transactions, false);
-    assert.equal(first.inventory.equipped_weapon, 'iron');
+    assert.equal(first.inventory.equipped_weapon, 'wooden_sword', 'chest upgrades apply to the run; owned equipment stays on WorldFarm');
+    assert.ok(first.inventory.potions === 0, 'agents share the fresh human loadout');
     assert.ok(first.objectives.active.some(objective => objective.kind === 'explore' && objective.text.includes('plaza')), 'return objective remains active for reconnect');
     assert.ok(first.memory.top.some(entry => entry.kind === 'lesson' && entry.text.includes('looted iron')), JSON.stringify(first.memory.top));
     assert.equal(first.inference.provider_calls, 0, 'deterministic mode makes no inference call');
@@ -66,7 +73,7 @@ test('complete expedition session over MCP: connect, observe, plan, gather, cave
     assert.equal(second.resumed, true, 'active retained objective resumed');
     assert.ok(second.actions_executed.some(action => action.kind === 'explore' && action.target === 'plaza' && action.completed_action === 'inspected'), JSON.stringify(second.actions_executed));
     assert.ok(second.objectives.recent_history.some(objective => objective.kind === 'explore' && objective.status === 'completed'), JSON.stringify(second.objectives.recent_history));
-    assert.equal(second.inventory.equipped_weapon, 'iron', 'equipment persisted across reconnect');
+    assert.equal(second.inventory.equipped_weapon, 'wooden_sword', 'equipment persisted across reconnect');
     assert.ok((second.inventory.materials.ore_copper || 0) >= 1, 'gathered material persisted across reconnect');
     assert.ok(second.memory.top.some(entry => entry.text.includes('looted iron')), 'server memory persisted across reconnect');
     assert.ok((second.wallet.credits || 0) >= first.wallet.credits, 'simulated credits persisted');

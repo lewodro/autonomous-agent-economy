@@ -14,6 +14,8 @@
 
 import { publicProviderDescriptor } from './provider.js';
 
+export const CAVE_SITE = 'cave-south';
+
 export const EXPEDITION_ROLE_IDS = Object.freeze([
   'explorer', 'hunter', 'miner', 'merchant', 'researcher', 'competitive_fighter', 'guide', 'strategist',
 ]);
@@ -23,14 +25,14 @@ export const EXPEDITION_ROLES = Object.freeze({
   hunter: Object.freeze({ id: 'hunter', label: 'Hunter', activity: 'Hunting a cave creature for its bounty', preferredNode: 'ore-west-1', cave: true, loot: false, clearFloor: false, stopAfterKills: 1 }),
   miner: Object.freeze({ id: 'miner', label: 'Miner', activity: 'Prospecting an ore node', preferredNode: 'ore-west-1', cave: false, gather: true }),
   merchant: Object.freeze({ id: 'merchant', label: 'Merchant', activity: 'Gathering a trade good and reading the market', preferredNode: 'ore-west-1', cave: false, gather: true, market: true }),
-  researcher: Object.freeze({ id: 'researcher', label: 'Researcher', activity: 'Surveying public market data and the cave entrance', preferredNode: 'ore-west-1', cave: false, market: true, explore: 'cave-mouth' }),
+  researcher: Object.freeze({ id: 'researcher', label: 'Researcher', activity: 'Surveying public market data and the cave entrance', preferredNode: 'ore-west-1', cave: false, market: true, explore: CAVE_SITE }),
   competitive_fighter: Object.freeze({ id: 'competitive_fighter', label: 'Competitive Fighter', activity: 'Clearing a cave floor with controlled aggression', preferredNode: 'ore-west-1', cave: true, loot: false, clearFloor: true, aggressive: true }),
   guide: Object.freeze({ id: 'guide', label: 'Guide', activity: 'Checking the plaza and sharing what is nearby', preferredNode: 'ore-west-1', cave: false, explore: 'plaza' }),
   strategist: Object.freeze({ id: 'strategist', label: 'Strategist', activity: 'Reviewing balances and executing a cautious expedition', preferredNode: 'ore-west-1', cave: false, gather: true, market: true }),
 });
 
 const ALLOWED_KINDS = new Set(['explore', 'gather', 'cave_clear', 'defeat_monster', 'cave_depth', 'trade', 'social', 'custom']);
-const ALLOWED_TARGETS = new Set(['cave-mouth', 'plaza', 'ore-west-1', 'herb-north-1', 'crawler', 'bat', 'stone', 'grizzly', '1', '2', '3']);
+const ALLOWED_TARGETS = new Set([CAVE_SITE, 'plaza', 'ore-west-1', 'herb-north-1', 'crawler', 'bat', 'stone', 'grizzly', '1', '2', '3']);
 const OBJECTIVE_ID = /^obj-[a-f0-9-]{36}$/;
 
 function emptyUsage() { return { provider_calls: 0, prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, invalid_outputs: 0, fallbacks: 0 }; }
@@ -75,7 +77,7 @@ export function deterministicPlan({ role = 'explorer', memoryView = null, object
             { kind: 'gather', target: 'ore-west-1', text: 'Gather ore at the west rocks' },
           ]
           : [
-            { kind: 'explore', target: 'cave-mouth', text: 'Find the cave mouth' },
+            { kind: 'explore', target: CAVE_SITE, text: 'Find the cave mouth' },
             { kind: 'cave_clear', target: '1', text: 'Clear cave floor 1' },
             { kind: 'explore', target: 'plaza', text: 'Return to the plaza and report' },
           ];
@@ -88,7 +90,7 @@ export function deterministicPlan({ role = 'explorer', memoryView = null, object
         ]
         : [
           { kind: 'defeat_monster', target: 'crawler', text: 'Defeat a cave crawler' },
-          { kind: 'explore', target: 'cave-mouth', text: 'Find the cave mouth' },
+          { kind: 'explore', target: CAVE_SITE, text: 'Find the cave mouth' },
         ];
       break;
     case 'miner':
@@ -100,7 +102,7 @@ export function deterministicPlan({ role = 'explorer', memoryView = null, object
       break;
     case 'researcher':
       candidates = [
-        { kind: 'explore', target: 'cave-mouth', text: 'Survey the cave mouth' },
+        { kind: 'explore', target: CAVE_SITE, text: 'Survey the cave mouth' },
         { kind: 'gather', target: 'ore-west-1', text: 'Collect a field sample' },
         { kind: 'explore', target: 'plaza', text: 'Review findings at the plaza' },
       ];
@@ -113,13 +115,13 @@ export function deterministicPlan({ role = 'explorer', memoryView = null, object
     case 'guide':
       candidates = [
         { kind: 'explore', target: 'plaza', text: 'Check the plaza' },
-        { kind: 'explore', target: 'cave-mouth', text: 'Check the cave mouth route' },
+        { kind: 'explore', target: CAVE_SITE, text: 'Check the cave mouth route' },
       ];
       break;
     case 'strategist':
       candidates = [
         { kind: 'gather', target: 'ore-west-1', text: 'Gather ore at the west rocks' },
-        { kind: 'explore', target: 'cave-mouth', text: 'Scout the cave mouth' },
+        { kind: 'explore', target: CAVE_SITE, text: 'Scout the cave mouth' },
         { kind: 'explore', target: 'plaza', text: 'Return to the plaza' },
       ];
       break;
@@ -133,7 +135,7 @@ export function deterministicPlan({ role = 'explorer', memoryView = null, object
   const completedDiscovery = objective => {
     if (objective.kind === 'explore') {
       const id = `location:${String(objective.target).replace(/^location:/, '')}`;
-      return hasDiscovery(memoryView, id) || (String(objective.target) === 'cave-mouth' && hasDiscovery(memoryView, 'cave:entrance'));
+      return hasDiscovery(memoryView, id) || (String(objective.target) === CAVE_SITE && hasDiscovery(memoryView, 'cave:entrance'));
     }
     if (objective.kind === 'cave_clear') return hasDiscovery(memoryView, `cave:cleared:${objective.target}`);
     if (objective.kind === 'defeat_monster') return hasDiscovery(memoryView, `monster:${objective.target}`);
@@ -227,7 +229,7 @@ export function deriveBehavior({ role = 'explorer', memoryView = null, objective
   const depthObjective = (objectivesView?.active || [])
     .filter(objective => objective.kind === 'cave_depth')
     .map(objective => Number(objective.progress?.goal) || 2)[0];
-  const base = descriptor.aggressive ? { retreatHp: 22, defendHp: 34, potionHp: 30 } : { retreatHp: 34, defendHp: 48, potionHp: 40 };
+  const base = descriptor.aggressive ? { retreatHp: 24, defendHp: 48, potionHp: 34 } : { retreatHp: 34, defendHp: 62, potionHp: 45 };
   return {
     role,
     cautious,
@@ -355,29 +357,36 @@ export class ExpeditionRuntime {
    */
   async runCave({ behavior, role, clearFloor = true, loot = true, stopAfterKills = null, label = 'cave' } = {}) {
     const summary = {
-      entered: false, run_id: null, deepest_level: 1, cleared_floors: [], loot: [],
-      retreats: 0, defends: 0, potions_used: 0, attacks: 0, kills: 0, died: false, recovered: false, fights: 0,
+      entered: false, run_id: null, site_id: CAVE_SITE, deepest_level: 1, cleared_floors: [], loot: [],
+      retreats: 0, defends: 0, potions_used: 0, attacks: 0, kills: 0, died: false, recovered: false,
+      extracted: false, banked: null, climbs: 0, fights: 0,
     };
     const before = await this.observe();
-    if (!before?.you?.in_cave && before?.you?.presence?.location !== 'cave-mouth') {
-      const approach = await this.moveTo('cave-mouth');
-      if (!approach.arrived) throw new Error('Could not reach the cave mouth');
+    if (!before?.you?.in_cave) {
+      const nearestCave = (before?.nearby?.caves || [])[0];
+      const caveSite = nearestCave?.site_id || CAVE_SITE;
+      summary.site_id = caveSite;
+      if (before?.you?.presence?.location !== caveSite) {
+        const approach = await this.moveTo(caveSite);
+        if (!approach.arrived) throw new Error(`Could not reach the cave mouth ${caveSite}`);
+      }
     }
     let entered;
     try {
-      entered = await this.tool('external_agent_enter_cave', { request_id: this.#id('enter') });
+      entered = await this.tool('external_agent_enter_cave', { site_id: summary.site_id, request_id: this.#id('enter') });
     } catch (error) {
       if (String(error?.message || '').includes('Leave the current cave run first') || String(error?.message || '').includes('already')) {
         const observed = await this.observe();
         if (!observed?.you?.in_cave) throw error;
         const runId = observed.you.cave_run?.run_id;
         await this.tool('external_agent_leave_cave', { request_id: this.#id('leave') });
-        entered = await this.tool('external_agent_enter_cave', { request_id: this.#id('enter') });
+        entered = await this.tool('external_agent_enter_cave', { site_id: summary.site_id, request_id: this.#id('enter') });
       } else throw error;
     }
     summary.entered = true;
     summary.run_id = entered.run_id;
-    summary.deepest_level = entered.level;
+    summary.site_id = entered.site_id || summary.site_id;
+    summary.deepest_level = entered.depth ?? entered.level ?? 1;
     const markCleared = level => { if (!summary.cleared_floors.includes(level)) summary.cleared_floors.push(level); };
     const runId = entered.run_id;
     let state = entered;
@@ -386,7 +395,7 @@ export class ExpeditionRuntime {
     const maxSteps = Math.min(80, this.maxActions);
     for (let step = 0; step < maxSteps; step++) {
       if (state.status === 'dead' || state.player_defeated) { summary.died = true; break; }
-      const level = state.level;
+      const level = state.depth ?? state.level ?? 1;
       const cleared = Boolean(state.cleared);
       const living = (state.monsters || []).filter(monster => monster.alive);
       const chestsLeft = (state.chests || []).some(chest => !chest.opened);
@@ -396,6 +405,16 @@ export class ExpeditionRuntime {
       const goalDepth = Math.max(1, behavior?.targetDepth || 1);
 
       if (cleared && level > summary.deepest_level) summary.deepest_level = level;
+
+      // Keep the shared guard up whenever monsters are alive and health is no
+      // longer comfortable. It mitigates both combat and traversal damage.
+      if (living.length > 0 && hp <= (behavior?.defendHp ?? 62) && !state.guarding) {
+        await this.sleep(180);
+        state = await this.tool('external_agent_defend', { run_id: runId, request_id: this.#id('defend') });
+        summary.defends += 1;
+        lastAction = 'defend';
+        continue;
+      }
 
       // Loot any chest on the current floor before continuing deeper.
       if (chestsLeft && (level >= 2 || level > goalDepth)) {
@@ -410,7 +429,7 @@ export class ExpeditionRuntime {
           state = lootResult;
           lastAction = 'loot';
         }
-        if (state.level > goalDepth && !(state.chests || []).some(chest => !chest.opened)) break;
+        if (level > goalDepth && !(state.chests || []).some(chest => !chest.opened)) break;
         continue;
       }
 
@@ -425,12 +444,12 @@ export class ExpeditionRuntime {
           if (state.travel?.distance_to_target !== undefined && state.travel.distance_to_target > 82) break;
           await this.sleep(900);
           state = await this.tool('external_agent_advance_cave', { run_id: runId, request_id: this.#id('advance') });
-          summary.deepest_level = Math.max(summary.deepest_level, state.level);
+          summary.deepest_level = Math.max(summary.deepest_level, state.depth ?? state.level ?? level);
           markCleared(level);
           continue;
         }
         if (loot && level === 1 && state.can_descend && behavior?.deep) {
-          // Briefly descend to the next floor to collect its weapon chest.
+          // Briefly descend to the next depth to collect its weapon chest.
           await this.sleep(140);
           state = await this.tool('external_agent_cave_move', { run_id: runId, target: 'descent', request_id: this.#id('move') });
           for (let attempt = 0; !state.travel?.arrived && attempt < 8 && state.status !== 'dead'; attempt++) {
@@ -440,7 +459,7 @@ export class ExpeditionRuntime {
           if (state.travel?.distance_to_target !== undefined && state.travel.distance_to_target > 82) break;
           await this.sleep(900);
           state = await this.tool('external_agent_advance_cave', { run_id: runId, request_id: this.#id('advance') });
-          summary.deepest_level = Math.max(summary.deepest_level, state.level);
+          summary.deepest_level = Math.max(summary.deepest_level, state.depth ?? state.level ?? level);
           markCleared(level);
           continue;
         }
@@ -449,7 +468,7 @@ export class ExpeditionRuntime {
           state = await this.tool('external_agent_cave_move', { run_id: runId, target: 'chest', request_id: this.#id('move') });
           continue;
         }
-        if (state.cleared && !summary.cleared_floors.includes(state.level)) markCleared(state.level);
+        if (state.cleared && !summary.cleared_floors.includes(level)) markCleared(level);
         break;
       }
 
@@ -466,22 +485,13 @@ export class ExpeditionRuntime {
           continue;
         } catch { /* fall through to guard/retreat */ }
       }
-      if (hp <= (behavior?.retreatHp ?? 34)) {
+      if (hp <= (behavior?.retreatHp ?? 34) && !state.guarding && state.player?.stamina < 12) {
         await this.sleep(480);
         try {
           state = await this.tool('external_agent_retreat', { run_id: runId, request_id: this.#id('retreat') });
           if (state.retreated) summary.retreats += 1;
           lastAction = 'retreat';
         } catch { /* walls may block retreat; guard instead */ }
-        await this.sleep(150);
-        state = await this.tool('external_agent_cave_move', { run_id: runId, target: 'nearest_monster', request_id: this.#id('move') });
-        continue;
-      }
-      if (hp <= (behavior?.defendHp ?? 48)) {
-        await this.sleep(520);
-        state = await this.tool('external_agent_defend', { run_id: runId, request_id: this.#id('defend') });
-        summary.defends += 1;
-        lastAction = 'defend';
         continue;
       }
 
@@ -497,10 +507,10 @@ export class ExpeditionRuntime {
         // Demonstrate guard + retreat once on the first approach.
         if (!demoDone && state.travel?.in_range && state.status !== 'dead') {
           demoDone = true;
-          await this.sleep(520);
+          await this.sleep(320);
           state = await this.tool('external_agent_defend', { run_id: runId, request_id: this.#id('defend') });
           summary.defends += 1;
-          await this.sleep(480);
+          await this.sleep(280);
           state = await this.tool('external_agent_retreat', { run_id: runId, request_id: this.#id('retreat') });
           if (state.retreated) summary.retreats += 1;
           lastAction = 'retreat';
@@ -518,19 +528,56 @@ export class ExpeditionRuntime {
         summary.fights += 1;
         if (stopAfterKills !== null && state.kills >= stopAfterKills) break;
       }
-      if (state.cleared && state.level >= goalDepth) {
-        // Finish looting before exiting.
+      if (state.cleared && (state.depth ?? state.level ?? 1) >= goalDepth) {
+        // Finish looting before returning to the entrance.
         if (!(state.chests || []).some(chest => !chest.opened)) {
-          markCleared(state.level);
+          markCleared(state.depth ?? state.level ?? 1);
           if (!loot || !(state.can_descend && behavior?.deep)) break;
         }
       }
     }
-    // Leave (also recovers a defeated run to the cave mouth).
-    const left = await this.tool('external_agent_leave_cave', { request_id: this.#id('leave') });
+
+    // Walk back to each floor's exit and extract at depth 1. If the run was
+    // defeated, leaving recovers at the cave mouth instead.
+    let left = null;
+    let exitState = state;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      if (exitState.status === 'dead' || exitState.player_defeated || summary.died) break;
+      const atDepth = exitState.depth ?? exitState.level ?? 1;
+      // Move to the current floor exit first (the server validates proximity).
+      for (let moveTry = 0; moveTry < 10; moveTry++) {
+        const threats = (exitState.monsters || []).some(monster => monster.alive);
+        if (threats && (exitState.player?.hp ?? 0) <= (behavior?.defendHp ?? 62) && !exitState.guarding) {
+          await this.sleep(160);
+          exitState = await this.tool('external_agent_defend', { run_id: runId, request_id: this.#id('defend') });
+          summary.defends += 1;
+          if (exitState.status === 'dead' || exitState.player_defeated) { summary.died = true; break; }
+        }
+        await this.sleep(120);
+        exitState = await this.tool('external_agent_cave_move', { run_id: runId, target: 'exit', request_id: this.#id('move') });
+        if (exitState.status === 'dead' || exitState.player_defeated) { summary.died = true; break; }
+        if (exitState.travel?.distance_to_target !== undefined && exitState.travel.distance_to_target <= 80) break;
+      }
+      if (summary.died || exitState.status === 'dead') break;
+      const result = await this.tool('external_agent_leave_cave', { request_id: this.#id('leave') });
+      if (result.left) { left = result; break; }
+      if (result.ascended) {
+        summary.climbs += 1;
+        exitState = { ...result, travel: undefined };
+        continue;
+      }
+      left = result;
+      break;
+    }
+    if (!left) left = await this.tool('external_agent_leave_cave', { request_id: this.#id('leave') });
     summary.recovered = Boolean(left.recovered);
+    summary.extracted = Boolean(left.extracted);
+    summary.banked = left.settlement ? {
+      credits: Number(left.settlement.credits || 0), xp: Number(left.settlement.xp || 0),
+      depth: Number(left.settlement.depth || 1), relics: (left.settlement.relics || []).map(relic => relic.id || relic),
+    } : null;
     summary.left = true;
-    summary.final_status = left.cave_status;
+    summary.final_status = left.cave_status || null;
     summary.last_action = lastAction;
     if (summary.died) summary.recovered = true;
     return summary;
@@ -739,7 +786,7 @@ export class ExpeditionRuntime {
       cave, gather: gather ? { ok: gather.ok, error: gather.error || null, node_id: gather.node_id || gather.result?.node?.id || null } : null,
       inspected: inspected ? { location_id: inspected.id, kind: inspected.kind } : null,
       market: market ? { available: market.available !== false, markets: market.markets?.length ?? 0 } : null,
-      wallet: wallet ? { mode: wallet.mode, credits: wallet.credits, real_transactions: wallet.capabilities?.real_transactions } : null,
+      wallet: wallet ? { mode: wallet.mode, credits: wallet.credits, game_credits: wallet.game_credits?.credits ?? wallet.credits, test_credits: wallet.test_credits ?? null, real_transactions: wallet.capabilities?.real_transactions } : null,
       inventory: inventory ? { equipped_weapon: inventory.equipped_weapon?.id, potions: inventory.potions, materials: inventory.materials } : null,
       memory: {
         count: finalMemory.memories?.length ?? 0,

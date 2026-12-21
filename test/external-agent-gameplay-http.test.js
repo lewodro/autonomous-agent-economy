@@ -119,7 +119,7 @@ test('external-agent gameplay HTTP + MCP flow: perceive, walk, gather, persist, 
     for (const name of [
       'external_agent_observe_world', 'external_agent_inspect_location', 'external_agent_enter_cave',
       'external_agent_leave_cave', 'external_agent_cave_move', 'external_agent_attack', 'external_agent_defend',
-      'external_agent_retreat', 'external_agent_advance_cave', 'external_agent_collect_loot', 'external_agent_use_potion',
+      'external_agent_retreat', 'external_agent_advance_cave', 'external_agent_collect_loot', 'external_agent_gather_cave', 'external_agent_respawn_cave', 'external_agent_use_potion',
       'external_agent_gather_resource', 'external_agent_inspect_inventory', 'external_agent_equip_item',
       'external_agent_inspect_objectives', 'external_agent_set_objective', 'external_agent_memory', 'external_agent_remember',
       'external_agent_inspect_market', 'external_agent_inspect_wallet', 'external_agent_inspect_transaction',
@@ -129,7 +129,9 @@ test('external-agent gameplay HTTP + MCP flow: perceive, walk, gather, persist, 
     const observed = JSON.parse(remoteObserve.parsed.result.content[0].text);
     assert.equal(observed.mode, 'live');
     assert.equal(observed.you.presence.location, 'plaza-spawn');
-    assert.equal(observed.nearby.cave.location_id, 'cave-mouth');
+    assert.equal(observed.nearby.caves.length, 5);
+    assert.equal(observed.nearby.cave.location_id, 'cave-south');
+    assert.equal(observed.nearby.cave.can_enter, false, 'the agent is still at the plaza spawn');
     assert.ok(observed.retained_state.note.includes('retained state'));
 
     // Local stdio MCP bridge speaks the same gameplay routes.
@@ -167,8 +169,10 @@ test('external-agent gameplay HTTP + MCP flow: perceive, walk, gather, persist, 
     assert.equal(conflict.data.code, 'EXTERNAL_GAMEPLAY_REQUEST_CONFLICT');
     const wallet = await server.call('GET', '/api/external-agents/gameplay/wallet', { token: full.token });
     assert.equal(wallet.status, 200, wallet.text);
-    assert.equal(wallet.data.mode, 'test_credits');
-    assert.equal(wallet.data.credits, 2);
+    assert.equal(wallet.data.mode, 'internal_credits');
+    assert.equal(wallet.data.credits, 0, 'overworld gathering does not credit WorldFarm game credits');
+    assert.equal(wallet.data.test_credits.credits, 2);
+    assert.equal(wallet.data.game_credits.credits, 0);
     assert.equal(wallet.data.capabilities.real_transactions, false);
     assert.equal(wallet.data.capabilities.withdraw, false);
     assert.equal(wallet.data.extensions.enabled, false);
@@ -189,7 +193,7 @@ test('external-agent gameplay HTTP + MCP flow: perceive, walk, gather, persist, 
     assert.ok(memory.data.memories.some(entry => entry.text.includes('West ore node')));
 
     // Invalid and unauthorized gameplay requests are structured.
-    const notOwned = await server.call('POST', '/api/external-agents/gameplay/equip', { token: full.token, body: { weapon_id: 'iron' } });
+    const notOwned = await server.call('POST', '/api/external-agents/gameplay/equip', { token: full.token, body: { item_id: 'iron_sword' } });
     assert.equal(notOwned.status, 409);
     assert.equal(notOwned.data.code, 'EXTERNAL_GAMEPLAY_WEAPON_NOT_OWNED');
     const farCave = await server.call('POST', '/api/external-agents/gameplay/cave/enter', { token: full.token, body: {} });

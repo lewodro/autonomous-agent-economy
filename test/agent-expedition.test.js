@@ -74,7 +74,7 @@ function fakeMcp({ memory = {}, startingLocation = 'plaza-spawn' } = {}) {
 test('deterministic role plans differ by role and adapt to discoveries and danger memory', () => {
   assert.deepEqual([...EXPEDITION_ROLE_IDS], ['explorer', 'hunter', 'miner', 'merchant', 'researcher', 'competitive_fighter', 'guide', 'strategist']);
   const fresh = deterministicPlan({ role: 'explorer', memoryView: { discoveries: [], memories: [], failures: [], deaths: { count: 0 } } });
-  assert.deepEqual(fresh.map(objective => `${objective.kind}:${objective.target}`), ['explore:cave-mouth', 'cave_clear:1', 'explore:plaza']);
+  assert.deepEqual(fresh.map(objective => `${objective.kind}:${objective.target}`), ['explore:cave-south', 'cave_clear:1', 'explore:plaza']);
   const afterClear = deterministicPlan({ role: 'explorer', memoryView: { discoveries: [{ id: 'cave:cleared:1' }], memories: [], failures: [], deaths: { count: 0 } } });
   assert.equal(afterClear[0].kind, 'cave_depth');
   assert.equal(afterClear[0].goal, 2);
@@ -166,7 +166,7 @@ test('role routines produce observable behavioral differences and respect memory
   assert.equal(minerProvider.calls, 0);
   assert.ok(minerMcp.calls.some(call => call.name === 'external_agent_world_move' && call.args.destination === 'resource-ore-west-1'));
 
-  const cautiousMcp = fakeMcp({ memory: { memories: [{ id: 'm1', kind: 'danger', importance: 5, text: 'Defeated on cave floor 1' }], failures: [{ kind: 'CAVE_DEFEAT', detail: 'cave_attack' }], deaths: { count: 1 }, discoveries: [] }, startingLocation: 'cave-mouth' });
+  const cautiousMcp = fakeMcp({ memory: { memories: [{ id: 'm1', kind: 'danger', importance: 5, text: 'Defeated on cave floor 1' }], failures: [{ kind: 'CAVE_DEFEAT', detail: 'cave_attack' }], deaths: { count: 1 }, discoveries: [] }, startingLocation: 'cave-south' });
   const cautiousRuntime = new ExpeditionRuntime({ mcp: cautiousMcp, mode: 'memory', sleep: async () => {}, idPrefix: 'test-cautious' });
   const cautious = await cautiousRuntime.run({ role: 'hunter' });
   assert.equal(cautious.behavior.cautious, true);
