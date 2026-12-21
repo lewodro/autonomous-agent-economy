@@ -28,6 +28,36 @@ export class InferenceBudget {
   }
 }
 export const fallback=(profile,reason)=>({agent_id:profile.id,action:profile.inference?.fallback||'guard',target:null,reason});
+/**
+ * Process-wide admission control for every outbound model request. The
+ * per-agent InferenceBudget caps how many requests an agent may make; this gate
+ * caps how many can be in flight at once and refuses work (rather than growing
+ * an unbounded queue) when the provider is saturated.
+ */
+export class InferenceGate {
+  constructor({concurrency=4,maxQueue=64,now=()=>Date.now()}={}){
+    if(!Number.isSafeInteger(concurrency)||concurrency<1||concurrency>64)throw new Error('Invalid inference concurrency');
+    if(!Number.isSafeInteger(maxQueue)||maxQueue<0||maxQueue>10_000)throw new Error('Invalid inference queue limit');
+    this.concurrency=concurrency;this.maxQueue=maxQueue;this.now=now;this.active=0;this.queue=[];
+  }
+  async acquire(){
+    if(this.active<this.concurrency){this.active++;return true;}
+    if(this.queue.length>=this.maxQueue)return false;
+    await new Promise(resolve=>this.queue.push(resolve));
+    return true;
+  }
+  release(){
+    const next=this.queue.shift();
+    if(next)next();
+    else this.active=Math.max(0,this.active-1);
+  }
+  view(){return{concurrency:this.concurrency,max_queue:this.maxQueue,active:this.active,queued:this.queue.length};}
+}
+/** One gate per process so separate arenas and market rounds cannot multiply concurrency. */
+export const inferenceGate=new InferenceGate({
+  concurrency:Math.max(1,Math.min(64,Number(process.env.INFERENCE_GLOBAL_CONCURRENCY)||4)),
+  maxQueue:Math.max(0,Math.min(10_000,Number(process.env.INFERENCE_MAX_QUEUE)||64)),
+});
 export function publicActionSummary(action,target){
   if(action==='work')return 'Worked to earn credits.';
   if(action==='guard')return 'Guarded to protect against a challenge.';
@@ -63,34 +93,56 @@ async function boundedJson(response) {
   return JSON.parse(text+decoder.decode());
 }
 export class HttpModelAdapter {
-  constructor(profile,budget){this.profile=profile;this.budget=budget;this.options=settings(profile);}
+  constructor(profile,budget,{gate=inferenceGate}={}){this.profile=profile;this.budget=budget;this.gate=gate;this.options=settings(profile);this.inflight=new Map();this.breaker={failures:0,openUntil:0};}
   observe(observation){return structuredClone(observation);}
   explain(choice){return choice.reason;}
   explainPublic(choice,observation){return publicDecisionReason(choice,observation);}
+  breakerOpen(){return this.breaker.openUntil>this.gate.now();}
+  recordSuccess(){this.breaker={failures:0,openUntil:0};}
+  recordFailure(){const breaker=this.breaker;breaker.failures+=1;if(breaker.failures>=3){breaker.openUntil=this.gate.now()+30_000;breaker.failures=0;}}
+  /**
+   * Identical observations already waiting on the provider share one request.
+   * The map only holds in-flight work, so it cannot grow without bound.
+   */
   async decide(observation){
+    let key=null;
+    try{key=`${this.profile.id}:${JSON.stringify(observation)}`;}catch{/* fall through without dedup */}
+    const existing=key?this.inflight.get(key):null;
+    if(existing)return existing;
+    const task=this.#decide(observation);
+    if(key)this.inflight.set(key,task);
+    try{return await task;}
+    finally{if(key&&this.inflight.get(key)===task)this.inflight.delete(key);}
+  }
+  async #decide(observation){
     const p=this.profile,o=this.options,compatible=p.provider==='openai-compatible';
     const messages=[{role:'system',content:`You compete at Last Seat. Choose one legal action: work, guard, challenge, cooperate. Challenge/cooperate require another living target; work/guard require target:null. Return JSON {action,target}. Do not return private reasoning; the server generates a short public action summary. ${p.prompt}\nPersonality: ${p.personality}`},{role:'user',content:JSON.stringify({self:p.id,observation:this.observe(observation)})}];
     const endpoint=compatible?approvedEndpoint(o):process.env.AGENT_HTTP_ENDPOINT;
     if(!endpoint)return fallback(p,'HTTP adapter not configured; local fallback.');
     validateProviderTransport(endpoint);
+    if(this.breakerOpen())return fallback(p,'Inference endpoint is cooling down; local fallback.');
     const credential=compatible?process.env[o.api_key_env]:process.env.AGENT_HTTP_TOKEN;
     const payload=compatible?{model:p.model,messages,max_tokens:o.max_tokens,temperature:0,response_format:{type:'json_object'}}:{agent:{id:p.id,model:p.model,prompt:p.prompt,personality:p.personality},observation:this.observe(observation),response_schema:{action:['work','guard','challenge','cooperate'],target:'agent ID or null'}};
     // Conservative context+output reservation; failed requests/retries count too.
     const cost=new TextEncoder().encode(JSON.stringify(payload)).byteLength+o.max_tokens;
     for(let attempt=0;attempt<=o.retries;attempt++){
+      // Global admission control: refuse rather than queue without bound.
+      if(!await this.gate.acquire())return fallback(p,'Inference capacity is saturated; local fallback.');
       try{
         this.budget.reserve(p.id,o,cost);
         // Persist the reservation before any potentially billable request.
         if(this.budget.persist)await this.budget.persist();
         const response=await fetch(endpoint,{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',...(credential?{Authorization:`Bearer ${credential}`}:{})},body:JSON.stringify(payload),signal:AbortSignal.timeout(o.timeout_ms)});
         const data=await boundedJson(response);
+        this.recordSuccess();
         const decision=compatible?JSON.parse(data.choices?.[0]?.message?.content||'null'):data;
         return validateDecision(decision,p);
       }catch(error){
         if(error.message.includes('budget'))return fallback(p,'Inference budget exhausted; local fallback.');
+        if(error.retryable||error.name==='TimeoutError'||error.name==='TypeError')this.recordFailure();
         if(attempt===o.retries||(!error.retryable&&error.name!=='TimeoutError'&&error.name!=='TypeError'))return fallback(p,'Model request failed or returned invalid output; local fallback.');
         await new Promise(resolve=>setTimeout(resolve,Math.min(1000,200*(attempt+1))));
-      }
+      }finally{this.gate.release();}
     }
     return fallback(p,'No model decision; local fallback.');
   }
