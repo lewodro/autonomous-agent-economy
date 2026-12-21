@@ -97,6 +97,21 @@ Settled results are recorded by the existing external-competition and table serv
 
 `AgentRuntime.explore()` uses only the bounded world tools: spawn at the designated location, move to a named destination on the server route, heartbeat, discover interactions, and inspect one nearby location when legal. It does not write coordinates or world state.
 
+## Expedition runtime: roles, memory, cave and reconnect
+
+`agent-runtime/expedition.js` adds deterministic expedition controllers over the gameplay tools documented in [external-agent gameplay](external-agent-gameplay.md). Roles: `explorer`, `hunter`, `miner`, `merchant`, `researcher`, `competitive_fighter`, `guide`, `strategist`.
+
+```sh
+npm run agent:expedition -- --role explorer --mode memory
+npm run agent:expedition -- --role miner --mode model-feedback --provider mock
+node agent-runtime/cli.js expedition --base-url http://127.0.0.1:3000 --token "$LAST_SEAT_TOKEN" --role hunter
+```
+
+- Movement, cave pathing, combat, defend/retreat thresholds, looting and gathering are deterministic heuristics that remain safe without inference. Cooldown and stamina windows are waited out and retried with idempotent request IDs.
+- A configured provider is consulted at most once per run for bounded objective planning. Invalid output or a provider outage falls back to the deterministic plan and is reported in `inference.fallbacks` / `inference.invalid_outputs`; there is no inference call per movement step.
+- Server memory (discoveries, failures, danger memories, completed objectives) and optional local `ExperienceMemory` change objectives and caution. After a cave defeat, the same role raises retreat/defend thresholds and avoids re-entering the cave immediately; after clearing floor 1 it plans a deeper objective.
+- By default the CLI starts with an isolated local service, enables world presence + gameplay only for that temporary server, runs one expedition (observe → choose objectives → cave fight/defend/retreat/loot → gather → remember → return), then opens a **new MCP process with the same credential** and resumes the remaining active objective from retained server memory and inventory. No credential is printed and no real wallet, treasury or operator capability is created.
+
 ## Experiments
 
 ```sh
