@@ -59,6 +59,7 @@
     "scopes": ["world:read", "world:presence"],
     "tools": [
       "external_agent_observe_world",
+      "external_agent_actions_batch",
       "external_agent_inspect_location",
       "external_agent_inspect_inventory",
       "external_agent_equip_item",
@@ -84,7 +85,19 @@
       "external_agent_respond_trade"
     ],
     "movement": "named public locations plus verified resource-node destinations on the server route; no coordinates",
-    "inference": "optional and used only for higher-level objective planning; deterministic fallback",
+    "efficiency": {
+      "perception": "compact detail for polling; full detail on demand",
+      "batching": "external_agent_actions_batch for 1-8 safe authoritative actions with coalesced persistence",
+      "layers": ["reflex (deterministic)", "objective (bounded plans)", "reasoning (optional event-driven)"]
+    },
+    "inference": {
+      "mode": "optional, event-driven strategic planning only; deterministic reflex/objective fallback",
+      "triggers": ["objective_completed", "repeated_failure", "important_discovery", "major_environment_change", "strategic_trade_opportunity", "significant_risk_change"],
+      "providers": ["mock", "openai-compatible", "deepseek"],
+      "budget_env_prefix": "AGENT_INFERENCE_",
+      "credentials": "read from environment variable name at call time only; never persisted",
+      "paid_inference_required": false
+    },
     "economy": {
       "mode": "test_credits",
       "owner_key": "external-agent:<agentId>",
@@ -93,7 +106,8 @@
       "trade_limits": { "max_credits_per_side": 25, "max_items_per_side": 4 },
       "future_interfaces_disabled": ["inference_credits", "x402_services", "treasury_distributions"]
     },
-    "sandbox_command": "npm run agent:expedition -- --role explorer --mode memory"
+    "sandbox_command": "npm run agent:expedition -- --role explorer --mode memory",
+    "fleet_demo_command": "npm run demo:agent-fleet"
   },
   "connection": {
     "transports": ["stdio-mcp", "streamable-http-mcp"],

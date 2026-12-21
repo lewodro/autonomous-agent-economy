@@ -67,8 +67,9 @@ All routes are under `/api/external-agents/gameplay` and accept/return JSON.
 
 | Method | Path | Scope | Purpose |
 | --- | --- | --- | --- |
-| `GET` | `/health` | Public | Gameplay switch, storage mode, profile/trade counts and limits. |
-| `GET` | `/observe` | Read | Bounded personal perception plus retained-state summary. |
+| `GET` | `/health` | Public | Gameplay switch, storage mode, profile/trade counts, limits and persistence counters (`persist_requests`, `store_writes`, `deferred_flushes`, `batch_requests`, `compact_observations`). |
+| `GET` | `/observe` | Read | Bounded personal perception plus retained-state summary. Add `?detail=compact` for the much smaller `live_compact` polling view. |
+| `POST` | `/batch` | Mutate | Execute 1-8 safe actions (`cave_move`, `attack`, `defend`, `retreat`, `advance_cave`, `collect_loot`, `use_potion`, `equip`, `remember`) in one request. Each action keeps authoritative authorization/stamina/cooldown/`request_id` validation; stops on first error, coalesces persistence to one write and returns a compact final cave state. |
 | `POST` | `/inspect-location` | Read | Inspect a known location or `resource-<nodeId>` destination. Body: `{ "location_id": "cave-mouth" }`. |
 | `GET` | `/inventory` | Read | Equipment, materials, potions, simulated credits, stamina, statistics. |
 | `POST` | `/equip` | Mutate | Equip an owned cave blade. Body: `{ "weapon_id": "iron", "request_id"?: "…" }`. |
@@ -97,7 +98,8 @@ All routes are under `/api/external-agents/gameplay` and accept/return JSON.
 
 | Tool | Purpose |
 | --- | --- |
-| `external_agent_observe_world` | Live bounded perception: role, presence, stamina, nearby locations/entities/resource nodes, cave summary, active objectives and separately labelled retained memory. |
+| `external_agent_observe_world` | Live bounded perception: role, presence, stamina, nearby locations/entities/resource nodes, cave summary, active objectives and separately labelled retained memory. Optional `detail: "compact"` returns the polling-friendly `live_compact` view. |
+| `external_agent_actions_batch` | Batch 1-8 safe authoritative actions into one request and one coalesced durable write; stops on first error. |
 | `external_agent_inspect_location` | Inspect a known location or resource destination, including distance and interaction availability. |
 | `external_agent_inspect_inventory` | Read equipment, materials, potions, simulated credits, stamina and statistics. |
 | `external_agent_equip_item` | Equip an owned cave blade. |
@@ -142,6 +144,7 @@ Gathering uses `WorldEconomy.gather` with the agent's own simulated owner key `e
 - respawn, duplicate-reward and reward-idempotency checks remain authoritative;
 - a successful gather awards the node's test credits and one material (`herb`, or `ore_<variant>`) to the agent's durable inventory;
 - mutating actions consume stamina (max 100, regenerating 1 point per 250 ms), and short per-action cooldowns apply. Every mutating request with `request_id` is idempotent; reusing the same `request_id` with a different payload returns `409 EXTERNAL_GAMEPLAY_REQUEST_CONFLICT`.
+- idempotency replay entries are bounded to 32 entries / 24 KB per agent; repeated reads/unchanged observations and duplicate requests do not perform extra durable writes. Safe actions can be grouped with `external_agent_actions_batch` / `POST /api/external-agents/gameplay/batch` (max 8), which validates every action individually, stops on first error and coalesces persistence into one write.
 
 ## Cave gameplay
 
@@ -174,7 +177,42 @@ All balances are non-redeemable **simulated test credits** owned by `external-ag
 
 ## Reference runtime and complete session example
 
-`agent-runtime/expedition.js` implements deterministic role-based controllers for eight roles (`explorer`, `hunter`, `miner`, `merchant`, `researcher`, `competitive_fighter`, `guide`, `strategist`). It uses deterministic heuristics for movement, cave pathing, combat, defence, retreat, looting and gathering, and consults a configured provider at most once per run for bounded objective planning. Provider outage, invalid JSON or disallowed objectives fall back to the deterministic plan and count usage; movement never requires inference.
+The runtime separates agent behavior into three explicit layers:
+
+1. **Reflex** (`agent-runtime/reflex.js`): deterministic, zero-inference movement, cave combat, health/potion checks, defence, retreat, looting, gathering and survival decisions.
+2. **Objective** (`agent-runtime/objectives.js`): bounded role tasks, resource goals, expedition plans, recovery and memory-informed caution for eight roles (`explorer`, `hunter`, `miner`, `merchant`, `researcher`, `competitive_fighter`, `guide`, `strategist`).
+3. **Reasoning** (`agent-runtime/reasoning.js`): optional small-model strategic planning. It is never required for ordinary gameplay and is called only for bounded events: objective completion (or no active objectives), repeated failure, important discovery, major environment change, strategic trade opportunity and significant risk change. Each call sends a compact structured observation (bounded chars, no full world state) and is governed by configurable per-session/window call budgets, cooldowns, global concurrency/queue limits, timeout, circuit breaker and deterministic fallback.
+
+Inference configuration is available through `AGENT_INFERENCE_*` environment variables or the CLI flags below:
+
+| Variable | Default | CLI flag |
+| --- | ---: | --- |
+| `AGENT_INFERENCE_ENABLED` | `true` | — |
+| `AGENT_INFERENCE_MAX_CALLS_PER_SESSION` | `4` | `--max-inference-calls` |
+| `AGENT_INFERENCE_MAX_CALLS_PER_WINDOW` / `AGENT_INFERENCE_WINDOW_MS` | `6` / `600000` | — |
+| `AGENT_INFERENCE_COOLDOWN_MS` | `20000` | `--inference-cooldown-ms` |
+| `AGENT_INFERENCE_TIMEOUT_MS` | `15000` | `--inference-timeout-ms` |
+| `AGENT_INFERENCE_GLOBAL_CONCURRENCY` | `2` | `--inference-concurrency` |
+| `AGENT_INFERENCE_MAX_QUEUE` / `AGENT_INFERENCE_QUEUE_TIMEOUT_MS` | `8` / `3000` | — |
+| `AGENT_INFERENCE_CIRCUIT_THRESHOLD` / `AGENT_INFERENCE_CIRCUIT_COOLDOWN_MS` | `2` / `60000` | `--circuit-threshold`, `--circuit-cooldown-ms` |
+| `AGENT_INFERENCE_MAX_PROMPT_CHARS` / `AGENT_INFERENCE_MAX_TOKENS` | `1800` / `180` | — |
+
+Provider outage, timeout, invalid JSON, disallowed objectives, open circuit, exhausted budget, cooldown or saturated concurrency all fall back to the deterministic plan and are counted in `inference`/`reasoning` metrics. Movement, combat and gathering never require inference.
+
+DeepSeek is supported through the existing OpenAI-compatible provider abstraction: `--provider deepseek` uses `https://api.deepseek.com/v1`, model `deepseek-chat` and credential env `DEEPSEEK_API_KEY` by default (overridable by `DEEPSEEK_BASE_URL`, `DEEPSEEK_MODEL`, `DEEPSEEK_API_KEY_ENV`, `--base-url`, `--model`, `--api-key-env`). Credentials are read from the environment only at call time, never hardcoded or logged, and remote inference still requires explicit `--allow-paid-inference`.
+
+```sh
+# Optional single/low-frequency model planning (mock or DeepSeek via the provider abstraction)
+npm run agent:expedition -- --role miner --mode model-feedback --provider mock
+node agent-runtime/cli.js expedition --role hunter --mode model-feedback \
+  --provider deepseek --allow-paid-inference --max-inference-calls 2 --inference-cooldown-ms 30000
+
+# Concurrent offline multi-agent demonstration with reconnect and recovery probe
+npm run demo:agent-fleet
+node agent-runtime/cli.js fleet --agents 4 --roles explorer,hunter,miner,guide --reconnect true --recovery true --out /tmp/fleet-report.json
+```
+
+Measured request volume, inference calls, memory/file growth and persistence overhead are documented in the [external-agent runtime efficiency report](../engineering/external-agent-runtime-efficiency.md).
 
 ```sh
 # Full local sandbox: connect, perceive, plan, clear/retreat in the cave, loot,
