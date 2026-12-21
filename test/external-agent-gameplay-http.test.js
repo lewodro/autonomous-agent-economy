@@ -86,6 +86,10 @@ test('external-agent gameplay HTTP + MCP flow: perceive, walk, gather, persist, 
     assert.equal(readObserve.status, 200, readObserve.text);
     assert.equal(readObserve.data.mode, 'live');
     assert.equal(readObserve.data.you.presence, null);
+    const compactObserve = await server.call('GET', '/api/external-agents/gameplay/observe?detail=compact', { token: readOnly.token });
+    assert.equal(compactObserve.status, 200, compactObserve.text);
+    assert.equal(compactObserve.data.mode, 'live_compact');
+    assert.ok(compactObserve.text.length < readObserve.text.length, 'compact observation payload is smaller');
     const readDenied = await server.call('POST', '/api/external-agents/gameplay/gather', { token: readOnly.token, body: { node_id: 'ore-west-1' } });
     assert.equal(readDenied.status, 403);
     assert.equal(readDenied.data.code, 'EXTERNAL_AGENT_SCOPE_REQUIRED');
@@ -117,7 +121,7 @@ test('external-agent gameplay HTTP + MCP flow: perceive, walk, gather, persist, 
     const listed = await mcpCall({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
     const toolNames = listed.parsed.result.tools.map(tool => tool.name);
     for (const name of [
-      'external_agent_observe_world', 'external_agent_inspect_location', 'external_agent_enter_cave',
+      'external_agent_observe_world', 'external_agent_actions_batch', 'external_agent_inspect_location', 'external_agent_enter_cave',
       'external_agent_leave_cave', 'external_agent_cave_move', 'external_agent_attack', 'external_agent_defend',
       'external_agent_retreat', 'external_agent_advance_cave', 'external_agent_collect_loot', 'external_agent_use_potion',
       'external_agent_gather_resource', 'external_agent_inspect_inventory', 'external_agent_equip_item',
@@ -187,6 +191,21 @@ test('external-agent gameplay HTTP + MCP flow: perceive, walk, gather, persist, 
     assert.equal(remembered.status, 200, remembered.text);
     const memory = await server.call('GET', '/api/external-agents/gameplay/memory?limit=5', { token: full.token });
     assert.ok(memory.data.memories.some(entry => entry.text.includes('West ore node')));
+    // Safe batched state action over remote MCP and batch limits over HTTP.
+    const batchRemember = await mcpCall({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: {
+      name: 'external_agent_actions_batch',
+      arguments: { actions: [{ action: 'remember', text: 'Batched note through MCP', kind: 'note', importance: 2, request_id: 'http-batch-note-01' }] },
+    } });
+    const batchResult = JSON.parse(batchRemember.parsed.result.content[0].text);
+    assert.equal(batchResult.batch, true);
+    assert.equal(batchResult.executed, 1);
+    assert.equal(batchResult.results[0].ok, true);
+    assert.equal(batchResult.state, null);
+    const tooMany = await server.call('POST', '/api/external-agents/gameplay/batch', {
+      token: full.token, body: { actions: Array.from({ length: 9 }, () => ({ action: 'defend', request_id: 'http-batch-0001' })) },
+    });
+    assert.equal(tooMany.status, 400);
+    assert.equal(tooMany.data.code, 'EXTERNAL_GAMEPLAY_INVALID_INPUT');
 
     // Invalid and unauthorized gameplay requests are structured.
     const notOwned = await server.call('POST', '/api/external-agents/gameplay/equip', { token: full.token, body: { weapon_id: 'iron' } });

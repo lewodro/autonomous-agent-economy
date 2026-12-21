@@ -85,7 +85,8 @@ export function createExternalAgentMcpHandler({ registry, competitions, league =
         worldDespawn: async () => { requireScope('world:presence'); return presence.despawn(agent.id); },
       } : {}),
       ...(gameplay ? {
-        gameplayObserve: async () => { requireScope('world:read', 'world:presence'); return gameplay.observeWorld(agent); },
+        gameplayObserve: async input => { requireScope('world:read', 'world:presence'); return gameplay.observeWorld(agent, input || {}); },
+        gameplayBatch: async input => { requireScope('world:presence'); return gameplay.batch(agent, input); },
         gameplayInspectLocation: async input => { requireScope('world:read', 'world:presence'); return gameplay.inspectLocation(agent, input); },
         gameplayInventory: async () => { requireScope('world:read', 'world:presence'); return gameplay.inspectInventory(agent); },
         gameplayEquip: async input => { requireScope('world:presence'); return gameplay.equipItem(agent, input); },

@@ -889,7 +889,8 @@ async function handleExternalAgentRoutes(req, res, route) {
     if (gameplayRoute) {
       const action = gameplayRoute[1];
       const gameplayRoutes = {
-        'GET observe': ['read', agent => externalGameplay.observeWorld(agent)],
+        'GET observe': ['read', (agent, data) => externalGameplay.observeWorld(agent, data)],
+        'POST batch': ['mutate', (agent, data) => externalGameplay.batch(agent, data)],
         'POST inspect-location': ['read', (agent, data) => externalGameplay.inspectLocation(agent, data)],
         'GET inventory': ['read', agent => externalGameplay.inspectInventory(agent)],
         'POST equip': ['mutate', (agent, data) => externalGameplay.equipItem(agent, data)],
@@ -919,7 +920,7 @@ async function handleExternalAgentRoutes(req, res, route) {
       const { agent } = externalAgents.authenticate(authorization, entry[0] === 'mutate' ? 'world:presence' : ['world:read', 'world:presence']);
       if (req.method === 'GET') {
         const query = new URL(req.url, 'http://local');
-        return send(200, await entry[1](agent, { location_id: query.searchParams.get('location_id') || undefined, limit: query.searchParams.get('limit') || undefined }));
+        return send(200, await entry[1](agent, { location_id: query.searchParams.get('location_id') || undefined, limit: query.searchParams.get('limit') || undefined, detail: query.searchParams.get('detail') || undefined }));
       }
       return send(200, await entry[1](agent, await body(req, 8192)));
     }

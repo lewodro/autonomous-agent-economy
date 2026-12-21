@@ -277,7 +277,8 @@ function createServer() {
       requireExternalToken();
       return request('/api/external-agents/world/presence', { method: 'POST', headers: externalHeaders(), body: JSON.stringify({ action: 'despawn' }) });
     },
-    gameplayObserve: async () => gameplayRequest('GET', 'observe'),
+    gameplayObserve: async input => gameplayRequest('GET', 'observe', input),
+    gameplayBatch: async input => gameplayRequest('POST', 'batch', input),
     gameplayInspectLocation: async input => gameplayRequest('POST', 'inspect-location', input),
     gameplayInventory: async () => gameplayRequest('GET', 'inventory'),
     gameplayEquip: async input => gameplayRequest('POST', 'equip', input),

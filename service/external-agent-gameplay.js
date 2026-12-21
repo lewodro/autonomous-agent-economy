@@ -39,10 +39,14 @@ export const MAX_OBJECTIVES = 3;
 export const MAX_MEMORIES = 50;
 export const MAX_DISCOVERIES = 80;
 export const MAX_FAILURES = 40;
-export const MAX_EVENTS = 40;
+export const MAX_EVENTS = 32;
 export const MAX_TRADE_CREDITS = 25;
 const TRADE_TTL_MS = 10 * 60_000;
 const IDEMPOTENCY_TTL_MS = 10 * 60_000;
+const IDEMPOTENCY_MAX_ENTRIES = 32;
+const IDEMPOTENCY_MAX_BYTES = 24_000;
+const MAX_BATCH_ACTIONS = 8;
+const BATCH_ACTIONS = new Set(['cave_move', 'attack', 'defend', 'retreat', 'advance_cave', 'collect_loot', 'use_potion', 'equip', 'remember']);
 const PRESENCE_REQUIRED = () => failure('EXTERNAL_GAMEPLAY_PRESENCE_REQUIRED', 'Spawn your world presence before using gameplay tools', 409);
 const TRADE_ID = /^trade-[a-f0-9-]{36}$/;
 const CAVE_RUN_ID = /^cave-[a-f0-9-]{36}$/;
@@ -278,7 +282,13 @@ export class ExternalAgentGameplayService {
     this.onError = onError;
     this.maxMemories = Math.max(10, Math.min(MAX_MEMORIES, maxMemories));
     this.state = { version: GAMEPLAY_VERSION, updated_at: null, agents: {}, trades: {} };
-    this.persister = createDirtyPersister({ save: () => this.store.save(this.state), event: 'external_agent_gameplay_save_failed', logger, retryMs: persistRetryMs });
+    this.metrics = { persist_requests: 0, store_writes: 0, deferred_flushes: 0, batch_requests: 0, batch_actions: 0, duplicate_requests: 0, compact_observations: 0 };
+    this.deferPersist = 0;
+    this.persistPending = false;
+    this.persister = createDirtyPersister({
+      save: () => { this.metrics.store_writes += 1; return this.store.save(this.state); },
+      event: 'external_agent_gameplay_save_failed', logger, retryMs: persistRetryMs,
+    });
     this.limiter = new KeyedSlidingWindowLimiter({ limit: 360, windowMs: 60_000, now });
     this.tradeQueue = Promise.resolve();
     this.caveOffset = 0;
@@ -313,6 +323,11 @@ export class ExternalAgentGameplayService {
   }
 
   persist() {
+    this.metrics.persist_requests += 1;
+    if (this.deferPersist > 0) {
+      this.persistPending = true;
+      return Promise.resolve();
+    }
     this.state.updated_at = iso(this.now());
     return this.persister.write();
   }
@@ -329,10 +344,11 @@ export class ExternalAgentGameplayService {
       trades: Object.keys(this.state.trades).length,
       open_trades: Object.values(this.state.trades).filter(trade => trade.status === 'open').length,
       cave_active_runs: this.cave.runs.size,
-      persistence: this.persister.status(),
+      persistence: { ...this.persister.status(), ...this.metrics },
       limits: {
         max_stamina: MAX_STAMINA, max_potions: MAX_POTIONS, max_objectives: MAX_OBJECTIVES,
         max_memories: this.maxMemories, max_trade_credits: MAX_TRADE_CREDITS,
+        max_batch_actions: MAX_BATCH_ACTIONS, max_idempotency_bytes: IDEMPOTENCY_MAX_BYTES,
       },
       rate_limit: { per_minute: 360 },
       inference: 'not required for deterministic movement, combat or routine interactions',
@@ -448,9 +464,17 @@ export class ExternalAgentGameplayService {
 
   #rememberRequest(profile, action, requestId, hash, response, now) {
     if (!requestId) return;
+    // Cache durable replays but bound both entry count and serialized bytes:
+    // large cave views must not let transient history grow without limit.
     profile.idempotency.push({ key: requestId, action, hash, at: iso(now), response: structuredClone(response) });
     const cutoff = now - IDEMPOTENCY_TTL_MS;
-    profile.idempotency = profile.idempotency.filter(entry => Date.parse(entry.at) >= cutoff).slice(-50);
+    let entries = profile.idempotency.filter(entry => Date.parse(entry.at) >= cutoff).slice(-IDEMPOTENCY_MAX_ENTRIES);
+    while (entries.length > 1) {
+      const bytes = entries.reduce((sum, entry) => sum + JSON.stringify(entry).length, 0);
+      if (bytes <= IDEMPOTENCY_MAX_BYTES) break;
+      entries.shift();
+    }
+    profile.idempotency = entries;
   }
 
   #validateRequestId(requestId, required = false) {
@@ -578,7 +602,17 @@ export class ExternalAgentGameplayService {
       .slice(0, limit);
   }
 
-  observeWorld(agent) {
+  #pendingTrades(agentId) {
+    let incoming = 0, outgoing = 0;
+    for (const trade of Object.values(this.state.trades)) {
+      if (trade.status !== 'open') continue;
+      if (trade.to_agent_id === agentId) incoming += 1;
+      else if (trade.from_agent_id === agentId) outgoing += 1;
+    }
+    return { incoming_open: incoming, outgoing_open: outgoing };
+  }
+
+  observeWorld(agent, input = {}) {
     this.#enabled();
     const agentId = this.#agentId(agent);
     this.#rate(agentId);
@@ -588,10 +622,6 @@ export class ExternalAgentGameplayService {
     if (actor) this.presence.keepAlive?.(agentId);
     const stamina = this.#regenerate(profile, now);
     const origin = actor?.position || null;
-    const visibleLocations = WORLD_LOCATIONS
-      .map(location => this.#locationSummary(location, origin))
-      .filter(location => !origin || location.distance <= 600)
-      .sort((a, b) => (a.distance ?? 0) - (b.distance ?? 0)).slice(0, 8);
     const caveConfig = caveLevel(1);
     const caveRun = profile.in_cave ? this.cave.runs.get(agentId) : null;
     const caveSummary = caveRun ? {
@@ -600,6 +630,39 @@ export class ExternalAgentGameplayService {
       monsters_alive: caveRun.monsters.filter(monster => monster.alive).length,
       kills: caveRun.kills, required: caveLevel(caveRun.level)?.required ?? null,
     } : null;
+    const pendingTrades = this.#pendingTrades(agentId);
+    const caveDistance = origin ? Math.round(Math.hypot(1230 - origin.x, 546 - origin.y)) : null;
+    const canEnterCave = Boolean(actor && origin && caveDistance <= 90 && !profile.in_cave);
+    if (input.detail === 'compact') {
+      // Polling-friendly view: no nearby entity lists, full objectives or
+      // memory bodies. Used by reflex movement waits and reconnect checks.
+      this.metrics.compact_observations += 1;
+      return {
+        mode: 'live_compact',
+        observed_at: iso(now),
+        gameplay: { enabled: true, role: profile.role, in_cave: profile.in_cave, cave_status: profile.cave_status },
+        you: {
+          agent_id: agentId, role: profile.role,
+          presence: actor ? { position: { ...actor.position }, location: actor.location, destination: actor.destination } : null,
+          stamina: { current: stamina.current, max: MAX_STAMINA },
+          health: caveSummary ? `${caveSummary.hp}/${caveSummary.max_hp} HP` : 'full',
+          in_cave: profile.in_cave, cave_run: caveSummary, pending_trades: pendingTrades,
+        },
+        nearby: {
+          cave: { location_id: CAVE_MOUTH, distance: caveDistance, can_enter: canEnterCave },
+          resource_nodes: this.#resourceNodes(origin, 3),
+        },
+        active_objective_count: profile.objectives.length,
+        retained_state: {
+          memory_count: profile.memories.length, discovery_count: profile.discoveries.length,
+          failure_count: profile.failures.length, deaths: profile.deaths.count,
+        },
+      };
+    }
+    const visibleLocations = WORLD_LOCATIONS
+      .map(location => this.#locationSummary(location, origin))
+      .filter(location => !origin || location.distance <= 600)
+      .sort((a, b) => (a.distance ?? 0) - (b.distance ?? 0)).slice(0, 8);
     return {
       mode: 'live',
       world_id: 'main',
@@ -619,6 +682,7 @@ export class ExternalAgentGameplayService {
         credits: this.#credits(agentId),
         in_cave: profile.in_cave,
         cave_run: caveSummary,
+        pending_trades: pendingTrades,
         health: caveSummary ? `${caveSummary.hp}/${caveSummary.max_hp} HP` : 'full',
       },
       nearby: {
@@ -628,8 +692,8 @@ export class ExternalAgentGameplayService {
         cave: {
           location_id: CAVE_MOUTH,
           position: { ...(WORLD_LOCATIONS.find(location => location.id === CAVE_MOUTH)?.position || { x: 1230, y: 546 }) },
-          distance: origin ? Math.round(Math.hypot(1230 - origin.x, 546 - origin.y)) : null,
-          can_enter: Boolean(actor && origin && Math.hypot(1230 - origin.x, 546 - origin.y) <= 90 && !profile.in_cave),
+          distance: caveDistance,
+          can_enter: canEnterCave,
           levels: 3, floor_1_required_kills: caveConfig.required,
         },
         ...this.#nearbyEntities(actor, agent),
@@ -889,6 +953,7 @@ export class ExternalAgentGameplayService {
         objectives: this.#objectiveView(profile).active, observed_at: iso(now),
       },
     };
+    if (input.detail === 'compact') delete result.level_layout;
     this.#rememberRequest(profile, 'enter_cave', requestId, hash, result, now);
     await this.persist();
     return result;
@@ -929,11 +994,11 @@ export class ExternalAgentGameplayService {
       if (profile.deaths.last_run_id !== runId) await this.#handleCaveDefeat(agentId, runId);
       profile.cave_status = 'dead';
     }
-    const sync = await this.#syncCaveProfile(agentId, profile, result, now);
+    const sync = await this.#syncCaveProfile(agentId, profile, result, now, input.detail);
     return sync;
   }
 
-  async #syncCaveProfile(agentId, profile, result, now) {
+  async #syncCaveProfile(agentId, profile, result, now, detail = 'full') {
     const run = this.cave.runs.get(agentId);
     if (run) {
       if (run.status === 'playing') profile.potions = Math.min(MAX_POTIONS, Math.max(0, run.loadout?.potion?.available ?? profile.potions));
@@ -955,6 +1020,9 @@ export class ExternalAgentGameplayService {
         observed_at: iso(now),
       },
     };
+    // Static cave layout is available on request ('full') but omitted from
+    // compact action responses: monsters/positions/health/stamina remain.
+    if (detail === 'compact') delete view.level_layout;
     return view;
   }
 
@@ -964,6 +1032,7 @@ export class ExternalAgentGameplayService {
     const requestId = this.#validateRequestId(input.request_id, options.requestIdRequired);
     const hash = hashPayload(action, stripRequestId(input));
     const result = await this.#caveAction(agent, action, input, fn, options);
+    if (result.duplicate) { this.metrics.duplicate_requests += 1; return result; }
     if (requestId && !result.duplicate) {
       this.#rememberRequest(profile, action, requestId, hash, result, this.now());
     }
@@ -1700,9 +1769,102 @@ export class ExternalAgentGameplayService {
     const task = this.tradeQueue.then(execute);
     this.tradeQueue = task.then(() => {}, () => {});
     const result = await task;
-    if (requestId && !result.duplicate) this.#rememberRequest(profile, 'respond_trade', requestId, hash, result, now);
+    if (result.duplicate) { this.metrics.duplicate_requests += 1; return result; }
+    if (requestId) this.#rememberRequest(profile, 'respond_trade', requestId, hash, result, now);
     await this.persist();
     return result;
+  }
+
+  /**
+   * Execute a short bounded batch of safe, already-authoritative actions.
+   * Each action still validates authorization, stamina, cooldowns and
+   * idempotency; persistence is coalesced into one write at the end. The batch
+   * stops at the first error and returns a compact final cave state.
+   */
+  async batch(agent, input = {}) {
+    this.#enabled();
+    const agentId = this.#agentId(agent);
+    this.#rate(agentId);
+    const actions = input.actions;
+    if (!Array.isArray(actions) || actions.length < 1 || actions.length > MAX_BATCH_ACTIONS) {
+      throw failure('EXTERNAL_GAMEPLAY_INVALID_INPUT', `actions must be a list of 1-${MAX_BATCH_ACTIONS} actions`, 400);
+    }
+    for (const entry of actions) {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry) || typeof entry.action !== 'string' || !BATCH_ACTIONS.has(entry.action)) {
+        throw failure('EXTERNAL_GAMEPLAY_INVALID_INPUT', 'Unsupported batch action', 400);
+      }
+      if (entry.action === 'batch') throw failure('EXTERNAL_GAMEPLAY_INVALID_INPUT', 'Nested batches are not allowed', 400);
+    }
+    this.#touchActor(agentId);
+    this.metrics.batch_requests += 1;
+    this.metrics.batch_actions += actions.length;
+    const handlers = {
+      cave_move: data => this.caveMove(agent, data),
+      attack: data => this.attack(agent, data),
+      defend: data => this.defend(agent, data),
+      retreat: data => this.retreat(agent, data),
+      advance_cave: data => this.advanceCave(agent, data),
+      collect_loot: data => this.collectLoot(agent, data),
+      use_potion: data => this.usePotion(agent, data),
+      equip: data => this.equipItem(agent, data),
+      remember: data => this.remember(agent, data),
+    };
+    const results = [];
+    let state = null;
+    let stoppedByError = null;
+    this.deferPersist += 1;
+    try {
+      for (const entry of actions) {
+        const { action, ...args } = entry;
+        try {
+          const result = await handlers[action](args);
+          results.push({ action, ok: true, duplicate: Boolean(result?.duplicate), summary: this.#batchSummary(action, result) });
+          if (result && typeof result === 'object' && result.run_id && result.player && Array.isArray(result.monsters)) {
+            state = structuredClone(result);
+            delete state.level_layout;
+          }
+        } catch (error) {
+          stoppedByError = { action, code: typeof error?.code === 'string' ? error.code : 'EXTERNAL_GAMEPLAY_ERROR', error: cleanText(error?.message, 160) || 'Action failed' };
+          results.push({ action, ok: false, error_code: stoppedByError.code, error: stoppedByError.error });
+          break;
+        }
+      }
+    } finally {
+      this.deferPersist -= 1;
+      if (this.persistPending) {
+        this.persistPending = false;
+        this.metrics.deferred_flushes += 1;
+        this.state.updated_at = iso(this.now());
+        await this.persister.write();
+      }
+    }
+    return {
+      batch: true, executed: results.length, requested: actions.length,
+      results, stopped_by_error: stoppedByError,
+      state,
+      gameplay: state?.gameplay || null,
+    };
+  }
+
+  #batchSummary(action, result) {
+    if (!result || typeof result !== 'object') return null;
+    if (result.run_id && result.player) {
+      return {
+        run_id: result.run_id, level: result.level, status: result.status,
+        hp: result.player.hp, max_hp: result.player.max_hp,
+        kills: result.kills, required: result.required, cleared: Boolean(result.cleared),
+        can_descend: Boolean(result.can_descend), hit: result.hit, defeated: result.defeated,
+        target_id: result.target_id || null, retreated: result.retreated,
+        retreated_distance: result.retreated_distance, guarding: result.guarding,
+        healed: result.healed, travel: result.travel || null, opened: result.opened,
+        found_weapon: result.found_weapon ? { id: result.found_weapon.id, damage: result.found_weapon.damage } : null,
+      };
+    }
+    const summary = {};
+    for (const key of ['equipped', 'remembered', 'memory_count', 'active', 'objectives', 'duplicate']) {
+      if (result[key] !== undefined) summary[key] = result[key];
+    }
+    return summary;
   }
 
   inspectTrades(agent) {

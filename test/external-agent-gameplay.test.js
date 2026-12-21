@@ -406,6 +406,121 @@ test('read-only market, wallet and transaction inspection validate inputs and st
   } finally { await cleanup(); }
 });
 
+test('compact perception is smaller, polling-friendly and exposes pending trade opportunities', async () => {
+  const { service, presence, economy, walk, clock, cleanup } = await fixture();
+  try {
+    await walk(AGENT_A, 'cave-mouth');
+    await presence.spawn(AGENT_B, { activity: 'Trading' });
+    const full = service.observeWorld(AGENT_A);
+    const compact = service.observeWorld(AGENT_A, { detail: 'compact' });
+    assert.equal(full.mode, 'live');
+    assert.equal(compact.mode, 'live_compact');
+    assert.equal(compact.you.presence.location, 'cave-mouth');
+    assert.equal('players' in compact.nearby, false);
+    assert.equal('capabilities' in compact, false);
+    assert.ok(JSON.stringify(compact).length < JSON.stringify(full).length, 'compact observation must be smaller');
+    assert.deepEqual(full.you.pending_trades, { incoming_open: 0, outgoing_open: 0 });
+    assert.equal(service.health().persistence.compact_observations >= 1, true);
+    // A proposed trade surfaces as a bounded count, not a repeated full trade list.
+    await economy.awardCave(service.ownerKey(AGENT_A.id), { run_id: 'cave-11111111-2222-3333-4444-555555555555', monster_id: 'crawler-1', amount: 2 });
+    const proposed = await service.proposeTrade(AGENT_A, { to_agent_id: AGENT_B.id, offer: { credits: 1, items: [] }, request: { items: [{ item: 'potion', qty: 1 }] }, request_id: 'compact-trade-001' });
+    assert.equal(proposed.proposed, true);
+    const observedB = service.observeWorld(AGENT_B, { detail: 'compact' });
+    assert.equal(observedB.you.pending_trades.incoming_open, 1);
+  } finally { await cleanup(); }
+});
+
+test('safe action batching executes bounded authoritative actions with one coalesced write', async () => {
+  const { service, clock, walk, cleanup } = await fixture();
+  try {
+    await walk(AGENT_A, 'cave-mouth');
+    const entered = await service.enterCave(AGENT_A);
+    assert.ok(entered.level_layout, 'full cave view remains backward compatible');
+    const runId = entered.run_id;
+    let moved = await service.caveMove(AGENT_A, { run_id: runId, target: 'nearest_monster', request_id: 'batch-move-0001' });
+    for (let index = 0; !moved.travel.in_range && index < 8; index++) {
+      clock.tick(250);
+      moved = await service.caveMove(AGENT_A, { run_id: runId, target: 'nearest_monster', request_id: `batch-move-000${index + 2}` });
+    }
+    assert.equal(moved.travel.in_range, true);
+    clock.tick(200);
+    const compactMove = await service.caveMove(AGENT_A, { run_id: runId, target: 'nearest_monster', request_id: 'batch-move-compact', detail: 'compact' });
+    assert.equal('level_layout' in compactMove, false, 'compact cave responses drop static geometry');
+    clock.tick(700);
+    const before = { ...service.metrics };
+    const batched = await service.batch(AGENT_A, { actions: [
+      { action: 'defend', run_id: runId, request_id: 'batch-defend-0001', detail: 'compact' },
+      { action: 'retreat', run_id: runId, request_id: 'batch-retreat-001', detail: 'compact' },
+    ] });
+    assert.equal(batched.batch, true);
+    assert.equal(batched.executed, 2);
+    assert.equal(batched.results.every(result => result.ok), true, JSON.stringify(batched.results));
+    assert.deepEqual(batched.results.map(result => result.action), ['defend', 'retreat']);
+    assert.equal('level_layout' in batched.state, false);
+    assert.equal(batched.state.level, 1);
+    assert.ok(Array.isArray(batched.state.monsters));
+    assert.equal(service.metrics.batch_requests - before.batch_requests, 1);
+    assert.equal(service.metrics.deferred_flushes - before.deferred_flushes, 1);
+    assert.equal(service.metrics.store_writes - before.store_writes, 1, 'two actions coalesce into one durable write');
+    assert.ok(service.metrics.persist_requests - before.persist_requests >= 2);
+    // Batch stops on the first failing action and still flushes prior work.
+    clock.tick(800);
+    const stopped = await service.batch(AGENT_A, { actions: [
+      { action: 'remember', text: 'Batch note survives flush', kind: 'note', importance: 2, request_id: 'batch-note-0001' },
+      { action: 'attack', run_id: runId },
+    ] });
+    assert.equal(stopped.executed, 2);
+    assert.equal(stopped.results[0].ok, true);
+    assert.equal(stopped.results[1].ok, false);
+    assert.equal(stopped.stopped_by_error.action, 'attack');
+    assert.equal(stopped.stopped_by_error.code, 'INVALID_REQUEST_ID');
+    assert.equal(stopped.state, null);
+    assert.ok(service.inspectMemory(AGENT_A).memories.some(memory => memory.text === 'Batch note survives flush'));
+    // Batch limits and nesting are validated before execution.
+    await assert.rejects(() => service.batch(AGENT_A, { actions: Array.from({ length: 9 }, () => ({ action: 'defend', run_id: runId })) }), error => error.code === 'EXTERNAL_GAMEPLAY_INVALID_INPUT');
+    await assert.rejects(() => service.batch(AGENT_A, { actions: [{ action: 'batch', actions: [] }] }), error => error.code === 'EXTERNAL_GAMEPLAY_INVALID_INPUT');
+    await assert.rejects(() => service.batch(AGENT_A, { actions: [{ action: 'trade_magic' }] }), error => error.code === 'EXTERNAL_GAMEPLAY_INVALID_INPUT');
+  } finally { await cleanup(); }
+});
+
+test('duplicate requests and unchanged observations avoid extra durable writes and bound idempotency memory', async () => {
+  const { service, clock, walk, cleanup } = await fixture();
+  try {
+    await walk(AGENT_A, 'cave-mouth');
+    const entered = await service.enterCave(AGENT_A, { request_id: 'save-enter-0001' });
+    const runId = entered.run_id;
+    const afterEnter = { ...service.metrics };
+    const duplicateEnter = await service.enterCave(AGENT_A, { request_id: 'save-enter-0001' });
+    assert.equal(duplicateEnter.duplicate, true);
+    assert.equal(service.metrics.store_writes, afterEnter.store_writes, 'duplicate request does not write again');
+    // Repeated reads never write.
+    for (let index = 0; index < 5; index++) {
+      service.observeWorld(AGENT_A);
+      service.observeWorld(AGENT_A, { detail: 'compact' });
+      service.inspectInventory(AGENT_A);
+      service.inspectMemory(AGENT_A);
+      service.inspectObjectives(AGENT_A);
+    }
+    assert.equal(service.metrics.store_writes, afterEnter.store_writes, 'observations/reads must not persist');
+    clock.tick(600);
+    const moved = await service.caveMove(AGENT_A, { run_id: runId, target: 'nearest_monster', request_id: 'save-move-0001' });
+    const afterMove = { ...service.metrics };
+    clock.tick(500);
+    const duplicateMove = await service.caveMove(AGENT_A, { run_id: runId, target: 'nearest_monster', request_id: 'save-move-0001' });
+    assert.equal(duplicateMove.duplicate, true);
+    assert.equal(duplicateMove.travel.moved_units, moved.travel.moved_units);
+    assert.equal(service.metrics.store_writes, afterMove.store_writes, 'duplicate cave movement does not write again');
+    // Bound idempotency cache by bytes even with large responses.
+    for (let index = 0; index < 40; index++) {
+      await service.remember(AGENT_A, { text: `Bound cache note ${index} ${'x'.repeat(140)}`, kind: 'note', request_id: `bound-cache-${String(index).padStart(4, '0')}` });
+    }
+    const profile = service.state.agents[AGENT_A.id];
+    assert.ok(profile.idempotency.length <= 32);
+    assert.ok(JSON.stringify(profile.idempotency).length <= 24_000, `idempotency cache too large: ${JSON.stringify(profile.idempotency).length}`);
+    assert.ok(profile.memories.length <= MAX_MEMORIES);
+  } finally { await cleanup(); }
+});
+
 test('invalid actions are rejected with structured errors and recorded failures', async () => {
   const { service, walk, cleanup } = await fixture();
   try {

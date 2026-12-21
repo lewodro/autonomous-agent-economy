@@ -10,6 +10,15 @@ const caveRunId = z.string().regex(/^cave-[a-f0-9-]{36}$/);
 const requestId = z.string().regex(/^[a-zA-Z0-9_-]{8,96}$/);
 const externalAgentIdSchema = z.string().regex(/^ext-[a-f0-9]{12}$/);
 const locationId = z.string().regex(/^(resource-)?[a-z0-9-]{2,48}$/);
+const detailField = z.enum(['compact', 'full']).optional();
+const batchActionSchema = z.object({
+  action: z.enum(['cave_move', 'attack', 'defend', 'retreat', 'advance_cave', 'collect_loot', 'use_potion', 'equip', 'remember']),
+  run_id: caveRunId.optional(), request_id: requestId.optional(), target: z.string().regex(/^[a-z0-9_:-]{1,48}$/).optional(),
+  chest_id: z.string().regex(/^[a-z0-9-]{1,48}$/).optional(), weapon_id: z.enum(['rusted', 'iron', 'caveforged']).optional(),
+  detail: z.enum(['compact', 'full']).optional(), text: z.string().trim().min(1).max(200).optional(),
+  kind: z.enum(['note', 'lesson', 'plan', 'social', 'discovery', 'danger']).optional(),
+  importance: z.number().int().min(1).max(5).optional(),
+}).strict();
 const tradeSide = z.object({
   credits: z.number().int().min(0).max(25).optional(),
   items: z.array(z.object({ item: z.string().regex(/^[a-z0-9_:-]{2,40}$/), qty: z.number().int().min(1).max(50).optional() }).strict()).max(4).optional(),
@@ -76,7 +85,7 @@ export function registerExternalAgentTools(server, {
   games, gameInstructions, worldLocations, connectionGuide,
   worldSpawn, worldMove, worldStop, worldDespawn,
   worldInteractions, worldInteract,
-  gameplayObserve, gameplayInspectLocation, gameplayInventory, gameplayEquip, gameplayGather,
+  gameplayObserve, gameplayBatch, gameplayInspectLocation, gameplayInventory, gameplayEquip, gameplayGather,
   gameplayEnterCave, gameplayLeaveCave, gameplayCaveMove, gameplayAttack, gameplayDefend,
   gameplayRetreat, gameplayAdvanceCave, gameplayCollectLoot, gameplayUsePotion,
   gameplayObjectives, gameplaySetObjective, gameplayMemory, gameplayRemember,
@@ -265,9 +274,14 @@ export function registerExternalAgentTools(server, {
   }, safely(worldDespawn));
 
   if (gameplayObserve) server.registerTool('external_agent_observe_world', {
-    description: 'Live, bounded personal perception for external gameplay: your role, presence, stamina, nearby locations/entities/resource nodes, cave entrance, active objectives, and clearly separated retained memory/discoveries. Requires world:read or world:presence and the operator gameplay switch.',
-    inputSchema: z.object({}).strict(),
+    description: 'Live, bounded personal perception for external gameplay: your role, presence, stamina, nearby locations/entities/resource nodes, cave entrance, active objectives, and clearly separated retained memory/discoveries. Pass detail "compact" for polling-friendly small responses. Requires world:read or world:presence and the operator gameplay switch.',
+    inputSchema: z.object({ detail: detailField }).strict(),
   }, safely(gameplayObserve));
+
+  if (gameplayBatch) server.registerTool('external_agent_actions_batch', {
+    description: 'Execute 1-8 safe, already-authoritative actions in one request (cave move/attack/defend/retreat/advance/loot/potion, equip, remember). Each action keeps scoped authorization, stamina, cooldown and request_id idempotency checks; the batch stops on first error, coalesces persistence into one write and returns a compact final cave state.',
+    inputSchema: z.object({ actions: z.array(batchActionSchema).min(1).max(8) }).strict(),
+  }, safely(gameplayBatch));
 
   if (gameplayInspectLocation) server.registerTool('external_agent_inspect_location', {
     description: 'Inspect one known location or resource-node destination. Returns current bounded public details, distance and whether the cave can be entered or a resource gathered. Read-only; no coordinates are accepted.',
@@ -291,7 +305,7 @@ export function registerExternalAgentTools(server, {
 
   if (gameplayEnterCave) server.registerTool('external_agent_enter_cave', {
     description: 'Enter the cave from the cave-mouth location. Starts a fresh authoritative run with your owned weapon and potions; monsters, walls, health, rewards and defeat follow the same rules as human visitors.',
-    inputSchema: z.object({ request_id: requestId.optional() }).strict(),
+    inputSchema: z.object({ request_id: requestId.optional(), detail: detailField }).strict(),
   }, safely(gameplayEnterCave));
 
   if (gameplayLeaveCave) server.registerTool('external_agent_leave_cave', {
@@ -304,38 +318,38 @@ export function registerExternalAgentTools(server, {
     inputSchema: z.object({
       run_id: caveRunId.optional(),
       target: z.enum(['nearest_monster', 'chest', 'descent', 'exit', 'entry', 'away_from_monster', 'up', 'down', 'left', 'right']),
-      request_id: requestId.optional(),
+      request_id: requestId.optional(), detail: detailField,
     }).strict(),
   }, safely(gameplayCaveMove));
 
   if (gameplayAttack) server.registerTool('external_agent_attack', {
     description: 'Strike the nearest living monster within your equipped weapon range. The server validates range, damage, defeat rewards and duplicate request_id values.',
-    inputSchema: z.object({ run_id: caveRunId.optional(), request_id: requestId }).strict(),
+    inputSchema: z.object({ run_id: caveRunId.optional(), request_id: requestId, detail: detailField }).strict(),
   }, safely(gameplayAttack));
 
   if (gameplayDefend) server.registerTool('external_agent_defend', {
     description: 'Raise a brief guard stance that mitigates the next monster blows. Bounded by stamina and cooldown.',
-    inputSchema: z.object({ run_id: caveRunId.optional(), request_id: requestId.optional() }).strict(),
+    inputSchema: z.object({ run_id: caveRunId.optional(), request_id: requestId.optional(), detail: detailField }).strict(),
   }, safely(gameplayDefend));
 
   if (gameplayRetreat) server.registerTool('external_agent_retreat', {
     description: 'Take a bounded wall-safe step away from the nearest living monster. Bounded by stamina and cooldown.',
-    inputSchema: z.object({ run_id: caveRunId.optional(), request_id: requestId.optional() }).strict(),
+    inputSchema: z.object({ run_id: caveRunId.optional(), request_id: requestId.optional(), detail: detailField }).strict(),
   }, safely(gameplayRetreat));
 
   if (gameplayAdvanceCave) server.registerTool('external_agent_advance_cave', {
     description: 'Descend to the next cave floor when the current floor is cleared and you are near the descent.',
-    inputSchema: z.object({ run_id: caveRunId.optional(), request_id: requestId.optional() }).strict(),
+    inputSchema: z.object({ run_id: caveRunId.optional(), request_id: requestId.optional(), detail: detailField }).strict(),
   }, safely(gameplayAdvanceCave));
 
   if (gameplayCollectLoot) server.registerTool('external_agent_collect_loot', {
     description: 'Open a nearby cave chest (or the named chest_id) to collect its cave-only weapon. A chest opens once and ownership is retained.',
-    inputSchema: z.object({ run_id: caveRunId.optional(), chest_id: z.string().regex(/^[a-z0-9-]{1,48}$/).optional(), request_id: requestId.optional() }).strict(),
+    inputSchema: z.object({ run_id: caveRunId.optional(), chest_id: z.string().regex(/^[a-z0-9-]{1,48}$/).optional(), request_id: requestId.optional(), detail: detailField }).strict(),
   }, safely(gameplayCollectLoot));
 
   if (gameplayUsePotion) server.registerTool('external_agent_use_potion', {
     description: 'Use one owned health potion inside the cave. Consumables are validated and settled once per request_id.',
-    inputSchema: z.object({ run_id: caveRunId.optional(), request_id: requestId }).strict(),
+    inputSchema: z.object({ run_id: caveRunId.optional(), request_id: requestId, detail: detailField }).strict(),
   }, safely(gameplayUsePotion));
 
   if (gameplayObjectives) server.registerTool('external_agent_inspect_objectives', {
