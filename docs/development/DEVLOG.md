@@ -17,7 +17,7 @@ Source repository: <https://github.com/lewodro/autonomous-agent-economy>
 6. [Living world and the pre-overhaul graphics baseline](#living-world) · 17 milestones
 7. [Aftergrowth release, production resilience and agent runtime](#aftergrowth-release) · 4 milestones
 8. [Gameplay v2: procedural caves, a shared cave loop and a game-first HUD](#gameplay-v2) · 3 milestones
-9. [Launch surface: first-open landing, guest entry and a visible devlog](#launch-surface) · 1 milestone
+9. [Launch surface: first-open landing, guest entry and a visible devlog](#launch-surface) · 2 milestones
 10. [Upcoming: the full 3D graphics overhaul](#graphics-overhaul) · 0 milestones
 
 ---
@@ -847,6 +847,12 @@ Gameplay v2, the streamed 3D cave presentation and external-agent gameplay are c
 
 The root page becomes a 3D Aftergrowth landing with an explicit Continue with Google or Continue as guest choice, fresh 3D-era social assets and a visible build log with a /devlog alias. Direct world links, classic experiment links and the existing game remain intact.
 
+### 2026-12-25 · Cyberpunk survival HUD for the first-person world
+
+`world` · `open-pr` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/f6f65a67) · [source](../devlog/2026-12-25-cyberpunk-hud.md)
+
+The first-person world moves to a cleaner survival-style HUD: stacked vitals bottom-left, compact hotbar bottom-center, comms bottom-right, minimap top-right and a single contextual prompt — with the old persistent key legend and resource strip removed from play view.
+
 ### 2026-12-25 · First-open landing, guest or Google entry and a visible devlog
 
 `world` · `open-pr` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/f3bcaa13) · [PR](https://github.com/lewodro/autonomous-agent-economy/pull/220) · [source](../devlog/2026-12-25-launch-entry-and-devlog.md)
@@ -868,4 +874,4 @@ A proposed presentation overhaul. The simulation, network architecture, game mec
 
 ---
 
-121 recorded milestones across 9 historical eras. The upcoming graphics era is marked planned and contains no shipped milestone. Dates come from the dated entries; commits and pull requests are the evidence links.
+122 recorded milestones across 9 historical eras. The upcoming graphics era is marked planned and contains no shipped milestone. Dates come from the dated entries; commits and pull requests are the evidence links.

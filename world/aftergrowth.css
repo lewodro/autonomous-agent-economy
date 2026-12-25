@@ -237,3 +237,149 @@ body.first-person{
 .first-person .world-menu__panel .menu-note{margin:4px 11px 6px;font:10px/1.5 Plex,monospace;color:#cdc4a5;letter-spacing:.03em;text-transform:none;text-align:left}
 
 .first-person.in-cave .world-bar{display:none}
+
+/* ---------------------------------------------------------------------------
+ * HUD v3 — Cyberpunk / survival. Scoped to the first-person world so the
+ * classic overhead accessibility layout and its smoke checks stay intact.
+ * Uses a cool cyan/magenta glass palette and strips the old persistent key
+ * legend and resource strip from the play view. Domain ids stay unchanged.
+ * ------------------------------------------------------------------------- */
+body.first-person{
+  --hud-cyan:#6ff4ff;--hud-cyan-soft:#bdf7ff;--hud-magenta:#ff4fd8;--hud-amber:#ffc857;
+  --hud-bg:rgba(5,11,19,.82);--hud-bg-solid:rgba(8,17,27,.97);--hud-line:rgba(111,244,255,.28);
+  --hud-line-soft:rgba(111,244,255,.13);--hud-ink:#eafcff;--hud-muted:#8fb4c2;
+}
+.first-person .world-viewport:after{
+  background:
+    radial-gradient(ellipse at center,transparent 52%,rgba(1,6,12,.54) 100%),
+    linear-gradient(180deg,rgba(1,6,12,.36),transparent 18%,transparent 76%,rgba(1,6,12,.56));
+}
+.first-person .field-keys{display:none!important}
+.first-person #item-hud-resources{display:none!important}
+
+/* Compass, crosshair and location readout */
+.first-person .compass-strip{top:14px;width:min(360px,42vw)}
+.first-person #dial{filter:hue-rotate(145deg) saturate(.8) brightness(1.22);opacity:.88}
+.first-person #bearing{background:linear-gradient(90deg,transparent,rgba(5,11,19,.84) 16%,rgba(5,11,19,.84) 84%,transparent);color:var(--hud-ink);letter-spacing:.2em;font-size:10px;text-shadow:none}
+.first-person #district{left:18px;top:14px;display:flex;align-items:center;gap:8px;font:600 11px Plex,monospace;letter-spacing:.2em;color:var(--hud-ink);text-transform:uppercase;text-shadow:0 1px 4px #000}
+.first-person #district:before{content:'';display:inline-block;width:6px;height:6px;margin:0;transform:none;border-radius:50%;background:var(--hud-cyan);box-shadow:0 0 10px var(--hud-cyan)}
+.first-person #sight{width:3px;height:3px;background:#e8fdff;box-shadow:0 0 6px var(--hud-cyan),0 0 14px rgba(111,244,255,.55)}
+.first-person .has-action #sight{outline:1px solid rgba(111,244,255,.9);outline-offset:5px;border-radius:50%}
+
+/* Top-right character / menu controls */
+.first-person .world-header{top:16px;right:18px}
+.first-person .world-header :is(button,summary){background:var(--hud-bg);border:1px solid var(--hud-line);border-radius:5px;color:var(--hud-ink);padding:9px 12px;min-height:34px;font:10px Plex,monospace;letter-spacing:.14em;clip-path:none;box-shadow:0 4px 18px rgba(0,0,0,.28);backdrop-filter:blur(10px)}
+.first-person .world-header :is(button,summary):hover{background:var(--hud-cyan);color:#031017;border-color:var(--hud-cyan)}
+.first-person .world-menu summary{background:linear-gradient(135deg,rgba(111,244,255,.96),rgba(111,244,255,.72));color:#03131a;border:0}
+.first-person .world-menu__panel{background:linear-gradient(180deg,var(--hud-bg-solid),rgba(5,11,19,.98));border:1px solid var(--hud-line);border-top:2px solid var(--hud-cyan);border-radius:7px;box-shadow:0 20px 64px rgba(0,0,0,.66),0 0 34px rgba(38,215,242,.08);color:var(--hud-ink);font:12px/1.5 Plex,monospace}
+.first-person .world-menu__panel:before{content:'NET // DIRECTORY';color:var(--hud-cyan);font:600 12px Plex,monospace;letter-spacing:.22em}
+.first-person .world-menu__panel :is(button,a){border-top:1px solid var(--hud-line-soft);color:#d7edf5;font:11px Plex,monospace;letter-spacing:.07em;padding:9px 10px;border-radius:3px}
+.first-person .world-menu__panel :is(button,a):hover{background:rgba(111,244,255,.14);color:#fff}
+.first-person .world-menu__panel section>span{color:#5bd8ea}
+.first-person .world-menu__panel .menu-quality a{border:1px solid var(--hud-line-soft);color:#c9e7f0}
+.first-person .world-menu__panel section[data-menu-group="system"]{border-top-color:var(--hud-line-soft);opacity:.92}
+.first-person .world-menu__panel .menu-note{color:var(--hud-muted)}
+.first-person .world-footer,.first-person dialog{background:linear-gradient(180deg,var(--hud-bg-solid),rgba(5,11,19,.98));border:1px solid var(--hud-line);border-top:2px solid var(--hud-cyan);border-radius:7px;color:var(--hud-ink);font:14px/1.5 Plex,monospace;box-shadow:0 20px 64px rgba(0,0,0,.66)}
+.first-person dialog h2{color:var(--hud-cyan);font:26px Anton,Impact,sans-serif}
+.first-person dialog :is(.primary,.dialog-heading button),.first-person .world-footer summary{background:var(--hud-cyan);color:#031017;border:0}
+
+/* Top-left account rail */
+.first-person .world-hud{top:42px;left:18px;width:212px;gap:4px}
+.first-person .world-hud__top{background:var(--hud-bg);border:1px solid var(--hud-line);border-left:2px solid var(--hud-cyan);border-radius:3px;padding:4px 8px;color:var(--hud-ink);font:9px/1.5 Plex,monospace;letter-spacing:.09em;backdrop-filter:blur(8px)}
+.first-person .world-hud__top button{background:rgba(111,244,255,.12);color:var(--hud-cyan-soft);font:8px Plex,monospace;padding:2px 5px;border-radius:2px}
+.first-person .world-hud__meters{background:none;border:0;gap:4px}
+.first-person .world-hud .hud-meter{background:var(--hud-bg);border:1px solid var(--hud-line-soft);border-radius:3px;padding:3px 6px;color:var(--hud-cyan-soft);font:9px/1.4 Plex,monospace;backdrop-filter:blur(8px)}
+.first-person .world-hud .hud-meter.xp{flex:1 0 58px}
+.first-person .world-hud .hud-meter.xp i{background:rgba(111,244,255,.14);border-radius:2px}
+.first-person .world-hud .hud-meter.xp i b{background:linear-gradient(90deg,#2dd4eb,#8b7bff);border-radius:2px}
+
+/* Bottom-left vitals — stacked survival bars */
+.first-person .vital-hud{top:auto;left:18px;bottom:18px;width:232px;display:grid;gap:6px;padding:11px 13px;background:linear-gradient(135deg,rgba(5,11,19,.88),rgba(8,18,29,.72));border:1px solid var(--hud-line);border-left:2px solid var(--hud-cyan);border-radius:5px;box-shadow:0 8px 28px rgba(0,0,0,.32);backdrop-filter:blur(9px);pointer-events:none}
+.first-person .vital-hud .vital{display:grid;grid-template-columns:30px 1fr 58px;gap:8px;align-items:center;background:none;padding:0;border:0}
+.first-person .vital-hud .vital>span{font:9px/1 Plex,monospace;letter-spacing:.14em;color:var(--hud-muted)}
+.first-person .vital-hud .vital__bar{height:6px;background:rgba(111,244,255,.1);border:0;border-radius:3px;overflow:hidden;box-shadow:inset 0 0 0 1px rgba(111,244,255,.08)}
+.first-person .vital-hud .vital__bar i{border-radius:2px;transition:width .18s linear}
+.first-person .vital--hp .vital__bar i{background:linear-gradient(90deg,#ff3d81,#ff8b5c);box-shadow:0 0 8px rgba(255,61,129,.45)}
+.first-person .vital--stamina .vital__bar i{background:linear-gradient(90deg,#27d7ee,#6d8bff);box-shadow:0 0 8px rgba(39,215,238,.4)}
+.first-person .vital-hud .vital b{font:9px Plex,monospace;color:var(--hud-ink);min-width:52px;text-align:right}
+
+/* Minimap — top-right glass card below the menu */
+.first-person .world-minimap{left:auto;right:18px;top:62px;bottom:auto;width:184px;padding:7px;background:linear-gradient(160deg,rgba(5,11,19,.88),rgba(7,17,28,.72));border:1px solid var(--hud-line);border-radius:5px;clip-path:none;color:var(--hud-ink);font:9px/1.45 Plex,monospace;box-shadow:0 8px 28px rgba(0,0,0,.32);backdrop-filter:blur(9px)}
+.first-person .world-minimap.is-collapsed{left:auto;right:18px;width:76px;min-width:68px}
+.first-person .world-minimap__head button,.first-person .world-minimap button{color:var(--hud-cyan-soft);font:8px Plex,monospace;letter-spacing:.08em}
+.first-person .world-minimap__map{border:1px solid rgba(111,244,255,.18);border-radius:3px}
+.first-person .world-minimap__foot{color:var(--hud-cyan-soft);font:8px Plex,monospace}
+.first-person #minimap-journal,.first-person #map-range{color:var(--hud-cyan-soft)}
+
+/* Comms — compact bottom-right cluster */
+.first-person .world-chat{left:auto!important;right:18px!important;top:auto!important;bottom:18px!important;width:auto;color:var(--hud-ink);font-family:Plex,monospace;z-index:14}
+.first-person .world-chat[data-open=true]{width:min(320px,calc(100vw - 36px))}
+.first-person .world-chat__bar{padding:6px 10px;min-height:32px;gap:7px;background:var(--hud-bg);border:1px solid var(--hud-line);border-radius:4px;color:var(--hud-cyan-soft);font:9px Plex,monospace;letter-spacing:.1em;clip-path:none;box-shadow:0 6px 20px rgba(0,0,0,.28);backdrop-filter:blur(8px)}
+.first-person .world-chat__bar::before{content:'COMMS';color:var(--hud-cyan);font-size:8px;letter-spacing:.18em}
+.first-person #chat-toggle{color:var(--hud-ink);font:9px Plex,monospace;padding:0;background:none;border:0}
+.first-person #chat-online{color:var(--hud-muted);background:none;border:0;padding:0;font:8px Plex,monospace;letter-spacing:.06em}
+.first-person .world-chat__stream{color:#4be3a1;font-size:8px}
+.first-person .world-chat__panel{margin:0 0 8px;padding:10px;background:linear-gradient(180deg,var(--hud-bg-solid),rgba(5,11,19,.98));border:1px solid var(--hud-line);border-top:2px solid var(--hud-cyan);border-radius:6px;box-shadow:0 18px 52px rgba(0,0,0,.6);color:var(--hud-ink);font:12px/1.5 Plex,monospace}
+.first-person .world-chat__tabs button{border:1px solid var(--hud-line-soft);background:rgba(111,244,255,.05);color:#9fcbd7;font:8px Plex,monospace}
+.first-person .world-chat__tabs button[aria-selected=true]{border-color:var(--hud-cyan);background:rgba(111,244,255,.16);color:#fff}
+.first-person .world-chat__log{background:rgba(2,7,12,.7);border:1px solid var(--hud-line-soft)}
+.first-person .world-chat__line--npc{border-left-color:var(--hud-cyan);background:rgba(111,244,255,.06)}
+.first-person .world-chat__author{color:var(--hud-cyan)}
+.first-person .world-chat__form input{background:rgba(2,7,12,.7);border:1px solid var(--hud-line-soft);color:var(--hud-ink)}
+.first-person .world-chat__form button{background:var(--hud-cyan);color:#031017;border:0}
+
+/* Hotbar — compact bottom-center belt */
+.first-person .item-hud{left:50%;right:auto;bottom:18px;transform:translateX(-50%);display:grid;gap:6px;justify-items:center;z-index:12}
+.first-person .hotbar{gap:8px;padding:0}
+.first-person .hotbar__slot{width:52px;height:52px;padding:3px;background:linear-gradient(160deg,rgba(7,16,27,.88),rgba(4,10,18,.8));border:1px solid rgba(111,244,255,.2);border-radius:5px;clip-path:none;box-shadow:0 5px 18px rgba(0,0,0,.3);transition:border-color .16s ease,box-shadow .16s ease,transform .16s ease}
+.first-person .hotbar__slot:hover{border-color:rgba(111,244,255,.65);transform:translateY(-1px)}
+.first-person .hotbar__slot.is-selected{border-color:var(--hud-cyan);background:linear-gradient(160deg,rgba(111,244,255,.18),rgba(5,13,22,.92));box-shadow:0 0 0 1px rgba(111,244,255,.3),0 0 18px rgba(39,215,238,.25),inset 0 0 18px rgba(111,244,255,.08)}
+.first-person .hotbar__slot.is-selected:after{left:8px;right:8px;bottom:-7px;height:2px;background:var(--hud-cyan);box-shadow:0 0 8px var(--hud-cyan)}
+.first-person .hotbar__slot.is-consumable{border-style:dashed}
+.first-person .item-slot__key{top:4px;left:6px;color:#7fdfee;font:8px Plex,monospace;opacity:.9}
+.first-person .item-slot__qty{right:6px;bottom:3px;color:#fff;font:9px Plex,monospace}
+.first-person .hotbar-picker{left:50%;right:auto;bottom:84px;transform:translateX(-50%);background:linear-gradient(180deg,var(--hud-bg-solid),rgba(5,11,19,.98));border:1px solid var(--hud-line);border-top:2px solid var(--hud-cyan);border-radius:6px;color:var(--hud-ink);clip-path:none;box-shadow:0 16px 44px rgba(0,0,0,.55)}
+.first-person .hotbar-picker p{color:var(--hud-cyan);font:9px Plex,monospace;letter-spacing:.1em}
+.first-person .hotbar-picker__pick,.first-person .hotbar-picker__action{background:rgba(111,244,255,.06);border-color:var(--hud-line-soft);color:var(--hud-ink)}
+.first-person #item-tooltip{background:rgba(5,11,19,.96);border:1px solid var(--hud-line);color:var(--hud-ink);clip-path:none;border-radius:4px}
+
+/* Contextual prompt — only visible when there is something to use */
+.first-person .world-hint{left:50%;right:auto;bottom:92px;transform:translateX(-50%);max-width:min(560px,calc(100% - 560px));padding:7px 16px;background:rgba(5,11,19,.84);border:1px solid var(--hud-line);border-bottom:2px solid var(--hud-cyan);border-radius:4px;color:var(--hud-ink);font:11px/1.4 Plex,monospace;letter-spacing:.09em;text-shadow:none;clip-path:none;backdrop-filter:blur(8px);box-shadow:0 4px 20px rgba(0,0,0,.35);white-space:normal}
+.first-person .world-hint:not([hidden]):before{content:'▸ ';color:var(--hud-cyan)}
+.first-person .world-bar{bottom:58px;right:20px;z-index:7;display:block;margin:0;padding:0;background:none;border:0}
+.first-person #connection{font:8px Plex,monospace!important;letter-spacing:.16em;color:#7fbfc9;text-shadow:0 1px 2px #000}
+
+/* Cave strip in the same material */
+.first-person .cave-hud{top:62px;right:18px;width:202px;padding:9px;background:linear-gradient(160deg,rgba(5,11,19,.92),rgba(7,17,28,.78));border:1px solid var(--hud-line);border-top:2px solid var(--hud-cyan);border-radius:5px;clip-path:none;color:var(--hud-ink);font:9px/1.45 Plex,monospace;box-shadow:0 8px 28px rgba(0,0,0,.32);backdrop-filter:blur(9px)}
+.first-person .cave-hud__head strong{font-weight:500;color:#fff}
+.first-person #cave-map{border:1px solid rgba(111,244,255,.18);border-radius:3px}
+.first-person #cave-exit-hint{color:var(--hud-cyan-soft)}
+.first-person #cave-potion-btn,.first-person #cave-defend-btn{background:rgba(111,244,255,.14);border:1px solid var(--hud-line);color:var(--hud-ink);border-radius:3px;font:9px Plex,monospace;letter-spacing:.08em}
+.first-person #cave-potion-btn:not(:disabled):hover,.first-person #cave-defend-btn:hover{background:var(--hud-cyan);color:#031017}
+.first-person.in-cave .vital-hud{top:auto;left:18px;bottom:18px;width:232px}
+.first-person.in-cave .world-bar{display:none!important}
+
+/* Compact mobile layout */
+@media(max-width:800px),(pointer:coarse){
+  .first-person .world-header{top:10px;right:10px}
+  .first-person .world-header :is(button,summary){padding:9px;font-size:10px}
+  .first-person .world-hud{top:10px;left:10px;width:154px}
+  .first-person .world-hud__top{font-size:8px;padding:3px 6px}
+  .first-person .world-hud .hud-meter{font-size:8px;padding:2px 5px}
+  .first-person .vital-hud{top:92px;left:10px;bottom:auto;width:158px;padding:6px 8px;gap:3px}
+  .first-person .vital-hud .vital{grid-template-columns:24px 1fr 46px;gap:5px}
+  .first-person .vital-hud .vital b{font-size:8px;min-width:42px}
+  .first-person .world-minimap{left:10px;right:auto;top:164px;bottom:auto;width:156px}
+  .first-person .world-minimap.is-collapsed{left:10px;right:auto;top:164px;width:68px}
+  .first-person .world-chat{left:auto!important;right:10px!important;top:136px!important;bottom:auto!important}
+  .first-person .world-chat[data-open=true]{width:calc(100vw - 20px);max-width:calc(100vw - 20px)}
+  .first-person .world-chat[data-open=false]{min-width:0}
+  .first-person .item-hud{left:auto;right:10px;top:auto;bottom:98px;transform:none}
+  .first-person .hotbar__slot{width:40px;height:40px}
+  .first-person .hotbar-picker{left:auto;right:10px;bottom:148px;transform:none}
+  .first-person .world-hint{left:50%;right:auto;bottom:166px;transform:translateX(-50%);max-width:calc(100% - 28px);font-size:10px;padding:6px 12px;min-height:0}
+  .first-person .cave-hud{top:52px;right:10px;width:158px;padding:6px}
+  .first-person.in-cave .vital-hud{top:98px;left:10px;bottom:auto;width:154px}
+  .first-person #district{display:none}
+  .first-person .compass-strip{top:70px}
+}
