@@ -78,6 +78,20 @@ if(returningFromVenue&&savedReturn&&savedReturnMatches){
 }
 // Both views use the same simulation, identity and venue returns.
 const url=new URL(location.href);
+// Landing-page choice: guests and signed-in visitors skip the blocking 2D
+// character dialog and enter the shared world directly. Direct /world links
+// keep the existing in-game intro and account-linking controls.
+let landingEntry:string|null=null,hadLandingEntry=false;
+try{
+  const requestedEntry=url.searchParams.get('enter');
+  const storedEntry=localStorage.getItem('lastseat-entry-v1');
+  hadLandingEntry=storedEntry==='guest'||storedEntry==='account';
+  landingEntry=requestedEntry==='guest'||requestedEntry==='account'?requestedEntry:(hadLandingEntry?storedEntry:null);
+  if(landingEntry){
+    sessionStorage.setItem('agent-world-entered','1');
+    if(requestedEntry==='guest'||requestedEntry==='account'){localStorage.setItem('lastseat-entry-v1',requestedEntry);url.searchParams.delete('enter');history.replaceState(history.state,'',url);}
+  }
+}catch{landingEntry=null;}
 const localCity=['127.0.0.1','localhost','[::1]'].includes(url.hostname);
 const restartCafe=localCity&&url.searchParams.get('spawn')==='cafe';
 const viewParam=restartCafe?'city':url.searchParams.get('view');
@@ -104,7 +118,8 @@ if(preferredWorldView({requested:viewParam,stored:storedView,strictWebgl:strictC
   try{
     $('city-boot').hidden=false;
     const {CityView,CAFE}=await import('./aftergrowth/index.js');
-    const fresh=restartCafe||!returningFromVenue&&navigation?.type!=='reload'&&!['/world','/labs/world'].includes(referrerPath);
+    const fromLanding=Boolean(landingEntry)&&['/','/home','/landing'].includes(referrerPath);
+    const fresh=restartCafe||!returningFromVenue&&navigation?.type!=='reload'&&!['/world','/labs/world'].includes(referrerPath)&&!(fromLanding&&hadLandingEntry);
     city=new CityView(canvas,fresh,restartCafe&&url.searchParams.get('wait')==='1');
     if(fresh){settings.position={...CAFE};initialFacing='up';saveSettings(settings,city.safe);}
     if(restartCafe){
@@ -131,6 +146,7 @@ const player:WorldActor={id:'visitor',type:'human',name:'You',position:settings.
 const renderer=city??new CanvasWorldRenderer(canvas),keyboard=new KeyboardInput(canvas,{holdDelayMs:QUICK_CHAT_HOLD_MS,onHold:openQuickChat,onHoldEnd:closeQuickChatFromHold}),touch=new TouchJoystickInput($('joystick'),$('joystick-knob'),$<HTMLButtonElement>('interact'));
 const minimap=new WorldMinimap($<HTMLCanvasElement>('minimap-canvas'),$<HTMLButtonElement>('minimap-toggle'),$('minimap-body'),$('minimap-region'),$<HTMLButtonElement>('minimap-journal'));
 if(!city&&location.pathname!=='/labs/world'){
+  try{sessionStorage.setItem('world-view','map');}catch{}
   const back=document.createElement('a');
   back.href='/world?view=city';back.textContent='First person (3D)';
   document.querySelector('.world-header nav')?.prepend(back);
@@ -3457,7 +3473,7 @@ void setupCharacterCreator();canvas.focus();
 // way to change appearance later.
 let skipIntroOnce=false;
 try{skipIntroOnce=sessionStorage.getItem('agent-world-skip-intro')==='1';sessionStorage.removeItem('agent-world-skip-intro');}catch{}
-const afterEntry=()=>{if(!city&&!skipIntroOnce)openIntro();};
+const afterEntry=()=>{if(!city&&!skipIntroOnce&&!landingEntry)openIntro();};
 void (((window as Window & {entryGate?:Promise<unknown>}).entryGate)??Promise.resolve()).then(afterEntry,afterEntry);
 const joined=startPresence();lastPlayTick=Date.now();lastActiveReportAt=Date.now();
 // The presence join owns the anonymous visitor cookie. Wait for it before

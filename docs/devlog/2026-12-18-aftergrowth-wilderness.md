@@ -3,6 +3,8 @@ date: 2026-12-18
 title: Explorable woodland groves behind the old gateways
 summary: The Forest Clearing, Whispering Grove and Lantern Grove gateways now open onto three handcrafted Mediterranean woodland interiors with winding trails, secrets, ruins and instanced olive and cypress growth.
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/8b361b0
+category: world
+status: merged
 ---
 ## Why
 The Aftergrowth city was detailed, but the outer forest and grove gateways were still doorways into nothing. Three of those entrances now lead into real places to explore, with their own story, paths and hidden quiet signs.

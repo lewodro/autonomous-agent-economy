@@ -3,6 +3,8 @@ date: 2026-12-21
 title: A 3D underground over the authoritative cave
 summary: The cave page now renders its shared layout as streamed 3D rock, torchlight and creatures while the original canvas stays as the fallback and the server keeps every rule.
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/fa15a72
+category: world
+status: open-pr
 ---
 ## Why
 The cave was a complete top-down canvas game with authoritative movement, monsters, chests and descent, but it read as a flat diagram of a dungeon rather than a place. This adds a three-dimensional presentation layer without moving a single rule out of `CaveService`.

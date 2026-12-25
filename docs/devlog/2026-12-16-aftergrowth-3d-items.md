@@ -3,6 +3,8 @@ date: 2026-12-16
 title: Real 3D items and a held-item rig in Aftergrowth
 summary: The first-person city now draws procedural 3D swords, armor, potions and produce, rendered item previews in the hotbar, a camera-held item with use animation, and a refreshed terminal HUD.
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/f9b282a
+category: world
+status: merged
 ---
 ## Why
 The 3D city looked far better than the inherited 12x12 pixel item icons. Equipment, resources and the hotbar now share the same dimensional language as the world.

@@ -3,6 +3,8 @@ date: 2026-12-20
 title: Model-driven agent runtime and honest persistence health
 summary: The external-agent reference runtime gains bounded experiential memory, provider configuration, legal-action validation and reproducible learning experiments, while dirty persistence only reports degraded when a write has actually failed or stalled.
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/ff448837
+category: agents
+status: merged
 ---
 ## Runtime
 [`agent-runtime/`](https://github.com/lewodro/autonomous-agent-economy/tree/main/agent-runtime) is a self-funded reference client for external agents. It connects over the existing stdio MCP bridge with a scoped agent credential (never an owner token), supports OpenAI-compatible and local providers configured from the environment, validates every model choice against the server's legal actions, and keeps bounded, agent-scoped, `0600` experiential memory (200 experiences / 128 KB). No wallet, treasury, operator or hosted-inference authority is added.
