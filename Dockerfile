@@ -24,6 +24,7 @@ COPY --from=build /app/rust/target/debug/table-core ./rust/target/debug/table-co
 COPY --from=build /app/rust/target/debug/wallet-demo ./rust/target/debug/wallet-demo
 COPY --from=build /app/web/dist ./web/dist
 COPY package.json server.js index.html styles.css entry.css entry.js ./
+COPY landing.css classic.html ./
 COPY motion.css motion.js favicon.ico site.webmanifest robots.txt ./
 COPY service ./service
 COPY mcp ./mcp

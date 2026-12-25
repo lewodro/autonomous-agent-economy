@@ -11,7 +11,7 @@
     "assets:world:check": "node scripts/validate-world-assets.js",
     "balance": "cargo run --manifest-path rust/Cargo.toml --bin balance-report --",
     "build": "cargo build --manifest-path rust/Cargo.toml --locked && npm run build:web && node scripts/build-devlog.js",
-    "build:web": "tsc -p web/tsconfig.json && esbuild web/dist/world/aftergrowth/index.js --allow-overwrite --bundle --format=esm --target=es2022 --external:./web/dist/world/map.js --external:./web/dist/world/scenery.js --external:./web/dist/world/duskfall.js --minify --outfile=web/dist/world/aftergrowth/index.js && esbuild web/dist/world/cave.js --bundle --format=esm --target=es2022 --minify --outfile=web/dist/world/cave-bundle.js",
+    "build:web": "tsc -p web/tsconfig.json && esbuild web/dist/world/aftergrowth/index.js --allow-overwrite --bundle --format=esm --target=es2022 --external:./web/dist/world/map.js --external:./web/dist/world/scenery.js --external:./web/dist/world/duskfall.js --minify --outfile=web/dist/world/aftergrowth/index.js && esbuild web/dist/world/cave.js --bundle --format=esm --target=es2022 --minify --outfile=web/dist/world/cave-bundle.js && esbuild web/dist/world/landing.js --bundle --format=esm --target=es2022 --minify --outfile=web/dist/world/landing-bundle.js",
     "capture:byoa": "node scripts/capture-byoa-demo.js",
     "check": "node scripts/check.js",
     "config:check": "cargo run --manifest-path rust/Cargo.toml --locked --bin config-check --",
@@ -74,7 +74,8 @@
     "verify": "node scripts/verify-audit.js",
     "verify:deployment": "node scripts/verify-deployment.js",
     "verify:production": "node scripts/verify-production.js",
-    "bench:postgres-memory": "node scripts/postgres-memory-bench.js"
+    "bench:postgres-memory": "node scripts/postgres-memory-bench.js",
+    "test:browser:landing": "node scripts/landing-browser-check.js"
   },
   "engines": {
     "node": ">=22"

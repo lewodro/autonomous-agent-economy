@@ -3,6 +3,8 @@ date: 2026-12-20
 title: The keepers' round through the woodland groves
 summary: Readable records, a connecting pilgrim road, positional woodland ambience, richer diary feedback and furnished camps turn the three groves into one explorable journey.
 commit: https://github.com/lewodro/autonomous-agent-economy/commit/7795d43
+category: world
+status: open-pr
 ---
 ## Why
 The three woodland interiors had places to stand and secrets to find, but little to read, hear or follow between them. This layer gives the groves one shared story, a physical road and a quieter, more inhabited atmosphere without adding assets, dependencies or economy changes.

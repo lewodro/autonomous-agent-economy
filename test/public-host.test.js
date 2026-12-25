@@ -77,23 +77,34 @@ test('private experiments survive restart and stay isolated while the world stay
     const bobSeat = await request(running.base, '/api/world/table/join', { mode: 'human' });
     assert.equal(aliceSeat.body.yourSeat, 'human-x'); assert.equal(bobSeat.body.yourSeat, 'human-o');
     assert.equal((await request(running.base, '/api/world/table/start', {}, aliceSeat.cookie)).body.status, 'playing');
-    for (const route of ['/', '/home', '/rps', '/post', '/post/', '/post/styles.css', '/entry.css', '/entry.js', '/motion.css', '/motion.js']) {
+    for (const route of ['/', '/home', '/landing', '/world', '/rps', '/post', '/post/', '/devlog', '/devlog/', '/post/styles.css', '/entry.css', '/entry.js', '/motion.css', '/motion.js']) {
       const page = await fetch(running.base + route, { headers: { Host: 'seat.example', Origin: 'https://seat.example' } });
       assert.equal(page.status, 200, `${route} is served in production`);
       const content = await page.text();
-      if (route === '/') {
-        assert.match(content, /id="character-dialog"/, 'the root route serves the world page');
-        assert.match(content, /Step into the live world/, 'the intro is part of every world load');
-        assert.match(content, /Continue with Google/, 'the intro offers a saved-instance Google sign-in');
-        assert.match(content, /id="entry-loader"[^>]*data-mode="transition"/, 'the world route shows the shared entry animation');
+      if (route === '/' || route === '/home' || route === '/landing') {
+        assert.match(content, /id="entry-loader"[^>]*data-mode="transition"/, 'the landing uses the shared entry animation');
+        assert.match(content, /id="enter-card"/, 'the landing offers the first-open entry card');
+        assert.match(content, /Continue as guest/, 'the landing offers guest play without sign-up');
+        assert.match(content, /Continue with Google/, 'the landing offers the saved-account Google option');
+        assert.match(content, /href="\/post\/">/, 'the landing links the devlog');
+        assert.match(content, /property="og:title" content="Last Seat · Aftergrowth"/, 'the landing has the 3D-era social card');
+        assert.doesNotMatch(content, /I made agents fight until they were out/, 'the old pixel arena copy is replaced');
+      }
+      if (route === '/world') {
+        assert.match(content, /THE PLAZA/, 'the world route serves the playable world page');
+        assert.match(content, /id="character-dialog"/, 'the world page keeps the in-game character/account dialog');
+        assert.match(content, /Step into the live world/, 'the in-game intro stays available for direct links');
+        assert.match(content, /Continue with Google/, 'the in-game intro offers a saved-instance Google sign-in');
         assert.doesNotMatch(content, /href="\/compound"/, 'Compound is discovered in the world, not through a global header button');
         assert.match(content, /COMPOUND ↙/, 'the world directions point to the Compound');
       }
-      if (route === '/home' || route === '/rps') assert.match(content, /id="entry-loader"[^>]*data-mode="transition"/);
-      if (route === '/post' || route === '/post/') {
+      if (route === '/rps') assert.match(content, /id="entry-loader"[^>]*data-mode="transition"/);
+      if (route === '/post' || route === '/post/' || route === '/devlog' || route === '/devlog/') {
         assert.match(content, /BUILT IN PUBLIC/);
         assert.match(content, /id="devlog"/);
         assert.doesNotMatch(content, /THREE DAYS/);
+        assert.doesNotMatch(content, /No 3D renderer is in the repository yet/, 'the devlog reflects the shipped 3D world');
+        assert.match(content, /AFTERGROWTH/, 'the devlog hero shows the current world');
       }
       if (route === '/entry.js') assert.match(content, /window\.entryGate/);
     }

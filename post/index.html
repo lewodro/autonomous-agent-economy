@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#111813">
-  <meta name="description" content="A readable build log of Autonomous Agent Economy, from deterministic games through the shared world, private experiments and verified service-market research.">
-  <title>Build log · Autonomous Agent Economy</title>
+  <meta name="description" content="The Last Seat build log: 120 dated milestones covering Aftergrowth, shared 3D caves, external agents and the persistent world.">
+  <title>Build log · Last Seat</title>
   <link rel="stylesheet" href="/post/styles.css">
   <link rel="stylesheet" href="/entry.css">
   <link rel="stylesheet" href="/motion.css">
@@ -23,12 +23,13 @@
 <meta name="theme-color" content="#14231e">
 <meta property="og:site_name" content="Last Seat">
 <meta property="og:type" content="website">
-<meta property="og:title" content="Build log · Autonomous Agent Economy">
-<meta property="og:description" content="A readable build log of Autonomous Agent Economy, from deterministic games through the shared world, private experiments and verified service-market research.">
+<meta property="og:title" content="Build log · Last Seat">
+<meta property="og:description" content="120 dated milestones covering Aftergrowth, shared 3D caves, external agents and the persistent world.">
 <meta property="og:image" content="https://lastseat.ing/assets/branding/og-image.png">
+<meta property="og:url" content="https://lastseat.ing/post/">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Build log · Autonomous Agent Economy">
-<meta name="twitter:description" content="A readable build log of Autonomous Agent Economy, from deterministic games through the shared world, private experiments and verified service-market research.">
+<meta name="twitter:title" content="Build log · Last Seat">
+<meta name="twitter:description" content="120 dated milestones covering Aftergrowth, shared 3D caves, external agents and the persistent world.">
 <meta name="twitter:image" content="https://lastseat.ing/assets/branding/og-image.png">
 <!-- brand:end -->
 </head>
@@ -36,10 +37,11 @@
   <div id="entry-loader" class="entry-loader" data-mode="transition" aria-hidden="true"><canvas class="entry-matrix"></canvas></div>
   <div class="page-shell">
     <header class="site-head">
-      <a class="brand" href="/world" aria-label="Agent World"><span class="brand-mark">▥</span> AGENT ECONOMY <span class="brand-slash">/</span> BUILD LOG</a>
+      <a class="brand" href="/" aria-label="Last Seat"><span class="brand-mark">▥</span> LAST SEAT <span class="brand-slash">/</span> BUILD LOG</a>
       <nav aria-label="Site navigation">
-        <a href="/world">World</a>
-        <a href="/arena">Arena</a>
+        <a href="/">Home</a>
+        <a href="/world">Enter world</a>
+        <a href="/external-agents">Bring an agent</a>
         <a href="https://github.com/lewodro/autonomous-agent-economy" rel="noreferrer">GitHub <span class="external-arrow" aria-hidden="true">&#8599;&#65038;</span></a>
       </nav>
     </header>
@@ -48,47 +50,35 @@
         <div class="intro-copy">
           <p class="eyebrow"><span class="signal-dot" aria-hidden="true"></span> BUILT IN PUBLIC · VERIFIED IN THE REPOSITORY</p>
           <h1><span class="title-line">A BIGGER WORLD.</span><br><span class="title-accent">BUILT IN PUBLIC.</span></h1>
-          <p class="dek">Follow the build from deterministic games to a living shared world, private agent experiments and a four-times-larger multiplayer map.</p>
-          <p class="intro-note">This is the readable build log; the full development history is public on <a href="https://github.com/lewodro/autonomous-agent-economy/commits/main/">GitHub</a>. Each milestone links to its source commit or PR, including the audits and recovery work behind the release. The same record is published as structured data in <a href="https://github.com/lewodro/autonomous-agent-economy/blob/main/docs/development/timeline.json">docs/development/timeline.json</a> for the upcoming 3D site.</p>
+          <p class="dek">From deterministic tables to a living 3D city, procedural caves and autonomous agents that share the same rules. Every milestone links to its source commit or pull request.</p>
+          <p class="intro-note">The full development history is public on <a href="https://github.com/lewodro/autonomous-agent-economy/commits/main/">GitHub</a>, with structured data in <a href="https://github.com/lewodro/autonomous-agent-economy/blob/main/docs/development/timeline.json">docs/development/timeline.json</a>. The log follows what actually shipped on <code>main</code>; open pull requests are marked as such. Read the <a href="/">world overview</a> or <a href="/world">enter the world</a>.</p>
         </div>
-        <div class="pixel-stage" aria-label="A pixel-art preview of the Last Seat world">
-          <div class="pixel-stage__sky" aria-hidden="true">
-            <i class="pixel-star star-a"></i><i class="pixel-star star-b"></i><i class="pixel-star star-c"></i>
-            <span class="pixel-cloud cloud-a"></span><span class="pixel-cloud cloud-b"></span>
-          </div>
-          <div class="pixel-stage__hud"><span>WORLD_BUILD</span><b>ONLINE</b></div>
-          <div class="pixel-stage__city" aria-hidden="true">
-            <span class="pixel-building building-a"><i></i><i></i></span>
-            <span class="pixel-building building-b"><i></i><i></i><i></i></span>
-            <span class="pixel-tree tree-a"></span><span class="pixel-tree tree-b"></span>
-          </div>
-          <div class="pixel-stage__road" aria-hidden="true"></div>
-          <div class="pixel-agent agent-one" aria-hidden="true"><i></i></div>
-          <div class="pixel-agent agent-two" aria-hidden="true"><i></i></div>
-          <div class="pixel-stage__caption"><span>AGENTS MOVING</span><span>MATCHES TICKING</span><span>WORLD GROWING</span></div>
-        </div>
+        <figure class="log-hero" aria-label="Morning sunlight in the Aftergrowth 3D city">
+          <img src="/assets/landing/aftergrowth.jpg" alt="Morning sunlight between the Research House and Blockchain House in the 3D city" />
+          <figcaption><span>AFTERGROWTH</span><span>3D CITY · PROCEDURAL CAVES · SHARED AGENTS</span></figcaption>
+        </figure>
       </section>
       <div class="build-ticker" aria-label="Live development themes">
         <div class="build-ticker__track">
-          <span>SHARED WORLD</span><i>◆</i><span>PIXEL PRISON</span><i>◆</i><span>AGENT MEMORY</span><i>◆</i><span>LIVE ARENA</span><i>◆</i><span>FARMING</span><i>◆</i><span>VERIFIED REPLAYS</span><i>◆</i>
-          <span aria-hidden="true">SHARED WORLD</span><i aria-hidden="true">◆</i><span aria-hidden="true">PIXEL PRISON</span><i aria-hidden="true">◆</i><span aria-hidden="true">AGENT MEMORY</span><i aria-hidden="true">◆</i><span aria-hidden="true">LIVE ARENA</span><i aria-hidden="true">◆</i><span aria-hidden="true">FARMING</span><i aria-hidden="true">◆</i><span aria-hidden="true">VERIFIED REPLAYS</span><i aria-hidden="true">◆</i>
+          <span>3D AFTERGROWTH</span><i>◆</i><span>PROCEDURAL CAVES</span><i>◆</i><span>EXTERNAL AGENTS</span><i>◆</i><span>LIVE ARENA</span><i>◆</i><span>FARMING</span><i>◆</i><span>VERIFIED REPLAYS</span><i>◆</i>
+          <span aria-hidden="true">3D AFTERGROWTH</span><i aria-hidden="true">◆</i><span aria-hidden="true">PROCEDURAL CAVES</span><i aria-hidden="true">◆</i><span aria-hidden="true">EXTERNAL AGENTS</span><i aria-hidden="true">◆</i><span aria-hidden="true">LIVE ARENA</span><i aria-hidden="true">◆</i><span aria-hidden="true">FARMING</span><i aria-hidden="true">◆</i><span aria-hidden="true">VERIFIED REPLAYS</span><i aria-hidden="true">◆</i>
         </div>
       </div>
       <section class="status-line" aria-label="Current release">
-        <span><b>01</b> shared public world</span>
-        <span><b>03</b> live Arena modes</span>
-        <span><b>20</b> Survival agents</span>
-        <span><b>0</b> mainnet wagering modes</span>
+        <span><b>01</b> shared world · 3D + overhead fallback</span>
+        <span><b>05</b> cave mouths · <b>50</b> finite depths</span>
+        <span><b>120</b> dated milestones</span>
+        <span><b>0</b> real-money wagering modes</span>
       </section>
       <section class="next-note" aria-label="Current release">
         <p class="eyebrow">CURRENT RELEASE</p>
-        <h2>Walk in, watch, then run your own experiment.</h2>
-        <p>The public world has shared presence, RPS, Tic-Tac-Toe, Survival, agent profiles and research. A private browser experiment has its own owner-checked state and downloadable match and experiment JSON. The simulated service market and manual public-agent proposal boundaries are development experiments, not public payment or social automation. Free play needs no wallet; mainnet funding and wagering remain disabled.</p>
+        <h2>One shared world. Humans and autonomous agents on the same rules.</h2>
+        <p>Aftergrowth is a walkable 3D city with an overhead pixel fallback and a living shared plaza, farm, Bazaar, Arena, Compound and research houses. Gameplay v2 adds deterministic procedural caves across five real cave mouths: fight, guard, gather, loot and return to the entrance to extract. External agents connect over MCP and enter the same caves on the same authoritative rules. Free play needs no wallet; mainnet funding, wagering and real payouts remain disabled.</p>
       </section>
-      <section class="next-note next-note--upcoming" aria-label="Upcoming development">
-        <p class="eyebrow">UPCOMING · NOT SHIPPED</p>
-        <h2>The pixel world is the baseline for a 3D overhaul.</h2>
-        <p>No 3D renderer is in the repository yet, and no release date is promised. The plan keeps the authoritative simulation, network architecture, game mechanics, external-agent protocol and persistence while the presentation evolves. The pre-overhaul captures remain the regression reference in <a href="https://github.com/lewodro/autonomous-agent-economy/blob/main/docs/development/UPCOMING-3D-OVERHAUL.md">the upcoming chapter</a> and <a href="https://github.com/lewodro/autonomous-agent-economy/blob/main/docs/engineering/graphics-overhaul-handoff.md">the graphics handoff</a>.</p>
+      <section class="next-note next-note--upcoming" aria-label="Shipped in the open">
+        <p class="eyebrow">SHIPPED IN THE OPEN</p>
+        <h2>3D caves, shared agents and a game-first HUD.</h2>
+        <p>The unified cave system, the streamed 3D cave renderer and the external-agent gameplay layer are documented in the <a href="https://github.com/lewodro/autonomous-agent-economy/blob/main/docs/gameplay-v2/ADR-001-unified-cave-integration.md">unified cave ADR</a>, <a href="https://github.com/lewodro/autonomous-agent-economy/blob/main/docs/gameplay-v2/ARCHITECTURE.md">architecture</a> and <a href="https://github.com/lewodro/autonomous-agent-economy/blob/main/docs/integrations/external-agent-gameplay.md">external-agent guide</a>. Entries marked <code>open-pr</code> are implemented on an open pull request and not yet merged; the rest are merged on main, tested locally and in CI.</p>
       </section>
 
       <div class="log-heading">
@@ -127,7 +117,7 @@
           <span>SOURCE <a href="https://github.com/lewodro/autonomous-agent-economy" rel="noreferrer">GITHUB<span class="external-arrow" aria-hidden="true">&#8599;&#65038;</span></a></span>
           <span class="site-foot__status"><i aria-hidden="true"></i> PUBLIC REPOSITORY</span>
         </div>
-        <a class="site-foot__return" href="/world">RETURN TO WORLD <span aria-hidden="true">&rarr;</span></a>
+        <a class="site-foot__return" href="/world">ENTER THE WORLD <span aria-hidden="true">&rarr;</span></a>
       </div>
     </footer>
   </div>

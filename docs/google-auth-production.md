@@ -74,14 +74,15 @@ read. Keep it in Render only if a later webhook or Backend API integration requi
 
 ## 6. Test the complete Last Seat flow
 
-1. Open a private browser window at `https://lastseat.ing/world`.
-2. Enter as a guest and move once.
-3. Open **Character / Account → Sign in and link this account**.
-4. Continue with Google in Clerk.
-5. Confirm you return to the same world and the account shows signed in.
-6. Refresh and confirm the same display profile, inventory, farm state, credits and
+1. Open a private browser window at `https://lastseat.ing/`.
+2. Confirm the landing page offers **Continue with Google** and **Continue as guest**.
+3. Choose **Continue with Google**, finish sign-in in Clerk, and confirm you land in `/world` (first-person on a capable browser, overhead map fallback otherwise).
+4. Open **Character / Account** and confirm the account shows signed in.
+5. In another private window, choose **Continue as guest**, move once, then open **Character / Account → Sign in and link this account** and continue with Google; confirm the temporary guest progress is adopted.
+6. Confirm you return to the same world and the account shows signed in.
+7. Refresh and confirm the same display profile, inventory, farm state, credits and
    private experiments remain attached.
-7. Repeat with a second Google account and confirm the two accounts cannot see or
+8. Repeat with a second Google account and confirm the two accounts cannot see or
    mutate one another's private state.
 
 Discord, GitHub and Email can be enabled later in Clerk's SSO/authentication settings;
