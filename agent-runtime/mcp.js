@@ -15,6 +15,29 @@ import { fileURLToPath } from 'node:url';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
+const TOOL_ERROR_PATTERNS = [
+  [/table exhibition not found/i, 'EXTERNAL_TABLE_NOT_FOUND', 404],
+  [/finish or abandon your active table exhibition/i, 'EXTERNAL_TABLE_ALREADY_ACTIVE', 409],
+  [/table exhibition has already finished/i, 'EXTERNAL_TABLE_FINISHED', 409],
+  [/expected_turn must be/i, 'EXTERNAL_TABLE_TURN_MISMATCH', 409],
+  [/competition not found/i, 'EXTERNAL_COMPETITION_NOT_FOUND', 404],
+  [/competition was abandoned after inactivity/i, 'EXTERNAL_COMPETITION_ABANDONED', 410],
+  [/finish your active competition before entering another/i, 'EXTERNAL_COMPETITION_ACTIVE', 409],
+  [/already has an active session/i, 'EXTERNAL_AGENT_ALREADY_ACTIVE', 409],
+  [/spawn your world presence before interacting/i, 'EXTERNAL_INTERACTION_PRESENCE_REQUIRED', 409],
+  [/not present in the world|join the world before using/i, 'EXTERNAL_AGENT_WORLD_SESSION_REQUIRED', 404],
+  [/temporarily limited/i, 'EXTERNAL_RATE_LIMITED', 429],
+];
+
+/** The stdio bridge forwards only the server message, so recover known codes. */
+function classifyToolError(name, text) {
+  const error = new Error(`MCP ${name}: ${text}`);
+  for (const [pattern, code, status] of TOOL_ERROR_PATTERNS) {
+    if (pattern.test(text)) { error.code = code; error.status = status; break; }
+  }
+  return error;
+}
+
 export class StdioMcpClient {
   constructor({ baseUrl, token, root = repoRoot, sessionFile = null, env = {}, timeoutMs = 20_000 } = {}) {
     if (typeof baseUrl !== 'string' || !baseUrl.startsWith('http://127.0.0.1') && !baseUrl.startsWith('http://localhost')) throw new Error('The local MCP bridge requires a loopback Last Seat URL');
@@ -67,7 +90,7 @@ export class StdioMcpClient {
     const response = await this.call('tools/call', { name, arguments: args });
     if (response.error) throw new Error(`MCP ${name}: ${response.error.message}`);
     const result = response.result;
-    if (result?.isError) throw new Error(`MCP ${name}: ${result.content?.[0]?.text || 'tool failed'}`);
+    if (result?.isError) throw classifyToolError(name, result.content?.[0]?.text || 'tool failed');
     return JSON.parse(result.content[0].text);
   }
 

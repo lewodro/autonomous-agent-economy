@@ -52,7 +52,7 @@ export function providerSettings(env = process.env, overrides = {}) {
     baseUrl,
     local,
     model: overrides.model || env.AGENT_MODEL || (kind === 'mock' ? 'mock-deterministic' : 'gpt-4o-mini'),
-    apiKeyEnv: overrides.apiKeyEnv || env.AGENT_MODEL_API_KEY_ENV || 'OPENAI_API_KEY',
+    apiKeyEnv: overrides.apiKeyEnv === null ? null : (overrides.apiKeyEnv || env.AGENT_MODEL_API_KEY_ENV || 'OPENAI_API_KEY'),
     temperature: Number.isFinite(overrides.temperature) ? overrides.temperature : Number(env.AGENT_MODEL_TEMPERATURE ?? 0),
     maxTokens: Number.isSafeInteger(overrides.maxTokens) ? overrides.maxTokens : Number(env.AGENT_MODEL_MAX_TOKENS ?? 420),
     timeoutMs: Number.isSafeInteger(overrides.timeoutMs) ? overrides.timeoutMs : Number(env.AGENT_MODEL_TIMEOUT_MS ?? 30_000),
@@ -88,8 +88,8 @@ export class OpenAICompatibleProvider {
   get descriptor() { return { kind: 'openai-compatible', model: this.settings.model, endpoint_host: new URL(this.settings.baseUrl).host, local: this.settings.local }; }
   async complete({ system, user, maxTokens, temperature } = {}) {
     const s = this.settings;
-    const apiKey = this.env[s.apiKeyEnv] || '';
-    if (!s.local && !apiKey) throw failure('PROVIDER_CREDENTIAL_MISSING', `Provider credential is not set in ${s.apiKeyEnv}`);
+    const apiKey = s.apiKeyEnv ? (this.env[s.apiKeyEnv] || '') : '';
+    if (!s.local && !apiKey) throw failure('PROVIDER_CREDENTIAL_MISSING', `Provider credential is not set in ${s.apiKeyEnv || 'MODEL_API_KEY'}`);
     const payload = {
       model: s.model,
       messages: [{ role: 'system', content: String(system || '') }, { role: 'user', content: String(user || '') }],

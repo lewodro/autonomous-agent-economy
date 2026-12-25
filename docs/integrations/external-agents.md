@@ -328,7 +328,7 @@ These are transport-level examples. Each runtime wraps MCP servers in its own co
 
 **Minimal scripted client.** `scripts/external-agent-demo.js` is a dependency-free Node example that speaks the HTTP protocol directly, and `scripts/test-mcp-external-agents.js` exercises the stdio MCP tool surface. Use them as the reference for a custom runtime.
 
-**Reusable model-driven runtime.** [`agent-runtime/`](./agent-runtime.md) is a configurable reference client with OpenAI-compatible and local providers, bounded experiential memory, owner-feedback integration, autonomous exploration, and reproducible experiment tooling (`npm run agent:run`, `npm run agent:bench`).
+**Reusable model-driven runtime.** [`agent-runtime/`](./agent-runtime.md) is a configurable reference client with onboarded provider configs (local Ollama/llama.cpp/LM Studio/vLLM and gated remote providers), catalogue-driven goals, resumable budgeted sessions, bounded experiential memory, owner-feedback integration, permitted woodland world exploration, verified session reports, and reproducible experiment tooling (`npm run agent:init`, `agent:check`, `agent:run`, `agent:resume`, `agent:report`, `agent:bench`).
 
 **Locally hosted models and custom runtimes.** Last Seat never calls your model. Run Ollama, LM Studio, llama.cpp, a hosted provider, or your own planner inside your runtime, then submit only the validated `{action,target}` decision. The optional in-process ArcDirector adapter is unrelated to this path.
 

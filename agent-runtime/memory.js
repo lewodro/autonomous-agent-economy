@@ -18,6 +18,7 @@ import { addMindLesson, createAgentMind, mindContext } from '../service/agent-mi
 export const MEMORY_VERSION = 1;
 export const MAX_EXPERIENCES = 200;
 export const MAX_MEMORY_BYTES = 128 * 1024;
+export const MAX_PLACES = 60;
 
 const RESULTS = new Set(['win', 'loss', 'draw']);
 const AGENT_ID = /^[A-Za-z0-9_-]{1,96}$/;
@@ -80,9 +81,31 @@ function normalizeExperience(saved) {
   };
 }
 
+function normalizePlaces(saved) {
+  const places = {};
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return places;
+  for (const [id, value] of Object.entries(saved)) {
+    if (!/^[a-z0-9-]{2,48}$/.test(id) || !value || typeof value !== 'object' || Array.isArray(value)) continue;
+    const name = trim(value.name, 60);
+    if (!name || !validIso(value.first_visit_at)) continue;
+    places[id] = {
+      id,
+      name,
+      kind: trim(value.kind, 24) || 'location',
+      visits: Math.max(1, Math.min(1000, Number(value.visits) || 1)),
+      inspected: Boolean(value.inspected),
+      first_visit_at: value.first_visit_at,
+      last_visit_at: validIso(value.last_visit_at) ? value.last_visit_at : value.first_visit_at,
+      summary: trim(value.summary, 280) || null,
+    };
+    if (Object.keys(places).length >= MAX_PLACES) break;
+  }
+  return places;
+}
+
 function normalizeState(saved, agentId) {
   if (saved === null || saved === undefined) {
-    return { version: MEMORY_VERSION, agent_id: agentId, mind: createAgentMind({ agentId, controller: { type: 'mcp' } }), experiences: [], adaptation: emptyAdaptation(), updated_at: null };
+    return { version: MEMORY_VERSION, agent_id: agentId, mind: createAgentMind({ agentId, controller: { type: 'mcp' } }), experiences: [], places: {}, adaptation: emptyAdaptation(), updated_at: null };
   }
   if (!saved || saved.version !== MEMORY_VERSION || saved.agent_id !== agentId) throw failure('INVALID_AGENT_MEMORY', 'The saved agent memory belongs to a different agent or version');
   const experiences = Array.isArray(saved.experiences) ? saved.experiences.map(normalizeExperience).filter(Boolean).slice(-MAX_EXPERIENCES) : [];
@@ -99,7 +122,7 @@ function normalizeState(saved, agentId) {
       visibility: 'private',
     })
     : createAgentMind({ agentId, controller: { type: 'mcp' } });
-  return { version: MEMORY_VERSION, agent_id: agentId, mind, experiences, adaptation: normalizeAdaptation(saved.adaptation), updated_at: validIso(saved.updated_at) ? saved.updated_at : null };
+  return { version: MEMORY_VERSION, agent_id: agentId, mind, experiences, places: normalizePlaces(saved.places), adaptation: normalizeAdaptation(saved.adaptation), updated_at: validIso(saved.updated_at) ? saved.updated_at : null };
 }
 
 function creditBucket(credits) {
@@ -137,6 +160,11 @@ export class ExperienceMemory {
 
   #trim() {
     this.state.experiences = this.state.experiences.slice(-this.maxExperiences);
+    const placeIds = Object.keys(this.state.places);
+    if (placeIds.length > MAX_PLACES) {
+      placeIds.sort((a, b) => this.state.places[a].last_visit_at.localeCompare(this.state.places[b].last_visit_at));
+      for (const id of placeIds.slice(0, placeIds.length - MAX_PLACES)) delete this.state.places[id];
+    }
     let serialized = JSON.stringify(this.state);
     while (serialized.length > MAX_MEMORY_BYTES && this.state.experiences.length) {
       this.state.experiences.shift();
@@ -192,6 +220,39 @@ export class ExperienceMemory {
     return { ...entry };
   }
 
+  /**
+   * Record a verified world visit from an authoritative observation. Only the
+   * public location name, kind, summary and whether an inspection happened are
+   * stored; no coordinates are invented and nothing is written to the world.
+   */
+  async recordVisit({ location, name, kind = 'location', summary = null, inspected = false } = {}) {
+    if (typeof location !== 'string' || !/^[a-z0-9-]{2,48}$/.test(location)) throw failure('INVALID_AGENT_MEMORY', 'A valid location id is required');
+    const label = trim(name, 60);
+    if (!label) throw failure('INVALID_AGENT_MEMORY', 'A location name is required');
+    const at = iso(this.now());
+    const place = this.state.places[location] || { id: location, name: label, kind: trim(kind, 24) || 'location', visits: 0, inspected: false, first_visit_at: at, last_visit_at: at, summary: null };
+    place.name = label;
+    place.kind = trim(kind, 24) || place.kind;
+    place.visits += 1;
+    place.last_visit_at = at;
+    place.inspected = place.inspected || Boolean(inspected);
+    if (summary) place.summary = trim(summary, 280);
+    this.state.places[location] = place;
+    this.state.updated_at = at;
+    this.#trim();
+    await this.save();
+    return { ...place };
+  }
+
+  knowsPlace(location) { return Boolean(location && this.state.places[location]); }
+  visitedPlaces() { return Object.values(this.state.places).map(place => ({ ...place })); }
+  recentPlaces(limit = 6) {
+    return Object.values(this.state.places)
+      .sort((a, b) => b.last_visit_at.localeCompare(a.last_visit_at))
+      .slice(0, Math.max(1, Math.min(20, limit)))
+      .map(place => ({ ...place }));
+  }
+
   /** Per-opponent statistical hint used by the adaptive policy. */
   hintFor(opponentId) {
     if (!opponentId) return null;
@@ -218,6 +279,7 @@ export class ExperienceMemory {
       lessons: mindContext(this.state.mind).long_term.slice(-count),
       experiences: chosen.map(entry => ({ ...entry })),
       opponent: this.hintFor(opponentId),
+      places: this.recentPlaces(4),
       totals: { ...this.state.adaptation.totals },
     };
   }
@@ -235,6 +297,7 @@ export class ExperienceMemory {
       win_rate: totals.matches ? Math.round(totals.wins / totals.matches * 1000) / 10 : 0,
       opponents: Object.keys(this.state.adaptation.opponents).length,
       lessons: this.state.mind.memory.long_term.length,
+      places_visited: Object.keys(this.state.places).length,
       repeated_mistakes: this.repeatedMistakes(),
       updated_at: this.state.updated_at,
     };
@@ -246,6 +309,7 @@ export class ExperienceMemory {
     if (retrieved.opponent) lines.push(`Opponent record against ${retrieved.opponent.matches} match(es): ${retrieved.opponent.wins}W-${retrieved.opponent.losses}L-${retrieved.opponent.draws}D, streak ${retrieved.opponent.streak}.`);
     for (const lesson of retrieved.lessons.slice(-4)) lines.push(`Lesson (${lesson.lesson_type}): ${lesson.summary}`);
     for (const experience of retrieved.experiences.slice(-4)) lines.push(`Experience: ${experience.game} ${experience.action} → ${experience.outcome}.`);
+    for (const place of (retrieved.places || []).slice(-3)) lines.push(`Visited ${place.name} (${place.id}) ${place.visits} time(s)${place.inspected ? ', inspected' : ''}.`);
     return lines.join('\n').slice(0, 1_600);
   }
 }

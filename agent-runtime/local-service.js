@@ -15,13 +15,14 @@ import { fileURLToPath } from 'node:url';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-export async function startLocalService({ root = repoRoot, env = {}, timeoutMs = 20_000 } = {}) {
+export async function startLocalService({ root = repoRoot, env = {}, world = false, messaging = false, dataDir = null, timeoutMs = 20_000 } = {}) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'last-seat-runtime-service-'));
   const child = spawn(process.execPath, ['server.js'], {
     cwd: root,
     env: {
-      ...process.env, PORT: '0', MATCHES_DIR: directory,
-      EXTERNAL_AGENTS_WORLD_ENABLED: 'false', EXTERNAL_AGENTS_MESSAGING_ENABLED: 'false',
+      ...process.env, PORT: '0', MATCHES_DIR: dataDir || directory,
+      EXTERNAL_AGENTS_WORLD_ENABLED: world ? 'true' : 'false',
+      EXTERNAL_AGENTS_MESSAGING_ENABLED: messaging ? 'true' : 'false',
       ...env,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -70,16 +71,18 @@ export async function bootstrapAgent(call, {
   runtime = 'opencode',
   model = 'local-model',
   description = 'A reference external agent runtime',
-  scopes = ['competition:read', 'competition:play', 'feedback:read'],
+  scopes = null,
   appearance = undefined,
+  world = false,
 } = {}) {
+  const credentialScopes = scopes || ['competition:read', 'competition:play', 'feedback:read', ...(world ? ['world:read', 'world:presence'] : [])];
   const owner = await call('POST', '/api/external-agents/owners');
   const created = await call('POST', '/api/external-agents', {
     token: owner.owner_token,
     body: { display_name: displayName, personality, objectives, runtime: { runtime, model }, description, ...(appearance ? { appearance } : {}) },
   });
   const credential = await call('POST', `/api/external-agents/${created.agent.id}/credentials`, {
-    token: owner.owner_token, body: { scopes },
+    token: owner.owner_token, body: { scopes: credentialScopes },
   });
   return {
     ownerToken: owner.owner_token,
