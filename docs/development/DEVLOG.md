@@ -17,7 +17,8 @@ Source repository: <https://github.com/lewodro/autonomous-agent-economy>
 6. [Living world and the pre-overhaul graphics baseline](#living-world) · 17 milestones
 7. [Aftergrowth release, production resilience and agent runtime](#aftergrowth-release) · 4 milestones
 8. [Gameplay v2: procedural caves, a shared cave loop and a game-first HUD](#gameplay-v2) · 3 milestones
-9. [Upcoming: the full 3D graphics overhaul](#graphics-overhaul) · 0 milestones
+9. [Launch surface: first-open landing, guest entry and a visible devlog](#launch-surface) · 1 milestone
+10. [Upcoming: the full 3D graphics overhaul](#graphics-overhaul) · 0 milestones
 
 ---
 
@@ -788,25 +789,25 @@ The 3D Aftergrowth experience becomes the primary world, then gains rendered 3D 
 
 ### 2026-12-16 · Real 3D items and a held-item rig in Aftergrowth
 
-`uncategorized` · `uncategorized` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/f9b282a) · [source](../devlog/2026-12-16-aftergrowth-3d-items.md)
+`world` · `merged` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/f9b282a) · [source](../devlog/2026-12-16-aftergrowth-3d-items.md)
 
 The first-person city now draws procedural 3D swords, armor, potions and produce, rendered item previews in the hotbar, a camera-held item with use animation, and a refreshed terminal HUD.
 
 ### 2026-12-18 · Explorable woodland groves behind the old gateways
 
-`uncategorized` · `uncategorized` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/8b361b0) · [source](../devlog/2026-12-18-aftergrowth-wilderness.md)
+`world` · `merged` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/8b361b0) · [source](../devlog/2026-12-18-aftergrowth-wilderness.md)
 
 The Forest Clearing, Whispering Grove and Lantern Grove gateways now open onto three handcrafted Mediterranean woodland interiors with winding trails, secrets, ruins and instanced olive and cypress growth.
 
 ### 2026-12-20 · The keepers' round through the woodland groves
 
-`uncategorized` · `uncategorized` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/7795d43) · [source](../devlog/2026-12-20-aftergrowth-pilgrimage.md)
+`world` · `open-pr` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/7795d43) · [source](../devlog/2026-12-20-aftergrowth-pilgrimage.md)
 
 Readable records, a connecting pilgrim road, positional woodland ambience, richer diary feedback and furnished camps turn the three groves into one explorable journey.
 
 ### 2026-12-20 · Model-driven agent runtime and honest persistence health
 
-`uncategorized` · `uncategorized` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/ff448837) · [source](../devlog/2026-12-20-agent-runtime-persistence-health.md)
+`agents` · `merged` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/ff448837) · [source](../devlog/2026-12-20-agent-runtime-persistence-health.md)
 
 The external-agent reference runtime gains bounded experiential memory, provider configuration, legal-action validation and reproducible learning experiments, while dirty persistence only reports degraded when a write has actually failed or stalled.
 
@@ -821,7 +822,7 @@ Shared gameplay contracts and deterministic procedural caves replace the authore
 
 ### 2026-12-21 · A 3D underground over the authoritative cave
 
-`uncategorized` · `uncategorized` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/fa15a72) · [source](../devlog/2026-12-21-cave-3d-presentation.md)
+`world` · `open-pr` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/fa15a72) · [source](../devlog/2026-12-21-cave-3d-presentation.md)
 
 The cave page now renders its shared layout as streamed 3D rock, torchlight and creatures while the original canvas stays as the fallback and the server keeps every rule.
 
@@ -839,8 +840,23 @@ Gameplay v2, the streamed 3D cave presentation and external-agent gameplay are c
 
 ---
 
+<a id="launch-surface"></a>
+## 9. Launch surface: first-open landing, guest entry and a visible devlog
+
+**2026-12-25**
+
+The root page becomes a 3D Aftergrowth landing with an explicit Continue with Google or Continue as guest choice, fresh 3D-era social assets and a visible build log with a /devlog alias. Direct world links, classic experiment links and the existing game remain intact.
+
+### 2026-12-25 · First-open landing, guest or Google entry and a visible devlog
+
+`world` · `open-pr` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/8fafac3d) · [PR](https://github.com/lewodro/autonomous-agent-economy/pull/220) · [source](../devlog/2026-12-25-launch-entry-and-devlog.md)
+
+The root page becomes a 3D-era landing with an explicit Continue with Google or Continue as guest choice, the old pixel arena moves to the classic compatibility route, and the build log gets a current hero, /devlog alias and cleaned-up statuses.
+
+---
+
 <a id="graphics-overhaul"></a>
-## 9. Upcoming: the full 3D graphics overhaul
+## 10. Upcoming: the full 3D graphics overhaul
 
 **2026-12-14 · proposed, not scheduled** · **PLANNED, NOT SHIPPED**
 
@@ -852,4 +868,4 @@ A proposed presentation overhaul. The simulation, network architecture, game mec
 
 ---
 
-120 recorded milestones across 8 historical eras. The upcoming graphics era is marked planned and contains no shipped milestone. Dates come from the dated entries; commits and pull requests are the evidence links.
+121 recorded milestones across 9 historical eras. The upcoming graphics era is marked planned and contains no shipped milestone. Dates come from the dated entries; commits and pull requests are the evidence links.
