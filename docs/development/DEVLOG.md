@@ -849,7 +849,7 @@ The root page becomes a 3D Aftergrowth landing with an explicit Continue with Go
 
 ### 2026-12-25 · First-open landing, guest or Google entry and a visible devlog
 
-`world` · `open-pr` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/8fafac3d) · [PR](https://github.com/lewodro/autonomous-agent-economy/pull/220) · [source](../devlog/2026-12-25-launch-entry-and-devlog.md)
+`world` · `open-pr` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/f3bcaa13) · [PR](https://github.com/lewodro/autonomous-agent-economy/pull/220) · [source](../devlog/2026-12-25-launch-entry-and-devlog.md)
 
 The root page becomes a 3D-era landing with an explicit Continue with Google or Continue as guest choice, the old pixel arena moves to the classic compatibility route, and the build log gets a current hero, /devlog alias and cleaned-up statuses.
 
