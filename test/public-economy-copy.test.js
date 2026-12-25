@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 
 const publicGameFiles = [
   'index.html',
+  'classic.html',
   'legacy/index.html',
   'legacy/script.js',
   'labs/economy.html',
@@ -43,11 +44,14 @@ test('public game surfaces never denominate simulated agent value as SOL', async
 test('public copy separates internal credits from feature-gated test payments', async () => {
   const arena = await readFile(new URL('../legacy/index.html', import.meta.url), 'utf8');
   const lastSeat = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  const classic = await readFile(new URL('../classic.html', import.meta.url), 'utf8');
   const world = await readFile(new URL('../web/src/world/app.ts', import.meta.url), 'utf8');
   assert.match(arena, /Local adaptive agents · internal credits/);
   assert.match(arena, /Risk per agent · credits/);
-  assert.match(lastSeat, /Internal-credit test/);
-  assert.match(lastSeat, /Local validator · test SOL/);
+  assert.match(classic, /Internal-credit test/);
+  assert.match(classic, /Local validator · test SOL/);
+  assert.match(lastSeat, /Internal credits are simulated and never real money or SOL/);
+  assert.match(lastSeat, /Real payouts and mainnet wagering are off/);
   assert.match(world, /Credits are not SOL or wallet funds/);
   assert.match(world, /Real payouts are disabled/);
   const fundedLab = await readFile(new URL('../web/src/funded-lab.ts', import.meta.url), 'utf8');
