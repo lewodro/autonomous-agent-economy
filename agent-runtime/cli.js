@@ -20,6 +20,8 @@ import { AgentRuntime, RUNTIME_MODES } from './loop.js';
 import { createProvider, providerSettings, publicProviderDescriptor, validateProviderUrl } from './provider.js';
 import { bootstrapAgent, httpClient, startLocalService } from './local-service.js';
 import { BENCH_MODES, OPPONENT_SEQUENCE, formatMarkdown, runMode } from './bench.js';
+import { ExpeditionRuntime, EXPEDITION_ROLES, EXPEDITION_ROLE_IDS, InferenceConcurrencyGate, inferenceBudgetFromEnv } from './expedition.js';
+import { formatFleetReport, runFleet } from './fleet.js';
 
 function parseArgs(argv) {
   const [command = 'help', ...rest] = argv;
@@ -55,6 +57,17 @@ function providerFromOptions(options) {
   return createProvider(settings);
 }
 
+function inferenceBudgetFromOptions(options) {
+  const overrides = {};
+  if (options['max-inference-calls'] !== undefined) overrides.maxCallsPerSession = number(options['max-inference-calls'], 4, 0, 100);
+  if (options['inference-cooldown-ms'] !== undefined) overrides.cooldownMs = number(options['inference-cooldown-ms'], 20_000, 0, 3_600_000);
+  if (options['inference-concurrency'] !== undefined) overrides.globalConcurrency = number(options['inference-concurrency'], 2, 1, 128);
+  if (options['inference-timeout-ms'] !== undefined) overrides.timeoutMs = number(options['inference-timeout-ms'], 15_000, 20, 120_000);
+  if (options['circuit-threshold'] !== undefined) overrides.circuitFailureThreshold = number(options['circuit-threshold'], 2, 1, 20);
+  if (options['circuit-cooldown-ms'] !== undefined) overrides.circuitCooldownMs = number(options['circuit-cooldown-ms'], 60_000, 20, 3_600_000);
+  return inferenceBudgetFromEnv(process.env, overrides);
+}
+
 async function connect(options) {
   let service = null;
   let baseUrl = options['base-url'];
@@ -62,7 +75,7 @@ async function connect(options) {
   let ownerToken = options['owner-token'];
   let agentId = options['agent-id'];
   if (!baseUrl) {
-    service = await startLocalService();
+    service = await startLocalService({ env: options.serviceEnv || {} });
     baseUrl = service.baseUrl;
   }
   const call = httpClient(baseUrl);
@@ -71,6 +84,7 @@ async function connect(options) {
       displayName: options.name || 'Runtime Scout',
       personality: options.personality,
       objectives: options.objectives,
+      scopes: options.scopes || undefined,
     });
     token = boot.credentialToken; ownerToken = boot.ownerToken; agentId = boot.agentId;
   }
@@ -143,23 +157,143 @@ async function benchCommand(options) {
   return results;
 }
 
+async function expeditionCommand(options) {
+  const role = options.role || 'explorer';
+  if (!EXPEDITION_ROLE_IDS.includes(role)) throw new Error(`--role must be one of ${EXPEDITION_ROLE_IDS.join(', ')}`);
+  const mode = options.mode || 'memory';
+  const useModel = mode.startsWith('model') || options['use-model'] === true;
+  const provider = useModel ? providerFromOptions(options) : null;
+  const session = await connect({
+    ...options,
+    serviceEnv: {
+      EXTERNAL_AGENTS_WORLD_ENABLED: 'true',
+      EXTERNAL_AGENTS_MESSAGING_ENABLED: 'true',
+      EXTERNAL_AGENTS_GAMEPLAY_ENABLED: 'true',
+      EXTERNAL_AGENTS_WORLD_SPEED: String(number(options['world-speed'], 2000, 10, 2000)),
+    },
+    scopes: ['world:read', 'world:presence', 'world:say', 'feedback:read'],
+  });
+  const memoryDir = await mkdtemp(path.join(os.tmpdir(), 'agent-runtime-memory-'));
+  const memoryFile = options.memory || path.join(memoryDir, `${session.agentId}.json`);
+  const memory = new ExperienceMemory({ agentId: session.agentId, file: memoryFile });
+  await memory.load();
+  const budget = inferenceBudgetFromOptions(options);
+  const gate = new InferenceConcurrencyGate({ maxConcurrent: budget.globalConcurrency, maxQueue: budget.maxQueue, queueTimeoutMs: budget.queueTimeoutMs });
+  const batch = options.batch !== 'false' && options.batch !== false;
+  const runtime = new ExpeditionRuntime({
+    mcp: session.mcp, provider, memory, mode, inferenceBudget: budget, concurrencyGate: gate, batch,
+    logger: message => console.log(`  · ${message}`),
+  });
+  let reconnectMcp = null;
+  try {
+    console.log(`Last Seat · expedition runtime · ${session.baseUrl}`);
+    console.log(`agent ${session.agentId} · role ${role} · mode ${mode} · planning ${useModel ? `model/${provider.descriptor.provider || provider.descriptor.kind}` : 'deterministic'} · batch ${batch}`);
+    console.log(`role behaviour: ${EXPEDITION_ROLES[role].activity}`);
+    const first = await runtime.run({ role, useModel, preferredNode: options.node || null });
+    console.log(`session 1: actions ${first.actions} · objective source ${first.plan_source} · cave cleared ${first.cave?.cleared_floors?.join(',') || 'none'} · loot ${first.cave?.loot?.join(',') || 'none'} · credits ${first.wallet?.credits ?? 0} · inference calls ${first.inference.provider_calls}`);
+    let second = null;
+    if (options.reconnect !== 'false' && options.reconnect !== false) {
+      // A brand-new MCP process with the same credential proves that retained
+      // server memory and objectives, not the socket, carry the session.
+      await session.mcp.close();
+      reconnectMcp = await connectMcp({ baseUrl: session.baseUrl, token: session.token });
+      const resumedMemory = new ExperienceMemory({ agentId: session.agentId, file: memoryFile });
+      await resumedMemory.load();
+      const resumed = new ExpeditionRuntime({
+        mcp: reconnectMcp, provider, memory: resumedMemory, mode, inferenceBudget: budget, concurrencyGate: gate, batch,
+        logger: message => console.log(`  · resumed: ${message}`),
+      });
+      second = await resumed.run({ role, resume: true, useModel: false, preferredNode: options.node || null });
+      console.log(`session 2 (reconnect): resumed ${second.resumed} · actions ${second.actions} · completed ${second.actions_executed.map(action => `${action.kind}:${action.completed_action}`).join(', ') || 'none'} · credits ${second.wallet?.credits ?? 0} · inference calls ${second.inference.provider_calls}`);
+    }
+    console.log(JSON.stringify({
+      ok: true, role, mode, agent_id: session.agentId,
+      provider: useModel ? publicProviderDescriptor(provider) : { kind: 'none', model: 'deterministic' },
+      first, reconnect: second, memory_file: memoryFile,
+    }, null, 2));
+    return { first, second };
+  } finally {
+    await session.mcp.close().catch(() => {});
+    if (reconnectMcp) await reconnectMcp.close().catch(() => {});
+    await session.service?.stop();
+  }
+}
+
+async function fleetCommand(options) {
+  const agents = number(options.agents, 4, 2, 12);
+  const roles = options.roles ? String(options.roles).split(',').map(value => value.trim()).filter(Boolean) : null;
+  if (roles) for (const role of roles) if (!EXPEDITION_ROLE_IDS.includes(role)) throw new Error(`Unknown --roles entry ${role}`);
+  const mode = options.mode || 'memory';
+  const useModel = mode.startsWith('model') || options['use-model'] === true;
+  const providerFactory = useModel ? () => providerFromOptions(options) : () => null;
+  const worldSpeed = number(options['world-speed'], 2_000, 10, 2_000);
+  const service = await startLocalService({
+    env: {
+      EXTERNAL_AGENTS_WORLD_ENABLED: 'true',
+      EXTERNAL_AGENTS_MESSAGING_ENABLED: 'true',
+      EXTERNAL_AGENTS_GAMEPLAY_ENABLED: 'true',
+      EXTERNAL_AGENTS_WORLD_SPEED: String(worldSpeed),
+      EXTERNAL_AGENTS_WORLD_MAX_AGENTS: String(Math.max(12, agents + 2)),
+    },
+  });
+  try {
+    const budget = inferenceBudgetFromOptions(options);
+    const report = await runFleet({
+      baseUrl: service.baseUrl, dataDirectory: service.directory, agents, roles, mode,
+      reconnect: options.reconnect !== 'false' && options.reconnect !== false,
+      batch: options.batch !== 'false' && options.batch !== false,
+      providerFactory, inferenceBudget: budget, worldSpeed,
+      recoveryProbe: options.recovery === true || options.recovery === 'true',
+      logger: message => console.log(`  · ${message}`),
+    });
+    const output = options.out || path.join(await mkdtemp(path.join(os.tmpdir(), 'last-seat-fleet-')), 'fleet-report.json');
+    await writeFile(output, `${JSON.stringify(report, null, 2)}\n`, { mode: 0o600 });
+    console.log(formatFleetReport(report));
+    console.log(`\nJSON report: ${output}`);
+    return report;
+  } finally {
+    await service.stop();
+  }
+}
+
 async function main() {
   const { command, options } = parseArgs(process.argv.slice(2));
   if (command === 'run') return runCommand(options);
   if (command === 'bench') return benchCommand(options);
+  if (command === 'expedition') return expeditionCommand(options);
+  if (command === 'fleet') return fleetCommand(options);
   console.log(`Last Seat external-agent reference runtime
 
-  run    play matches with --mode ${RUNTIME_MODES.join('|')} [--matches N]
-  bench  compare ${BENCH_MODES.join(', ')} [--matches N] [--provider mock|openai-compatible]
+  run         play matches with --mode ${RUNTIME_MODES.join('|')} [--matches N]
+  bench       compare ${BENCH_MODES.join(', ')} [--matches N] [--provider mock|openai-compatible]
+  expedition  perceive, plan objectives, gather, explore the cave, remember and reconnect
+              --role ${EXPEDITION_ROLE_IDS.join('|')}
+              --mode memory|model-feedback [--provider mock|openai-compatible|deepseek] [--reconnect false]
+  fleet       run multiple independently owned agents concurrently offline and measure
+              --agents N --roles explorer,hunter,miner,guide --mode memory|model-feedback
+              [--provider mock|openai-compatible|deepseek] [--batch true|false] [--reconnect true|false]
 
-Provider options (run/bench):
-  --provider mock|openai-compatible   default mock for bench, or when --base-url is set
+Provider options (run/bench/expedition):
+  --provider mock|openai-compatible|deepseek   default mock for bench, or when --base-url is set
   --base-url URL                      OpenAI-compatible endpoint (http is loopback-only)
-  --model NAME --api-key-env NAME
+  --model NAME --api-key-env NAME     DeepSeek defaults: deepseek-chat / DEEPSEEK_API_KEY
   --allow-paid-inference              required for a non-loopback provider
 
-Memory and identity are owner-configured on the server; the runtime reuses them.
-No wallet, treasury or operator capability is created.`);
+Expedition efficiency options:
+  --batch true|false                  batch safe guard+retreat via one request (default true)
+  --node NODE_ID                      override preferred resource node for this run
+  --max-inference-calls N --inference-cooldown-ms MS --inference-concurrency N
+  --inference-timeout-ms MS --circuit-threshold N --circuit-cooldown-ms MS
+
+Provider calls are optional and event-driven: only bounded strategic events
+(objective completion, repeated failure, important discovery, major environment
+change, strategic trade opportunity, significant risk change) can trigger a
+compact planning call. Budgets, cooldowns, global concurrency, timeouts and a
+circuit breaker always fall back to deterministic behavior; movement, combat,
+retreat, loot and gathering never require inference. DeepSeek is supported
+through the existing OpenAI-compatible provider with credentials read only
+from the environment. Memory and identity are owner-configured on the server;
+the runtime reuses them. No wallet, treasury or operator capability is created.`);
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

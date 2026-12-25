@@ -34,11 +34,11 @@ export class CaveService {
     if (typeof visitorId !== 'string' || !REAL_ID.test(visitorId)) throw fail('INVALID_VISITOR', 'Invalid cave visitor', 400);
   }
 
-  require(visitorId, runId) {
+  require(visitorId, runId, { allowDead = false } = {}) {
     this.checkVisitor(visitorId);
     const run = this.runs.get(visitorId);
     if (!run || run.id !== runId) throw fail('CAVE_RUN_NOT_FOUND', 'That cave run is no longer available', 404);
-    if (run.status !== 'playing') throw fail('CAVE_RUN_ENDED', 'The cave run has ended', 409);
+    if (run.status !== 'playing' && !(allowDead && run.status === 'dead')) throw fail('CAVE_RUN_ENDED', 'The cave run has ended', 409);
     return run;
   }
 
@@ -117,7 +117,10 @@ export class CaveService {
       if (distance <= monster.range) {
         if (now - monster.lastAttack >= monster.cooldownMs) {
           monster.lastAttack = now;
-          const mitigation = Math.min(0.6, Math.max(0, run.loadout?.armor?.mitigation || 0));
+          const armorMitigation = Math.max(0, run.loadout?.armor?.mitigation || 0);
+          // Defending adds a temporary bounded guard window on top of armor.
+          const guarding = run.guardUntil && now < run.guardUntil;
+          const mitigation = Math.min(guarding ? 0.8 : 0.6, armorMitigation + (guarding ? 0.5 : 0));
           const damage = Math.max(1, Math.round(monster.damage * (1 - mitigation)));
           run.player.hp = Math.max(0, run.player.hp - damage);
           run.lastHitAt = now;
@@ -167,7 +170,7 @@ export class CaveService {
     const bonusHp = Math.round(loadout?.armor?.bonus_hp || 0);
     const maxHp = CAVE_MAX_HP + bonusHp;
     const existing = this.runs.get(visitorId);
-    if (existing && existing.status === 'exited' && this.now() - existing.lastActiveAt <= this.resetMs) {
+    if (!input.fresh && existing && existing.status === 'exited' && this.now() - existing.lastActiveAt <= this.resetMs) {
       existing.status = 'playing'; existing.exterior = { x: input.exterior.x, y: input.exterior.y };
       existing.lastActiveAt = existing.lastTick = this.now();
       if (loadout) {
@@ -192,7 +195,7 @@ export class CaveService {
       loadout, equippedWeapon: loadout?.weapon ? { ...loadout.weapon } : null,
       kills: 0, killed: new Set(),
       startedAt: now, lastActiveAt: now, lastTick: now, lastHitAt: 0, lastHitBy: null,
-      defeatSettled: false, rewarded: new Set(), attacks: new Map(), potions: new Map(),
+      guardUntil: 0, defeatSettled: false, rewarded: new Set(), attacks: new Map(), potions: new Map(), retreats: new Map(),
     };
     this.runs.set(visitorId, run);
     return { run: this.view(run), resumed: false };
@@ -252,6 +255,82 @@ export class CaveService {
     run.attacks.set(input.request_id, result);
     if (run.attacks.size > 64) run.attacks.delete(run.attacks.keys().next().value);
     return result;
+  }
+
+  /** Enter a defensive guard window: the next monster blows are mitigated. */
+  async defend(visitorId, input = {}) {
+    this.prune();
+    const run = this.require(visitorId, input.run_id);
+    await this.advance(run);
+    if (run.status !== 'playing') return { ...this.view(run), guarding: false, player_defeated: true };
+    const now = this.now();
+    run.guardUntil = now + 1_400;
+    return { ...this.view(run), guarding: true, guard_until: new Date(run.guardUntil).toISOString(), guard_ms: 1_400 };
+  }
+
+  /** Bounded step away from the nearest living hostile, checked against cave walls. */
+  async retreat(visitorId, input = {}) {
+    this.prune();
+    const run = this.require(visitorId, input.run_id);
+    if (input.request_id !== undefined && (typeof input.request_id !== 'string' || !REQUEST_ID.test(input.request_id))) {
+      throw fail('INVALID_REQUEST_ID', 'Retreat request ID must be 8-96 safe characters', 400);
+    }
+    const cacheKey = input.request_id || null;
+    if (cacheKey && run.retreats.has(cacheKey)) return { ...run.retreats.get(cacheKey), duplicate: true };
+    const elapsed = Math.max(0, this.now() - run.lastTick) / 1000;
+    await this.advance(run);
+    if (run.status !== 'playing') return { ...this.view(run), retreated: false, player_defeated: true };
+    const allowances = Math.min(160, CAVE_PLAYER_SPEED * elapsed + 28);
+    const living = run.monsters.filter(monster => monster.alive);
+    if (!living.length) throw fail('CAVE_NO_THREAT', 'No living monster to retreat from', 409);
+    const nearest = living.reduce((best, monster) => {
+      const distance = Math.hypot(monster.x - run.player.x, monster.y - run.player.y);
+      return !best || distance < best.distance ? { monster, distance } : best;
+    }, null);
+    const awayX = nearest.distance > 0.001 ? (run.player.x - nearest.monster.x) / nearest.distance : 0;
+    const awayY = nearest.distance > 0.001 ? (run.player.y - nearest.monster.y) / nearest.distance : 1;
+    const angles = [0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2, 1.6, -1.6, 2.0, -2.0, Math.PI];
+    let best = null;
+    for (const angle of angles) {
+      const cos = Math.cos(angle), sin = Math.sin(angle);
+      const dx = awayX * cos - awayY * sin, dy = awayX * sin + awayY * cos;
+      for (let step = allowances; step >= 8; step -= 8) {
+        const target = { x: run.player.x + dx * step, y: run.player.y + dy * step };
+        if (!isCaveWalkable(run.level, target, CAVE_PLAYER_RADIUS)) continue;
+        const midpoint = { x: run.player.x + dx * step / 2, y: run.player.y + dy * step / 2 };
+        if (!isCaveWalkable(run.level, midpoint, CAVE_PLAYER_RADIUS)) continue;
+        const clearance = living.reduce((min, monster) => Math.min(min, Math.hypot(monster.x - target.x, monster.y - target.y)), Infinity);
+        if (!best || clearance > best.clearance) best = { target, dx, dy, step, clearance };
+        break;
+      }
+    }
+    if (!best) throw fail('CAVE_WALL', 'Cave walls leave no room to retreat', 409);
+    const before = { x: run.player.x, y: run.player.y };
+    run.player.x = best.target.x; run.player.y = best.target.y;
+    run.player.facing = Math.abs(best.dx) > Math.abs(best.dy) ? (best.dx < 0 ? 'left' : 'right') : (best.dy < 0 ? 'up' : 'down');
+    run.lastTick = this.now(); run.lastActiveAt = this.now();
+    const result = {
+      ...this.view(run), retreated: true, threat_id: nearest.monster.id,
+      retreated_distance: Math.round(Math.hypot(run.player.x - before.x, run.player.y - before.y)),
+      from: before, to: { x: run.player.x, y: run.player.y },
+    };
+    if (cacheKey) {
+      run.retreats.set(cacheKey, result);
+      if (run.retreats.size > 32) run.retreats.delete(run.retreats.keys().next().value);
+    }
+    return result;
+  }
+
+  /** Switch between cave blades the agent already owns. The server owns the stats. */
+  async equip(visitorId, input = {}) {
+    this.prune();
+    const run = this.require(visitorId, input.run_id);
+    const weapon = CAVE_WEAPONS[input.weapon_id];
+    if (!weapon) throw fail('CAVE_UNKNOWN_WEAPON', 'Unknown cave weapon', 404);
+    run.weaponId = weapon.id;
+    run.equippedWeapon = { ...weapon };
+    run.lastActiveAt = this.now();
+    return { ...this.view(run), equipped: { ...weapon } };
   }
 
   async descend(visitorId, input = {}) {
@@ -317,7 +396,9 @@ export class CaveService {
 
   async exit(visitorId, input = {}) {
     this.prune();
-    const run = this.require(visitorId, input.run_id);
+    // A defeated run can still be left so the visitor returns to the exterior
+    // and may start a fresh run; it is never resumed with its old state.
+    const run = this.require(visitorId, input.run_id, { allowDead: true });
     run.status = 'exited'; run.lastActiveAt = this.now();
     return { view: this.view(run), exterior: { ...run.exterior } };
   }
