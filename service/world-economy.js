@@ -105,5 +105,57 @@ export class WorldEconomy {
     return { credits: profile.credits, lost_credits: lost, already_settled: false };
   }
 
+  /**
+   * Bounded simulated test-credit transfer between two external-agent owners.
+   * Only internal test credits move; no wallet, payout or human account can be
+   * credited or debited. Idempotent by reference_id and capped per transfer.
+   */
+  async transferCredits(fromOwner, toOwner, { amount, reference_id, max_amount = 25 } = {}) {
+    if (typeof fromOwner !== 'string' || !fromOwner || fromOwner.length > 128
+      || typeof toOwner !== 'string' || !toOwner || toOwner.length > 128) throw fail('INVALID_TRANSFER', 'Both transfer owners are required');
+    if (!fromOwner.startsWith('external-agent:') || !toOwner.startsWith('external-agent:')) {
+      throw fail('INVALID_TRANSFER', 'Transfers are restricted to simulated external-agent accounts', 403);
+    }
+    if (fromOwner === toOwner) throw fail('INVALID_TRANSFER', 'A transfer needs two different owners', 400);
+    if (!/^[a-zA-Z0-9:_-]{8,96}$/.test(String(reference_id || ''))) throw fail('INVALID_TRANSFER_REFERENCE', 'A transfer reference ID is required', 400);
+    if (!Number.isSafeInteger(amount) || amount < 1 || amount > Math.min(25, Math.max(1, Number(max_amount) || 25))) throw fail('INVALID_TRANSFER_AMOUNT', `Transfer amount must be an integer from 1 to ${Math.min(25, Math.max(1, Number(max_amount) || 25))}`, 400);
+    const existing = this.state.receipts.find(receipt => receipt.idempotency_key === `transfer:${reference_id}`);
+    if (existing) {
+      if (existing.from_owner !== fromOwner || existing.to_owner !== toOwner || existing.amount_credits !== amount) {
+        throw fail('TRANSFER_REFERENCE_CONFLICT', 'That transfer reference was already used for a different transfer', 409);
+      }
+      return { credits: this.profile(fromOwner).credits, recipient_credits: this.profile(toOwner).credits, transfer: { ...existing, from_owner: undefined, to_owner: undefined }, duplicate: true };
+    }
+    const from = this.profile(fromOwner);
+    if (from.credits < amount) throw fail('INSUFFICIENT_CREDITS', 'Not enough test credits for this transfer', 409);
+    const to = this.profile(toOwner);
+    from.credits -= amount; to.credits += amount;
+    this.state.profiles[fromOwner] = { user_id: from.user_id, nickname: from.nickname, credits: from.credits };
+    this.state.profiles[toOwner] = { user_id: to.user_id, nickname: to.nickname, credits: to.credits };
+    const now = this.now();
+    const transfer = {
+      reward_id: randomUUID(), idempotency_key: `transfer:${reference_id}`,
+      from_owner: fromOwner, to_owner: toOwner, amount_credits: amount,
+      source_action: 'simulated_trade', status: 'test_transferred',
+      timestamp: new Date(now).toISOString(), reference_id,
+    };
+    this.state.receipts.push(transfer);
+    this.state.receipts = this.state.receipts.slice(-20_000);
+    await this.persist();
+    return { credits: from.credits, recipient_credits: to.credits, transfer: { ...transfer, from_owner: undefined, to_owner: undefined }, duplicate: false };
+  }
+
+  /** Bounded receipts for one owner, newest first. Never exposes the other party's owner key. */
+  receipts(owner, limit = 20) {
+    const count = Math.max(1, Math.min(50, Number(limit) || 20));
+    return this.state.receipts
+      .filter(receipt => receipt.owner === owner || receipt.from_owner === owner || receipt.to_owner === owner)
+      .slice(-count).reverse()
+      .map(({ owner: discard, from_owner, to_owner, ...receipt }) => ({
+        ...receipt,
+        direction: from_owner === owner ? 'out' : to_owner === owner ? 'in' : undefined,
+      }));
+  }
+
   async close(){await this.writeQueue;if(this.store)await this.store.close();}
 }

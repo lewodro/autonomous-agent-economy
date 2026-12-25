@@ -183,3 +183,57 @@ body.first-person{
 .first-person #character-dialog .character-swatches button[aria-pressed=true]{border-color:var(--amber);box-shadow:0 0 0 1px var(--amber)}
 .first-person .challenge-prompt{background:var(--glass);border:var(--edge);clip-path:var(--cut);font:var(--readout);color:var(--paper)}
 @media(max-width:800px),(pointer:coarse){.first-person .hotbar__slot{width:40px;height:40px}}
+
+/* ---------------------------------------------------------------------------
+ * Gameplay v2 HUD: vitals, cave expedition strip, death card and menu groups.
+ * The DOM ids are a stable integration contract (docs/gameplay-v2/INTEGRATION.md).
+ * ------------------------------------------------------------------------- */
+.vital-hud{display:none}
+.first-person .vital-hud{position:absolute;top:158px;left:23px;z-index:8;width:238px;display:grid;gap:4px;pointer-events:none;font:10px/1.4 Plex,monospace;color:var(--amber);letter-spacing:.06em}
+.first-person .vital-hud .vital{display:grid;grid-template-columns:26px 1fr auto;gap:6px;align-items:center;background:var(--glass);padding:4px 7px;border-left:3px solid var(--trim)}
+.first-person .vital__bar{height:7px;background:#0c110d;border:1px solid #ffcf8040;overflow:hidden}
+.first-person .vital__bar i{display:block;height:100%;width:100%;transition:width .18s linear}
+.first-person .vital--hp .vital__bar i{background:linear-gradient(90deg,#c24d3a,#ff8b6b)}
+.first-person .vital--stamina .vital__bar i{background:linear-gradient(90deg,#9b7a35,#ffe08a)}
+.first-person .vital b{font-weight:400;font-size:9px;min-width:52px;text-align:right}
+.first-person .world-menu__panel section{display:grid}
+.first-person .world-menu__panel section>span{display:block;color:var(--trim);font:9px Plex,monospace;letter-spacing:.14em;padding:9px 11px 3px;opacity:.9}
+.first-person .world-menu__panel section[data-menu-group="system"]{margin-top:6px;border-top:1px solid #cca75738;opacity:.82}
+.first-person .world-menu__panel .menu-quality{display:flex;gap:4px;padding:2px 8px 4px}
+.first-person .world-menu__panel .menu-quality a{flex:1;text-align:center;border:1px solid #cca75738;padding:6px 4px;font-size:10px}
+.first-person .world-menu__panel a small{opacity:.6;font-size:8px;margin-left:4px}
+
+.cave-hud[hidden]{display:none!important}
+.first-person .cave-hud{position:absolute;top:74px;right:22px;z-index:8;width:196px;padding:8px;background:var(--glass);border:var(--edge);clip-path:var(--cut);font:var(--readout);color:var(--amber);display:grid;gap:6px;pointer-events:none}
+.cave-hud__head{display:flex;justify-content:space-between;gap:6px;font-size:9px;letter-spacing:.06em}
+.cave-hud__head strong{font-weight:400;color:var(--paper)}
+#cave-map{width:100%;height:auto;display:block;border:var(--edge);background:#0b110f}
+.cave-hud__foot{display:grid;gap:3px;font-size:9px;line-height:1.45}
+#cave-exit-hint{color:var(--paper)}
+.cave-hud__actions{display:flex;gap:4px}
+#cave-potion-btn,#cave-defend-btn{flex:1;pointer-events:auto;background:var(--amber);color:#241d12;border:0;font:10px Plex,monospace;letter-spacing:.08em;padding:7px 8px;cursor:pointer;text-transform:uppercase}
+#cave-potion-btn:disabled{opacity:.45;cursor:default}
+#cave-defend-btn{background:transparent;color:var(--amber);border:1px solid #ffcf8060}
+.first-person.in-cave .world-hud,.first-person.in-cave .world-minimap,.first-person.in-cave .world-chat,
+.first-person.in-cave .world-live,.first-person.in-cave .quick-chat__prompt,.first-person.in-cave .world-legend{display:none!important}
+.first-person.in-cave .vital-hud{top:56px;left:23px}
+
+.cave-result{position:absolute;inset:0;z-index:30;display:grid;place-items:center;background:#050807c9;backdrop-filter:blur(6px);padding:20px;font:14px/1.55 Plex,monospace;color:#fff1c8}
+.cave-result[hidden]{display:none!important}
+.cave-result__card{width:min(460px,92vw);padding:24px;background:repeating-linear-gradient(#ffde9720 0,transparent 1px 4px),#151a13f7;border:1px solid #ffce7875;border-top:3px solid #ffcf80;box-shadow:0 10px 54px #0008}
+.cave-result__card .eyebrow{color:#ffcf80;font-size:10px;letter-spacing:.14em;margin:0 0 6px}
+.cave-result__card h2{font:28px Anton,Impact,sans-serif;letter-spacing:.04em;color:#ffcf80;margin:0 0 10px}
+.cave-result__actions{display:flex;gap:10px;margin-top:18px;flex-wrap:wrap}
+.cave-result__card button{font:11px Plex,monospace;letter-spacing:.08em;text-transform:uppercase;padding:11px 14px;border:1px solid #ffce7875;background:transparent;color:#fff1c8;cursor:pointer}
+.cave-result__card button.primary{background:#ffcf80;color:#241d12;border-color:#ffcf80}
+
+@media(max-width:800px),(pointer:coarse){
+  .first-person .vital-hud{top:108px;left:10px;width:154px}
+  .first-person .world-minimap{top:190px}
+  .first-person.in-cave .vital-hud{top:98px;left:10px}
+  .first-person .cave-hud{top:52px;right:10px;width:158px;padding:6px}
+  .cave-hud__foot{font-size:8px}
+}
+.first-person .world-menu__panel .menu-note{margin:4px 11px 6px;font:10px/1.5 Plex,monospace;color:#cdc4a5;letter-spacing:.03em;text-transform:none;text-align:left}
+
+.first-person.in-cave .world-bar{display:none}

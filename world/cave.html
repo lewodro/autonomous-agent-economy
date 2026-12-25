@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#0b100e">
-  <meta name="description" content="An authoritative, per-visitor cave run with darkness, torches and simple monsters.">
+  <meta name="description" content="A procedural Last Seat cave expedition: streamed 3D underground with an authoritative pixel fallback, monsters, resources, chests and extraction.">
   <title>Cave · Agent World</title>
   <link rel="stylesheet" href="/world/styles.css">
 
@@ -19,33 +19,38 @@
 <meta property="og:site_name" content="Last Seat">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Cave · Agent World">
-<meta property="og:description" content="An authoritative, per-visitor cave run with darkness, torches and simple monsters.">
+<meta property="og:description" content="A procedural Last Seat cave expedition: streamed 3D underground with an authoritative pixel fallback, monsters, resources, chests and extraction.">
 <meta property="og:image" content="https://lastseat.ing/assets/branding/og-image.png">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Cave · Agent World">
-<meta name="twitter:description" content="An authoritative, per-visitor cave run with darkness, torches and simple monsters.">
+<meta name="twitter:description" content="A procedural Last Seat cave expedition: streamed 3D underground with an authoritative pixel fallback, monsters, resources, chests and extraction.">
 <meta name="twitter:image" content="https://lastseat.ing/assets/branding/og-image.png">
 <!-- brand:end -->
 </head>
 <body class="cave-page">
   <main class="cave-shell">
     <header class="cave-head">
-      <a id="cave-brand-link" class="cave-brand" href="/arena">▦ LAST SEAT ARENA</a>
+      <a id="cave-brand-link" class="cave-brand" href="/world">▦ LAST SEAT</a>
       <span id="cave-depth" class="cave-depth">CAVE · LEVEL 1</span>
     </header>
-    <section class="cave-stage" aria-label="Cave interior">
+    <section class="cave-stage" aria-label="Cave interior" data-mode="2d">
       <canvas id="cave-canvas" width="480" height="360" tabindex="0" aria-label="Dark cave interior with torches, passages and monsters"></canvas>
+      <canvas id="cave-webgl" aria-hidden="true"></canvas>
+      <div id="cave-floats" class="cave-floats" aria-hidden="true"></div>
       <div id="cave-overlay" class="cave-overlay" hidden>
         <p id="cave-message" class="cave-message" role="status" aria-live="polite">Opening the cave…</p>
+        <button id="cave-respawn" class="cave-return" type="button" hidden>RESPAWN AT ENTRANCE</button>
         <a id="cave-return" class="cave-return" href="/world?return=cave">RETURN TO WORLD</a>
       </div>
     </section>
     <div class="cave-hud">
       <div class="cave-health"><span>HP</span><div class="cave-health__bar"><i id="cave-health-fill"></i></div><b id="cave-health-text">100 / 100</b></div>
-      <div class="cave-stats"><span id="cave-monsters">MONSTERS 0 / 0</span><span id="cave-weapon">STARTER BLADE</span></div>
-      <div class="cave-hud__right"><span id="cave-notice" role="status" aria-live="polite"></span></div>
+      <div class="cave-health cave-stamina"><span>STA</span><div class="cave-health__bar"><i id="cave-stamina-fill"></i></div><b id="cave-stamina-text">100 / 100</b></div>
+      <div class="cave-floor" aria-hidden="true"><i id="cave-floor-fill"></i></div>
+      <div class="cave-stats"><span id="cave-monsters">MONSTERS 0 / 0</span><span id="cave-weapon">STARTER BLADE</span><span id="cave-carried">CARRIED 0 CR · 0 XP</span></div>
+      <div class="cave-hud__right"><span id="cave-notice" role="status" aria-live="polite"></span><button id="cave-quality" type="button" class="cave-quality">QUALITY · AUTO</button><button id="cave-sound" type="button" class="cave-quality">SOUND · ON</button></div>
     </div>
-    <p id="cave-hint" class="cave-hint">WASD / arrows or click to move · click or E near a monster to strike · E opens chests, descends or leaves</p>
+    <p id="cave-hint" class="cave-hint">WASD / arrows or click to move · E interacts, strikes, gathers or extracts · F guards · R uses a potion</p>
     <div class="cave-controls">
       <div id="cave-joystick" class="cave-joystick" aria-label="Cave movement joystick"><span id="cave-joystick-knob"></span></div>
       <div class="cave-buttons"><button id="cave-attack" type="button" class="cave-attack">ATTACK</button>
@@ -53,6 +58,6 @@
       <button id="cave-action" type="button" class="cave-action">E · EXIT</button></div>
     </div>
   </main>
-  <script type="module" src="/web/dist/world/cave.js"></script>
+  <script type="module" src="/web/dist/world/cave-bundle.js"></script>
 </body>
 </html>

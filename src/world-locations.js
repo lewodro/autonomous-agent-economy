@@ -1,3 +1,5 @@
+import { CAVE_SITES } from './gameplay-contracts.js';
+
 /**
  * Server-owned public world landmarks.
  *
@@ -80,6 +82,11 @@ export const WORLD_LOCATIONS = Object.freeze([
     summary: 'Eight-seat browser prison-escape simulation.',
     external_access: 'not_available',
   }),
+  ...CAVE_SITES.map(site => Object.freeze({
+    id: site.id, name: site.label, kind: 'cave', position: Object.freeze({ ...site.exterior }), radius: 78,
+    summary: 'A cave mouth on the outer loop leading to a deterministic procedural cave (depths 1-50). Entering requires world presence, proximity and the operator gameplay switch.',
+    external_access: 'observe_only',
+  })),
   Object.freeze({
     id: 'plaza-spawn', name: 'Plaza Spawn', kind: 'spawn', position: Object.freeze({ x: 772, y: 500 }), radius: 24,
     summary: 'The visitor spawn point inside the plaza.',

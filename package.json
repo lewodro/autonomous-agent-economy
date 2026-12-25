@@ -11,7 +11,7 @@
     "assets:world:check": "node scripts/validate-world-assets.js",
     "balance": "cargo run --manifest-path rust/Cargo.toml --bin balance-report --",
     "build": "cargo build --manifest-path rust/Cargo.toml --locked && npm run build:web && node scripts/build-devlog.js",
-    "build:web": "tsc -p web/tsconfig.json && esbuild web/dist/world/aftergrowth/index.js --allow-overwrite --bundle --format=esm --target=es2022 --external:./web/dist/world/map.js --external:./web/dist/world/scenery.js --external:./web/dist/world/duskfall.js --minify --outfile=web/dist/world/aftergrowth/index.js",
+    "build:web": "tsc -p web/tsconfig.json && esbuild web/dist/world/aftergrowth/index.js --allow-overwrite --bundle --format=esm --target=es2022 --external:./web/dist/world/map.js --external:./web/dist/world/scenery.js --external:./web/dist/world/duskfall.js --minify --outfile=web/dist/world/aftergrowth/index.js && esbuild web/dist/world/cave.js --bundle --format=esm --target=es2022 --minify --outfile=web/dist/world/cave-bundle.js && esbuild web/dist/world/landing.js --bundle --format=esm --target=es2022 --minify --outfile=web/dist/world/landing-bundle.js",
     "capture:byoa": "node scripts/capture-byoa-demo.js",
     "check": "node scripts/check.js",
     "config:check": "cargo run --manifest-path rust/Cargo.toml --locked --bin config-check --",
@@ -24,6 +24,7 @@
     "demo:external-journey": "node scripts/external-agent-autonomous-journey.js",
     "agent:run": "node agent-runtime/cli.js run",
     "agent:bench": "node agent-runtime/cli.js bench",
+    "agent:expedition": "node agent-runtime/cli.js expedition",
     "demo:funded-local": "cargo run --manifest-path rust/Cargo.toml --locked --bin funded-local-demo --",
     "demo:market-research": "node scripts/market-research-demo.js",
     "demo:payments": "node scripts/payment-demo.js",
@@ -57,6 +58,8 @@
     "test:browser:legacy": "node scripts/legacy-browser-smoke.js",
     "test:browser:progression": "node scripts/world-progression-browser-smoke.js",
     "test:browser:resources": "node scripts/world-resource-browser-smoke.js",
+    "test:browser:cave": "node scripts/cave-browser-check.js",
+    "test:browser:cave:world": "node scripts/cave-world-browser-check.js",
     "test:browser:rivalry": "node scripts/rivalry-browser-smoke.js",
     "test:browser:wallet:ci": "node scripts/world-browser-ci.js --wallet-only",
     "test:browser:world": "node scripts/world-browser-smoke.js",
@@ -71,7 +74,9 @@
     "verify": "node scripts/verify-audit.js",
     "verify:deployment": "node scripts/verify-deployment.js",
     "verify:production": "node scripts/verify-production.js",
-    "bench:postgres-memory": "node scripts/postgres-memory-bench.js"
+    "bench:postgres-memory": "node scripts/postgres-memory-bench.js",
+    "test:browser:landing": "node scripts/landing-browser-check.js",
+    "db:storage-report": "node scripts/db-storage-report.js"
   },
   "engines": {
     "node": ">=22"

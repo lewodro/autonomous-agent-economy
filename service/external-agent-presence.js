@@ -85,7 +85,7 @@ function defaultControls(overrides = {}) {
  * without a heartbeat.
  */
 export class ExternalAgentPresenceService {
-  constructor({ registry = null, controls = null, now = () => Date.now(), onError = () => {}, maxAgents = null, ttlMs = null, sweepMs = 15_000, speed = DEFAULT_SPEED, tickMs = TICK_MS } = {}) {
+  constructor({ registry = null, controls = null, now = () => Date.now(), onError = () => {}, maxAgents = null, ttlMs = null, sweepMs = 15_000, speed = null, tickMs = TICK_MS, resourceTargets = null, approachTargets = null } = {}) {
     this.registry = registry;
     this.controls = controls ? { ...defaultControls(), ...controls } : defaultControls({ maxWorldAgents: maxAgents ?? 8, worldStaleMs: ttlMs ?? 2 * 60_000 });
     this.now = now;
@@ -93,7 +93,16 @@ export class ExternalAgentPresenceService {
     this.maxAgents = this.controls.maxWorldAgents;
     this.ttlMs = this.controls.worldStaleMs;
     this.sweepMs = Math.max(1_000, Math.min(60_000, Number(sweepMs) || 15_000));
-    this.speed = Math.max(10, Math.min(200, Number(speed) || DEFAULT_SPEED));
+    // Speed is an operator control; local demonstration runs may raise it, the
+    // default stays the canonical 90 units/s used by the public route.
+    this.speed = Math.max(10, Math.min(2_000, Number(speed ?? this.controls.worldSpeed ?? DEFAULT_SPEED) || DEFAULT_SPEED));
+    // Approved resource-node approaches are injected by the server. When
+    // absent (unit tests, restricted deployments) resource destinations are
+    // simply unknown and no off-route movement is possible.
+    this.resourceTargets = typeof resourceTargets === 'function' ? resourceTargets : null;
+    // Off-route straight approaches to real cave mouths (and any future
+    // verified landmark) share the same bounded route+approach machinery.
+    this.approachTargets = typeof approachTargets === 'function' ? approachTargets : null;
     this.tickMs = Math.max(50, Math.min(1_000, Number(tickMs) || TICK_MS));
     this.actors = new Map();
     this.messages = [];
@@ -113,7 +122,19 @@ export class ExternalAgentPresenceService {
 
   #location(id) {
     const location = WORLD_LOCATIONS.find(candidate => candidate.id === id);
-    if (!location) throw failure('EXTERNAL_PRESENCE_LOCATION_UNKNOWN', 'Unknown world location', 404);
+    if (!location) {
+      if (typeof id === 'string' && id.startsWith('resource-') && this.resourceTargets) {
+        const target = this.resourceTargets(id.slice('resource-'.length));
+        if (target) return { id, name: target.name, kind: 'resource', position: { ...target.point }, radius: 24, resource: target };
+      }
+      throw failure('EXTERNAL_PRESENCE_LOCATION_UNKNOWN', 'Unknown world location', 404);
+    }
+    if (this.approachTargets) {
+      const target = this.approachTargets(location.id);
+      if (target && Number.isInteger(target.waypoint)) {
+        return { ...location, position: { ...location.position }, resource: { ...target, point: { ...location.position }, name: location.name } };
+      }
+    }
     return location;
   }
 
@@ -284,9 +305,21 @@ export class ExternalAgentPresenceService {
     if (!actor) throw notFound();
     this.#renew(agent.id);
     const location = this.#location(destination);
-    const target = routeStop(location.position, location.radius, actor.waypoint);
+    const resource = location.resource || null;
+    const target = resource?.waypoint ?? routeStop(location.position, location.radius, actor.waypoint);
     if (target === null) throw failure('EXTERNAL_PRESENCE_UNREACHABLE', 'No public route stop is inside that location', 409);
-    if (target === actor.waypoint) {
+    // Already standing at an approved resource node: no walking needed.
+    if (resource && actor.offRoute && !actor.approach && actor.location === location.id) {
+      actor.targetWaypoint = null; actor.destination = null; actor.animation_state = 'idle';
+      actor.activity = `At ${location.name}`; actor.updated_at = iso(this.now());
+      this.emit('ExternalAgentUpdated', { agent: this.#view(actor) });
+      return { actor: this.#view(actor), arrived: true };
+    }
+    // Return to the route anchor before following the route to a new stop.
+    if (actor.offRoute && !actor.approach) {
+      actor.approach = { kind: 'return', point: { ...WORLD_AGENT_ROUTE[actor.waypoint] } };
+    }
+    if (!resource && target === actor.waypoint && !actor.offRoute && !actor.approach) {
       actor.targetWaypoint = null; actor.destination = null; actor.animation_state = 'idle';
       actor.activity = `At ${location.name}`; actor.updated_at = iso(this.now());
       this.emit('ExternalAgentUpdated', { agent: this.#view(actor) });
@@ -294,6 +327,7 @@ export class ExternalAgentPresenceService {
     }
     actor.targetWaypoint = target;
     actor.destination = location.id;
+    actor.destinationResource = resource ? (location.id.startsWith('resource-') ? location.id.slice('resource-'.length) : location.id) : null;
     actor.activity = `Walking toward ${location.name}`;
     actor.updated_at = iso(this.now());
     this.emit('ExternalAgentUpdated', { agent: this.#view(actor) });
@@ -303,7 +337,8 @@ export class ExternalAgentPresenceService {
   stop(agent) {
     const actor = this.actors.get(agent.id);
     if (!actor) throw notFound();
-    actor.targetWaypoint = null; actor.destination = null; actor.animation_state = 'idle'; actor.updated_at = iso(this.now());
+    actor.targetWaypoint = null; actor.destination = null; actor.destinationResource = null;
+    actor.approach = null; actor.animation_state = 'idle'; actor.updated_at = iso(this.now());
     this.emit('ExternalAgentUpdated', { agent: this.#view(actor) });
     return { actor: this.#view(actor), stopped: true };
   }
@@ -330,14 +365,80 @@ export class ExternalAgentPresenceService {
     return { message };
   }
 
+  /** Renew presence expiry without consuming the public command budget. */
+  keepAlive(agentId, { activity = null } = {}) {
+    this.#expire();
+    const actor = this.actors.get(agentId);
+    if (!actor) return null;
+    const now = this.now();
+    try { this.#renew(agentId); } catch { return null; }
+    if (activity) actor.activity = cleanActivity(activity, actor.activity);
+    actor.updated_at = iso(now);
+    actor.lastHeartbeatAt = now;
+    actor.expires_at = iso(now + this.ttlMs);
+    return this.#view(actor);
+  }
+
+  #reachStop(actor) {
+    const stop = this.#location(actor.destination);
+    if (stop.resource) {
+      actor.approach = { kind: 'outbound', point: { ...stop.resource.point }, locationId: stop.id, name: stop.name };
+      actor.animation_state = 'walk';
+      return false;
+    }
+    actor.location = stop.id;
+    actor.targetWaypoint = null; actor.destination = null; actor.destinationResource = null; actor.animation_state = 'idle';
+    actor.activity = `Arrived at ${stop.name}`;
+    return true;
+  }
+
   /** Advance every moving actor by a bounded time slice. Exposed for deterministic tests. */
   tick(seconds = this.tickMs / 1000) {
     const now = this.now();
     const delta = Math.min(0.25, Math.max(0, seconds));
     for (const actor of this.actors.values()) {
-      if (actor.targetWaypoint === null) continue;
-      let remaining = this.speed * delta, arrived = false;
-      while (remaining > 0 && actor.targetWaypoint !== null) {
+      let remaining = this.speed * delta, arrived = false, moved = false;
+      if (remaining <= 0 || (actor.targetWaypoint === null && !actor.approach)) continue;
+      // Off-route approach legs are straight segments only to injected,
+      // collision-verified resource nodes and back to their route anchor.
+      if (actor.approach) {
+        const approach = actor.approach;
+        const dx = approach.point.x - actor.position.x, dy = approach.point.y - actor.position.y;
+        const distance = Math.hypot(dx, dy);
+        actor.direction = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : (dy < 0 ? 'up' : 'down');
+        actor.animation_state = 'walk';
+        moved = true;
+        if (distance <= remaining) {
+          actor.position = { ...approach.point };
+          remaining -= distance;
+          actor.approach = null;
+          if (approach.kind === 'outbound') {
+            actor.offRoute = true;
+            actor.location = approach.locationId;
+            actor.targetWaypoint = null; actor.destination = null; actor.destinationResource = null;
+            actor.animation_state = 'idle';
+            actor.activity = `Arrived at ${approach.name}`;
+            arrived = true;
+          } else {
+            actor.offRoute = false;
+            actor.location = null;
+            if (actor.targetWaypoint === null) {
+              actor.destination = null; actor.destinationResource = null; actor.animation_state = 'idle';
+              actor.activity = 'Back on the public route';
+              arrived = true;
+            } else if (actor.targetWaypoint === actor.waypoint) {
+              arrived = this.#reachStop(actor) || arrived;
+            }
+          }
+        } else {
+          actor.position = { x: actor.position.x + dx * remaining / distance, y: actor.position.y + dy * remaining / distance };
+          remaining = 0;
+        }
+      }
+      if (!actor.approach && actor.targetWaypoint !== null && actor.waypoint === actor.targetWaypoint && !actor.offRoute) {
+        arrived = this.#reachStop(actor) || arrived;
+      }
+      while (remaining > 0 && actor.targetWaypoint !== null && !actor.approach) {
         const forward = (actor.targetWaypoint - actor.waypoint + WORLD_AGENT_ROUTE.length) % WORLD_AGENT_ROUTE.length;
         const backward = (actor.waypoint - actor.targetWaypoint + WORLD_AGENT_ROUTE.length) % WORLD_AGENT_ROUTE.length;
         actor.routeDirection = forward <= backward ? 1 : -1;
@@ -351,20 +452,15 @@ export class ExternalAgentPresenceService {
           actor.position = { ...target };
           actor.waypoint = nextIndex;
           remaining -= distance;
-          if (actor.waypoint === actor.targetWaypoint) {
-            const stop = this.#location(actor.destination);
-            actor.location = stop.id;
-            actor.targetWaypoint = null; actor.destination = null; actor.animation_state = 'idle';
-            actor.activity = `Arrived at ${stop.name}`;
-            arrived = true;
-          }
+          if (actor.waypoint === actor.targetWaypoint) arrived = this.#reachStop(actor) || arrived;
         } else {
           actor.position = { x: actor.position.x + dx * remaining / distance, y: actor.position.y + dy * remaining / distance };
           remaining = 0;
         }
       }
+      moved ||= actor.animation_state === 'walk';
       actor.updated_at = iso(now);
-      if (arrived || now - actor.lastMoveEmitAt >= MOVE_EMIT_MS) {
+      if (arrived || moved && now - actor.lastMoveEmitAt >= MOVE_EMIT_MS || arrived && !moved) {
         actor.lastMoveEmitAt = now;
         this.emit('ExternalAgentMoved', { agent: this.#public(actor) });
       }

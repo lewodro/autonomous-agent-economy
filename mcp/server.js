@@ -48,6 +48,14 @@ function requireExternalToken() {
   if (!externalToken) throw new Error('MCP_EXTERNAL_AGENT_TOKEN is not configured for this MCP process.');
   return externalToken;
 }
+function gameplayRequest(method, path, input = {}) {
+  requireExternalToken();
+  if (method === 'GET') {
+    const query = new URLSearchParams(Object.entries(input || {}).filter(([, value]) => value !== undefined && value !== null && value !== '')).toString();
+    return request(`/api/external-agents/gameplay/${path}${query ? `?${query}` : ''}`, { headers: externalHeaders() });
+  }
+  return request(`/api/external-agents/gameplay/${path}`, { method, headers: externalHeaders(), body: JSON.stringify(input || {}) });
+}
 const result = value => ({ content: [{ type: 'text', text: JSON.stringify(value) }] });
 const failed = error => ({ content: [{ type: 'text', text: error instanceof Error ? error.message : 'Arena operation failed.' }], isError: true });
 const safely = handler => async input => {
@@ -269,6 +277,32 @@ function createServer() {
       requireExternalToken();
       return request('/api/external-agents/world/presence', { method: 'POST', headers: externalHeaders(), body: JSON.stringify({ action: 'despawn' }) });
     },
+    gameplayObserve: async () => gameplayRequest('GET', 'observe'),
+    gameplayInspectLocation: async input => gameplayRequest('POST', 'inspect-location', input),
+    gameplayInventory: async () => gameplayRequest('GET', 'inventory'),
+    gameplayEquip: async input => gameplayRequest('POST', 'equip', input),
+    gameplayGather: async input => gameplayRequest('POST', 'gather', input),
+    gameplayEnterCave: async input => gameplayRequest('POST', 'cave/enter', input),
+    gameplayLeaveCave: async input => gameplayRequest('POST', 'cave/leave', input),
+    gameplayCaveMove: async input => gameplayRequest('POST', 'cave/move', input),
+    gameplayAttack: async input => gameplayRequest('POST', 'cave/attack', input),
+    gameplayDefend: async input => gameplayRequest('POST', 'cave/defend', input),
+    gameplayRetreat: async input => gameplayRequest('POST', 'cave/retreat', input),
+    gameplayAdvanceCave: async input => gameplayRequest('POST', 'cave/advance', input),
+    gameplayCollectLoot: async input => gameplayRequest('POST', 'cave/loot', input),
+    gameplayGatherCave: async input => gameplayRequest('POST', 'cave/gather', input),
+    gameplayRespawnCave: async input => gameplayRequest('POST', 'cave/respawn', input),
+    gameplayUsePotion: async input => gameplayRequest('POST', 'cave/potion', input),
+    gameplayObjectives: async () => gameplayRequest('GET', 'objectives'),
+    gameplaySetObjective: async input => gameplayRequest('POST', 'objectives/set', input),
+    gameplayMemory: async input => gameplayRequest('GET', 'memory', input),
+    gameplayRemember: async input => gameplayRequest('POST', 'memory/remember', input),
+    gameplayMarket: async () => gameplayRequest('GET', 'market'),
+    gameplayWallet: async () => gameplayRequest('GET', 'wallet'),
+    gameplayTransaction: async input => gameplayRequest('POST', 'transaction', input),
+    gameplayTrades: async () => gameplayRequest('GET', 'trades'),
+    gameplayProposeTrade: async input => gameplayRequest('POST', 'trades/propose', input),
+    gameplayRespondTrade: async input => gameplayRequest('POST', 'trades/respond', input),
     feedback: async input => {
       requireExternalToken();
       const query = new URLSearchParams(Object.entries(input || {}).filter(([, value]) => value !== undefined)).toString();

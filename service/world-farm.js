@@ -4,6 +4,7 @@ import { sanitizeAppearance } from './avatar-appearance.js';
 import { questById } from './world-quests.js';
 import { completedDiscoveryGroups, DISCOVERY_SITE_IDS, publicDiscoveryGroups } from '../src/world-discovery.js';
 import { EQUIPMENT, EQUIPMENT_IDS, EQUIPMENT_SLOTS, equipmentLoadout, publicEquipmentCatalog, STARTER_EQUIPMENT } from '../src/world-equipment.js';
+import { CAVE_CONTRACT, CAVE_LOOT_ITEMS, CAVE_RELICS, isCaveSiteId } from '../src/gameplay-contracts.js';
 
 const VERSION = 3;
 const HOTBAR_SLOTS = 3;
@@ -89,6 +90,20 @@ function levelFor(xp) {
   return { level, progress: next === current ? 1 : clamp((xp - current) / (next - current), 0, 1), next };
 }
 
+/**
+ * Balanced cave death toll: a small share of spendable internal credits,
+ * capped low, and never touching payout-eligible credits or owned gear.
+ */
+export function caveDeathToll(credits, payoutEligibleCredits = 0) {
+  const spendable = Math.max(0, Math.floor(Number(credits) || 0) - Math.max(0, Math.floor(Number(payoutEligibleCredits) || 0)));
+  const bounded = Math.min(spendable, CAVE_CONTRACT.run.death_toll_cap, Math.floor(spendable * CAVE_CONTRACT.run.death_toll_rate));
+  return Math.max(0, bounded);
+}
+
+function emptyCaveProgress() {
+  return { deepest_depth: 0, entrances: {}, relics: [], runs_extracted: 0, deaths: 0 };
+}
+
 function defaultAccount(identity, now) {
   const suffix = createHash('sha256').update(identity.key).digest('hex').slice(0, 4).toUpperCase();
   return {
@@ -114,7 +129,8 @@ function defaultAccount(identity, now) {
     inventory: { wheat: 0, carrot: 0, pumpkin: 0, ...Object.fromEntries(EQUIPMENT_IDS.map(id => [id, id === STARTER_EQUIPMENT.weapon ? 1 : 0])) },
     equipped: { ...STARTER_EQUIPMENT },
     hotbar: [null, null, null],
-    stats: { planted: 0, harvested: 0, sold: 0, credits_from_sales: 0 },
+    stats: { planted: 0, harvested: 0, sold: 0, credits_from_sales: 0, cave_kills: 0, cave_gathered: 0, cave_runs: 0, cave_deaths: 0 },
+    cave: emptyCaveProgress(),
     discovery: { sites: [], rewarded_groups: [] },
     profile: { avatar: null, appearance: null, position: null, saved_at: null },
     created_at: new Date(now).toISOString(),
@@ -218,7 +234,19 @@ export class WorldFarm {
       if (!savedWeapon || savedWeapon.slot !== 'weapon' || (account.inventory[account.equipped.weapon] || 0) < 1) account.equipped.weapon = STARTER_EQUIPMENT.weapon;
       const savedArmor = EQUIPMENT[account.equipped.armor];
       if (!savedArmor || savedArmor.slot !== 'armor' || (account.inventory[account.equipped.armor] || 0) < 1) account.equipped.armor = null;
-      account.stats ||= { planted: 0, harvested: 0, sold: 0, credits_from_sales: 0 };
+      account.stats ||= { planted: 0, harvested: 0, sold: 0, credits_from_sales: 0, cave_kills: 0, cave_gathered: 0, cave_runs: 0, cave_deaths: 0 };
+      for (const stat of ['planted', 'harvested', 'sold', 'credits_from_sales', 'cave_kills', 'cave_gathered', 'cave_runs', 'cave_deaths']) account.stats[stat] = Math.max(0, Math.floor(Number(account.stats[stat]) || 0));
+      if (!account.cave || typeof account.cave !== 'object') { account.cave = emptyCaveProgress(); repair = true; }
+      account.cave.deepest_depth = Math.max(0, Math.min(CAVE_CONTRACT.max_depth, Math.floor(Number(account.cave.deepest_depth) || 0)));
+      account.cave.entrances = account.cave.entrances && typeof account.cave.entrances === 'object' ? account.cave.entrances : {};
+      for (const [siteId, depth] of Object.entries(account.cave.entrances)) {
+        if (!isCaveSiteId(siteId) || !Number.isInteger(depth) || depth < 1) { delete account.cave.entrances[siteId]; continue; }
+        account.cave.entrances[siteId] = Math.min(CAVE_CONTRACT.max_depth, depth);
+      }
+      const knownRelics = new Set(CAVE_RELICS.map(relic => relic.id));
+      account.cave.relics = Array.isArray(account.cave.relics) ? [...new Set(account.cave.relics.filter(id => knownRelics.has(id)))] : [];
+      account.cave.runs_extracted = Math.max(0, Math.floor(Number(account.cave.runs_extracted) || 0));
+      account.cave.deaths = Math.max(0, Math.floor(Number(account.cave.deaths) || 0));
       account.discovery ||= { sites: [], rewarded_groups: [] };
       account.discovery.sites ||= [];
       account.discovery.rewarded_groups ||= [];
@@ -391,6 +419,13 @@ export class WorldFarm {
       time_credits: account.time_credits,
       inventory: { ...account.inventory },
       stats: { ...account.stats },
+      cave: {
+        deepest_depth: account.cave?.deepest_depth || 0,
+        entrances: { ...(account.cave?.entrances || {}) },
+        relics: [...(account.cave?.relics || [])],
+        runs_extracted: account.cave?.runs_extracted || 0,
+        deaths: account.cave?.deaths || 0,
+      },
       quests: Object.fromEntries(Object.entries(account.quests || {}).map(([id, quest]) => [id, { ...quest }])),
       discovery: {
         sites: [...account.discovery.sites],
@@ -802,25 +837,129 @@ export class WorldFarm {
     return { account: this.view(identity), accepted_seconds: accepted, credits_earned: earned };
   }
 
+  requireCaveRunId(value) {
+    if (typeof value !== 'string' || !/^cave-[a-f0-9-]{36}$/.test(value)) throw fail('INVALID_CAVE_RUN', 'Invalid cave run ID');
+    return value;
+  }
+
+  requireCaveSite(siteId) {
+    if (!isCaveSiteId(siteId)) throw fail('INVALID_CAVE_SITE', 'Unknown cave entrance');
+    return siteId;
+  }
+
+  requireCaveDepth(depth) {
+    if (!Number.isInteger(depth) || depth < 1 || depth > CAVE_CONTRACT.max_depth) throw fail('INVALID_CAVE_DEPTH', 'Cave depth is out of range');
+    return depth;
+  }
+
+  cleanCaveItems(items) {
+    const clean = Object.fromEntries(CAVE_LOOT_ITEMS.map(kind => [kind, 0]));
+    if (items && typeof items === 'object') {
+      for (const kind of CAVE_LOOT_ITEMS) {
+        const value = Math.floor(Number(items[kind]) || 0);
+        if (!Number.isFinite(value) || value < 0 || value > 999) throw fail('INVALID_CAVE_LOOT', 'Cave loot counts are bounded');
+        clean[kind] = value;
+      }
+    }
+    return clean;
+  }
+
   /**
-   * Cave defeat debits the internal test-credit account exactly once per run.
-   * Uses the same command idempotency + ledger as planting and selling; it has
-   * no wallet, SOL or treasury effect.
+   * Extraction is the single durable commit point for a cave expedition.
+   * Everything carried is validated and bounded here; the request id is the
+   * run id, so a retried exit can never pay twice.
+   */
+  async settleCaveExtraction(identity, input = {}) {
+    const runId = this.requireCaveRunId(input.run_id);
+    const siteId = this.requireCaveSite(input.site_id);
+    const depth = this.requireCaveDepth(input.depth);
+    const credits = Number(input.credits ?? 0), xp = Number(input.xp ?? 0);
+    if (!Number.isInteger(credits) || credits < 0 || credits > CAVE_CONTRACT.run.carry_cap_credits) throw fail('INVALID_CAVE_LOOT', 'Carried credits are out of range');
+    if (!Number.isInteger(xp) || xp < 0 || xp > CAVE_CONTRACT.run.carry_cap_xp) throw fail('INVALID_CAVE_LOOT', 'Carried experience is out of range');
+    const items = this.cleanCaveItems(input.items);
+    const knownRelics = new Map(CAVE_RELICS.map(relic => [relic.id, relic]));
+    const relics = Array.isArray(input.relics) ? [...new Set(input.relics)] : [];
+    if (relics.some(id => typeof id !== 'string' || !knownRelics.has(id))) throw fail('INVALID_CAVE_RELIC', 'Unknown cave relic');
+    const kills = Math.max(0, Math.min(999, Math.floor(Number(input.kills) || 0)));
+    const gathered = Math.max(0, Math.min(999, Math.floor(Number(input.gathered) || 0)));
+    const requestId = input.request_id === undefined ? runId : String(input.request_id);
+    const account = this.account(identity);
+    return this.command(identity, 'cave_extract', { request_id: requestId, run_id: runId }, () => {
+      const creditsBefore = account.credits, xpBefore = account.xp;
+      const levelBefore = levelFor(xpBefore).level;
+      account.credits += credits;
+      account.xp += xp;
+      account.stats.cave_kills += kills;
+      account.stats.cave_gathered += gathered;
+      account.stats.cave_runs += 1;
+      account.cave ||= emptyCaveProgress();
+      account.cave.runs_extracted += 1;
+      account.cave.deepest_depth = Math.max(account.cave.deepest_depth || 0, depth);
+      account.cave.entrances ||= {};
+      account.cave.entrances[siteId] = Math.max(account.cave.entrances[siteId] || 0, depth);
+      account.cave.relics ||= [];
+      const newRelics = relics.filter(id => !account.cave.relics.includes(id));
+      account.cave.relics.push(...newRelics);
+      account.updated_at = new Date(this.now()).toISOString();
+      const levelAfter = levelFor(account.xp).level;
+      const settlement = {
+        run_id: runId, site_id: siteId, depth, credits, xp, items,
+        relics: newRelics.map(id => ({ id, name: knownRelics.get(id).name })),
+        kills, gathered, credits_before: creditsBefore, credits_after: account.credits,
+        xp_before: xpBefore, xp_after: account.xp, level_before: levelBefore, level_after: levelAfter,
+      };
+      const event_id = this.event(account, 'cave_extracted', settlement);
+      return { account: this.view(identity), settlement, event_id };
+    });
+  }
+
+  /**
+   * Balanced death settlement. Carried loot is lost (it was never banked) and
+   * a small capped toll is taken from spendable internal credits. Equipment,
+   * produce, banked credits, XP and payout-eligible credits are preserved.
+   */
+  async settleCaveDeath(identity, input = {}) {
+    const runId = this.requireCaveRunId(input.run_id);
+    const siteId = this.requireCaveSite(input.site_id || 'cave-north');
+    const depth = this.requireCaveDepth(input.depth || 1);
+    const carriedCredits = Math.max(0, Math.min(CAVE_CONTRACT.run.carry_cap_credits, Math.floor(Number(input.carried_credits) || 0)));
+    const carriedItems = this.cleanCaveItems(input.carried_items);
+    const requestId = input.request_id === undefined ? runId : String(input.request_id);
+    const account = this.account(identity);
+    return this.command(identity, 'cave_death', { request_id: requestId, run_id: runId }, () => {
+      const creditsBefore = account.credits;
+      const lost = caveDeathToll(account.credits, account.payout_eligible_credits);
+      if (lost > 0) account.credits -= lost;
+      account.stats.cave_deaths += 1;
+      account.cave ||= emptyCaveProgress();
+      account.cave.deaths += 1;
+      account.updated_at = new Date(this.now()).toISOString();
+      const details = {
+        run_id: runId, site_id: siteId, depth, credits_lost: lost,
+        carried_lost_credits: carriedCredits, carried_lost_items: carriedItems,
+        credits_before: creditsBefore, credits_after: account.credits,
+        preserved_equipment: true,
+      };
+      const event_id = this.event(account, 'cave_defeat', details);
+      return {
+        reason: 'cave_defeat', lost_credits: lost, credits: account.credits,
+        carried_lost: { credits: carriedCredits, items: carriedItems },
+        account: this.view(identity), event_id,
+      };
+    });
+  }
+
+  /**
+   * Legacy name kept for older callers. It now routes through the balanced
+   * death settlement instead of zeroing every internal credit.
    */
   async forfeitCredits(identity, input = {}) {
     if (input.reason !== 'cave_defeat') throw fail('INVALID_REASON', 'Only cave defeats forfeit credits');
     if (typeof input.request_id !== 'string' || !REQUEST_ID.test(input.request_id)) throw fail('INVALID_REQUEST_ID', 'Invalid defeat settlement ID');
-    const account = this.account(identity);
-    return this.command(identity, 'cave_defeat', { request_id: input.request_id }, () => {
-      const lost = account.credits;
-      if (lost > 0) {
-        account.credits = 0;
-        account.payout_eligible_credits = 0;
-        account.payout_eligible_inventory = { wheat: 0, carrot: 0, pumpkin: 0 };
-        account.updated_at = new Date(this.now()).toISOString();
-        this.event(account, 'cave_defeat', { run_id: input.request_id, credits_lost: lost });
-      }
-      return { reason: 'cave_defeat', lost_credits: lost, credits: account.credits };
+    return this.settleCaveDeath(identity, {
+      run_id: input.request_id, request_id: input.request_id,
+      site_id: input.site_id || 'cave-north', depth: input.depth || 1,
+      carried_credits: input.carried_credits || 0, carried_items: input.carried_items || {},
     });
   }
 
@@ -967,6 +1106,16 @@ export class WorldFarm {
     for (const [id, completion] of Object.entries(guest.quests || {})) {
       if (!target.quests[id]) target.quests[id] = structuredClone(completion);
     }
+    target.cave ||= emptyCaveProgress();
+    const guestCave = guest.cave || emptyCaveProgress();
+    target.cave.deepest_depth = Math.max(target.cave.deepest_depth || 0, guestCave.deepest_depth || 0);
+    target.cave.entrances ||= {};
+    for (const [siteId, depth] of Object.entries(guestCave.entrances || {})) {
+      target.cave.entrances[siteId] = Math.max(target.cave.entrances[siteId] || 0, depth);
+    }
+    target.cave.relics = [...new Set([...(target.cave.relics || []), ...(guestCave.relics || [])])];
+    target.cave.runs_extracted = (target.cave.runs_extracted || 0) + (guestCave.runs_extracted || 0);
+    target.cave.deaths = (target.cave.deaths || 0) + (guestCave.deaths || 0);
     for (const tile of Object.values(this.state.tiles)) if (tile.owner === visitorKey) tile.owner = identity.key;
     this.state.merge_receipts.push({ key: receiptKey, guest_key: visitorKey, account_key: identity.key, user_id: target.user_id, merged_at: new Date(this.now()).toISOString() });
     this.state.merge_receipts = this.state.merge_receipts.slice(-5_000);

@@ -14,7 +14,7 @@ export const EXTERNAL_MCP_MAX_BODY = 64 * 1024;
  * agent. No host cookie, owner credential, wallet or world controller is
  * reachable from this surface.
  */
-export function createExternalAgentMcpHandler({ registry, competitions, league = null, worldSnapshot = null, worldView = null, world = null, presence = null, interactions = null, feedback = null, table = null, capabilities = null, onError = () => {} }) {
+export function createExternalAgentMcpHandler({ registry, competitions, league = null, worldSnapshot = null, worldView = null, world = null, presence = null, interactions = null, feedback = null, table = null, gameplay = null, capabilities = null, onError = () => {} }) {
   return createMcpHandler(context => {
     const auth = context.authInfo;
     const agentId = auth?.extra?.agent_id;
@@ -83,6 +83,34 @@ export function createExternalAgentMcpHandler({ registry, competitions, league =
         worldMove: async ({ destination }) => { requireScope('world:presence'); return presence.move(agent, { destination }); },
         worldStop: async () => { requireScope('world:presence'); return presence.stop(agent); },
         worldDespawn: async () => { requireScope('world:presence'); return presence.despawn(agent.id); },
+      } : {}),
+      ...(gameplay ? {
+        gameplayObserve: async () => { requireScope('world:read', 'world:presence'); return gameplay.observeWorld(agent); },
+        gameplayInspectLocation: async input => { requireScope('world:read', 'world:presence'); return gameplay.inspectLocation(agent, input); },
+        gameplayInventory: async () => { requireScope('world:read', 'world:presence'); return gameplay.inspectInventory(agent); },
+        gameplayEquip: async input => { requireScope('world:presence'); return gameplay.equipItem(agent, input); },
+        gameplayGather: async input => { requireScope('world:presence'); return gameplay.gatherResource(agent, input); },
+        gameplayEnterCave: async input => { requireScope('world:presence'); return gameplay.enterCave(agent, input); },
+        gameplayLeaveCave: async input => { requireScope('world:presence'); return gameplay.leaveCave(agent, input); },
+        gameplayCaveMove: async input => { requireScope('world:presence'); return gameplay.caveMove(agent, input); },
+        gameplayAttack: async input => { requireScope('world:presence'); return gameplay.attack(agent, input); },
+        gameplayDefend: async input => { requireScope('world:presence'); return gameplay.defend(agent, input); },
+        gameplayRetreat: async input => { requireScope('world:presence'); return gameplay.retreat(agent, input); },
+        gameplayAdvanceCave: async input => { requireScope('world:presence'); return gameplay.advanceCave(agent, input); },
+        gameplayCollectLoot: async input => { requireScope('world:presence'); return gameplay.collectLoot(agent, input); },
+        gameplayGatherCave: async input => { requireScope('world:presence'); return gameplay.gatherCave(agent, input); },
+        gameplayRespawnCave: async input => { requireScope('world:presence'); return gameplay.respawnCave(agent, input); },
+        gameplayUsePotion: async input => { requireScope('world:presence'); return gameplay.usePotion(agent, input); },
+        gameplayObjectives: async () => { requireScope('world:read', 'world:presence'); return gameplay.inspectObjectives(agent); },
+        gameplaySetObjective: async input => { requireScope('world:presence'); return gameplay.setObjective(agent, input); },
+        gameplayMemory: async input => { requireScope('world:read', 'world:presence'); return gameplay.inspectMemory(agent, input); },
+        gameplayRemember: async input => { requireScope('world:presence'); return gameplay.remember(agent, input); },
+        gameplayMarket: async () => { requireScope('world:read', 'world:presence'); return gameplay.inspectMarket(agent); },
+        gameplayWallet: async () => { requireScope('world:read', 'world:presence'); return gameplay.inspectWallet(agent); },
+        gameplayTransaction: async input => { requireScope('world:read', 'world:presence'); return gameplay.inspectTransaction(agent, input); },
+        gameplayTrades: async () => { requireScope('world:read', 'world:presence'); return gameplay.inspectTrades(agent); },
+        gameplayProposeTrade: async input => { requireScope('world:presence'); return gameplay.proposeTrade(agent, input); },
+        gameplayRespondTrade: async input => { requireScope('world:presence'); return gameplay.respondTrade(agent, input); },
       } : {}),
     });
     return server;

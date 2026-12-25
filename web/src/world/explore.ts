@@ -8,12 +8,17 @@ import type { Position } from './model.js';
 export type DiscoveryKind = 'cave' | 'ruin' | 'shrine' | 'pass' | 'camp';
 export interface DiscoverySite {
   id: string; kind: DiscoveryKind; position: Position; label: string; hidden?: boolean;
+  /** Riddle shown in the diary while a quiet sign is undiscovered. */
+  hint?: string;
+  /** Payoff text shown by the discovery toast once the sign is found. */
+  discovery?: string;
   /** Venue sites share the journal but are not plotted on the main-world map. */
   venue?: 'snow';
 }
 export const DISCOVERY_SITES: DiscoverySite[] = [
   ...[...EXPLORATION_SITES, ...CAMP_SITES].map(site => ({
     id: site.id, kind: site.kind, position: { ...site.position }, label: site.label, hidden: (site as { hidden?: boolean }).hidden === true,
+    hint: (site as { hint?: string }).hint, discovery: (site as { discovery?: string }).discovery,
   })),
   ...FROSTGATE_LANDMARKS.map(site => ({
     id: site.id, kind: site.kind, position: { ...site.position }, label: site.label, venue: 'snow' as const,
@@ -76,6 +81,15 @@ export interface DiscoveryEntry { id: string; label: string; discovered: boolean
 export interface DiscoveryGroup {
   kind: DiscoveryKind; label: string; total: number; discoveredCount: number;
   entries: DiscoveryEntry[];
+}
+/** Progress through the unmarked quiet signs, with the next riddle to follow. */
+export function quietSigns(discovered: ReadonlySet<string>): { found: number; total: number; next?: DiscoverySite } {
+  const quiet = DISCOVERY_SITES.filter(site => site.hidden);
+  return {
+    found: quiet.filter(site => discovered.has(site.id)).length,
+    total: quiet.length,
+    next: quiet.find(site => !discovered.has(site.id)),
+  };
 }
 export function discoveryGroups(discovered: ReadonlySet<string>): DiscoveryGroup[] {
   return DISCOVERY_GROUPS.map(group => {

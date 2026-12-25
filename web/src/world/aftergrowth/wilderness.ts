@@ -19,26 +19,10 @@ import { EXPLORATION_SITES, TREES } from '../map.js';
 import { WORLD_UNITS_PER_METER as M } from '../scale.js';
 import type { Rect } from '../model.js';
 import { cityTexture, Surfaces } from './city.js';
+import { WILDERNESS_AREAS, WOODLAND_RECORDS, wildernessAreaAt, type WildernessArea } from './woodland.js';
 
-export interface WildernessArea {
-  id: string; name: string; x: number; z: number; radius: number; range: number;
-  hiddenSite: string;
-}
-
-/** Centers are metres on the 16-units-per-metre world grid. */
-export const WILDERNESS_AREAS: readonly WildernessArea[] = Object.freeze([
-  { id: 'forest-clearing', name: 'FOREST CLEARING', x: 84.2, z: 34.6, radius: 7.4, range: 95, hiddenSite: 'forest-waystone' },
-  { id: 'whispering-grove', name: 'WHISPERING GROVE', x: 204.3, z: 78.5, radius: 9.6, range: 100, hiddenSite: 'whispering-stone' },
-  { id: 'lantern-grove', name: 'LANTERN GROVE', x: 203.5, z: 109.6, radius: 9.8, range: 100, hiddenSite: 'lantern-vigil' },
-]);
-
-/** Public region name for the first-person HUD, or null outside the groves. */
-export function wildernessAreaAt(x: number, z: number): string | null {
-  for (const area of WILDERNESS_AREAS) {
-    if (Math.hypot(x - area.x, z - area.z) <= area.radius) return area.name;
-  }
-  return null;
-}
+export { WILDERNESS_AREAS, wildernessAreaAt };
+export type { WildernessArea };
 
 /** Collision rectangles in metres: [x, z, width, depth]. */
 const SOLID: Readonly<Record<string, ReadonlyArray<readonly [number, number, number, number]>>> = {
@@ -60,7 +44,8 @@ const SOLID: Readonly<Record<string, ReadonlyArray<readonly [number, number, num
     [202.13, 73.98, 0.6, 0.6], [204.89, 73.86, 0.6, 0.6], [207.22, 75.34, 0.6, 0.6],
     [207.22, 81.26, 0.6, 0.6], [204.89, 82.74, 0.6, 0.6], [202.13, 82.62, 0.6, 0.6],
     // Dry well ring, boundary wall fragments, pilgrim camp and the whisper stone.
-    [203.1, 75.5, 2.2, 2.2], [200.2, 72.1, 6.6, 0.6], [200.3, 85.7, 5.8, 0.6],
+    // The south boundary keeps a 1.5 m gap where the connecting trail leaves.
+    [203.1, 75.5, 2.2, 2.2], [200.2, 72.1, 6.6, 0.6], [200.0, 85.7, 3.9, 0.6], [205.4, 85.7, 0.8, 0.6],
     [210.9, 73.6, 0.6, 3.2], [198.7, 83.5, 1.8, 1.4], [200.0, 82.3, 0.6, 0.6],
     [209.2, 80.55, 0.6, 0.4],
     // Lantern posts, cypresses and olive trunks.
@@ -86,8 +71,12 @@ const SOLID: Readonly<Record<string, ReadonlyArray<readonly [number, number, num
   ],
 };
 
+/** Record fixtures are solid too: their plinths share the same collision list. */
+const RECORD_SOLID = WOODLAND_RECORDS.map(record => [record.x, record.z,
+  record.kind === 'waymark' ? 0.24 : 0.54, record.kind === 'waymark' ? 0.24 : 0.44] as const);
+
 /** Collision rects in world units, appended to CITY_WALLS in navigation.ts. */
-export const WILDERNESS_OBSTACLES: Rect[] = Object.values(SOLID).flat().map(([x, z, width, depth]) => ({
+export const WILDERNESS_OBSTACLES: Rect[] = [...Object.values(SOLID).flat(), ...RECORD_SOLID].map(([x, z, width, depth]) => ({
   x: x * M, y: z * M, width: width * M, height: depth * M,
 }));
 
@@ -104,6 +93,11 @@ export const WILDERNESS_PATHS: Readonly<Record<string, ReadonlyArray<readonly [n
     [206.8, 79.9], [208.2, 80.2], [208.65, 80.4],
   ],
   'whispering-grove:camp': [[199.6, 78.5], [198.8, 80.5], [199.0, 82.2], [199.4, 82.9]],
+  // The pilgrim road joins the two eastern groves without returning to the loop.
+  'whispering-grove:lantern-trail': [
+    [204.4, 84.6], [204.5, 88.0], [204.0, 92.0], [202.0, 96.0],
+    [199.0, 99.0], [197.0, 102.0], [195.0, 105.0], [193.8, 110.0],
+  ],
   'lantern-grove': [
     [193.8, 110.0], [195.2, 110.6], [196.8, 109.8], [198.6, 110.3], [200.4, 110.9],
     [202.0, 110.2], [203.8, 109.7], [205.4, 109.2], [206.4, 108.4], [206.5, 106.4],
@@ -325,6 +319,96 @@ export function createWilderness(scene: T.Scene): WildernessView {
       box(x, 0.34 + height, z, 0.68, 0.14, 0.68, STONE_LIGHT);
     }
     ivySpray(x + 0.22, 0.34 + height * 0.82, z, 0.68, height * 0.52, 0.6, 0xc6e29a, true);
+  }
+  /** Furniture and belongings laid out inside an open tent. */
+  function campInterior(x: number, z: number, yaw: number) {
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    const at = (u: number, v: number): [number, number] => [x + c * u + s * v, z - s * u + c * v];
+    // Bedroll and pillow under the ridge.
+    const [bx, bz] = at(0, -0.1);
+    path.quad([[bx - 0.34, 0.03, bz - 0.8], [bx + 0.34, 0.03, bz - 0.8], [bx + 0.34, 0.03, bz + 0.8], [bx - 0.34, 0.03, bz + 0.8]], 0x8d8468, [0, 0, 1, 1]);
+    path.quad([[bx - 0.3, 0.05, bz - 0.62], [bx + 0.3, 0.05, bz - 0.62], [bx + 0.3, 0.05, bz + 0.58], [bx - 0.3, 0.05, bz + 0.58]], 0x6f7351, [0, 0, 1, 1]);
+    copper.box(bx, 0.09, bz - 0.66, 0.42, 0.09, 0.22, CANVAS_DARK, yaw);
+    // Travel chest with copper bands.
+    const [cx, cz] = at(0.86, 0.46);
+    copper.box(cx, 0.19, cz, 0.52, 0.38, 0.36, WOOD, yaw);
+    copper.box(cx, 0.4, cz, 0.54, 0.05, 0.38, COPPER_DARK, yaw);
+    for (const u of [-0.18, 0.18]) { const [px, pz] = at(0.86 + u, 0.46); copper.box(px, 0.2, pz, 0.05, 0.42, 0.4, COPPER_DARK, yaw); }
+    // Stool and a low work table with a bowl and a candle.
+    const [sx, sz] = at(-0.82, 0.42);
+    copper.box(sx, 0.4, sz, 0.34, 0.05, 0.34, WOOD, yaw);
+    for (const [u, v] of [[-0.13, -0.13], [0.13, -0.13], [-0.13, 0.13], [0.13, 0.13]] as const) { const [px, pz] = at(-0.82 + u, 0.42 + v); copper.box(px, 0.2, pz, 0.04, 0.4, 0.04, WOOD_DARK, yaw); }
+    const [tx, tz] = at(1.25, -0.62);
+    copper.box(tx, 0.5, tz, 0.82, 0.05, 0.52, WOOD, yaw);
+    for (const u of [-0.34, 0.34]) { const [px, pz] = at(1.25 + u, -0.62); copper.box(px, 0.25, pz, 0.05, 0.5, 0.46, WOOD_DARK, yaw); }
+    copper.box(tx, 0.56, tz, 0.2, 0.07, 0.2, COPPER_DARK, yaw);
+    copper.box(tx + 0.26, 0.56, tz - 0.08, 0.08, 0.07, 0.08, COPPER, yaw);
+    glow.box(tx + 0.26, 0.65, tz - 0.08, 0.05, 0.1, 0.05, GLOW);
+    // Herb drying rack.
+    const [rx, rz] = at(-1.35, -0.5);
+    for (const u of [-0.4, 0.4]) copper.box(rx + u * c, 0.72, rz - u * s, 0.06, 1.44, 0.06, WOOD_DARK, yaw);
+    copper.box(rx, 1.42, rz, 0.94, 0.05, 0.05, WOOD, yaw);
+    for (let i = 0; i < 3; i += 1) {
+      const [hx, hz] = at(-1.35 - 0.28 + i * 0.28, -0.5);
+      ivySpray(hx, 1.11, hz, 0.16, 0.34, yaw, i % 2 ? 0x9aa86a : 0xb0b97a, true);
+    }
+    // Hanging lamp under the ridge.
+    copper.box(x, 1.18, z, 0.05, 0.18, 0.05, COPPER_DARK, yaw);
+    copper.box(x, 1.04, z, 0.14, 0.14, 0.14, COPPER, yaw);
+    glow.box(x, 1.03, z, 0.09, 0.12, 0.09, GLOW);
+    // Stacked baskets.
+    for (let i = 0; i < 3; i += 1) { const [px, pz] = at(0.62, 0.9); copper.box(px, 0.09 + i * 0.14, pz, 0.3 - i * 0.02, 0.12, 0.3 - i * 0.02, i % 2 ? 0x7d704f : 0x6b6146, yaw + i * 0.3); }
+  }
+  /** A readable record fixture: waymark post, ledger lectern or copper plaque. */
+  function recordStand(record: typeof WOODLAND_RECORDS[number]) {
+    const { x, z, kind } = record;
+    if (kind === 'waymark') {
+      copper.box(x, 0.78, z, 0.12, 1.56, 0.12, WOOD, 0);
+      copper.box(x, 0.14, z, 0.3, 0.28, 0.3, STONE_DARK, 0);
+      copper.box(x, 1.32, z, 0.94, 0.26, 0.06, WOOD_DARK, 0);
+      copper.box(x + 0.55, 1.32, z, 0.1, 0.26, 0.07, WOOD, 0.4);
+      glow.box(x, 1.32, z + 0.04, 0.6, 0.025, 0.01, GLOW);
+    } else if (kind === 'ledger') {
+      box(x, 0.34, z, 0.6, 0.68, 0.44, STONE_DARK);
+      box(x, 0.72, z, 0.76, 0.08, 0.52, STONE_LIGHT);
+      path.quad([[x - 0.3, 0.77, z - 0.16], [x - 0.02, 0.77, z - 0.16], [x - 0.02, 0.77, z + 0.18], [x - 0.3, 0.77, z + 0.18]], CANVAS, [0, 0, 1, 1]);
+      path.quad([[x + 0.02, 0.77, z - 0.16], [x + 0.3, 0.77, z - 0.16], [x + 0.3, 0.77, z + 0.18], [x + 0.02, 0.77, z + 0.18]], 0xb0a688, [0, 0, 1, 1]);
+      copper.box(x, 0.79, z, 0.52, 0.015, 0.05, COPPER_DARK, 0);
+      copper.box(x + 0.36, 0.8, z, 0.12, 0.04, 0.12, COPPER, 0);
+      glow.box(x + 0.36, 0.9, z, 0.07, 0.12, 0.07, GLOW);
+    } else {
+      box(x, 0.3, z, 0.42, 0.6, 0.36, STONE);
+      copper.box(x, 0.64, z, 0.5, 0.34, 0.06, COPPER_DARK, 0.2);
+      glow.box(x, 0.64, z + 0.045, 0.3, 0.028, 0.01, GLOW, 0.2);
+    }
+  }
+  /** Stone olive press with a copper spout and a jug. */
+  function olivePress(x: number, z: number, yaw: number) {
+    for (let i = 0; i < 10; i += 1) { const a = i / 10 * 6.28; box(x + Math.cos(a) * 0.68, 0.2, z + Math.sin(a) * 0.68, 0.34, 0.4, 0.24, i % 4 === 0 ? STONE_LIGHT : STONE, a); }
+    box(x, 0.42, z, 1.2, 0.08, 1.2, STONE_DARK);
+    box(x, 0.58, z, 0.86, 0.24, 0.86, STONE);
+    box(x, 0.72, z, 0.5, 0.1, 0.5, STONE_LIGHT);
+    copper.box(x, 1.3, z, 0.1, 1.3, 0.1, WOOD_DARK, yaw);
+    copper.box(x, 1.9, z, 1.5, 0.1, 0.1, WOOD, yaw);
+    copper.box(x + 0.72, 0.4, z, 0.2, 0.16, 0.2, COPPER, yaw);
+    copper.box(x + 0.72, 0.24, z, 0.26, 0.32, 0.26, COPPER_DARK, yaw);
+    copper.box(x - 0.55, 0.42, z + 0.34, 0.34, 0.36, 0.34, 0x7d704f, yaw);
+  }
+  /** A chapel pew and kneeler, weathered but still aligned. */
+  function pew(x: number, z: number, yaw: number) {
+    copper.box(x, 0.42, z, 1.5, 0.08, 0.36, WOOD, yaw);
+    copper.box(x, 0.72, z - 0.2, 1.5, 0.5, 0.07, WOOD_DARK, yaw);
+    for (const u of [-0.62, 0.62]) copper.box(x + u * Math.cos(yaw), 0.2, z - u * Math.sin(yaw), 0.08, 0.4, 0.32, WOOD_DARK, yaw);
+    copper.box(x, 0.12, z + 0.34, 1.3, 0.12, 0.22, STONE_DARK, yaw);
+  }
+  /** Copper bell frame beside the chapel. */
+  function bellFrame(x: number, z: number) {
+    for (const u of [-0.5, 0.5]) copper.box(x + u, 1.1, z, 0.1, 2.2, 0.1, COPPER_DARK, 0);
+    copper.box(x, 2.2, z, 1.2, 0.1, 0.12, COPPER, 0);
+    copper.box(x, 1.86, z, 0.36, 0.34, 0.36, COPPER_DARK, 0.2);
+    copper.box(x, 1.66, z, 0.46, 0.1, 0.46, COPPER, 0.2);
+    copper.box(x, 1.96, z, 0.05, 0.24, 0.05, COPPER_LIGHT, 0);
+    glow.box(x, 1.78, z + 0.2, 0.08, 0.12, 0.02, GLOW);
   }
 
   // ── Forest clearing: the abandoned wayfarer's waystation ────────────────

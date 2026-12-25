@@ -1,98 +1,68 @@
-# First enterable cave
+# Cave expeditions (gameplay contract v2)
 
-The first cave is a small, per-visitor dungeon reached through any discovered
-cave mouth on the outer loop. It is a frontend/game-feel extension of the
-shared world: no new database tables, no auth, wallet, treasury or Arena
-statistics changes.
+Five cave mouths on the outer loop (`cave-north`, `cave-east`, `cave-south`,
+`cave-west`, `echo-cave`) open onto deterministic procedural floors reached
+through the same server-authoritative contract in both the 3D Aftergrowth
+world and the 2D `/cave` fallback. The full design, ownership and integration
+rules live in:
 
-## Where state lives
+- [`docs/gameplay-v2/ARCHITECTURE.md`](gameplay-v2/ARCHITECTURE.md)
+- [`docs/gameplay-v2/INTEGRATION.md`](gameplay-v2/INTEGRATION.md)
+
+## The loop
+
+Explore a floor → fight monsters and avoid hazards → gather resources, open
+chests and collect rare relics into your carried sack → return to the entrance
+(ascending floors if needed) → extract at depth 1 to bank credits and XP →
+upgrade gear at the Bazaar workshop → descend deeper for better loot.
+
+- Floors are generated from `(site_id, depth)` with a stable seed, 5–9 rooms
+  joined by 72-unit corridors, 4–9 monsters (a boss every fifth depth), 1–3
+  hazards from depth 2, 2–4 resource nodes, weapon chests at depths 2–3, loot
+  chests deeper, and relics from depth 4.
+- Depth is capped at 50. Generated floors are immutable and cached in a
+  64-entry LRU; active runs are capped at 400 with the existing 7-minute reset.
+- Health, stamina, monster AI, hazards, loot, chests and results are all
+  server-owned. Clients only send intents.
+
+## State and settlement
 
 | State | Owner | Lifetime |
 | --- | --- | --- |
-| Cave run, level, position, health, monsters, kills, chests, weapon, attack idempotency | `service/world-cave.js` (in memory) | Per visitor, per run; discarded after `CAVE_RESET_MS` |
-| Level geometry, torches, props, monster anchors, floor targets, weapon chests | `service/cave-layout.js`, served by `GET /api/world/cave/config` | Deterministic, static |
-| Internal credit loss and cave rewards | `WorldFarm` ledger and `WorldEconomy` receipts | Durable, idempotent by run/monster key |
-| Saved exterior position | Existing localStorage settings | Per visitor, same as other venues |
+| Active run: position, HP, stamina, monsters, hazards, carried loot, visited floor state | `service/world-cave.js` | In memory per visitor; reset after `CAVE_RESET_MS` (7 min) |
+| Floor geometry and contents | `service/cave-generator.js` | Deterministic per entrance + depth; bounded LRU |
+| Banked credits, XP, cave progress, relics, deaths, ledger | `WorldFarm` (`settleCaveExtraction`, `settleCaveDeath`) | Durable, idempotent per run extraction/death counter |
+| Saved exterior position | Existing browser settings / presence | Same as other venues |
 
-Cave state is **per visitor and per run**. Monsters are never shared between
-visitors, and no high-frequency combat state is written to Postgres. A base
-monster stays dead for the active run; when a run has been inactive for
-`CAVE_RESET_MS = 7 * 60 * 1000` the next entry creates a fresh run with the
-base monsters respawned. Reset uses timestamps, not background timers.
+- **Extraction** (leaving at the depth-1 exit) commits carried credits, XP,
+  items and relics once through `WorldFarm`. Cave credits are internal game
+  credits and are never payout-eligible.
+- **Defeat** loses carried loot and applies a bounded toll of
+  `min(10, floor(spendable internal credits × 0.1))`. Banked credits,
+  payout-eligible credits, XP, produce and equipment are preserved.
+- **Respawn** restarts at depth 1 with full health and stamina and an empty
+  carried sack. A defeated visitor may also leave the cave without a further
+  penalty.
+- Wallet, SOL and treasury balances are never affected. No new database
+  tables or environment variables were added. Older farm checkpoints load
+  with defaulted cave progress.
 
-## Authority
+## Clients
 
-The browser sends movement, attack, descent and exit intents. The server owns
-position, health, monster health, range checks, damage, death and rewards:
-
-- `POST /api/world/cave/start` begins or resumes a run at the saved exterior.
-- `POST /api/world/cave/move` is range- and wall-checked against the shared
-  geometry; it cannot teleport or cross rock.
-- `POST /api/world/cave/attack` requires a request ID. Duplicates replay the
-  original result without applying damage twice; dead monsters cannot grant a
-  second reward. Damage and reach come from the equipped cave weapon.
-- `POST /api/world/cave/chest` opens a nearby weapon chest once. The server
-  equips the better cave-only blade; a repeated request never opens it twice.
-- `POST /api/world/cave/descend` requires a cleared floor (and standing at the
-  passage). The next floor respawns its own monsters, chest and kill count.
-- `POST /api/world/cave/exit` ends the run and returns the saved exterior.
-
-`GET /api/world/cave` is a read-only snapshot. No visitor UUID, credential or
-hidden encounter state is included in public responses.
-
-## Floors, monsters and weapons
-
-The cave has three deterministic floors. Each floor seals its descent until
-enough monsters are defeated: entrance `4/4`, narrow ways `5/5`, deep chamber
-`4/4` (including a 120 HP Grizzly; the final floor has no descent). The compact HUD shows
-`CAVE · LEVEL n`, `HP x/y`, `MONSTERS x/y` and the equipped blade.
-
-Monsters are original code-drawn pixel creatures (crawler, bat, stone and Grizzly
-creature), not coloured rectangles. The player uses the exact shared-world
-avatar appearance and directional frames, composed from the same saved
-settings as the plaza.
-
-Cave blades are cave-only and server-owned:
-
-| Weapon | Source | Damage | Reach |
-| --- | --- | --- | --- |
-| Rusted Blade | start of every run | 12 | 62 |
-| Iron Sword | floor 2 chest | 18 | 70 |
-| Caveforged Blade | floor 3 chest | 26 | 78 |
-
-There is no overworld inventory, weapon picker or PvP use. A chest is
-authoritative and cannot be opened twice. When the inactive run is discarded
-after `CAVE_RESET_MS`, monsters, floors, chests and the weapon all reset.
-
-## Controls
-
-- Desktop: WASD/arrows move; click ground to walk, click a monster to chase and
-  attack, click a chest/passage to walk to it and interact; `E` interacts with a
-  chest, passage or exit, and strikes the nearest monster when nothing else is
-  in reach. The joystick and large touch buttons are hidden for fine pointers.
-- Mobile: the existing joystick moves; compact ATTACK and E buttons stay inside
-  the viewport at 390×844 and 430×932.
-
-## Credits and return paths
-
-Entering shows an explicit `DANGEROUS AREA` warning. A normal exit returns to
-the exact exterior coordinate and removes no credits. Defeat ends the run,
-returns the visitor to the main plaza, and forfeits all **internal test game
-credits** exactly once through `cave_defeat` ledger/receipt entries. Wallet
-balances, SOL, treasury reserve and payout balances are never read, debited or
-credited by cave code.
-
-## Lighting
-
-The cave canvas is a bounded 480×360 pixel viewport. One small darkness mask
-uses soft radial holes around the visitor and each torch. Ambient darkness
-increases on deeper levels; torch flicker is bounded and disabled under
-`prefers-reduced-motion`. There is no permanent particle system or real-time
-lighting engine.
-
-## Distance scale
-
-`web/src/world/scale.ts` is the single conversion: 16 world units = 1 in-world
-metre (a 32-unit tile reads as two metres). Contextual farm guidance uses the
-same helper and only appears within 20 metres; the farm itself stays on the
-known minimap.
+- `/world` first-person: entering a cave mouth starts the session in place and
+  renders a procedural streamed 3D cave through the shared `Cave3D` module
+  (`web/src/world/cave-3d.ts`) in `first-person` mode, borrowing CityView's
+  WebGL renderer. The HUD shows health, stamina, depth, floor progress, carried
+  loot, a small cave map, potion/guard actions and one contextual `E` prompt;
+  `F` guards and `R` uses a health potion. Death shows a respawn/leave card.
+- `/cave`: the same shared `Cave3D` module in `diorama` mode overlays the
+  original 480×360 pixel cave with streamed chunks, atmosphere, procedural
+  Web Audio, quality presets and DOM combat floats. If WebGL is unavailable the
+  pixel client remains fully playable with corridors, resources, hazards,
+  relics, stamina, guard and respawn.
+- External agents (`docs/integrations/external-agent-gameplay.md`) use the same
+  five cave mouths and the same authoritative `CaveService`/`WorldFarm`
+  settlement through HTTP and MCP tools.
+- The legacy `CAVE_LEVELS` in `service/cave-layout.js` remain only as a static
+  preview served by `GET /api/world/cave/config`; active runs use the
+  generator. Depths 1–50 are a finite deterministic cap, not infinite content.

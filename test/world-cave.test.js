@@ -1,458 +1,556 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CaveService } from '../service/world-cave.js';
-import { CAVE_LEVELS, CAVE_RESET_MS, CAVE_MAX_HP, CAVE_WEAPONS, caveLevel, caveScale, isCaveWalkable, publicCaveLayout } from '../service/cave-layout.js';
+import { CAVE_CONTRACT, CAVE_SITES, caveFloorSeed } from '../src/gameplay-contracts.js';
+import { CaveFloorCache, generateCaveFloor, isFloorWalkable } from '../service/cave-generator.js';
 
-const exterior = { x: -700, y: -736 };
+const exterior = { x: -700, y: -880 };
 const credential = { farmIdentity: { key: 'guest:visitor-a', provider: 'guest' }, economyOwner: 'visitor-a' };
+const rangedLoadout = {
+  weapon: { id: 'test_blade', name: 'Test Blade', damage: 24, range: 100 },
+  armor: null, potion: { available: 0, heal: 45 },
+};
+
 function serviceAt(overrides = {}) {
-  let now = 1_000;
-  const calls = { defeats: [], rewards: [] };
+  let now = 10_000;
+  const calls = { defeats: [], extracts: [], rewards: [], potions: [] };
   const service = new CaveService({
     now: () => now,
-    onDefeat: async event => { calls.defeats.push(event); },
+    cache: new CaveFloorCache(16),
+    onDefeat: async event => { calls.defeats.push(event); return { lost_credits: 0, credits: 0 }; },
+    onExtract: async event => {
+      calls.extracts.push(event);
+      return { credits: event.carried.credits, xp: event.carried.xp, request_id: event.requestId };
+    },
     onReward: async event => { calls.rewards.push(event); },
+    onPotion: async event => { calls.potions.push(event); return { heal: 45 }; },
     ...overrides,
   });
   return { service, calls, tick: ms => { now += ms; }, now: () => now };
 }
-async function start(service, visitor = 'visitor-a') {
-  return service.start(visitor, { exterior, credential });
+
+async function start(service, visitor = 'visitor-a', extra = {}) {
+  return service.start(visitor, { exterior, site_id: 'cave-north', credential, ...extra });
 }
-function near(service, visitor, monsterId) {
+
+function current(service, visitor = 'visitor-a') {
+  return service.current(service.runs.get(visitor));
+}
+
+/** Place the visitor a short distance from a point on walkable ground. */
+function standNear(run, floor, target, preferred = 26) {
+  for (const distance of [preferred, 36, 48, 70, 90]) {
+    for (let step = 0; step < 24; step += 1) {
+      const angle = step / 24 * Math.PI * 2;
+      const point = { x: Math.round(target.x + Math.cos(angle) * distance), y: Math.round(target.y + Math.sin(angle) * distance) };
+      if (isFloorWalkable(floor, point)) {
+        run.player.x = point.x; run.player.y = point.y;
+        return point;
+      }
+    }
+  }
+  throw new Error(`No walkable standing spot near ${JSON.stringify(target)}`);
+}
+
+async function killMonster(service, visitor, runId, monster, tag = 'k') {
   const run = service.runs.get(visitor);
-  const monster = run.monsters.find(value => value.id === monsterId);
-  run.player.x = monster.x + 30; run.player.y = monster.y;
-  return monster;
+  const floor = current(service, visitor).floor;
+  let hit = 0;
+  while (monster.alive) {
+    standNear(run, floor, monster, 70);
+    await service.attack(visitor, { run_id: runId, request_id: `hit-${tag}-${monster.id}-${++hit}` });
+    if (hit > 60) throw new Error(`${monster.id} did not die`);
+  }
 }
 
-test('cave layout is a bounded three-level dungeon with deterministic public content', () => {
-  assert.equal(CAVE_LEVELS.length, 3);
-  assert.deepEqual(CAVE_LEVELS.map(level => level.level), [1, 2, 3]);
-  assert.equal(CAVE_RESET_MS, 7 * 60 * 1000);
-  assert.deepEqual(CAVE_LEVELS.map(level => level.required), [4, 6, 6]);
-  assert.deepEqual(CAVE_LEVELS.map(level => level.monsters.length), [4, 6, 6]);
-  assert.deepEqual(CAVE_LEVELS.map(level => level.rooms.length), [5, 6, 7], 'each deeper floor adds one chamber');
-  assert.equal(CAVE_LEVELS.every(level => level.monsters.length >= 4), true);
-  assert.equal(CAVE_LEVELS[0].chests.length, 0, 'the entrance holds no weapon chest');
-  assert.equal(CAVE_LEVELS[1].chests[0].weapon, 'iron');
-  assert.equal(CAVE_LEVELS[2].chests[0].weapon, 'caveforged');
-  assert.ok(CAVE_LEVELS[2].ambient < CAVE_LEVELS[0].ambient, 'deeper levels are darker');
-  const grizzly = CAVE_LEVELS[2].monsters.find(monster => monster.id === 'grizzly');
-  assert.equal(grizzly.kind, 'grizzly');
-  assert.equal(grizzly.hp, CAVE_WEAPONS.rusted.damage * 10, 'the starter blade needs ten successful Grizzly hits');
-  assert.ok(Math.ceil(grizzly.hp / CAVE_WEAPONS.iron.damage) < 10);
-  assert.ok(Math.ceil(grizzly.hp / CAVE_WEAPONS.caveforged.damage) < Math.ceil(grizzly.hp / CAVE_WEAPONS.iron.damage));
-  assert.equal(isCaveWalkable(1, { x: 140, y: 340 }), true);
-  assert.equal(isCaveWalkable(1, { x: 500, y: 500 }), false, 'rock blocks movement');
-  const config = publicCaveLayout();
-  assert.equal(config.levels.length, 3);
-  assert.equal(JSON.stringify(config).includes('"alive"'), false, 'the public layout carries no encounter state');
-});
+async function clearFloor(service, visitor, runId, tag = 'c') {
+  const state = current(service, visitor);
+  for (const monster of [...state.monsters]) await killMonster(service, visitor, runId, monster, tag);
+  assert.equal(state.kills, state.floor.required);
+}
 
-test('a run starts per visitor, owns its position and health, and exits to the saved exterior', async () => {
-  const { service } = serviceAt();
-  const { run } = await start(service);
-  assert.equal(run.level, 1);
-  assert.equal(run.player.hp, CAVE_MAX_HP);
-  assert.equal(run.monsters.every(monster => monster.alive), true);
+test('a run starts per visitor with the shared layout contract and exits cleanly', async () => {
+  const { service, calls } = serviceAt();
+  const { run, resumed, respawned } = await start(service);
+  assert.equal(resumed, false); assert.equal(respawned, false);
+  assert.equal(run.contract_version, 2);
+  assert.equal(run.run_id, service.runs.get('visitor-a').id);
+  assert.match(run.run_id, /^cave-[a-f0-9-]{36}$/);
+  assert.equal(run.site_id, 'cave-north');
+  assert.equal(run.depth, 1); assert.equal(run.level, 1);
+  assert.equal(run.seed, caveFloorSeed('cave-north', 1));
   assert.equal(run.status, 'playing');
+  assert.equal(run.player.hp, CAVE_CONTRACT.player.max_hp);
+  assert.equal(run.player.stamina, CAVE_CONTRACT.player.max_stamina);
+  assert.equal(run.monsters.length, 4);
+  assert.equal(run.required, 4);
+  assert.equal(run.cleared, false);
+  assert.equal(run.can_descend, false);
+  assert.deepEqual(run.carried, { credits: 0, xp: 0, items: { ore: 0, crystal: 0, herb: 0, relic: 0 }, relics: [] });
+  assert.ok(run.level_layout.corridors.length >= 4, 'the floor publishes rooms and corridors');
+  assert.equal(JSON.stringify(run).includes('credential'), false, 'credentials are never exposed');
   const exit = await service.exit('visitor-a', { run_id: run.run_id });
   assert.deepEqual(exit.exterior, exterior);
   assert.equal(exit.view.status, 'exited');
+  assert.equal(calls.extracts.length, 1, 'a depth-1 exit is an extraction');
+  assert.equal(exit.settlement.kind, 'extraction');
   await assert.rejects(() => service.move('visitor-a', { run_id: run.run_id, x: 140, y: 340 }), { code: 'CAVE_RUN_ENDED' });
+  await assert.rejects(() => service.exit('visitor-a', { run_id: run.run_id }), { code: 'CAVE_RUN_ENDED' });
 });
 
-test('visitors cannot share cave combat state and movement is range and wall checked', async () => {
-  const { service } = serviceAt();
+test('visitors are isolated, movement is range/wall checked and forged client fields are ignored', async () => {
+  const { service, tick } = serviceAt();
   const { run } = await start(service);
   await start(service, 'visitor-b');
   await assert.rejects(() => service.move('visitor-b', { run_id: run.run_id, x: 140, y: 340 }), { code: 'CAVE_RUN_NOT_FOUND' });
-  near(service, 'visitor-a', 'crawler-1');
-  await service.attack('visitor-a', { run_id: run.run_id, request_id: 'visitor-a-strike-01' });
-  assert.equal(service.runs.get('visitor-b').monsters.find(monster => monster.id === 'crawler-1').hp, 36, 'another visitor keeps an isolated monster roster');
-  await assert.rejects(() => service.move('visitor-a', { run_id: run.run_id, x: 900, y: 600 }), { code: 'CAVE_MOVE_TOO_FAR' });
-  service.runs.get('visitor-a').player.x = 480; service.runs.get('visitor-a').player.y = 340;
-  await assert.rejects(() => service.move('visitor-a', { run_id: run.run_id, x: 500, y: 340 }), { code: 'CAVE_WALL' });
-  service.runs.get('visitor-a').player.x = 140;
-  const moved = await service.move('visitor-a', { run_id: run.run_id, x: 160, y: 340, facing: 'right' });
-  assert.equal(moved.player.x, 160);
-  assert.equal(moved.player.facing, 'right');
-  assert.equal(JSON.stringify(moved).includes('credential'), false);
-});
-
-test('descent requires a cleared floor and advances through all three levels', async () => {
-  const { service } = serviceAt();
-  const { run } = await start(service);
   const state = service.runs.get('visitor-a');
-  await assert.rejects(() => service.descend('visitor-a', { run_id: run.run_id }), { code: 'CAVE_FLOOR_SEALED' });
-  const first = caveLevel(1);
-  state.player.x = first.descent.x;
-  state.player.y = first.descent.y;
-  await assert.rejects(() => service.descend('visitor-a', { run_id: run.run_id }), { code: 'CAVE_FLOOR_SEALED' });
-  state.kills = first.required;
-  const second = await service.descend('visitor-a', { run_id: run.run_id });
-  assert.equal(second.level, 2);
-  assert.equal(second.monsters.length, caveLevel(2).monsters.length);
-  assert.equal(second.kills, 0, 'a new floor starts with a fresh kill count');
-  assert.equal(second.cleared, false);
-  const entry = caveLevel(2).entry;
-  assert.deepEqual({ x: second.player.x, y: second.player.y }, entry);
-});
-
-test('floor chests grant cave-only blades once and the deepest chest is the best', async () => {
-  const { service } = serviceAt();
-  const { run } = await start(service);
-  const state = service.runs.get('visitor-a');
-  const first = caveLevel(1);
-  assert.equal(run.weapon.id, 'rusted');
-  assert.equal(run.chests.length, 0);
-  state.kills = first.required;
-  state.player.x = first.descent.x; state.player.y = first.descent.y;
-  const second = await service.descend('visitor-a', { run_id: run.run_id });
-  assert.equal(second.chests.length, 1);
-  await assert.rejects(() => service.chest('visitor-a', { run_id: run.run_id, chest_id: 'chest-iron' }), { code: 'CAVE_NOT_AT_CHEST' });
-  const ironChest = state.chests.find(chest => chest.id === 'chest-iron');
-  state.player.x = ironChest.x + 20; state.player.y = ironChest.y;
-  const opened = await service.chest('visitor-a', { run_id: run.run_id, chest_id: 'chest-iron' });
-  assert.equal(opened.opened, true);
-  assert.equal(opened.weapon.id, 'iron');
-  assert.equal(opened.found_weapon.id, 'iron');
-  const again = await service.chest('visitor-a', { run_id: run.run_id, chest_id: 'chest-iron' });
-  assert.equal(again.duplicate, true, 'a chest never opens twice');
-  assert.equal(again.weapon.id, 'iron');
-
-  const config = caveLevel(2);
-  state.kills = config.required;
-  state.player.x = config.descent.x; state.player.y = config.descent.y;
-  const third = await service.descend('visitor-a', { run_id: run.run_id });
-  assert.equal(third.level, 3);
-  assert.equal(third.can_descend, false, 'the deepest floor has no passage');
-  const deepChest = state.chests.find(chest => chest.id === 'chest-caveforged');
-  state.player.x = deepChest.x - 20; state.player.y = deepChest.y;
-  const deepest = await service.chest('visitor-a', { run_id: run.run_id, chest_id: 'chest-caveforged' });
-  assert.equal(deepest.weapon.id, 'caveforged');
-  assert.ok(deepest.weapon.damage > second.weapon.damage);
-});
-
-test('attacks are server-owned: range, malformed IDs, duplicates and dead-mob rewards', async () => {
-  const { service, calls } = serviceAt();
-  const { run } = await start(service);
-  await assert.rejects(() => service.attack('visitor-a', { run_id: run.run_id, request_id: 'bad' }), { code: 'INVALID_REQUEST_ID' });
-  await assert.rejects(() => service.attack('visitor-a', { run_id: run.run_id, request_id: 'no-target-1234' }), { code: 'CAVE_NO_TARGET' });
-  near(service, 'visitor-a', 'crawler-1');
-  const first = await service.attack('visitor-a', { run_id: run.run_id, request_id: 'strike-00000001' });
-  assert.equal(first.hit, true);
-  assert.equal(first.monsters.find(monster => monster.id === 'crawler-1').hit, true, 'a successful hit starts the authoritative flash window');
-  assert.equal(first.monsters.find(monster => monster.id === 'crawler-1').hp, 24, 'the starter blade removes 12 of 36 HP');
-  assert.equal(first.monsters.find(monster => monster.id === 'crawler-1').max_hp, 36);
-  const duplicate = await service.attack('visitor-a', { run_id: run.run_id, request_id: 'strike-00000001' });
-  assert.equal(duplicate.duplicate, true);
-  assert.equal(calls.rewards.length, 0, 'a duplicate attack must not duplicate damage or rewards');
-  await service.attack('visitor-a', { run_id: run.run_id, request_id: 'strike-00000002' });
-  assert.equal(calls.rewards.length, 0, 'a normal monster survives two starter hits');
-  const third = await service.attack('visitor-a', { run_id: run.run_id, request_id: 'strike-00000003' });
-  assert.equal(third.monsters.find(monster => monster.id === 'crawler-1').alive, false, 'three starter hits kill a normal monster');
-  assert.equal(calls.rewards.length, 1, 'the defeated monster grants one bounded reward');
-  assert.equal(service.runs.get('visitor-a').kills, 1, 'a dead monster increments the kill count once');
-  assert.equal(calls.rewards[0].amount, 2);
-  await assert.rejects(() => service.attack('visitor-a', { run_id: run.run_id, request_id: 'strike-00000004' }), { code: 'CAVE_NO_TARGET' });
-});
-
-test('client-supplied health, kills, weapon and monster state are ignored', async () => {
-  const { service } = serviceAt();
-  const { run } = await start(service);
-  const forged = await service.move('visitor-a', { run_id: run.run_id, x: 160, y: 340, hp: 999, kills: 4, weapon: { id: 'caveforged' }, monsters: [{ id: 'crawler-1', hp: 0, alive: false }] });
-  assert.equal(forged.player.hp, CAVE_MAX_HP, 'the visitor cannot forge its health');
-  assert.equal(forged.monsters.every(monster => monster.alive), true, 'the visitor cannot kill monsters from the client');
+  const floor = current(service).floor;
+  const monster = state.visited.get(1).monsters[0];
+  await service.attack('visitor-a', { run_id: run.run_id, request_id: 'isolation-hit-001' }).catch(() => {});
+  assert.equal(service.runs.get('visitor-b').visited.get(1).monsters[0].hp, service.runs.get('visitor-b').visited.get(1).monsters[0].maxHp, 'another visitor keeps an isolated roster');
+  // Wall: stand inside the entry room near its left wall, then try to step outside.
+  const room = floor.rooms[0];
+  state.player.x = room.x + 40; state.player.y = floor.entry.y;
+  tick(1000);
+  await assert.rejects(() => service.move('visitor-a', { run_id: run.run_id, x: room.x + 2, y: floor.entry.y }), { code: 'CAVE_WALL' });
+  state.player.x = room.x + 60; state.player.y = floor.entry.y;
+  await assert.rejects(() => service.move('visitor-a', { run_id: run.run_id, x: 940, y: 700 }), { code: 'CAVE_MOVE_TOO_FAR' });
+  state.player.x = floor.entry.x; state.player.y = floor.entry.y;
+  tick(1000);
+  const target = { x: floor.entry.x + 20, y: floor.entry.y };
+  const forged = await service.move('visitor-a', {
+    run_id: run.run_id, ...target, facing: 'right',
+    hp: 999, kills: 4, stamina: 999, carried: { credits: 500 }, weapon: { id: 'caveforged', damage: 99 },
+    monsters: [{ id: monster.id, hp: 0, alive: false }],
+  });
+  assert.equal(forged.player.x, target.x);
+  assert.equal(forged.player.facing, 'right');
+  assert.ok(forged.player.hp <= CAVE_CONTRACT.player.max_hp, 'the visitor cannot forge health');
+  assert.ok(forged.player.stamina <= CAVE_CONTRACT.player.max_stamina, 'the visitor cannot forge stamina');
+  assert.equal(forged.carried.credits, 0, 'the visitor cannot forge carried loot');
+  assert.equal(forged.monsters.every(value => value.alive), true, 'the visitor cannot kill monsters from the client');
   assert.equal(forged.kills, 0);
-  assert.equal(forged.weapon.id, 'rusted');
+  assert.notEqual(forged.weapon.damage, 99);
 });
 
-test('all three floors spawn active monsters and the hit flash expires', async () => {
-  const { service, tick } = serviceAt();
-  const { run } = await start(service);
-  const state = service.runs.get('visitor-a');
-  for (const config of CAVE_LEVELS) {
-    state.level = config.level;
-    state.monsters = service.spawn(config.level);
-    state.chests = service.spawnChests(config.level);
-    state.kills = 0; state.killed = new Set(); state.attacks.clear();
-    const monster = state.monsters[0];
-    state.player.x = monster.x + Math.min(100, monster.aggro - 10); state.player.y = monster.y;
-    tick(500);
-    const active = (await service.snapshot('visitor-a')).run;
-    assert.ok(['chase', 'attack'].includes(active.monsters[0].state), `floor ${config.level} monster becomes active`);
+test('entrances generate deterministic, different floors and publish no encounter secrets', async () => {
+  const { service, tick } = serviceAt({ resetMs: 60_000 });
+  const north = (await start(service, 'north', { site_id: 'cave-north' })).run;
+  const east = (await start(service, 'east', { site_id: 'cave-east' })).run;
+  assert.equal(north.site_id, 'cave-north');
+  assert.equal(east.site_id, 'cave-east');
+  assert.notEqual(north.seed, east.seed);
+  assert.notDeepEqual(north.level_layout.rooms, east.level_layout.rooms);
+  assert.equal(north.level_layout.seed, caveFloorSeed('cave-north', 1));
+  await start(service, 'unknown', { site_id: 'no-such-cave' }).then(() => assert.fail('expected rejection'), error => assert.equal(error.code, 'CAVE_UNKNOWN_SITE'));
+  const text = JSON.stringify(north);
+  for (const secret of ['credential', 'farmIdentity', 'economyOwner', 'aggro', 'cooldownMs']) {
+    assert.equal(text.includes(secret), false, `run payload leaked ${secret}`);
   }
-  state.level = 1; state.monsters = service.spawn(1); state.chests = []; state.kills = 0; state.killed = new Set(); state.attacks.clear();
-  near(service, 'visitor-a', 'crawler-1');
-  const hit = await service.attack('visitor-a', { run_id: run.run_id, request_id: 'flash-window-0001' });
-  assert.equal(hit.monsters.find(monster => monster.id === 'crawler-1').hit, true);
-  tick(181);
-  assert.equal((await service.snapshot('visitor-a')).run.monsters.find(monster => monster.id === 'crawler-1').hit, false);
+  assert.equal(JSON.stringify(north.level_layout).includes('"monsters"'), false, 'the public floor layout carries no monster roster');
+  // After the reset window the same entrance regenerates the identical floor.
+  await service.exit('north', { run_id: north.run_id });
+  tick(CAVE_CONTRACT.run.reset_ms + 1);
+  const again = (await start(service, 'north', { site_id: 'cave-north' })).run;
+  assert.notEqual(again.run_id, north.run_id);
+  assert.equal(again.seed, north.seed);
+  assert.deepEqual(again.level_layout.rooms, north.level_layout.rooms);
+  assert.deepEqual(again.monsters.map(monster => monster.id), north.monsters.map(monster => monster.id));
 });
 
-test('Grizzly durability is ten starter hits and one death', async () => {
-  const { service, calls } = serviceAt();
-  const { run } = await start(service);
-  const state = service.runs.get('visitor-a');
-  state.level = 3; state.monsters = service.spawn(3); state.chests = service.spawnChests(3);
-  state.kills = 0; state.killed = new Set(); state.attacks.clear(); state.weaponId = 'rusted';
-  near(service, 'visitor-a', 'grizzly');
-  for (let hit = 1; hit <= 10; hit++) {
-    const result = await service.attack('visitor-a', { run_id: run.run_id, request_id: `grizzly-hit-${String(hit).padStart(2, '0')}` });
-    assert.equal(result.monsters.find(monster => monster.id === 'grizzly').alive, hit < 10);
-  }
-  assert.equal(state.kills, 1);
-  assert.equal(calls.rewards.filter(event => event.monster_id === 'grizzly').length, 1);
-});
-
-test('one authoritative run can clear all three floors through combat and cave-only chests', async () => {
-  const { service } = serviceAt();
-  const { run } = await start(service);
-  const state = service.runs.get('visitor-a');
-  let sequence = 0;
-  const clearFloor = async () => {
-    for (const target of [...state.monsters]) {
-      near(service, 'visitor-a', target.id);
-      while (target.alive) await service.attack('visitor-a', {
-        run_id: run.run_id, request_id: `playthrough-${String(++sequence).padStart(4, '0')}`,
-      });
-    }
-    assert.equal(state.kills, caveLevel(state.level).required);
-  };
-  const descend = async () => {
-    const current = caveLevel(state.level);
-    state.player.x = current.descent.x; state.player.y = current.descent.y;
-    return service.descend('visitor-a', { run_id: run.run_id });
-  };
-  const openFloorChest = async () => {
-    const chest = state.chests[0];
-    state.player.x = chest.x; state.player.y = chest.y;
-    return service.chest('visitor-a', { run_id: run.run_id, chest_id: chest.id });
-  };
-
-  await clearFloor();
-  assert.equal((await descend()).level, 2);
-  assert.equal((await openFloorChest()).weapon.id, 'iron');
-  await clearFloor();
-  assert.equal((await descend()).level, 3);
-  assert.equal((await openFloorChest()).weapon.id, 'caveforged');
-  await clearFloor();
-  assert.equal(state.status, 'playing');
-  assert.equal(service.view(state).cleared, true);
-  assert.equal(service.view(state).can_descend, true, 'the authored deep floor now opens into endless depths');
-  assert.equal((await descend()).level, 4, 'the run continues past floor three');
-  assert.equal(state.player.hp > 0, true);
-});
-
-test('monsters chase, attack using server-owned damage and reset when the visitor escapes', async () => {
-  const { service, tick } = serviceAt();
-  await start(service);
-  const state = service.runs.get('visitor-a');
-  const monster = state.monsters[0];
-  state.player.x = monster.x + 30; state.player.y = monster.y;
-  tick(1_300);
-  const after = (await service.snapshot('visitor-a')).run;
-  assert.ok(after.player.hp < CAVE_MAX_HP, 'the server applies monster damage');
-  assert.equal(after.monsters[0].state, 'attack');
-  state.player.x = 820; state.player.y = 200;
-  tick(300);
-  const escaped = (await service.snapshot('visitor-a')).run;
-  assert.equal(escaped.monsters[0].x, caveLevel(1).monsters[0].x, 'the monster returns to its anchor');
-});
-
-test('death settles once, ends the run and does not happen on a normal exit', async () => {
+test('attacks are server-owned, idempotent, stamina-aware and loot goes to the carried sack', async () => {
   const { service, calls, tick } = serviceAt();
   const { run } = await start(service);
-  await service.exit('visitor-a', { run_id: run.run_id });
-  assert.equal(calls.defeats.length, 0, 'a voluntary exit never forfeits credits');
-  const second = await start(service);
   const state = service.runs.get('visitor-a');
-  state.player.hp = 3;
-  near(service, 'visitor-a', 'crawler-1');
-  tick(1_300);
-  await service.attack('visitor-a', { run_id: second.run.run_id, request_id: 'strike-death-001' });
-  assert.equal(state.status, 'dead');
-  assert.equal(calls.defeats.length, 1);
-  const view = (await service.snapshot('visitor-a')).run;
-  assert.equal(view.status, 'dead');
-  assert.equal(calls.defeats.length, 1, 'repeated snapshots never settle twice');
-});
-
-test('runs resume before the reset window and respawn base monsters after it', async () => {
-  const { service, tick } = serviceAt();
-  const { run } = await start(service);
-  const state = service.runs.get('visitor-a');
-  state.monsters[0].alive = false;
-  await service.exit('visitor-a', { run_id: run.run_id });
-  tick(60_000);
-  const resumed = await start(service);
-  assert.equal(resumed.resumed, true);
-  assert.equal(resumed.run.monsters[0].alive, false, 'defeated monsters stay dead for the active run');
-  await service.exit('visitor-a', { run_id: resumed.run.run_id });
-  tick(CAVE_RESET_MS + 1);
-  const fresh = await start(service);
-  assert.equal(fresh.resumed, false);
-  assert.equal(fresh.run.monsters.every(monster => monster.alive), true, 'base mobs respawn after the reset interval');
-});
-
-/** Grid walk from a floor entry using the same collision rule as the server. */
-function reachableCells(level, start) {
-  const step = 2, seen = new Set([`${start.x},${start.y}`]), queue = [start];
-  while (queue.length) {
-    const current = queue.shift();
-    for (const [dx, dy] of [[step, 0], [-step, 0], [0, step], [0, -step]]) {
-      const next = { x: current.x + dx, y: current.y + dy };
-      const key = `${next.x},${next.y}`;
-      if (seen.has(key) || !isCaveWalkable(level, next)) continue;
-      seen.add(key); queue.push(next);
-    }
+  const floor = current(service).floor;
+  await assert.rejects(() => service.attack('visitor-a', { run_id: run.run_id, request_id: 'bad' }), { code: 'INVALID_REQUEST_ID' });
+  await assert.rejects(() => service.attack('visitor-a', { run_id: run.run_id, request_id: 'no-target-1234' }), { code: 'CAVE_NO_TARGET' });
+  const monster = state.visited.get(1).monsters[0];
+  const initialHp = new Map(state.visited.get(1).monsters.map(value => [value.id, value.hp]));
+  standNear(state, floor, monster, 70);
+  const first = await service.attack('visitor-a', { run_id: run.run_id, request_id: 'strike-00000001' });
+  assert.equal(first.hit, true);
+  const hitId = first.target_id;
+  const hitView = first.monsters.find(value => value.id === hitId);
+  assert.equal(hitView.hit, true);
+  assert.equal(hitView.hp, Math.max(0, initialHp.get(hitId) - run.weapon.damage));
+  assert.equal(first.player.stamina, CAVE_CONTRACT.player.max_stamina - CAVE_CONTRACT.player.attack_stamina);
+  const duplicate = await service.attack('visitor-a', { run_id: run.run_id, request_id: 'strike-00000001' });
+  assert.equal(duplicate.duplicate, true);
+  assert.equal(calls.rewards.length, 0, 'a duplicate attack never repeats damage or rewards');
+  // Exhausted strikes still land, but for reduced damage and without costing stamina.
+  state.player.stamina = 0;
+  const hpBeforeExhausted = new Map(state.visited.get(1).monsters.map(value => [value.id, value.hp]));
+  const exMonster = state.visited.get(1).monsters.find(value => value.alive);
+  standNear(state, floor, exMonster, 70);
+  const exhaustedHit = await service.attack('visitor-a', { run_id: run.run_id, request_id: 'strike-exhaust-01' });
+  assert.equal(exhaustedHit.exhausted, true);
+  assert.equal(exhaustedHit.player.stamina, 0);
+  const exhaustedTargetId = exhaustedHit.target_id;
+  assert.equal(
+    exhaustedHit.monsters.find(value => value.id === exhaustedTargetId).hp,
+    Math.max(0, hpBeforeExhausted.get(exhaustedTargetId) - Math.max(1, Math.round(run.weapon.damage * 0.6))),
+  );
+  state.player.stamina = 100;
+  state.player.hp = state.player.max_hp;
+  let hits = 0;
+  while (state.visited.get(1).kills === 0) {
+    const alive = state.visited.get(1).monsters.find(value => value.alive);
+    standNear(state, floor, alive, 24);
+    await service.attack('visitor-a', { run_id: run.run_id, request_id: `strike-finish-${String(++hits).padStart(2, '0')}` });
+    state.player.hp = state.player.max_hp;
   }
-  return point => [...seen].some(key => {
-    const [x, y] = key.split(',').map(Number);
-    return Math.hypot(x - point.x, y - point.y) <= 14;
-  });
-}
-
-test('every floor spawns unique, reachable monsters that take 3-4 starter hits', () => {
-  for (const config of CAVE_LEVELS) {
-    const ids = config.monsters.map(monster => monster.id);
-    assert.equal(new Set(ids).size, ids.length, `${config.name} has no duplicate spawns`);
-    assert.ok(config.monsters.length >= 4, `${config.name} has at least four enemies`);
-    const reachable = reachableCells(config.level, config.entry);
-    for (const monster of config.monsters) {
-      assert.equal(isCaveWalkable(config.level, monster), true, `${monster.id} is not inside a wall`);
-      assert.equal(reachable(monster), true, `${monster.id} is reachable from the floor entry`);
-      assert.ok(Math.hypot(monster.x - config.entry.x, monster.y - config.entry.y) > 60,
-        `${monster.id} does not spawn on top of the player`);
-      assert.ok(monster.damage >= 7, `${monster.id} deals meaningful damage`);
-      if (monster.kind === 'crawler' || monster.kind === 'bat') {
-        const hits = Math.ceil(monster.hp / CAVE_WEAPONS.rusted.damage);
-        assert.ok(hits >= 3 && hits <= 4, `${monster.id} needs ${hits} starter-sword hits`);
-      }
-    }
-    if (config.descent) assert.equal(reachable(config.descent), true, `${config.name} descent is reachable`);
-    // Deeper floors increase pressure rather than just adding more bodies.
-    const averageDamage = config.monsters.reduce((sum, monster) => sum + monster.damage, 0) / config.monsters.length;
-    if (config.level === 1) assert.ok(averageDamage < 8, 'the entrance is forgiving');
-    if (config.level === 3) assert.ok(averageDamage > 10, 'the deep chamber hits harder');
-    for (const chest of config.chests) assert.equal(reachable(chest), true, `${chest.id} is reachable`);
-  }
+  const carried = service.view(state).carried;
+  assert.equal(calls.rewards.filter(event => event.monster_id === hitId).length + calls.rewards.filter(event => event.monster_id !== hitId).length, 1, 'the defeated monster reports one reward');
+  assert.equal(carried.credits, calls.rewards[0].credits);
+  assert.equal(carried.xp, calls.rewards[0].xp);
+  assert.equal(service.view(state).kills, 1);
+  assert.equal(calls.extracts.length, 0, 'loot is only banked at extraction');
+  tick(1000);
+  assert.equal((await service.snapshot('visitor-a')).run.player.stamina > 0, true, 'stamina recovers after a pause');
 });
 
-test('monsters on every floor reduce player health when the player stands still in range', async () => {
-  const { service, tick } = serviceAt();
-  await start(service);
-  const state = service.runs.get('visitor-a');
-  for (const config of CAVE_LEVELS) {
-    state.level = config.level;
-    state.monsters = service.spawn(config.level);
-    state.player.hp = CAVE_MAX_HP;
-    state.player.x = state.monsters[0].x + 20; state.player.y = state.monsters[0].y;
-    tick(1_200);
-    const active = (await service.snapshot('visitor-a')).run;
-    assert.equal(['attack', 'chase'].includes(active.monsters[0].state), true);
-    assert.ok(active.player.hp < CAVE_MAX_HP, `${config.name} monsters actually damage the player`);
-  }
-});
-
-
-test('standing still near cave monsters eventually kills the player', async () => {
-  const { service, tick, calls } = serviceAt();
-  await start(service);
-  const state = service.runs.get('visitor-a');
-  state.player.x = state.monsters[0].x + 20;
-  state.player.y = state.monsters[0].y;
-  let elapsed = 0;
-  while (state.status === 'playing' && elapsed < 60_000) {
-    tick(1_200); elapsed += 1_200;
-    await service.snapshot('visitor-a');
-  }
-  assert.equal(state.status, 'dead', `standing still should end the run (after ${elapsed}ms)`);
-  assert.equal(calls.defeats.length, 1, 'the defeat settles once');
-});
-
-
-test('descending uses the shared interaction reach and deeper floors are reachable', async () => {
+test('gather collects a resource once into carried loot and validates reach', async () => {
   const { service } = serviceAt();
   const { run } = await start(service);
   const state = service.runs.get('visitor-a');
-  const first = caveLevel(1);
-  state.kills = first.required;
-  state.player.x = first.descent.x + 90; state.player.y = first.descent.y;
-  const second = await service.descend('visitor-a', { run_id: run.run_id });
-  assert.equal(second.level, 2, 'a cleared floor can be descended from the wider reach');
-  state.kills = caveLevel(2).required;
-  const passage = caveLevel(2).descent;
-  state.player.x = passage.x; state.player.y = passage.y;
-  const third = await service.descend('visitor-a', { run_id: run.run_id });
-  assert.equal(third.level, 3);
-  assert.equal(third.monsters.length, 6, 'the deepest floor has its stronger roster');
-});
-
-
-test('depth scaling flattens after floor three and again after floor five', () => {
-  assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 10].map(caveScale), [1, 1.1, 1.2, 1.25, 1.3, 1.33, 1.36, 1.45]);
-  assert.ok(Number((caveScale(4) - caveScale(3)).toFixed(2)) <= 0.05);
-  assert.ok(Number((caveScale(6) - caveScale(5)).toFixed(2)) <= 0.03);
-});
-
-test('generated floors scale both monster health and damage without duplicate spawns', () => {
-  const authored = caveLevel(3);
-  const seen = new Set();
-  for (const level of [4, 5, 6, 8]) {
-    const config = caveLevel(level);
-    assert.ok(config, `floor ${level} exists`);
-    assert.equal(config.name, `DEEP CHAMBER ${level}`);
-    assert.ok(config.ambient <= authored.ambient, 'deeper floors stay darker');
-    assert.ok(config.descent, 'every generated floor has a further passage');
-    const ids = config.monsters.map(monster => monster.id);
-    assert.equal(new Set(ids).size, ids.length, 'no duplicate monster IDs');
-    for (const id of ids) assert.equal(seen.has(id), false, `${id} is unique across depths`);
-    ids.forEach(id => seen.add(id));
-    for (const monster of config.monsters) {
-      assert.ok(monster.hp > (authored.monsters.find(base => base.kind === monster.kind)?.hp ?? 0), 'health scales up');
-      assert.ok(monster.damage > (authored.monsters.find(base => base.kind === monster.kind)?.damage ?? 0), 'damage scales up');
-      assert.ok(monster.reward <= 20, 'rewards stay within the existing ledger cap');
-      assert.equal(isCaveWalkable(level, monster), true, 'generated monsters stay out of walls');
-    }
+  const floor = current(service).floor;
+  const resource = current(service).resources[0];
+  await assert.rejects(() => service.gather('visitor-a', { run_id: run.run_id, request_id: 'gather-bad-01' }), { code: 'CAVE_INVALID_RESOURCE' });
+  await assert.rejects(() => service.gather('visitor-a', { run_id: run.run_id, request_id: 'gather-unknown-1', resource_id: 'resource-99' }), { code: 'CAVE_RESOURCE_NOT_FOUND' });
+  // Stand far away first.
+  state.player.x = floor.entry.x; state.player.y = floor.entry.y;
+  if (Math.hypot(resource.x - floor.entry.x, resource.y - floor.entry.y) > CAVE_CONTRACT.player.gather_radius) {
+    await assert.rejects(() => service.gather('visitor-a', { run_id: run.run_id, request_id: 'gather-far-001', resource_id: resource.id }), { code: 'CAVE_NOT_AT_RESOURCE' });
   }
+  standNear(state, floor, resource, 30);
+  const result = await service.gather('visitor-a', { run_id: run.run_id, request_id: 'gather-ok-0001', resource_id: resource.id });
+  assert.equal(result.gathered, true);
+  assert.equal(result.loot.credits, resource.credits);
+  assert.equal(result.loot.xp, resource.xp);
+  assert.equal(result.carried.credits, resource.credits);
+  assert.equal(result.carried.items[resource.item], 1);
+  assert.equal(result.stats.gathered, 1);
+  assert.equal(result.resources.find(value => value.id === resource.id).gathered, true);
+  const duplicate = await service.gather('visitor-a', { run_id: run.run_id, request_id: 'gather-ok-0001', resource_id: resource.id });
+  assert.equal(duplicate.duplicate, true);
+  assert.equal(duplicate.carried.credits, resource.credits);
+  const second = await service.gather('visitor-a', { run_id: run.run_id, request_id: 'gather-ok-0002', resource_id: resource.id });
+  assert.equal(second.duplicate, true);
+  assert.equal(second.carried.credits, resource.credits, 'a gathered node never pays twice');
 });
 
-test('a run can descend through endless generated floors and receives their layout', async () => {
+test('descending is gated by clearing the floor, keeps carried loot and ascending works', async () => {
+  const { service } = serviceAt();
+  const { run } = await start(service, 'visitor-a', { loadout: rangedLoadout });
+  const state = service.runs.get('visitor-a');
+  await assert.rejects(() => service.descend('visitor-a', { run_id: run.run_id }), { code: 'CAVE_FLOOR_SEALED' });
+  await clearFloor(service, 'visitor-a', run.run_id, 'd1');
+  const floorOne = state.visited.get(1).floor;
+  await assert.rejects(() => service.descend('visitor-a', { run_id: run.run_id }), { code: 'CAVE_NOT_AT_DESCENT' });
+  const carriedBefore = { ...service.view(state).carried };
+  state.player.x = floorOne.descent.x; state.player.y = floorOne.descent.y;
+  const second = await service.descend('visitor-a', { run_id: run.run_id });
+  assert.equal(second.depth, 2);
+  assert.equal(second.level, 2);
+  assert.equal(second.kills, 0);
+  assert.equal(second.cleared, false);
+  assert.equal(second.monsters.length, 5);
+  assert.equal(second.monsters.every(monster => monster.alive), true);
+  assert.deepEqual({ x: second.player.x, y: second.player.y }, { x: second.level_layout.entry.x, y: second.level_layout.entry.y });
+  assert.ok(second.carried.credits >= carriedBefore.credits, 'carried loot travels deeper');
+  assert.equal(second.stats.depth_reached, 2);
+  // Ascending from depth 2 returns through the stairwell and keeps floor-1 state.
+  const floorTwo = state.visited.get(2).floor;
+  state.player.x = floorTwo.exit.x; state.player.y = floorTwo.exit.y;
+  const up = await service.exit('visitor-a', { run_id: run.run_id });
+  assert.equal(up.ascended, true);
+  assert.equal(up.depth, 1);
+  assert.equal(up.status, 'playing');
+  assert.deepEqual({ x: up.player.x, y: up.player.y }, { x: floorOne.descent.x, y: floorOne.descent.y });
+  assert.equal(state.visited.get(1).kills, floorOne.required, 'cleared floor stays cleared when revisited');
+  // Leaving away from the exit is rejected.
+  state.player.x = floorOne.entry.x; state.player.y = floorOne.entry.y;
+  const movedAway = { x: floorOne.descent.x, y: floorOne.descent.y };
+  state.player.x = movedAway.x; state.player.y = movedAway.y;
+  if (Math.hypot(floorOne.exit.x - movedAway.x, floorOne.exit.y - movedAway.y) > CAVE_CONTRACT.player.interact_radius) {
+    await assert.rejects(() => service.exit('visitor-a', { run_id: run.run_id }), { code: 'CAVE_NOT_AT_EXIT' });
+  }
+  state.player.x = floorOne.exit.x; state.player.y = floorOne.exit.y;
+  const extracted = await service.exit('visitor-a', { run_id: run.run_id });
+  assert.equal(extracted.view.status, 'exited');
+  assert.equal(extracted.settlement.depth, 2, 'depth reached is banked');
+  assert.equal(extracted.settlement.kind, 'extraction');
+});
+
+test('floor weapon chests upgrade once and deeper loot chests add carried loot', async () => {
+  const { service } = serviceAt();
+  const { run } = await start(service);
+  const state = service.runs.get('visitor-a');
+  const floorOne = state.visited.get(1).floor;
+  state.visited.get(1).kills = floorOne.required;
+  state.player.x = floorOne.descent.x; state.player.y = floorOne.descent.y;
+  await service.descend('visitor-a', { run_id: run.run_id });
+  const floorTwo = state.visited.get(2).floor;
+  const chest = state.visited.get(2).chests.find(value => value.id === 'chest-2-1');
+  assert.ok(chest && chest.weapon === 'iron');
+  await assert.rejects(() => service.chest('visitor-a', { run_id: run.run_id, chest_id: chest.id }), { code: 'CAVE_NOT_AT_CHEST' });
+  standNear(state, floorTwo, chest, 30);
+  const opened = await service.chest('visitor-a', { run_id: run.run_id, chest_id: chest.id });
+  assert.equal(opened.opened, true);
+  assert.equal(opened.weapon.id, 'iron');
+  assert.equal(opened.weapon.damage, 18);
+  assert.equal(opened.found_weapon.id, 'iron');
+  const again = await service.chest('visitor-a', { run_id: run.run_id, chest_id: chest.id });
+  assert.equal(again.duplicate, true);
+  // Depth 3 grants the caveforged blade.
+  state.visited.get(2).kills = floorTwo.required;
+  state.player.x = floorTwo.descent.x; state.player.y = floorTwo.descent.y;
+  await service.descend('visitor-a', { run_id: run.run_id });
+  const floorThree = state.visited.get(3).floor;
+  const deepChest = state.visited.get(3).chests.find(value => value.id === 'chest-3-1');
+  assert.equal(deepChest.weapon, 'caveforged');
+  standNear(state, floorThree, deepChest, 30);
+  const deepest = await service.chest('visitor-a', { run_id: run.run_id, chest_id: deepChest.id });
+  assert.equal(deepest.weapon.id, 'caveforged');
+  assert.ok(deepest.weapon.damage > opened.weapon.damage);
+  // Depth 6 carries a loot chest instead of a weapon.
+  const six = service.floorStateFor(state, 6);
+  state.depth = 6;
+  assert.equal(six.chests.length, 1);
+  assert.equal(six.chests[0].weapon, null);
+  standNear(state, six.floor, six.chests[0], 30);
+  const before = service.view(state).carried;
+  const looted = await service.chest('visitor-a', { run_id: run.run_id, chest_id: six.chests[0].id });
+  assert.equal(looted.loot.credits, six.chests[0].credits);
+  assert.equal(looted.loot.xp, six.chests[0].xp);
+  assert.equal(looted.carried.credits, before.credits + six.chests[0].credits);
+});
+
+test('hazards damage a visitor once per cooldown on deeper floors', async () => {
+  const { service, tick } = serviceAt();
+  const { run } = await start(service, 'visitor-a', { loadout: rangedLoadout });
+  const state = service.runs.get('visitor-a');
+  const floorOne = state.visited.get(1).floor;
+  state.visited.get(1).kills = floorOne.required;
+  state.player.x = floorOne.descent.x; state.player.y = floorOne.descent.y;
+  await service.descend('visitor-a', { run_id: run.run_id });
+  const floorTwo = state.visited.get(2).floor;
+  assert.ok(floorTwo.hazards.length >= 1, 'depth 2 has a hazard');
+  const hazard = floorTwo.hazards[0];
+  const before = state.player.hp;
+  state.player.x = hazard.x; state.player.y = hazard.y;
+  tick(1100);
+  const hit = (await service.snapshot('visitor-a')).run;
+  assert.ok(hit.player.hp < before, 'standing in a hazard hurts');
+  const afterFirst = hit.player.hp;
+  tick(200);
+  const unchanged = (await service.snapshot('visitor-a')).run;
+  assert.equal(unchanged.player.hp, afterFirst, 'hazards respect their cooldown');
+  tick(900);
+  const second = (await service.snapshot('visitor-a')).run;
+  assert.ok(second.player.hp < afterFirst, 'standing in a hazard keeps hurting');
+});
+
+test('rare relics are collected once, carried, and included in extraction settlement', async () => {
+  const { service, calls } = serviceAt();
+  const { run } = await start(service);
+  const state = service.runs.get('visitor-a');
+  const floorFour = service.floorStateFor(state, 4);
+  state.depth = 4;
+  assert.ok(floorFour.relic, 'depth 4 always hides a relic');
+  await assert.rejects(() => service.relic('visitor-a', { run_id: run.run_id, request_id: 'relic-req-0001' }), { code: 'CAVE_NOT_AT_RELIC' });
+  standNear(state, floorFour.floor, floorFour.relic, 30);
+  const collected = await service.relic('visitor-a', { run_id: run.run_id, request_id: 'relic-req-0001' });
+  assert.equal(collected.collected, true);
+  assert.equal(collected.relic_found.id, floorFour.relic.relic_id);
+  assert.ok(collected.carried.relics.includes(floorFour.relic.relic_id));
+  assert.equal(collected.carried.items.relic, 1);
+  assert.equal(collected.stats.relics, 1);
+  const duplicate = await service.relic('visitor-a', { run_id: run.run_id, request_id: 'relic-req-0001' });
+  assert.equal(duplicate.duplicate, true);
+  // Walk back to depth 1 and extract through the real exit.
+  state.depth = 1;
+  const floorOne = state.visited.get(1).floor;
+  state.player.x = floorOne.exit.x; state.player.y = floorOne.exit.y;
+  const extracted = await service.exit('visitor-a', { run_id: run.run_id });
+  assert.ok(calls.extracts[0].carried.relics.includes(floorFour.relic.relic_id));
+  assert.equal(extracted.settlement.relics.includes(floorFour.relic.relic_id), true);
+});
+
+test('monsters chase, deal server-owned damage and return home when the visitor escapes', async () => {
   const { service, tick } = serviceAt();
   await start(service);
   const state = service.runs.get('visitor-a');
-  for (let floor = 1; floor <= 8; floor++) {
-    const config = caveLevel(floor);
-    state.kills = config.required;
-    state.player.x = config.descent.x; state.player.y = config.descent.y;
-    const view = service.view(state);
-    assert.equal(view.level, floor);
-    assert.ok(view.level_layout, `floor ${floor} publishes its layout to the client`);
-    assert.equal(view.level_layout.level, floor);
-    if (floor === 8) break;
-    const next = await service.descend('visitor-a', { run_id: state.id });
-    assert.equal(next.level, floor + 1);
-    assert.equal(next.level_name, floor + 1 <= 3 ? caveLevel(floor + 1).name : `DEEP CHAMBER ${floor + 1}`);
-    assert.equal(next.kills, 0);
+  const floor = current(service).floor;
+  const monster = state.visited.get(1).monsters[0];
+  standNear(state, floor, monster, 24);
+  tick(1300);
+  const after = (await service.snapshot('visitor-a')).run;
+  assert.ok(after.player.hp < CAVE_CONTRACT.player.max_hp, 'the server applies monster damage');
+  assert.equal(after.monsters[0].state, 'attack');
+  // Move far beyond aggro range; the next advance resets the monster home.
+  state.player.x = floor.entry.x; state.player.y = floor.entry.y;
+  standNear(state, floor, floor.descent, 10);
+  state.player.x = floor.descent.x; state.player.y = floor.descent.y;
+  tick(300);
+  await service.snapshot('visitor-a');
+  const far = state.visited.get(1).monsters.find(value => value.id === monster.id);
+  if (Math.hypot(state.player.x - monster.home.x, state.player.y - monster.home.y) > monster.aggro * 2.2) {
+    assert.deepEqual({ x: far.x, y: far.y }, monster.home);
+    assert.equal(far.state, 'idle');
   }
-  const floorEight = caveLevel(8);
-  assert.ok(Number(floorEight.monsters[0].hp) > Number(caveLevel(4).monsters[0].hp), 'floor 8 is harder than floor 4');
 });
 
-test('generated floor monsters respawn after the existing reset interval', async () => {
-  const { service, tick } = serviceAt({ resetMs: 60_000 });
-  const first = await start(service);
+test('death settles once, keeps the run dead, and respawn restarts at the entrance', async () => {
+  const { service, calls, tick } = serviceAt();
+  const { run } = await start(service);
   const state = service.runs.get('visitor-a');
-  state.kills = caveLevel(1).required;
-  state.player.x = caveLevel(1).descent.x; state.player.y = caveLevel(1).descent.y;
-  await service.descend('visitor-a', { run_id: first.run.run_id });
-  state.monsters[0].alive = false;
-  tick(CAVE_RESET_MS + 1);
-  const reset = await start(service);
-  assert.equal(reset.resumed, false);
-  assert.equal(reset.run.level, 1, 'a fully lapsed run restarts at the entrance');
-  assert.equal(reset.run.monsters.every(monster => monster.alive), true);
+  const floor = current(service).floor;
+  const monster = state.visited.get(1).monsters[0];
+  standNear(state, floor, monster, 24);
+  // Carry some unbanked loot so death has something to lose.
+  state.carried.credits = 7; state.carried.xp = 12;
+  state.player.hp = 1;
+  tick(1500);
+  const dead = (await service.snapshot('visitor-a')).run;
+  assert.equal(dead.status, 'dead');
+  assert.equal(calls.defeats.length, 1);
+  assert.equal(calls.defeats[0].carried.credits, 7, 'the settlement sees the unbanked loot');
+  assert.equal(calls.defeats[0].requestId, `${run.run_id}:death:1`);
+  assert.equal(dead.settlement.kind, 'death');
+  assert.equal(dead.carried.credits, 0, 'carried loot is lost on death');
+  assert.equal(dead.respawn.available, true);
+  await service.snapshot('visitor-a');
+  assert.equal(calls.defeats.length, 1, 'repeated snapshots never settle twice');
+  await assert.rejects(() => service.move('visitor-a', { run_id: run.run_id, x: dead.player.x, y: dead.player.y }), { code: 'CAVE_RUN_ENDED' });
+  const respawned = await service.respawn('visitor-a', { run_id: run.run_id });
+  assert.equal(respawned.status, 'playing');
+  assert.equal(respawned.depth, 1);
+  assert.equal(respawned.player.hp, CAVE_CONTRACT.player.max_hp);
+  assert.equal(respawned.player.stamina, CAVE_CONTRACT.player.max_stamina);
+  assert.deepEqual(respawned.carried, { credits: 0, xp: 0, items: { ore: 0, crystal: 0, herb: 0, relic: 0 }, relics: [] });
+  assert.equal(respawned.monsters.every(value => value.alive), true);
+  assert.equal(respawned.respawned, true);
+  assert.equal(respawned.stats.deaths, 1);
+  // A dead visitor can also leave the cave without a second penalty.
+  state.player.hp = 1;
+  const again = state.visited.get(1).monsters[0];
+  standNear(state, current(service).floor, again, 24);
+  tick(1500);
+  await service.snapshot('visitor-a');
+  assert.equal(calls.defeats.length, 2);
+  assert.equal(calls.defeats[1].requestId, `${run.run_id}:death:2`, 'a later death uses a fresh idempotency key');
+  const left = await service.exit('visitor-a', { run_id: run.run_id });
+  assert.equal(left.view.status, 'exited');
+  assert.deepEqual(left.exterior, exterior);
+  assert.equal(calls.extracts.length, 0, 'leaving after death does not bank lost loot');
+});
+
+test('extraction banks carried loot once per run; respawned runs use a fresh settlement key', async () => {
+  const { service, calls, tick } = serviceAt();
+  const { run } = await start(service);
+  const state = service.runs.get('visitor-a');
+  state.carried.credits = 23; state.carried.xp = 41; state.carried.items.ore = 2;
+  const floor = current(service).floor;
+  state.player.x = floor.exit.x; state.player.y = floor.exit.y;
+  const first = await service.exit('visitor-a', { run_id: run.run_id });
+  assert.equal(first.view.status, 'exited');
+  assert.equal(first.settlement.credits, 23);
+  assert.equal(first.settlement.xp, 41);
+  assert.equal(calls.extracts.length, 1);
+  assert.equal(calls.extracts[0].requestId, `${run.run_id}:extract:1`);
+  assert.equal(calls.extracts[0].carried.items.ore, 2);
+  assert.deepEqual(service.view(state).carried, { credits: 0, xp: 0, items: { ore: 0, crystal: 0, herb: 0, relic: 0 }, relics: [] });
+  // Resume the exited run, gather more, die, respawn and extract again. Each
+  // settlement uses a distinct idempotency key for the same run.
+  const resumed = await service.start('visitor-a', { exterior, site_id: 'cave-north', credential });
+  assert.equal(resumed.resumed, true);
+  state.carried.credits = 5;
+  state.player.hp = 1;
+  const monster = state.visited.get(1).monsters.find(value => value.alive);
+  assert.ok(monster);
+  standNear(state, current(service).floor, monster, 24);
+  tick(1500);
+  const dead = await service.snapshot('visitor-a');
+  assert.equal(dead.run.status, 'dead');
+  const respawned = await service.respawn('visitor-a', { run_id: run.run_id });
+  assert.equal(respawned.status, 'playing');
+  state.carried.credits = 9;
+  const floorOne = state.visited.get(1).floor;
+  state.player.x = floorOne.exit.x; state.player.y = floorOne.exit.y;
+  const second = await service.exit('visitor-a', { run_id: run.run_id });
+  assert.equal(calls.extracts.length, 2);
+  assert.equal(calls.extracts[1].requestId, `${run.run_id}:extract:2`);
+  assert.equal(second.settlement.credits, 9);
+  assert.equal(calls.defeats.length, 1);
+});
+
+test('stamina drains while sprinting, limits step distance, and regenerates after a pause', async () => {
+  const { service, tick } = serviceAt();
+  const { run } = await start(service);
+  const state = service.runs.get('visitor-a');
+  const floor = current(service).floor;
+  const room = floor.rooms[0];
+  state.player.x = Math.min(room.x + room.width - 40, floor.entry.x + 40); state.player.y = floor.entry.y;
+  tick(1000);
+  const from = { x: state.player.x, y: state.player.y };
+  // Sprint step longer than the normal walk limit for the same elapsed window.
+  const sprintTarget = { x: from.x - 80, y: from.y };
+  if (isFloorWalkable(floor, sprintTarget)) {
+    const sprinted = await service.move('visitor-a', { run_id: run.run_id, ...sprintTarget, sprint: true });
+    assert.equal(sprinted.sprinting, true);
+    assert.ok(sprinted.player.stamina < CAVE_CONTRACT.player.max_stamina, 'sprinting spends stamina');
+    assert.ok(sprinted.player.stamina <= CAVE_CONTRACT.player.max_stamina - 9, 'one second of sprinting drains at the capped rate');
+    assert.ok(sprinted.player.stamina >= CAVE_CONTRACT.player.max_stamina - CAVE_CONTRACT.player.sprint_drain_per_second * 0.5 - 1);
+  }
+  // Walking cannot cover a sprint-sized jump in a tiny elapsed window.
+  state.player.x = room.x + 120; state.player.y = floor.entry.y;
+  state.player.stamina = 100;
+  tick(10);
+  const tooFar = { x: room.x + 120 + 100, y: floor.entry.y };
+  await assert.rejects(() => service.move('visitor-a', { run_id: run.run_id, ...tooFar, sprint: false }), { code: 'CAVE_MOVE_TOO_FAR' });
+  // After the regen delay stamina climbs back up.
+  state.player.stamina = 20; state.player.lastStaminaUseAt = 0;
+  tick(1500);
+  const recovered = (await service.snapshot('visitor-a')).run;
+  assert.ok(recovered.player.stamina > 20);
+});
+
+test('runs resume before the reset window, expire afterwards, and the run map stays bounded', async () => {
+  const { service, tick } = serviceAt({ resetMs: 60_000, maxRuns: 3 });
+  const { run } = await start(service);
+  const state = service.runs.get('visitor-a');
+  const floor = current(service).floor;
+  // Dropping out at the exit banks carried loot and clears the sack.
+  state.carried.credits = 4;
+  state.player.x = floor.exit.x; state.player.y = floor.exit.y;
+  const left = await service.exit('visitor-a', { run_id: run.run_id });
+  assert.equal(left.view.status, 'exited');
+  assert.equal(left.view.banked.credits, 4);
+  tick(30_000);
+  const resumed = await start(service);
+  assert.equal(resumed.resumed, true);
+  assert.equal(resumed.run.status, 'playing');
+  assert.equal(resumed.run.carried.credits, 0, 'banked loot is not carried again');
+  assert.equal(resumed.run.banked.credits, 4, 'the exited run keeps its banked summary');
+  assert.equal(resumed.run.kills, 0);
+  await service.exit('visitor-a', { run_id: resumed.run.run_id });
+  tick(60_001);
+  const fresh = await start(service);
+  assert.equal(fresh.resumed, false);
+  assert.deepEqual(fresh.run.carried, { credits: 0, xp: 0, items: { ore: 0, crystal: 0, herb: 0, relic: 0 }, relics: [] });
+  for (const visitor of ['b1', 'b2', 'b3', 'b4']) await start(service, visitor);
+  assert.ok(service.runs.size <= 3, 'the active run map never exceeds maxRuns');
+});
+
+test('monsters on every floor stay inside walkable space and the full floor state is bounded', () => {
+  for (const site of CAVE_SITES) {
+    for (const depth of [1, 2, 3, 4, 5, 6]) {
+      const floor = generateCaveFloor(site.id, depth);
+      for (const monster of floor.monsters) assert.equal(isFloorWalkable(floor, monster), true);
+      assert.ok(floor.rooms.length <= CAVE_CONTRACT.floors.room_max);
+      assert.ok(floor.monsters.length <= CAVE_CONTRACT.floors.max_monsters);
+    }
+  }
 });

@@ -54,6 +54,20 @@
       "summary": "The 3D Aftergrowth experience becomes the primary world, then gains rendered 3D items, explorable woodland groves and a held-item loadout fix. PostgreSQL outage handling, readiness reporting and a measured 256 MB memory budget harden production, and the external-agent reference runtime with bounded experiential memory lands."
     },
     {
+      "id": "gameplay-v2",
+      "title": "Gameplay v2: procedural caves, a shared cave loop and a game-first HUD",
+      "start": "2026-12-21",
+      "end": "2026-12-21",
+      "summary": "Shared gameplay contracts and deterministic procedural caves replace the authored per-visitor cave. Exploration runs through fight, gather, return and extract: carried loot is banked durably at the entrance, defeat costs carried loot plus a small capped toll, and the 3D Aftergrowth world, the pixel fallback and external agents share one authoritative cave service and one WorldFarm settlement. The integration sprint consolidates the parallel cave presentation and external-agent work around that authority: one streamed 3D renderer with procedural audio serves the first-person world and the /cave overlay, a shared guard action and real cave entrances replace the invented cave mouth, and a first-person vitality HUD, cave strip, grouped game menu and clearer balance labels put play ahead of infrastructure."
+    },
+    {
+      "id": "launch-surface",
+      "title": "Launch surface: first-open landing, guest entry and a visible devlog",
+      "start": "2026-12-25",
+      "end": "2026-12-25",
+      "summary": "The root page becomes a 3D Aftergrowth landing with an explicit Continue with Google or Continue as guest choice, fresh 3D-era social assets and a visible build log with a /devlog alias. Direct world links, classic experiment links and the existing game remain intact."
+    },
+    {
       "id": "graphics-overhaul",
       "title": "Upcoming: the full 3D graphics overhaul",
       "start": "2026-12-14",

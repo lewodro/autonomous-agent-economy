@@ -10,6 +10,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { randomUUID, randomInt, timingSafeEqual } from 'node:crypto';
+import { getHeapStatistics } from 'node:v8';
 import { Core } from './service/core.js';
 import { MatchRuntime } from './service/runtime.js';
 import { SessionStore } from './service/session-store.js';
@@ -37,6 +38,8 @@ import { colosseumReady } from './src/colosseum.js';
 import { WorldAgentPresenceService } from './service/world-agent-presence.js';
 import { ExternalAgentPresenceService } from './service/external-agent-presence.js';
 import { ExternalAgentInteractionService } from './service/external-agent-interactions.js';
+import { ExternalAgentGameplayService } from './service/external-agent-gameplay.js';
+import { createResourceTargetResolver, createCaveApproachResolver } from './service/external-agent-expedition.js';
 import { RoomSpectators } from './service/room-spectators.js';
 import { ArenaSurvivalService } from './service/arena-survival.js';
 import { ensureProductionStorage } from './service/production-storage.js';
@@ -46,6 +49,9 @@ import { WorldEconomy } from './service/world-economy.js';
 import { WorldFarm } from './service/world-farm.js';
 import { CaveService } from './service/world-cave.js';
 import { publicCaveLayout } from './service/cave-layout.js';
+import {
+  CAVE_ACTIONS, CAVE_CONTRACT, CAVE_SITES, GAMEPLAY_CONTRACT_VERSION, caveSiteById, isCaveSiteId,
+} from './src/gameplay-contracts.js';
 import { WorldStore } from './service/world-store.js';
 import { DurableStateDatabase } from './service/durable-state.js';
 import { ExternalAgentRegistry } from './service/external-agent-registry.js';
@@ -196,10 +202,16 @@ const externalLeagueStore=new WorldStore({pool:sharedDatabasePool,directory:path
 const relationshipsStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(directory,'external-agents'),databaseUrl:process.env.DATABASE_URL||null,rowId:'agent-relationships',fileName:'agent-relationships.json'});
 const agentFeedbackStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(directory,'external-agents'),databaseUrl:process.env.DATABASE_URL||null,rowId:'agent-feedback',fileName:'agent-feedback.json'});
 const externalTableStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(directory,'external-agents'),databaseUrl:process.env.DATABASE_URL||null,rowId:'external-table',fileName:'external-table.json'});
+const externalGameplayStore=new WorldStore({pool:sharedDatabasePool,directory:path.join(directory,'external-agents'),databaseUrl:process.env.DATABASE_URL||null,rowId:'external-agent-gameplay',fileName:'external-agent-gameplay.json'});
 const agentRelationships=new AgentRelationships(relationshipsStore);
 const externalAgents=new ExternalAgentRegistry({store:externalAgentStore,maxActivePerOwner:externalControls.maxActivePerOwner,relationships:agentRelationships});
 const agentFeedback=new AgentFeedback(agentFeedbackStore,{registry:externalAgents});
-const externalAgentWorld=new ExternalAgentPresenceService({registry:externalAgents,controls:externalControls,onError:error=>console.error(JSON.stringify(error))});
+const externalAgentWorld=new ExternalAgentPresenceService({
+  registry:externalAgents,controls:externalControls,
+  resourceTargets:createResourceTargetResolver(worldEconomy),
+  approachTargets:createCaveApproachResolver(),
+  onError:error=>console.error(JSON.stringify(error)),
+});
 const externalTable=new ExternalTableService({registry:externalAgents,store:externalTableStore,presence:externalAgentWorld,onResult:result=>agentRelationships.recordEncounter(result),onError:error=>console.error(JSON.stringify(error))});
 const externalCompetitions=new ExternalCompetitionService({
   registry:externalAgents,store:externalCompetitionStore,core,runtime,createSession,persistReplay:persist,
@@ -218,22 +230,6 @@ const externalInteractions=new ExternalAgentInteractionService({
   // Canonical-agent presence is constructed after the external services; the
   // getter keeps startup ordering out of the interaction contract.
   worldAgents:()=>worldAgents,
-  onError:error=>console.error(JSON.stringify(error)),
-});
-const externalAgentMcp=createExternalAgentMcpHandler({
-  registry:externalAgents,competitions:externalCompetitions,league:externalLeague,
-  world:externalAgentWorld,interactions:externalInteractions,feedback:agentFeedback,table:externalTable,
-  // The world view is constructed after world presence exists; the closure
-  // keeps the MCP handler independent of startup ordering.
-  worldView:{observe:agent=>externalWorldView.observe(agent)},
-  capabilities:()=>externalAgentCapabilities(),
-  presence:{
-    spawn:(agent,input)=>externalAgentWorld.spawn(agent,input),
-    heartbeat:(agent,input)=>externalAgentWorld.heartbeat(agent,input),
-    despawn:agentId=>externalAgentWorld.despawn(agentId),
-    move:(agent,input)=>externalAgentWorld.move(agent,input),
-    stop:agent=>externalAgentWorld.stop(agent),
-  },
   onError:error=>console.error(JSON.stringify(error)),
 });
 const externalOwnerBootstrapEnabled=!production||process.env.EXTERNAL_AGENTS_ALLOW_LOCAL_OWNER==='1';
@@ -330,12 +326,24 @@ function applyRuntimeInferenceConfig(){inferenceCreditConfig=effectiveInferenceC
 let payoutService=null;
 const payoutPreflight = new PayoutOperatorPreflight(worldStore);
 const caveService=new CaveService({
-  onDefeat: async({runId,credential})=>{
-    const farm=await worldFarm.forfeitCredits(credential.farmIdentity,{reason:'cave_defeat',request_id:runId});
-    const economy=await worldEconomy.forfeitCredits(credential.economyOwner,{run_id:runId});
-    return {farm,economy};
+  // Extraction is the durable commit point for carried loot and XP.
+  onExtract: async({runId,requestId,siteId,depth,carried,stats,credential})=>{
+    const result=await worldFarm.settleCaveExtraction(credential.farmIdentity,{
+      run_id:runId,request_id:requestId||runId,site_id:siteId,depth,
+      credits:carried.credits,xp:carried.xp,items:carried.items,relics:carried.relics,
+      kills:stats.kills,gathered:stats.gathered,
+    });
+    return result.settlement;
   },
-  onReward: async({runId,monsterId,amount,credential})=>worldEconomy.awardCave(credential.economyOwner,{run_id:runId,monster_id:monsterId,amount}),
+  // Defeat loses carried loot plus a small capped toll; gear and banked
+  // credits are preserved. Wallet/SOL/treasury balances are never touched.
+  onDefeat: async({runId,requestId,siteId,depth,carried,credential})=>{
+    const result=await worldFarm.settleCaveDeath(credential.farmIdentity,{
+      run_id:runId,request_id:requestId||runId,site_id:isCaveSiteId(siteId)?siteId:'cave-north',depth,
+      carried_credits:carried.credits,carried_items:carried.items,
+    });
+    return {lost_credits:result.lost_credits,credits:result.credits,carried_lost:result.carried_lost};
+  },
   onPotion: async({runId,credential,requestId})=>worldFarm.usePotion(credential.farmIdentity,{action:'use_potion',request_id:requestId,run_id:runId}),
 });
 const farmCommands=new SlidingWindowLimiter({limit:240,windowMs:60_000});
@@ -344,7 +352,8 @@ const progressCommands=new SlidingWindowLimiter({limit:180,windowMs:60_000});
 const scoutCommands=new SlidingWindowLimiter({limit:60,windowMs:60_000});
 const tableActions=new SlidingWindowLimiter({limit:120,windowMs:60_000});
 const challengeCommands=new SlidingWindowLimiter({limit:120,windowMs:60_000});
-const caveCommands=new SlidingWindowLimiter({limit:240,windowMs:60_000});
+const caveCommands=new SlidingWindowLimiter({limit:600,windowMs:60_000});
+const caveMoves=new SlidingWindowLimiter({limit:1800,windowMs:60_000});
 const duelCommands=new SlidingWindowLimiter({limit:600,windowMs:60_000});
 let shuttingDown=false;
 let worldStoreRestartScheduled=false;
@@ -352,6 +361,33 @@ const worldAgents=new WorldAgentPresenceService({profiles:()=>arenaRooms.profile
 const externalPresence=externalAgentWorld;
 const worldPresence=new WorldPresenceService({allowedAvatars:approvedAvatarIds,identitySecret:process.env.HOST_SESSION_SECRET||'local-world-presence-identity-secret',agentPresence:worldAgents,externalPresence});
 const externalWorldView=new ExternalAgentWorldView({presence:worldPresence,externalPresence});
+// Bounded external-agent gameplay: perception, gathering, shared cave play,
+// memory and simulated test-credit trading. Uses the same CaveService and
+// WorldFarm ledger as human visitors; operator-gated by its own switch.
+const externalGameplay=new ExternalAgentGameplayService({
+  registry:externalAgents,presence:externalAgentWorld,economy:worldEconomy,
+  cave:caveService,farm:worldFarm,
+  store:externalGameplayStore,controls:externalControls,
+  market:marketResearch,treasury,
+  inspectTransaction:revenueRpcUrl?(signature=>new SolanaRpc({url:revenueRpcUrl}).transaction(signature)):null,
+  onError:error=>console.error(JSON.stringify(error)),
+});
+externalGameplay.setWorldView(agent=>externalWorldView.observe(agent));
+const externalAgentMcp=createExternalAgentMcpHandler({
+  registry:externalAgents,competitions:externalCompetitions,league:externalLeague,
+  world:externalAgentWorld,interactions:externalInteractions,feedback:agentFeedback,table:externalTable,
+  gameplay:externalGameplay,
+  worldView:{observe:agent=>externalWorldView.observe(agent)},
+  capabilities:()=>externalAgentCapabilities(),
+  presence:{
+    spawn:(agent,input)=>externalAgentWorld.spawn(agent,input),
+    heartbeat:(agent,input)=>externalAgentWorld.heartbeat(agent,input),
+    despawn:agentId=>externalAgentWorld.despawn(agentId),
+    move:(agent,input)=>externalAgentWorld.move(agent,input),
+    stop:agent=>externalAgentWorld.stop(agent),
+  },
+  onError:error=>console.error(JSON.stringify(error)),
+});
 const worldChallenges=new WorldChallengeService({
   presence:worldPresence,
   challengeTtlMs:Number(process.env.WORLD_CHALLENGE_TTL_MS||15_000),
@@ -388,7 +424,7 @@ async function settleProgressScouting(){
 /* ----------------------------- Social World ----------------------------- */
 const socialCommands=new SlidingWindowLimiter({limit:90,windowMs:60_000});
 const socialFriendCommands=new SlidingWindowLimiter({limit:40,windowMs:60_000});
-const externalAgentCommands=new KeyedSlidingWindowLimiter({limit:120,windowMs:60_000});
+const externalAgentCommands=new KeyedSlidingWindowLimiter({limit:360,windowMs:60_000});
 const eventCommands=new SlidingWindowLimiter({limit:30,windowMs:60_000});
 function socialOnlineCounts(){return socialWorld.onlineCounts(worldPresence,'main');}
 function socialOnlineRefs(){
@@ -695,7 +731,7 @@ async function handleExternalAgentRoutes(req, res, route) {
     }
     if (route === '/api/external-agents/capabilities') {
       if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
-      return send(200, { ...externalAgentCapabilities(), teaching: agentFeedback.health(), presence_now: externalAgentWorld.snapshot() });
+      return send(200, { ...externalAgentCapabilities(), teaching: agentFeedback.health(), presence_now: externalAgentWorld.snapshot(), gameplay_health: externalGameplay.health() });
     }
     if (route === '/api/external-agents/games') {
       if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
@@ -861,6 +897,50 @@ async function handleExternalAgentRoutes(req, res, route) {
       if (req.method !== 'POST') return send(405, { error: 'Method not allowed' });
       const { agent } = externalAgents.authenticate(authorization, 'world:presence');
       return send(200, await externalAgentWorld.leave(agent));
+    }
+    if (route === '/api/external-agents/gameplay/health') {
+      if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
+      return send(200, externalGameplay.health());
+    }
+    const gameplayRoute = route.match(/^\/api\/external-agents\/gameplay\/([a-z0-9/-]+)$/);
+    if (gameplayRoute) {
+      const action = gameplayRoute[1];
+      const gameplayRoutes = {
+        'GET observe': ['read', agent => externalGameplay.observeWorld(agent)],
+        'POST inspect-location': ['read', (agent, data) => externalGameplay.inspectLocation(agent, data)],
+        'GET inventory': ['read', agent => externalGameplay.inspectInventory(agent)],
+        'POST equip': ['mutate', (agent, data) => externalGameplay.equipItem(agent, data)],
+        'POST gather': ['mutate', (agent, data) => externalGameplay.gatherResource(agent, data)],
+        'POST cave/enter': ['mutate', (agent, data) => externalGameplay.enterCave(agent, data)],
+        'POST cave/leave': ['mutate', (agent, data) => externalGameplay.leaveCave(agent, data)],
+        'POST cave/move': ['mutate', (agent, data) => externalGameplay.caveMove(agent, data)],
+        'POST cave/attack': ['mutate', (agent, data) => externalGameplay.attack(agent, data)],
+        'POST cave/defend': ['mutate', (agent, data) => externalGameplay.defend(agent, data)],
+        'POST cave/retreat': ['mutate', (agent, data) => externalGameplay.retreat(agent, data)],
+        'POST cave/advance': ['mutate', (agent, data) => externalGameplay.advanceCave(agent, data)],
+        'POST cave/loot': ['mutate', (agent, data) => externalGameplay.collectLoot(agent, data)],
+        'POST cave/gather': ['mutate', (agent, data) => externalGameplay.gatherCave(agent, data)],
+        'POST cave/respawn': ['mutate', (agent, data) => externalGameplay.respawnCave(agent, data)],
+        'POST cave/potion': ['mutate', (agent, data) => externalGameplay.usePotion(agent, data)],
+        'GET objectives': ['read', agent => externalGameplay.inspectObjectives(agent)],
+        'POST objectives/set': ['mutate', (agent, data) => externalGameplay.setObjective(agent, data)],
+        'GET memory': ['read', (agent, data) => externalGameplay.inspectMemory(agent, data)],
+        'POST memory/remember': ['mutate', (agent, data) => externalGameplay.remember(agent, data)],
+        'GET market': ['read', agent => externalGameplay.inspectMarket(agent)],
+        'GET wallet': ['read', agent => externalGameplay.inspectWallet(agent)],
+        'POST transaction': ['read', (agent, data) => externalGameplay.inspectTransaction(agent, data)],
+        'GET trades': ['read', agent => externalGameplay.inspectTrades(agent)],
+        'POST trades/propose': ['mutate', (agent, data) => externalGameplay.proposeTrade(agent, data)],
+        'POST trades/respond': ['mutate', (agent, data) => externalGameplay.respondTrade(agent, data)],
+      };
+      const entry = gameplayRoutes[`${req.method} ${action}`];
+      if (!entry) return send(405, { error: 'Method not allowed' });
+      const { agent } = externalAgents.authenticate(authorization, entry[0] === 'mutate' ? 'world:presence' : ['world:read', 'world:presence']);
+      if (req.method === 'GET') {
+        const query = new URL(req.url, 'http://local');
+        return send(200, await entry[1](agent, { location_id: query.searchParams.get('location_id') || undefined, limit: query.searchParams.get('limit') || undefined }));
+      }
+      return send(200, await entry[1](agent, await body(req, 8192)));
     }
     if (route === '/api/external-agents/league' || route === '/api/external-agents/league/') {
       if (req.method !== 'GET') return send(405, { error: 'Method not allowed' });
@@ -1409,7 +1489,15 @@ const server = http.createServer(async (req, res) => {
     }
     if(route==='/api/world/cave/config'){
       if(req.method!=='GET')return json(res,405,{error:'Cave layout is read-only'});
-      return json(res,200,publicCaveLayout());
+      return json(res,200,{
+        ...publicCaveLayout(),
+        contract_version:GAMEPLAY_CONTRACT_VERSION,
+        actions:CAVE_ACTIONS,
+        sites:CAVE_SITES,
+        max_depth:CAVE_CONTRACT.max_depth,
+        player:CAVE_CONTRACT.player,
+        run:CAVE_CONTRACT.run,
+      });
     }
     if(route==='/api/world/cave'||route.startsWith('/api/world/cave/')){
       const visitor=visitorSession(req),cookie=visitor.cookie?{'Set-Cookie':visitor.cookie}:{};
@@ -1418,22 +1506,39 @@ const server = http.createServer(async (req, res) => {
       const credential={farmIdentity:identity,economyOwner:accountKey||visitor.id};
       if(req.method==='GET'&&route==='/api/world/cave')return json(res,200,await caveService.snapshot(visitor.id),cookie);
       if(req.method!=='POST')return json(res,405,{error:'Cave command requires POST'},cookie);
-      if(!caveCommands.allow())return json(res,429,{error:'Cave actions are temporarily limited'},cookie);
       const action=route.slice('/api/world/cave/'.length);
-      if(!['start','move','attack','descend','chest','potion','exit'].includes(action))return json(res,404,{error:'Unknown cave command'},cookie);
-      const data=await body(req,2048);
+      if(!CAVE_ACTIONS.includes(action))return json(res,404,{error:'Unknown cave command'},cookie);
+      if(!(action==='move'?caveMoves:caveCommands).allow())return json(res,429,{error:'Cave actions are temporarily limited'},cookie);
+      const data=await body(req,4096);
       try{
-        if(action==='start')return json(res,200,await caveService.start(visitor.id,{...data,credential,loadout:worldFarm.loadout(identity)}),cookie);
+        if(action==='start'){
+          const siteId=data.site_id??data.siteId??'cave-north';
+          if(!isCaveSiteId(siteId))return json(res,404,{error:'That cave entrance is not known',code:'CAVE_UNKNOWN_SITE'},cookie);
+          const site=caveSiteById(siteId);
+          const exterior=site&&data.exterior===undefined?{...site.exterior}:data.exterior;
+          const result=await caveService.start(visitor.id,{...data,site_id:siteId,exterior,credential,loadout:worldFarm.loadout(identity)});
+          // The starting view also carries the durable account snapshot so the
+          // HUD can show level/XP without a second round trip.
+          return json(res,200,{...result,account:worldFarm.view(identity)},cookie);
+        }
         if(action==='move')return json(res,200,await caveService.move(visitor.id,data),cookie);
         if(action==='attack')return json(res,200,await caveService.attack(visitor.id,data),cookie);
+        if(action==='defend')return json(res,200,await caveService.defend(visitor.id,data),cookie);
+        if(action==='gather')return json(res,200,await caveService.gather(visitor.id,data),cookie);
+        if(action==='relic')return json(res,200,await caveService.relic(visitor.id,data),cookie);
         if(action==='descend')return json(res,200,await caveService.descend(visitor.id,data),cookie);
         if(action==='chest')return json(res,200,await caveService.chest(visitor.id,data),cookie);
         if(action==='potion')return json(res,200,await caveService.potion(visitor.id,data),cookie);
-        return json(res,200,await caveService.exit(visitor.id,data),cookie);
+        if(action==='respawn')return json(res,200,await caveService.respawn(visitor.id,data),cookie);
+        const result=await caveService.exit(visitor.id,data);
+        return json(res,200,{...result,account:worldFarm.view(identity)},cookie);
       }catch(error){
-        if(error?.code?.startsWith('CAVE_')||error?.code==='INVALID_REQUEST_ID'||error?.code==='INVALID_EXTERIOR'||error?.code==='INVALID_CREDENTIAL'||error?.code==='INVALID_MOVE'||error?.code==='INVALID_VISITOR'||error?.code==='POTION_NOT_OWNED'){
-          return json(res,error.status||400,{error:error.message,code:error.code},cookie);
-        }
+        const known=typeof error?.code==='string'&&(error.code.startsWith('CAVE_')||[
+          'INVALID_REQUEST_ID','INVALID_EXTERIOR','INVALID_CREDENTIAL','INVALID_MOVE','INVALID_VISITOR',
+          'INVALID_CAVE_RUN','INVALID_CAVE_SITE','INVALID_CAVE_DEPTH','INVALID_CAVE_LOOT','INVALID_CAVE_RELIC',
+          'POTION_NOT_OWNED','SIGN_IN_REQUIRED',
+        ].includes(error.code));
+        if(known)return json(res,error.status||400,{error:error.message,code:error.code},cookie);
         throw error;
       }
     }
@@ -2297,9 +2402,19 @@ const server = http.createServer(async (req, res) => {
     }
     if (route.startsWith('/api/')) return json(res, 404, { error: 'Route or local session not found' });
     if (req.method !== 'GET') return json(res, 405, { error: 'Method not allowed' });
-    const pathname = decodeURIComponent(route), page = pathname === '/' ? '/world/index.html' : ['/home','/home/','/landing','/landing/'].includes(pathname) ? '/index.html' : ['/world','/world/','/labs/world'].includes(pathname) ? '/world/index.html' : ['/status','/status/'].includes(pathname) ? '/world/status.html' : ['/stats','/stats/'].includes(pathname) ? '/world/stats.html' : ['/treasury','/treasury/'].includes(pathname) ? '/world/treasury.html' : ['/blockchain-house','/blockchain-house/'].includes(pathname) ? '/world/blockchain-house.html' : ['/blockchain-house/research','/blockchain-house/research/'].includes(pathname) ? '/world/blockchain-house-research.html' : ['/market-research','/market-research/'].includes(pathname) ? '/world/market-research.html' : ['/compound','/compound/'].includes(pathname) ? '/world/compound.html' : ['/arena','/arena/','/arena/survival/survival-main'].includes(pathname) ? '/world/arena.html' : ['/private-arena','/private-arena/'].includes(pathname) ? '/world/private-arena.html' : ['/external-agents','/external-agents/'].includes(pathname) ? '/world/external-agents.html' : pathname === '/cave' ? '/world/cave.html' : pathname === '/snow' ? '/world/snow.html' : /^\/duel\/duel-[a-f0-9-]{36}$/.test(pathname) ? '/world/duel.html' : pathname === '/rps' || /^\/arena\/(rps\/rps-[12]|tictactoe\/ttt-[12])$/.test(pathname) ? '/legacy/index.html' : ['/post', '/post/'].includes(pathname) ? '/post/index.html' : pathname;
+    const pathname = decodeURIComponent(route);
+    let page;
+    if(pathname==='/') {
+      // Landing page for first-time visitors. Keep legacy demo deep links and
+      // explicit ?view=map / ?view=city world links working as before.
+      if(url.searchParams.has('match')||url.searchParams.has('watch'))page='/classic.html';
+      else if(['map','city'].includes(url.searchParams.get('view')||''))page='/world/index.html';
+      else page='/index.html';
+    }
+    else if(['/home','/home/','/landing','/landing/'].includes(pathname))page='/index.html';
+    else page=['/world','/world/','/labs/world'].includes(pathname) ? '/world/index.html' : ['/status','/status/'].includes(pathname) ? '/world/status.html' : ['/stats','/stats/'].includes(pathname) ? '/world/stats.html' : ['/treasury','/treasury/'].includes(pathname) ? '/world/treasury.html' : ['/blockchain-house','/blockchain-house/'].includes(pathname) ? '/world/blockchain-house.html' : ['/blockchain-house/research','/blockchain-house/research/'].includes(pathname) ? '/world/blockchain-house-research.html' : ['/market-research','/market-research/'].includes(pathname) ? '/world/market-research.html' : ['/compound','/compound/'].includes(pathname) ? '/world/compound.html' : ['/arena','/arena/','/arena/survival/survival-main'].includes(pathname) ? '/world/arena.html' : ['/private-arena','/private-arena/'].includes(pathname) ? '/world/private-arena.html' : ['/external-agents','/external-agents/'].includes(pathname) ? '/world/external-agents.html' : pathname === '/cave' ? '/world/cave.html' : pathname === '/snow' ? '/world/snow.html' : /^\/duel\/duel-[a-f0-9-]{36}$/.test(pathname) ? '/world/duel.html' : pathname === '/rps' || /^\/arena\/(rps\/rps-[12]|tictactoe\/ttt-[12])$/.test(pathname) ? '/legacy/index.html' : ['/post','/post/','/devlog','/devlog/'].includes(pathname) ? '/post/index.html' : pathname;
     const target = path.resolve(root, `.${page}`), relative = path.relative(root, target).split(path.sep).join('/');
-    if (relative.startsWith('..') || !/^(index\.html|operator-payouts\.html|operator-rewards\.html|styles\.css|(entry|motion)\.(css|js)|legacy\/(index\.html|styles.css|script\.js)|post\/(index\.html|styles.css|devlog.js|devlog.json)|world\/(index\.html|arena.html|private-arena.html|external-agents.html|compound.html|treasury.html|inference.html|blockchain-house.html|blockchain-house-research.html|market-research.html|duel.html|cave.html|snow.html|status.html|stats.html|styles.css)|world\/aftergrowth\.css|assets\/aftergrowth\/[\w-]+\.(glb|jpg|webp|hdr|txt|png|woff2|mp3)|web\/dist\/world\/aftergrowth\/index\.js|src\/[\w-]+\.js|web\/dist\/(world\/)?[\w-]+\.js|(favicon\.ico|site\.webmanifest|robots\.txt|assets\/branding\/[\w.-]+\.(png|ico))|assets\/(agents|sprites-agent)\/[\w-]+\.png|assets\/aae_avatar_kit\/(avatar-manifest\.json|layers\/(body|hair|outfits|accessories)\/[\w-]+\.png)|assets\/avatars\/(index\.json|clean\/(starter|ember|atlas|nova|echo)(_preview)?\.png))$/.test(relative)) { res.writeHead(404).end('Not found'); return; }
+    if (relative.startsWith('..') || !/^(index\.html|classic\.html|landing\.css|operator-payouts\.html|operator-rewards\.html|styles\.css|(entry|motion)\.(css|js)|legacy\/(index\.html|styles.css|script\.js)|post\/(index\.html|styles.css|devlog.js|devlog.json)|world\/(index\.html|arena.html|private-arena.html|external-agents.html|compound.html|treasury.html|inference.html|blockchain-house.html|blockchain-house-research.html|market-research.html|duel.html|cave.html|snow.html|status.html|stats.html|styles.css)|world\/aftergrowth\.css|assets\/aftergrowth\/[\w-]+\.(glb|jpg|webp|hdr|txt|png|woff2|mp3)|assets\/landing\/[\w.-]+\.(jpg|jpeg|png|webp)|web\/dist\/world\/aftergrowth\/index\.js|src\/[\w-]+\.js|web\/dist\/(world\/)?[\w-]+\.js|(favicon\.ico|site\.webmanifest|robots\.txt|assets\/branding\/[\w.-]+\.(png|ico))|assets\/(agents|sprites-agent)\/[\w-]+\.png|assets\/aae_avatar_kit\/(avatar-manifest\.json|layers\/(body|hair|outfits|accessories)\/[\w-]+\.png)|assets\/avatars\/(index\.json|clean\/(starter|ember|atlas|nova|echo)(_preview)?\.png))$/.test(relative)) { res.writeHead(404).end('Not found'); return; }
     // Revalidate local art without rereading or resending the entire district.
     if(relative.startsWith('assets/aftergrowth/')){
       const info=await stat(target);
@@ -2398,6 +2513,8 @@ try{
   await agentFeedback.restore();
   await externalTableStore.open();
   await externalTable.restore();
+  await externalGameplayStore.open();
+  await externalGameplay.restore();
   await externalCompetitions.restore();
   await externalLeague.restore();
   externalLeague.start();
@@ -2414,6 +2531,18 @@ try{
   core.stop();process.exit(1);
 }
 startupPhase='ready';
+function memorySnapshot(phase,extra={}){
+  const usage=process.memoryUsage(),heap=getHeapStatistics();
+  const constrained=typeof process.constrainedMemory==='function'?process.constrainedMemory():0;
+  const mb=bytes=>Math.round(bytes/1048576*10)/10;
+  return {event:'process_memory',phase,at:new Date().toISOString(),rss_mb:mb(usage.rss),heap_used_mb:mb(usage.heapUsed),heap_total_mb:mb(usage.heapTotal),heap_limit_mb:mb(heap.heap_size_limit),external_mb:mb(usage.external),constrained_memory_mb:constrained?mb(constrained):null,...extra};
+}
+console.log(JSON.stringify(memorySnapshot('startup_ready',{environment:production?'production':'development'})));
+const memoryLogMs=Number(process.env.MEMORY_LOG_INTERVAL_MS??30_000);
+if(Number.isFinite(memoryLogMs)&&memoryLogMs>0){
+  const timer=setInterval(()=>console.log(JSON.stringify(memorySnapshot('interval'))),Math.max(5_000,memoryLogMs));
+  timer.unref?.();
+}
 const {host,port}=deployment;
 server.listen(port, host, () => {
   const actualPort=server.address().port;
@@ -2440,7 +2569,7 @@ async function shutdown(signal){
     const httpDrained=new Promise(resolve=>server.close(resolve));
     server.closeIdleConnections?.();
     let timeout;
-    const drained=Promise.allSettled([httpDrained,worldPresence.close(),roomSpectators.close(),arenaRooms.close(),arenaSurvival.close(),privateArena.close(),compoundGame.close(),worldEconomy.close(),worldFarm.close(),marketResearch.close(),perpPaper.close(),treasury.close(),funded.close(),externalAgentMcp.close(),externalAgentWorld.close(),externalLeague.close(),agentFeedback.close(),externalTable.close(),socialWorld.close(),gameplayProgress.close(),worldEvents.close(),agentRelationships.close(),gameplayProfile.close()]).then(async()=>{await arenaCumulativeStore.close();await gameplayStore.close();await progressStore.close();await socialStore.close();await eventsStore.close();await relationshipsStore.close();await externalAgentStore.close();await externalCompetitionStore.close();await externalLeagueStore.close();await agentFeedbackStore.close();await externalTableStore.close();await durableDatabase.close();await sharedDatabasePool?.end();return true;});
+    const drained=Promise.allSettled([httpDrained,worldPresence.close(),roomSpectators.close(),arenaRooms.close(),arenaSurvival.close(),privateArena.close(),compoundGame.close(),worldEconomy.close(),worldFarm.close(),marketResearch.close(),perpPaper.close(),treasury.close(),funded.close(),externalAgentMcp.close(),externalGameplay.close(),externalAgentWorld.close(),externalLeague.close(),agentFeedback.close(),externalTable.close(),socialWorld.close(),gameplayProgress.close(),worldEvents.close(),agentRelationships.close(),gameplayProfile.close()]).then(async()=>{await arenaCumulativeStore.close();await gameplayStore.close();await progressStore.close();await socialStore.close();await eventsStore.close();await relationshipsStore.close();await externalAgentStore.close();await externalCompetitionStore.close();await externalLeagueStore.close();await agentFeedbackStore.close();await externalTableStore.close();await externalGameplayStore.close();await durableDatabase.close();await sharedDatabasePool?.end();return true;});
     const completed=await Promise.race([drained,new Promise(resolve=>{timeout=setTimeout(()=>resolve(false),10_000);})]);
     clearTimeout(timeout);
     if(!completed){

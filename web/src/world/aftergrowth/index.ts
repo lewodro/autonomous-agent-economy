@@ -20,6 +20,9 @@ import { CAFE, BODY_RADIUS, CITY_WALLS, Locomotion, followPatrol, safeCityPositi
 import { HeldItem } from './items.js';
 import { itemPreviewCanvas } from '../item-preview.js';
 import { createWilderness, wildernessAreaAt } from './wilderness.js';
+import { Cave3D, type CaveQualityName } from '../cave-3d.js';
+import { createCaveAudio, type CaveAudio } from '../cave-audio.js';
+import type { CaveFloorLayout, CaveRunView } from '../gameplay-contracts.js';
 export { CAFE };
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
 const element=(id:string)=>document.getElementById(id)!;
@@ -67,6 +70,10 @@ export class CityView implements WorldRenderer {
   private bob=0;
   private held=new HeldItem();
   private heldFrame=0;
+  private cave:Cave3D|null=null;
+  private caveAudio:CaveAudio|null=null;
+  private caveMode=false;
+  private caveState:{view:CaveRunView;player:{x:number;y:number}}|null=null;
   private width=0;
   private height=0;
   private skip=element('skip-sip');
@@ -201,10 +208,54 @@ export class CityView implements WorldRenderer {
     opts.signal.addEventListener('abort',()=>observer.disconnect());
   }
   get speed(){return this.keys.has('ShiftLeft')||this.keys.has('ShiftRight')?100:54;}
+  get sprinting(){return this.keys.has('ShiftLeft')||this.keys.has('ShiftRight');}
+  /** Raw yaw for cave movement/HUD without exposing input internals. */
+  get headingYaw(){return this.yaw;}
+  /** True while the renderer is showing a cave floor instead of the city. */
+  get inCave(){return this.caveMode;}
+  /** Enter cave rendering mode for a server-provided floor layout. */
+  enterCave(layout:CaveFloorLayout):void{
+    if(!this.cave){
+      this.cave=new Cave3D(this.canvas,{
+        renderer:this.renderer,mode:'first-person',quality:this.quality as CaveQualityName,
+        reduced,overlay:document.getElementById('cave-floats'),
+      });
+      this.caveAudio=createCaveAudio();
+      this.cave.resize(this.width||this.canvas.clientWidth,this.height||this.canvas.clientHeight);
+    }
+    this.caveMode=true;
+    this.caveState=null;
+    this.cave.setLevel(layout);
+    document.body.classList.add('in-cave');
+  }
+  /** Leave cave mode; the city scene and state were preserved untouched. */
+  leaveCave():void{
+    this.caveMode=false;
+    this.caveState=null;
+    this.lastFrame=0;
+    this.cave?.dispose();this.cave=null;
+    this.caveAudio?.dispose();this.caveAudio=null;
+    document.body.classList.remove('in-cave');
+  }
+  /** Update the cave view state; layout changes rebuild the bounded scene. */
+  updateCave(view:CaveRunView,player:{x:number;y:number}):void{
+    this.caveState={view,player:{...player}};
+    this.cave?.sync(view);
+  }
+  caveDiagnostics(){return this.cave?.diagnostics()??null;}
+  /** Presentation-only cave combat feedback; the server owns the result. */
+  caveAttack(){this.cave?.attack();this.caveAudio?.attack();}
+  cavePotion(){this.cave?.potion();}
+  caveDefend(){this.cave?.defend();}
   get heading():Facing{
     return (['up','left','down','right'] as const)[((Math.round(this.yaw*2/Math.PI)%4)+4)%4]!;
   }
   controls(input:WorldInput,dt:number,position:Position):WorldInput{
+    if(this.caveMode){
+      const turn=Number(this.keys.has('ArrowLeft'))-Number(this.keys.has('ArrowRight'));
+      this.yaw+=turn*dt*1.85;
+      return relativeInput(turn?{...input,x:0}:input,this.yaw);
+    }
     this.motion.tick(position,dt);
     if(this.intro){
       if(input.x||input.y||input.interact)this.setIntro(false);
@@ -243,6 +294,26 @@ export class CityView implements WorldRenderer {
       camera.aspect=width/height;
       camera.fov=width<height?81:66;
       camera.updateProjectionMatrix();
+      this.cave?.resize(width,height);
+    }
+    // Cave mode renders the shared streamed 3D cave through the same WebGL
+    // renderer. The city scene, sun and simulation state stay untouched.
+    if(this.caveMode&&this.caveState&&this.cave){
+      const {view,player}=this.caveState,time=frame.time;
+      this.heldFrame=time;this.lastFrame=time;
+      const moving=frame.actors[0]?.movementState==='walking';
+      this.held.group.visible=false;
+      const nearest=view.monsters.filter(monster=>monster.alive)
+        .reduce((best,monster)=>Math.min(best,Math.hypot(monster.x-player.x,monster.y-player.y)),Infinity);
+      this.caveAudio?.update({
+        x:player.x,y:player.y,hp:view.player.hp,moving,
+        monsterDistance:Number.isFinite(nearest)?nearest:9999,level:view.depth,
+      },time);
+      if(this.district.textContent!==`DEPTH ${view.depth} · ${view.level_name}`)this.district.textContent=`DEPTH ${view.depth} · ${view.level_name}`;
+      if(this.compass.textContent!=='CAVE')this.compass.textContent='CAVE';
+      renderer.info.reset();
+      this.cave.render({time,view,local:player,moving,yaw:this.yaw,pitch:this.pitch});
+      return;
     }
     this.lastActors=frame.actors.map(a=>({id:a.id,type:a.type,name:a.name,position:{...a.position},archetype:a.agentAppearance}));
     if(!this.loading&&this.lastFrame){this.frameSamples.push(frame.time-this.lastFrame);if(this.frameSamples.length>300)this.frameSamples.shift();}
@@ -366,11 +437,13 @@ export class CityView implements WorldRenderer {
 
   diagnostics(){
     const info=this.renderer.info;const times=[...this.frameSamples].sort((a,b)=>a-b);
-    return {quality:this.quality,ready:!this.loading,actors:this.lastActors,entities:this.people.snapshot(),yaw:this.yaw,drawCalls:info.render.calls,triangles:info.render.triangles,geometries:info.memory.geometries,textures:info.memory.textures,programs:info.programs?.length,frames:times.length,meanMs:times.length?times.reduce((a,b)=>a+b,0)/times.length:null,p95Ms:times[Math.floor(times.length*.95)]??null};
+    return {quality:this.quality,ready:!this.loading,inCave:this.caveMode,cave:this.caveDiagnostics(),actors:this.lastActors,entities:this.people.snapshot(),yaw:this.yaw,drawCalls:info.render.calls,triangles:info.render.triangles,geometries:info.memory.geometries,textures:info.memory.textures,programs:info.programs?.length,frames:times.length,meanMs:times.length?times.reduce((a,b)=>a+b,0)/times.length:null,p95Ms:times[Math.floor(times.length*.95)]??null};
   }
 
   destroy(){
     this.lifetime.abort();
+    this.cave?.dispose();this.cave=null;
+    this.caveAudio?.dispose();this.caveAudio=null;
     this.held.dispose();
     this.wilderness.dispose();
     this.people.dispose();

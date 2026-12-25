@@ -20,6 +20,7 @@ import { AgentRuntime, RUNTIME_MODES } from './loop.js';
 import { createProvider, providerSettings, publicProviderDescriptor, validateProviderUrl } from './provider.js';
 import { bootstrapAgent, httpClient, startLocalService } from './local-service.js';
 import { BENCH_MODES, OPPONENT_SEQUENCE, formatMarkdown, runMode } from './bench.js';
+import { ExpeditionRuntime, EXPEDITION_ROLES, EXPEDITION_ROLE_IDS } from './expedition.js';
 
 function parseArgs(argv) {
   const [command = 'help', ...rest] = argv;
@@ -62,7 +63,7 @@ async function connect(options) {
   let ownerToken = options['owner-token'];
   let agentId = options['agent-id'];
   if (!baseUrl) {
-    service = await startLocalService();
+    service = await startLocalService({ env: options.serviceEnv || {} });
     baseUrl = service.baseUrl;
   }
   const call = httpClient(baseUrl);
@@ -71,6 +72,7 @@ async function connect(options) {
       displayName: options.name || 'Runtime Scout',
       personality: options.personality,
       objectives: options.objectives,
+      scopes: options.scopes || undefined,
     });
     token = boot.credentialToken; ownerToken = boot.ownerToken; agentId = boot.agentId;
   }
@@ -143,23 +145,88 @@ async function benchCommand(options) {
   return results;
 }
 
+async function expeditionCommand(options) {
+  const role = options.role || 'explorer';
+  if (!EXPEDITION_ROLE_IDS.includes(role)) throw new Error(`--role must be one of ${EXPEDITION_ROLE_IDS.join(', ')}`);
+  const mode = options.mode || 'memory';
+  const useModel = mode.startsWith('model') || options['use-model'] === true;
+  const provider = useModel ? providerFromOptions(options) : null;
+  const session = await connect({
+    ...options,
+    serviceEnv: {
+      EXTERNAL_AGENTS_WORLD_ENABLED: 'true',
+      EXTERNAL_AGENTS_MESSAGING_ENABLED: 'true',
+      EXTERNAL_AGENTS_GAMEPLAY_ENABLED: 'true',
+      EXTERNAL_AGENTS_WORLD_SPEED: String(number(options['world-speed'], 2000, 10, 2000)),
+    },
+    scopes: ['world:read', 'world:presence', 'world:say', 'feedback:read'],
+  });
+  const memoryDir = await mkdtemp(path.join(os.tmpdir(), 'agent-runtime-memory-'));
+  const memoryFile = options.memory || path.join(memoryDir, `${session.agentId}.json`);
+  const memory = new ExperienceMemory({ agentId: session.agentId, file: memoryFile });
+  await memory.load();
+  const runtime = new ExpeditionRuntime({
+    mcp: session.mcp, provider, memory, mode,
+    logger: message => console.log(`  · ${message}`),
+  });
+  let reconnectMcp = null;
+  try {
+    console.log(`Last Seat · expedition runtime · ${session.baseUrl}`);
+    console.log(`agent ${session.agentId} · role ${role} · mode ${mode} · planning ${useModel ? `model/${provider.descriptor.kind}` : 'deterministic'}`);
+    console.log(`role behaviour: ${EXPEDITION_ROLES[role].activity}`);
+    const first = await runtime.run({ role, useModel });
+    console.log(`session 1: actions ${first.actions} · objective source ${first.plan_source} · cave cleared ${first.cave?.cleared_floors?.join(',') || 'none'} · loot ${first.cave?.loot?.join(',') || 'none'} · credits ${first.wallet?.credits ?? 0}`);
+    let second = null;
+    if (options.reconnect !== 'false' && options.reconnect !== false) {
+      // A brand-new MCP process with the same credential proves that retained
+      // server memory and objectives, not the socket, carry the session.
+      await session.mcp.close();
+      reconnectMcp = await connectMcp({ baseUrl: session.baseUrl, token: session.token });
+      const resumedMemory = new ExperienceMemory({ agentId: session.agentId, file: memoryFile });
+      await resumedMemory.load();
+      const resumed = new ExpeditionRuntime({
+        mcp: reconnectMcp, provider, memory: resumedMemory, mode,
+        logger: message => console.log(`  · resumed: ${message}`),
+      });
+      second = await resumed.run({ role, resume: true, useModel: false });
+      console.log(`session 2 (reconnect): resumed ${second.resumed} · actions ${second.actions} · completed ${second.actions_executed.map(action => `${action.kind}:${action.completed_action}`).join(', ') || 'none'} · credits ${second.wallet?.credits ?? 0}`);
+    }
+    console.log(JSON.stringify({
+      ok: true, role, mode, agent_id: session.agentId,
+      provider: useModel ? publicProviderDescriptor(provider) : { kind: 'none', model: 'deterministic' },
+      first, reconnect: second, memory_file: memoryFile,
+    }, null, 2));
+    return { first, second };
+  } finally {
+    await session.mcp.close().catch(() => {});
+    if (reconnectMcp) await reconnectMcp.close().catch(() => {});
+    await session.service?.stop();
+  }
+}
+
 async function main() {
   const { command, options } = parseArgs(process.argv.slice(2));
   if (command === 'run') return runCommand(options);
   if (command === 'bench') return benchCommand(options);
+  if (command === 'expedition') return expeditionCommand(options);
   console.log(`Last Seat external-agent reference runtime
 
-  run    play matches with --mode ${RUNTIME_MODES.join('|')} [--matches N]
-  bench  compare ${BENCH_MODES.join(', ')} [--matches N] [--provider mock|openai-compatible]
+  run         play matches with --mode ${RUNTIME_MODES.join('|')} [--matches N]
+  bench       compare ${BENCH_MODES.join(', ')} [--matches N] [--provider mock|openai-compatible]
+  expedition  perceive, plan objectives, gather, explore the cave, remember and reconnect
+              --role ${EXPEDITION_ROLE_IDS.join('|')}
+              --mode memory|model-feedback [--provider mock|openai-compatible] [--reconnect false]
 
-Provider options (run/bench):
+Provider options (run/bench/expedition):
   --provider mock|openai-compatible   default mock for bench, or when --base-url is set
   --base-url URL                      OpenAI-compatible endpoint (http is loopback-only)
   --model NAME --api-key-env NAME
   --allow-paid-inference              required for a non-loopback provider
 
-Memory and identity are owner-configured on the server; the runtime reuses them.
-No wallet, treasury or operator capability is created.`);
+Provider calls are optional and used only for higher-level objective planning;
+movement, combat, retreat, loot and gathering are deterministic heuristics that
+stay safe when inference is unavailable. Memory and identity are owner-configured
+on the server; the runtime reuses them. No wallet, treasury or operator capability is created.`);
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

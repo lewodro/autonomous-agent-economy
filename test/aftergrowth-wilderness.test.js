@@ -4,6 +4,9 @@ import { readFileSync } from 'node:fs';
 import { WILDERNESS_AREAS, WILDERNESS_OBSTACLES, WILDERNESS_PATHS, wildernessAreaAt } from '../web/dist/world/aftergrowth/wilderness.js';
 import { BODY_RADIUS, CITY_WALLS, cityBlocked } from '../web/dist/world/aftergrowth/navigation.js';
 import { EXPLORATION_SITES, LANDMARKS, MAP, NPC_WAYPOINTS, collides } from '../web/dist/world/map.js';
+import { GROVE_AMBIENCE, WOODLAND_RECORDS, groveMixAt, nextPilgrimageStop } from '../web/dist/world/aftergrowth/woodland.js';
+import { recordAt } from '../web/dist/world/aftergrowth/records.js';
+import { quietSigns } from '../web/dist/world/explore.js';
 import { WORLD_UNITS_PER_METER as M } from '../web/dist/world/scale.js';
 import { WORLD_AGENT_ROUTE } from '../service/world-agent-presence.js';
 import { WORLD_LOCATIONS } from '../src/world-locations.js';
@@ -35,6 +38,13 @@ test('three woodland interiors sit behind existing gateways and hide real discov
 
 test('winding woodland paths and every gateway are walkable under the 3D collision model', () => {
   assert.ok(Object.keys(WILDERNESS_PATHS).length >= 6, 'the trails include camp and discovery spurs');
+  // The pilgrim road physically joins the two eastern groves.
+  const connector = WILDERNESS_PATHS['whispering-grove:lantern-trail'];
+  const whisper = WILDERNESS_AREAS.find(area => area.id === 'whispering-grove');
+  const lantern = WILDERNESS_AREAS.find(area => area.id === 'lantern-grove');
+  const [start] = connector, end = connector[connector.length - 1];
+  assert.ok(Math.hypot(start[0] - whisper.x, start[1] - whisper.z) < whisper.radius);
+  assert.ok(Math.hypot(end[0] - lantern.x, end[1] - lantern.z) < lantern.radius);
   for (const [key, points] of Object.entries(WILDERNESS_PATHS)) {
     assert.ok(points.length >= 2, `${key} has a path`);
     for (let index = 0; index < points.length - 1; index += 1) {
@@ -102,4 +112,93 @@ test('woodland dressing is procedural and instanced without new downloaded asset
   const painted = [...source.matchAll(/ribbon\(WILDERNESS_PATHS\['([^']+)'\]!/g)].map(match => match[1]);
   assert.ok(painted.length >= 6, 'all woodland trails are painted');
   for (const key of painted) assert.ok(WILDERNESS_PATHS[key], `painted trail ${key} exists in WILDERNESS_PATHS`);
+});
+
+
+test('abandoned woodland records are readable, walkable and tell one connected story', () => {
+  assert.equal(WOODLAND_RECORDS.length, WILDERNESS_AREAS.length * 3, 'three records per grove');
+  assert.equal(new Set(WOODLAND_RECORDS.map(record => record.id)).size, WOODLAND_RECORDS.length, 'record ids are unique');
+  const kinds = new Set(WOODLAND_RECORDS.map(record => record.kind));
+  for (const kind of ['ledger', 'waymark', 'inscription']) assert.ok(kinds.has(kind), `${kind} fixtures exist`);
+  for (const area of WILDERNESS_AREAS) {
+    const records = WOODLAND_RECORDS.filter(record => record.area === area.id);
+    assert.equal(records.length, 3, `${area.id} has three records`);
+    assert.ok(records.some(record => record.kind === 'waymark'), `${area.id} carries a waymark`);
+    for (const record of records) {
+      assert.ok(record.title.length > 4 && record.body.length > 80, `${record.id} is worth reading`);
+      // The fixture is solid, but a visitor can stand within the prompt radius.
+      let approach;
+      for (let radius = 0.2; radius <= 2.2 && !approach; radius += 0.1) {
+        for (let angle = 0; angle < Math.PI * 2; angle += 0.1) {
+          const x = record.x + Math.cos(angle) * radius, z = record.z + Math.sin(angle) * radius;
+          if (free(x, z)) { approach = { x, z }; break; }
+        }
+      }
+      assert.ok(approach, `${record.id} has a walkable approach`);
+      const entry = recordAt({ x: approach.x * M, y: approach.z * M });
+      assert.equal(entry?.target.id, `record:${record.id}`, `${record.id} is the nearest readable fixture`);
+      assert.match(entry.target.prompt, /^Read /);
+      assert.ok(entry.links?.length === 0 || record.links, 'links only come from the record table');
+    }
+  }
+  // Every waymark points onward to another grove, and every grove is named by one.
+  const stations = {
+    'forest-clearing': /waystation|clearing/i,
+    'whispering-grove': /olive|cloister|whisper/i,
+    'lantern-grove': /lantern|chapel/i,
+  };
+  const waymarks = WOODLAND_RECORDS.filter(value => value.kind === 'waymark');
+  for (const record of waymarks) {
+    const others = WILDERNESS_AREAS.filter(area => area.id !== record.area);
+    assert.ok(others.some(area => stations[area.id].test(record.body)), `${record.id} points to another grove`);
+  }
+  for (const area of WILDERNESS_AREAS) {
+    assert.ok(waymarks.some(record => record.area !== area.id && stations[area.id].test(record.body)), `${area.id} is named on a waymark`);
+  }
+});
+
+test('the pilgrim round orders all three groves and closes when every sign is answered', () => {
+  const found = new Set();
+  const order = [];
+  for (let step = 0; step < 3; step += 1) {
+    const stop = nextPilgrimageStop(found);
+    assert.ok(stop, `stop ${step + 1} exists`);
+    assert.ok(stop.hint.length > 8, 'each stop keeps its diary riddle');
+    order.push(stop.area.id);
+    found.add(stop.site);
+  }
+  assert.deepEqual(order, ['forest-clearing', 'whispering-grove', 'lantern-grove']);
+  assert.equal(nextPilgrimageStop(found), undefined, 'the round closes');
+});
+
+test('woodland ambience is positional, bounded and asset-free', () => {
+  for (const area of WILDERNESS_AREAS) assert.ok(GROVE_AMBIENCE[area.id], `${area.id} has an acoustic identity`);
+  for (const mix of Object.values(GROVE_AMBIENCE)) {
+    const { cutoff, ...weights } = mix;
+    for (const value of Object.values(weights)) assert.ok(Number.isFinite(value) && value >= 0 && value <= 1, 'weights stay in 0..1');
+    assert.ok(cutoff >= 400 && cutoff <= 4000, 'the filter cutoff stays audible');
+  }
+  for (const area of WILDERNESS_AREAS) {
+    const mix = groveMixAt(area.x, area.z);
+    const identity = GROVE_AMBIENCE[area.id];
+    assert.equal(mix.cutoff, identity.cutoff, `${area.id} keeps its filter colour at the centre`);
+    assert.ok(mix.wind > 0 && mix.leaves > 0, `${area.id} has a canopy bed`);
+  }
+  assert.deepEqual(groveMixAt(900, 900), { wind: 0, leaves: 0, whisper: 0, water: 0, chime: 0, cutoff: 900 }, 'silence outside the groves');
+  const between = groveMixAt((204.3 + 203.5) / 2, (78.5 + 109.6) / 2);
+  assert.ok(between.chime > 0 && between.whisper > 0, 'the connecting road cross-fades both groves');
+  const audio = readFileSync(new URL('../web/src/world/aftergrowth/audio.ts', import.meta.url), 'utf8');
+  assert.match(audio, /groveMixAt/);
+  assert.equal(/\bgrove-\w+\.mp3|\bforest-\w+\.mp3/.test(audio), false, 'no new ambience samples');
+});
+
+test('the diary exposes the next quiet riddle and counts found signs', () => {
+  const discovered = new Set(['forest-waystone']);
+  const round = quietSigns(discovered);
+  assert.equal(round.found, 1);
+  assert.ok(round.total >= 6);
+  assert.ok(round.next && round.next.id !== 'forest-waystone' && round.next.hint, 'the next riddle is offered');
+  const all = new Set(quietSigns(new Set()).next ? [] : []);
+  assert.equal(quietSigns(all).found, 0);
+  for (const id of discovered) assert.ok(quietSigns(discovered).found === 1 && id === 'forest-waystone');
 });
