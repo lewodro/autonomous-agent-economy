@@ -84,6 +84,30 @@ If `CLERK_PUBLISHABLE_KEY` is missing or invalid, the landing shows Google disab
 - [ ] Cave entry/exit, farm, Arena and external-agent MCP quickstart work on the deployed origin.
 - [ ] Keep payouts, real trading, mainnet wagering and hosted public inference off; check `/api/status` and logs after the first traffic spike.
 
+
+## 5. If Render restarts with "Reached heap limit" (Node OOM)
+
+Symptom in Render logs:
+
+```
+FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory
+```
+
+The 512 MB web instance gives Node only ~270 MB of heap. When production state (accounts, arena checkpoints, replays, market history) is loaded into memory at startup, that ceiling can be crossed even though the platform has no code error.
+
+1. **Move the web service to the 2 GB RAM plan ($25/month, 1 CPU / 2 GB).** The $7 tier is still 512 MB and has the same ~270 MB heap ceiling. On the 2 GB plan set `NODE_OPTIONS=--max-old-space-size=1536` in Render if you want an explicit ceiling; Node will otherwise pick a larger default from the container memory.
+2. After deploy, check logs for the new `process_memory` line emitted at startup and every 30 seconds (`MEMORY_LOG_INTERVAL_MS` overrides the interval). It reports `rss_mb`, `heap_used_mb`, `heap_total_mb`, `heap_limit_mb` and `constrained_memory_mb`, so you can confirm the plan and see whether memory settles or keeps climbing.
+3. If memory still climbs after 30–60 seconds on the 2 GB plan, inspect persisted state sizes with the read-only report (Render Shell or an operator terminal with `DATABASE_URL`):
+
+   ```sh
+   npm run db:storage-report
+   ```
+
+   It prints the largest `world_state` rows and `durable_state` namespaces by stored and uncompressed JSON size. The largest document is usually `world_state/world-farm` or `arena-rooms`; prune historical rows through a reviewed maintenance script rather than deleting live accounts. Do not paste `DATABASE_URL` into logs or tickets.
+4. If you must test on the 512 MB instance first, `NODE_OPTIONS=--max-old-space-size=384` may let it boot, but total container memory stays 512 MB and it can still be killed under load; treat it as a temporary diagnostic, not the launch configuration.
+
+To keep the web service reachable while you change plans, stop the crash loop first (Render restarts the instance on every OOM). Nothing in Cloudflare needs changing for an origin heap crash — DNS is a DNS-only CNAME to `lastseat.onrender.com` and Render returns the 502/503 itself.
+
 ## Rollback
 
 - Render → Deploys → **Rollback** to the previous healthy commit; keep the same database and secrets.

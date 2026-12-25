@@ -10,6 +10,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { randomUUID, randomInt, timingSafeEqual } from 'node:crypto';
+import { getHeapStatistics } from 'node:v8';
 import { Core } from './service/core.js';
 import { MatchRuntime } from './service/runtime.js';
 import { SessionStore } from './service/session-store.js';
@@ -2530,6 +2531,18 @@ try{
   core.stop();process.exit(1);
 }
 startupPhase='ready';
+function memorySnapshot(phase,extra={}){
+  const usage=process.memoryUsage(),heap=getHeapStatistics();
+  const constrained=typeof process.constrainedMemory==='function'?process.constrainedMemory():0;
+  const mb=bytes=>Math.round(bytes/1048576*10)/10;
+  return {event:'process_memory',phase,at:new Date().toISOString(),rss_mb:mb(usage.rss),heap_used_mb:mb(usage.heapUsed),heap_total_mb:mb(usage.heapTotal),heap_limit_mb:mb(heap.heap_size_limit),external_mb:mb(usage.external),constrained_memory_mb:constrained?mb(constrained):null,...extra};
+}
+console.log(JSON.stringify(memorySnapshot('startup_ready',{environment:production?'production':'development'})));
+const memoryLogMs=Number(process.env.MEMORY_LOG_INTERVAL_MS??30_000);
+if(Number.isFinite(memoryLogMs)&&memoryLogMs>0){
+  const timer=setInterval(()=>console.log(JSON.stringify(memorySnapshot('interval'))),Math.max(5_000,memoryLogMs));
+  timer.unref?.();
+}
 const {host,port}=deployment;
 server.listen(port, host, () => {
   const actualPort=server.address().port;

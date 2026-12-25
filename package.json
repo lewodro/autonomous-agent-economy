@@ -75,7 +75,8 @@
     "verify:deployment": "node scripts/verify-deployment.js",
     "verify:production": "node scripts/verify-production.js",
     "bench:postgres-memory": "node scripts/postgres-memory-bench.js",
-    "test:browser:landing": "node scripts/landing-browser-check.js"
+    "test:browser:landing": "node scripts/landing-browser-check.js",
+    "db:storage-report": "node scripts/db-storage-report.js"
   },
   "engines": {
     "node": ">=22"
