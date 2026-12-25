@@ -145,3 +145,16 @@ test('balance distinctions are repeated in the Blockchain House and explorer hel
   assert.equal(solscanTransactionUrl('not-a-signature', 'mainnet-beta'), null);
   assert.equal(solscanTransactionUrl(signature, 'unknown'), null);
 });
+
+test('first-person HUD uses the cyberpunk survival layout and removes play-view clutter', () => {
+  const css = read('world/aftergrowth.css');
+  assert.match(css, /HUD v3 — Cyberpunk/);
+  assert.match(css, /\.first-person \.field-keys\{display:none!important\}/);
+  assert.match(css, /\.first-person #item-hud-resources\{display:none!important\}/);
+  assert.match(css, /\.first-person \.vital-hud\{top:auto;left:18px;bottom:18px;/);
+  assert.match(css, /\.first-person \.world-minimap\{left:auto;right:18px;top:62px;/);
+  assert.match(css, /\.first-person \.item-hud\{left:50%;right:auto;bottom:18px;/);
+  assert.match(css, /\.first-person \.world-chat\{left:auto!important;right:18px!important;/);
+  assert.match(css, /\.first-person \.world-hint\{[^}]*bottom:92px/);
+  assert.match(css, /\.first-person \.world-chat\{[^}]*top:136px!important/);
+});
