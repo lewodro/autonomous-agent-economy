@@ -1,6 +1,6 @@
 # 3D renderer integration compatibility checklist
 
-This is the integration point for the contributor's full 3D overhaul. It is a checklist, not a speculative conflict resolution: the branch is not yet delivered. The existing Canvas renderer must remain a working fallback until the 3D renderer passes the same journeys.
+This is the integration contract for the contributor's full 3D overhaul. Status 2026-12-26: the Aftergrowth 3D city and shared 3D cave are merged on `main`; this document remains the compatibility checklist for forward graphics work. The existing Canvas renderer must remain a working fallback and pass the same journeys.
 
 ## Immutable contracts
 

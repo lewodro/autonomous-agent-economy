@@ -3243,9 +3243,6 @@ $('character-account').onclick=()=>{if(entered){character.close();void showAccou
 $('plaza-tour-skip').onclick=()=>skipPlazaTour();
 syncPlazaTourCard();
 $('enter-world').onclick=enterWorld;
-// Act on the click immediately instead of waiting for the next frame's input
-// buffer, which a blur or reset can clear before it is read.
-$('interact').addEventListener('click',()=>{if(!entered||!nearby||character.open||dialog.open)return;touch?.reset();void interact();});
 const legend=document.querySelector<HTMLDetailsElement>('.world-legend');if(legend&&matchMedia('(max-width:680px)').matches)legend.open=false;
 legend?.querySelector('[data-close-legend]')?.addEventListener('click',()=>{legend.open=false;});
 const worldMenu=document.querySelector<HTMLDetailsElement>('.world-menu');
@@ -3670,6 +3667,12 @@ async function initializeRenderer():Promise<void>{
   renderer=city??new CanvasWorldRenderer(canvas);
   keyboard=new KeyboardInput(canvas,{holdDelayMs:QUICK_CHAT_HOLD_MS,onHold:openQuickChat,onHoldEnd:closeQuickChatFromHold});
   touch=new TouchJoystickInput($('joystick'),$('joystick-knob'),$<HTMLButtonElement>('interact'));
+  // Act on the click immediately instead of waiting for the next frame's input
+  // buffer, which a blur or reset can clear before it is read. Register this
+  // after TouchJoystickInput so its click listener runs first and touch.reset()
+  // clears its buffered interaction; otherwise a fast dialog close would replay
+  // the same click on the next frame and reopen the dialog.
+  $('interact').addEventListener('click',()=>{if(!entered||!nearby||character.open||dialog.open)return;touch?.reset();void interact();});
   canvas.addEventListener('pointerdown',onWorldPointer);
   const view=renderer.viewport();camera=followCamera({...MAP.spawn},player.position,view.width,view.height,100);
 }

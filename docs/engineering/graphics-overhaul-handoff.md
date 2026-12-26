@@ -4,6 +4,16 @@ This document is for an engineer replacing or substantially upgrading Last Seat'
 
 The current renderer is a dependency-free Canvas 2D renderer. It is the working fallback and regression reference. Do not remove it until a replacement passes the same browser journeys.
 
+## Current handoff baseline (2026-12-26)
+
+Aftergrowth 3D (`web/src/world/aftergrowth/`) and the shared streamed 3D cave (`web/src/world/cave-3d.ts`) are merged on `main`. Pin the latest `main` commit before starting a branch; do not base graphics work on older `feat/aftergrowth-*`, `feat/cave-*`, or `feat/cyberpunk-hud` branches. Read this document together with [3D integration compatibility](3d-integration-compatibility.md), [Aftergrowth integration](aftergrowth-integration.md), [the entry/dossier devlog](../devlog/2026-12-25-aftergrowth-entry-and-character-dossier.md), and [the cyberpunk HUD devlog](../devlog/2026-12-25-cyberpunk-hud.md).
+
+- **Entry gate:** `/` is the launch screen (Research House art, Play as Guest, Login / Sign Up, settings). `/world` and `/labs/world` wait for an explicit choice before starting anything. A confirmed tab (`sessionStorage.agent-world-entered`) resumes on reload. `initializeRenderer()` in `app.ts` creates the single renderer/keyboard/touch seam only after `enterWorld()` confirms entry, so no WebGL context, audio, presence join, game timer or frame loop may run while the launch/character dialog is open. Keep that gate when changing the landing or dossier.
+- **First-person HUD v3:** `world/aftergrowth.css` owns the compact survival layout (vitals bottom-left, hotbar bottom-centre, COMMS bottom-right, minimap top-right, account rail top-left, single contextual prompt). Keep every DOM id and the overhead/legacy Canvas layout intact.
+- **Single renderer seam:** the world has one frame loop and one shared renderer (`CityView` for first person, `CanvasWorldRenderer` for fallback, both `WorldRenderer`). The cave reuses `Cave3D`; do not add a second engine, loop, presence client or gameplay state.
+- **Avatars and assets:** `web/src/world/visitor-sprites.ts` is the single visitor preset list (`VISITOR_SPRITES`), and `sprites.ts` derives `AVATARS` from it. `npm run assets:check` enforces the five approved visitor avatars and transparency rules; update `assets/avatars/index.json` and the validator expectations together if presets ever change.
+- **Verification:** `npm run build`, `npm test`, `npm run typecheck`, `npm run docs:check`, `npm run check`, `npm run assets:check`, `npm run test:browser:landing`, `npm run test:browser:world:ci`, `npm run test:browser:cave:world`, and `node scripts/aftergrowth-browser-smoke.js`. Capture comparison media outside Git and never commit promo/social material or local `AGENTS.md` files.
+
 ## Architecture map
 
 ### Frontend entry points

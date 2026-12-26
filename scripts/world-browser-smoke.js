@@ -617,11 +617,14 @@ try{
  assert.equal(caveStart.discovered.includes('cave-north'),false,'approaching a cave must not discover it passively');
  assert.equal(caveStart.minimap.outer,0,'undiscovered landmarks stay off the minimap');
  assert.ok(caveStart.region==='NORTH OUTCROP','outer travel must report the actual region');
+ // The discovery toast is briefly shown, then a server reward toast may
+ // replace it. Record every toast text so the assertion cannot race the reward.
+ await evaluate("window.__discoveryToasts=[];const toast=document.getElementById('discovery-toast');new MutationObserver(()=>{if(!toast.hidden)window.__discoveryToasts.push(toast.textContent)}).observe(toast,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['hidden']});");
  await evaluate("document.getElementById('interact').click()");
  await wait("document.getElementById('interaction-dialog').open&&document.getElementById('interaction-title').textContent==='NORTHERN CAVE'&&document.getElementById('interaction-content').textContent.includes('crystal')&&document.getElementById('interaction-content').textContent.includes('internal credits')");
  await wait("(()=>{const s=JSON.parse(document.querySelector('#world-lab pre').textContent);return s.discovered.includes('cave-north')&&s.minimap.outer>=1})()");
  await wait("document.getElementById('minimap-canvas').dataset.outer==='1'");
- await wait("!document.getElementById('discovery-toast').hidden&&document.getElementById('discovery-toast').textContent.includes('DISCOVERED')&&document.getElementById('discovery-toast').textContent.includes('NORTHERN CAVE')");
+ await wait("window.__discoveryToasts.some(text=>text.includes('DISCOVERED')&&text.includes('NORTHERN CAVE'))");
  assert.ok((await evaluate("JSON.parse(localStorage.getItem('agent-world-discoveries-v1'))")).includes('cave-north'),'discoveries persist in the visitor browser');
  await screenshot('discovery-toast');
  await evaluate("document.getElementById('interaction-close').click()");

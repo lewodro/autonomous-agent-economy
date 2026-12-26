@@ -275,7 +275,7 @@ try {
   await second.wait("location.pathname==='/world'", 10_000);
   await first.send('Page.reload');
   await first.wait('document.readyState === "complete"');
-  await first.wait("document.getElementById('hotbar') && !document.getElementById('hotbar').hidden", 10_000);
+  await first.wait("!document.body.classList.contains('awaiting-entry') && document.querySelector('#hotbar .hotbar__slot[data-slot=\"0\"]') !== null", 10_000);
   assert.ok(await first.evaluate("document.querySelector('#hotbar .hotbar__slot[data-slot=\"0\"]').classList.contains('is-filled')"), 'the hotbar assignment survives a full browser refresh');
   await enterWorld(first); await enterWorld(second);
   const returnA = await first.evaluate('JSON.parse(localStorage.getItem("agent-world-settings-v1")).position');

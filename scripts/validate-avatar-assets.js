@@ -80,8 +80,12 @@ export async function validateAssets(){
     assertUsableTransparency(preview,`${asset.id} preview`);
   }
   const source=await readFile(path.join(root,'web/src/world/sprites.ts'),'utf8');
-  const block=source.match(/export const AVATARS\s*=\s*\[([^\]]+)\]/)?.[1];assert.ok(block,'picker allowlist is missing');
-  const registered=[...block.matchAll(/'([^']+)'/g)].map(match=>match[1]);
+  // The picker allowlist is derived from VISITOR_SPRITES; it must never grow
+  // beyond the five approved visitor avatars in the asset index.
+  assert.match(source,/export const AVATARS\s*=\s*VISITOR_SPRITES\.map\(/,'picker allowlist is missing');
+  const visitorSource=await readFile(path.join(root,'web/src/world/visitor-sprites.ts'),'utf8');
+  const block=visitorSource.match(/const names\s*=\s*\[([^\]]+)\]/)?.[1];assert.ok(block,'visitor sprite names are missing');
+  const registered=[...block.matchAll(/'([^']+)'/g)].map(match=>'visitor_'+match[1]);
   assert.deepEqual([...registered].sort(),[...ids].sort(),'picker allowlist and approved asset index must agree');
   const agents=await readdir(path.join(root,'assets/sprites-agent'));
   for(const name of agents.filter(file=>file.endsWith('.png'))){

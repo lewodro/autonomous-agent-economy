@@ -61,7 +61,7 @@ async function browser(debugUrl) {
 }
 
 async function enterWorld(page) {
-  await page.wait('document.getElementById("connection")?.textContent.includes("HERE") || document.getElementById("connection")?.textContent.includes("ONLINE")', 25_000);
+  await page.wait('document.querySelector("#character-dialog")?.open || !document.body.classList.contains("awaiting-entry")', 25_000);
   if (await page.evaluate('document.getElementById("character-dialog")?.open === true')) {
     await page.evaluate('document.getElementById("enter-world").click()');
     await page.wait('document.getElementById("character-dialog").open === false');
