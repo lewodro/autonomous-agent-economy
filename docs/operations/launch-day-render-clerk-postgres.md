@@ -108,6 +108,54 @@ The 512 MB web instance gives Node only ~270 MB of heap. When production state (
 
 To keep the web service reachable while you change plans, stop the crash loop first (Render restarts the instance on every OOM). Nothing in Cloudflare needs changing for an origin heap crash — DNS is a DNS-only CNAME to `lastseat.onrender.com` and Render returns the 502/503 itself.
 
+
+## 6. Database outages and Render health checks
+
+Render can fail a deploy even when the app started correctly. The usual cause is:
+
+```
+database_pool_client_error ... code: Error
+database_pool_idle_client_error ...
+arena_room_failed ... StorageError ECONNREFUSED
+startup_database_recovered ... server_started
+server_shutdown_started signal: SIGTERM
+```
+
+That sequence means PostgreSQL went unavailable right after boot: `/api/health` (the old Render health-check path) returned 503, so Render killed the otherwise-running instance with SIGTERM and rolled/restarted it. The current `render.yaml` uses:
+
+```text
+healthCheckPath: /api/live
+```
+
+`/api/live` only proves the Node process is alive (200 while the process is running). `/api/health` and `/api/ready` remain the strict readiness checks and still return **503** when PostgreSQL or a component is unavailable; `/api/status` returns **200 degraded** with details. That lets a deployed instance survive a transient database restart and recover automatically instead of being killed in a loop.
+
+**Existing Render services do not always pick up a Blueprint health-check change automatically.** In Render → **lastseat → Settings → Health Check Path**, set it to **`/api/live`** and save (then redeploy). Keep `/api/health` and `/api/ready` for monitoring and `npm run accept:live`.
+
+### If PostgreSQL is actually restarting or refusing connections
+
+1. Render → **lastseat-db → Events / Logs** — check for OOM / restart / suspended / expired database. The 256 MB / 0.1 CPU database plan can be restarted or OOM under memory pressure; upgrade/recover the database before retrying.
+2. Confirm the web service's `DATABASE_URL` is the **internal** connection URL of that database and that the database is in the same region.
+3. Keep `DATABASE_POOL_MAX=2`. Do not raise it on the small plan.
+4. For a slow database restart, give startup more time:
+
+   ```text
+   STARTUP_DB_RETRY_ATTEMPTS=12
+   STARTUP_DB_RETRY_BUDGET_MS=120000
+   ```
+
+   Startup retries only transient connection errors, logs `startup_database_retry` / `startup_database_recovered`, and still fails closed if the database never becomes reachable.
+5. `market_evidence_binance_failed` / `market_research_background_failed` during the same period are downstream symptoms: external quote/evidence calls and armed background writers fail while the DB is down. Binance failing with `code: Error` while Coinbase/Jupiter fallback succeeds is harmless warning noise and is not the cause of the deploy failure.
+6. Verify with:
+
+   ```sh
+   curl -fsS https://lastseat.ing/api/live   # 200 while the process is alive
+   curl -fsS https://lastseat.ing/api/ready  # 200 only when DB is reachable and ready
+   curl -fsS https://lastseat.ing/api/health # 200 only when DB + components are healthy
+   curl -sS  https://lastseat.ing/api/status # 200 operational or degraded with component detail
+   ```
+
+If `/api/live` is 200 but `/api/ready` is 503, the deploy itself is fine — the remaining problem is the database or its network path, not the web service health check.
+
 ## Rollback
 
 - Render → Deploys → **Rollback** to the previous healthy commit; keep the same database and secrets.

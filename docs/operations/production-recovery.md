@@ -200,6 +200,7 @@ Read the public endpoints as follows:
 
 - `/api/ready` returns 200 only while the process is started, not shutting
   down, and the database probe succeeds. Anything else is 503.
+- `/api/live` is the Render process-liveness check (200 while Node is running; independent of PostgreSQL). The dashboard Health Check Path must be `/api/live`; a Blueprint change does not always update an existing service automatically.
 - `/api/health` returns 200 only when the database probe succeeds and every
   required component reports `ok`. During a database outage it returns 503 with
   `ok: false`, `application: "degraded"`, `storage: "unavailable"`, a safe

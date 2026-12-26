@@ -32,7 +32,8 @@ test('Render deployment uses Postgres, readiness checks, and safe non-payment fl
   const render = await readFile(new URL('../render.yaml', import.meta.url), 'utf8');
   assert.match(render, /runtime: docker/);
   assert.match(render, /plan: free/);
-  assert.match(render, /healthCheckPath: \/api\/health/);
+  assert.match(render, /healthCheckPath: \/api\/live/);
+  assert.match(render, /# Liveness only: Render must not kill an instance during a transient/);
   assert.match(render, /PUBLIC_ORIGIN\n\s+value: https:\/\/lastseat\.ing/);
   assert.match(render, /HOST_SESSION_SECRET\n\s+generateValue: true/);
   assert.match(render, /MATCHES_DIR\n\s+value: \/data\/matches/);

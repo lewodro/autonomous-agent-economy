@@ -2074,6 +2074,18 @@ const server = http.createServer(async (req, res) => {
       const awardsActive=Boolean(leaderboard.enabled&&inferenceConfig.enabled&&(inferenceConfig.promoBudgetCredits||0)>0&&!currentEconomicFlags().emergency_paused);
       return json(res,200,{...leaderboard,enabled:awardsActive,configured:leaderboard.enabled,note:'Spend-only promotional inference credits for signed-in players. Never a token, SOL payout or investment. Rankings use persisted play time, XP and farming actions; the league is an experiment and can be paused.'});
     }
+    if(route==='/api/live'&&req.method==='GET'){
+      // Process liveness for Render. Deliberately does not touch PostgreSQL
+      // or the Rust worker: /api/health and /api/ready remain the strict
+      // dependency-readiness checks that return 503 during an outage. Render
+      // can therefore keep a deployed instance alive while a transient
+      // database restart recovers instead of killing it in a restart loop.
+      return json(res,200,{
+        ok:true,live:true,status:'live',application:'Last Seat',commit:releaseCommit,
+        startup_phase:startupPhase,uptime_seconds:Math.round(process.uptime()),at:new Date().toISOString(),
+        note:'Liveness only. /api/health and /api/ready report database and component readiness.',
+      });
+    }
     if(route==='/api/ready'&&req.method==='GET'){
       const probe=databaseHealthView(await databaseHealth.probe());
       const ready=!shuttingDown&&startupPhase==='ready'&&probe.ok;

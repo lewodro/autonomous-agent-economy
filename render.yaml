@@ -5,7 +5,10 @@ services:
     plan: free
     dockerfilePath: ./Dockerfile
     dockerContext: .
-    healthCheckPath: /api/health
+    # Liveness only: Render must not kill an instance during a transient
+    # PostgreSQL restart. /api/health and /api/ready stay strict readiness
+    # probes (503 when the database/components are unavailable).
+    healthCheckPath: /api/live
     envVars:
       - key: NODE_ENV
         value: production
