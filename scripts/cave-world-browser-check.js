@@ -136,6 +136,8 @@ try {
     source: `if (location.pathname === '/world') localStorage.setItem('agent-world-settings-v1', JSON.stringify({version:1,avatar:'visitor_starter',appearance:null,position:{x:-700,y:-880},muted:true}));`,
   });
   await c.send('Page.reload', { ignoreCache: true });
+  await wait("document.getElementById('character-dialog')?.open");
+  await c.eval("document.getElementById('enter-world').click()");
   await wait("location.pathname==='/world'&&document.body.classList.contains('first-person')&&window.__lastSeatGraphics&&window.__lastSeatGraphics.ready===true", 45000);
   await wait("!document.getElementById('interact').disabled&&document.getElementById('world-hint').textContent.toUpperCase().includes('CAVE')", 10000);
   await wait("document.getElementById('city-boot').hidden===true", 4000);

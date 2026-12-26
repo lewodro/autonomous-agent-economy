@@ -23,9 +23,17 @@ import { createWilderness, wildernessAreaAt } from './wilderness.js';
 import { Cave3D, type CaveQualityName } from '../cave-3d.js';
 import { createCaveAudio, type CaveAudio } from '../cave-audio.js';
 import type { CaveFloorLayout, CaveRunView } from '../gameplay-contracts.js';
+import type { GraphicsQuality } from '../graphics-prefs.js';
 export { CAFE };
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
 const element=(id:string)=>document.getElementById(id)!;
+// Preserve mesh/texture budgets. Tier differences are sampling and lighting,
+// not new geometry, bigger texture assets or a second scene render.
+const CITY_QUALITY={
+  low:     {pixels:650000, ratio:1,   shadowSize:0,    shadowHz:0,  fog:.0125, sky:1.24, fill:1.22, env:0,   exposure:1.04},
+  balanced:{pixels:1200000,ratio:1,  shadowSize:1024, shadowHz:12, fog:.0118, sky:1.28, fill:1.24, env:.40, exposure:1.06},
+  high:    {pixels:2100000,ratio:1.5,shadowSize:2048, shadowHz:30, fog:.011,  sky:1.28, fill:1.19, env:.46, exposure:1.06},
+} as const;
 
 export class CityView implements WorldRenderer {
   readonly safe=safeCityPosition;
@@ -35,7 +43,7 @@ export class CityView implements WorldRenderer {
   readonly radius=BODY_RADIUS;
   private motion=new Locomotion();
   private scene=new T.Scene();
-  readonly quality: 'low'|'balanced'|'high';
+  private preset:typeof CITY_QUALITY[GraphicsQuality];
   private frameSamples:number[]=[];
   private lastFrame=0;
   private lowMaterials=new Map<T.MeshStandardMaterial,T.MeshLambertMaterial>();
@@ -81,38 +89,38 @@ export class CityView implements WorldRenderer {
   private district=element('district');
   intro:boolean;
 
-  constructor(private canvas:HTMLCanvasElement,fresh:boolean,private waitForStart=false){
-    const quality=new URL(location.href).searchParams.get('quality');
-    this.quality=quality==='low'||quality==='balanced'||quality==='high'?quality:matchMedia('(pointer:coarse)').matches?'low':'balanced';
+  constructor(private canvas:HTMLCanvasElement,fresh:boolean,private waitForStart:boolean,readonly quality:GraphicsQuality,context:WebGL2RenderingContext){
+    const preset=this.preset=CITY_QUALITY[quality];
     this.intro=fresh&&!reduced;
     // The opening click unlocks Web Audio in browsers that block autoplay.
     this.waitForStart ||= this.intro;
-    this.renderer=new T.WebGLRenderer({canvas,antialias:this.quality!=='low',powerPreference:this.quality==='low'?'low-power':'high-performance'});
+    this.renderer=new T.WebGLRenderer({canvas,context});
     // The view model lives under the camera, so the camera joins the scene.
     this.scene.add(this.camera);this.camera.add(this.held.group);this.held.group.visible=false;
     const gpu=this.renderer,scene=this.scene,sun=this.sun;
     gpu.info.autoReset=false;
     gpu.toneMapping=T.ACESFilmicToneMapping;
-    gpu.toneMappingExposure=1.06;
+    gpu.toneMappingExposure=preset.exposure;
     this.film=this.quality==='high'?atmosphere(gpu,this.camera):null;
-    gpu.shadowMap.enabled=this.quality!=='low';
+    gpu.shadowMap.enabled=preset.shadowSize>0;
     gpu.shadowMap.autoUpdate=false;
     gpu.shadowMap.type=T.PCFSoftShadowMap;
     scene.background=new T.Color(0xffe3c2);
-    scene.fog=new T.FogExp2(0x89afbc,.0125);
-    scene.add(new T.HemisphereLight(0xd3ebff,0x716849,1.12),sun,sun.target);
-    sun.castShadow=true;
-    sun.shadow.mapSize.setScalar(this.quality==='high'?2048:1024);
-    Object.assign(sun.shadow.camera,{left:-22,right:22,top:22,bottom:-22,near:.3,far:115});
+    scene.fog=new T.FogExp2(0x90adba,preset.fog);
+    scene.add(new T.HemisphereLight(0xd3ebff,0x716849,preset.fill),sun,sun.target);
+    sun.castShadow=gpu.shadowMap.enabled;
+    if(preset.shadowSize)sun.shadow.mapSize.setScalar(preset.shadowSize);
+    Object.assign(sun.shadow.camera,{left:-22,right:22,top:22,bottom:-22,near:.3,far:105});
     sun.shadow.normalBias=.026;
     sun.shadow.bias=-.00014;
     sun.shadow.camera.updateProjectionMatrix();
     new HDRLoader().load('/assets/aftergrowth/qwantani_dusk_2_puresky-sky.hdr',sky=>{
       if(this.lifetime.signal.aborted){sky.dispose();return;}
       sky.mapping=T.EquirectangularReflectionMapping;
-      scene.environment=scene.background=sky;
-      scene.environmentIntensity=.36;
-      scene.backgroundIntensity=1.35;
+      scene.background=sky;
+      if(preset.env)scene.environment=sky;
+      scene.environmentIntensity=preset.env;
+      scene.backgroundIntensity=preset.sky;
       scene.backgroundRotation.y=scene.environmentRotation.y=-.6;
     });
     const interior=new T.Scene();
@@ -147,6 +155,17 @@ export class CityView implements WorldRenderer {
 
   private async prepare(){
     if(this.quality==='low')this.simplifyLighting();
+    if(this.quality==='high'){
+      // Sharpen authored tiled surfaces at grazing angles using existing mipmaps.
+      const max=Math.min(8,this.renderer.capabilities.getMaxAnisotropy());
+      this.scene.traverse(node=>{
+        if(!(node instanceof T.Mesh))return;
+        for(const material of [node.material].flat()){
+          const map=(material as T.MeshStandardMaterial).map;
+          if(map?.generateMipmaps&&map.anisotropy>1&&map.anisotropy<max){map.anisotropy=max;map.needsUpdate=true;}
+        }
+      });
+    }
     this.stage='compiling';
     this.status.textContent='Preparing light and shadows';
     this.bar.style.transform='scaleX(.76)';
@@ -289,7 +308,7 @@ export class CityView implements WorldRenderer {
     const {camera,renderer,sun}=this;
     if(width!==this.width||height!==this.height){
       this.width=width;this.height=height;
-      renderer.setPixelRatio(Math.min(devicePixelRatio,this.quality==='high'?1.5:1,Math.sqrt((this.quality==='low'?650000:this.quality==='high'?2100000:1200000)/(width*height))));
+      renderer.setPixelRatio(Math.min(devicePixelRatio,this.preset.ratio,Math.sqrt(this.preset.pixels/(width*height))));
       renderer.setSize(width,height,false);
       camera.aspect=width/height;
       camera.fov=width<height?81:66;
@@ -362,7 +381,7 @@ export class CityView implements WorldRenderer {
     this.held.update(heldDelta,{moving:player.movementState==='walking'});
     // Re-centre the local shadow camera in steps to keep still surfaces stable.
     const sx=Math.round(x/4)*4,sz=Math.round(z/4)*4;
-    if(this.loading||t-this.lastShadow>=1/(this.quality==='high'?30:15)||sun.target.position.x!==sx||sun.target.position.z!==sz){
+    if(this.preset.shadowHz&&(this.loading||t-this.lastShadow>=1/this.preset.shadowHz||sun.target.position.x!==sx||sun.target.position.z!==sz)){
       renderer.shadowMap.needsUpdate=true;
       this.lastShadow=t;
     }
@@ -461,7 +480,7 @@ export class CityView implements WorldRenderer {
       }
     });
     textures.forEach(texture=>texture.dispose());
-    this.scene.environment?.dispose();
+    if(this.scene.background instanceof T.Texture)this.scene.background.dispose();
     this.film?.dispose();
     this.sun.shadow.dispose();
     for(const source of [...this.lowMaterials.keys()])source.dispose();

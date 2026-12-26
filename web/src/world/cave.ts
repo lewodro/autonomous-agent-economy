@@ -20,6 +20,7 @@ import {
 import { moveInCave, nearestCaveInteraction, walkableInLayout } from './cave-session.js';
 import { Cave3D, type CaveQualityName } from './cave-3d.js';
 import { createCaveAudio } from './cave-audio.js';
+import { readGraphicsPreference, resolveGraphicsQuality, saveGraphicsPreference } from './graphics-prefs.js';
 
 type View = CaveRunView;
 type ActionKind = 'chest' | 'exit' | 'descent' | 'gather' | 'relic' | 'attack';
@@ -55,8 +56,7 @@ const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
 // The streamed 3D layer paints the same authoritative view. Any WebGL failure
 // leaves the original 2D canvas in place, so the cave stays playable everywhere.
 const qualityKey = 'agent-cave-quality-v1';
-let preferredQuality: CaveQualityName | null = null;
-try { const stored = localStorage.getItem(qualityKey); if (stored === 'low' || stored === 'balanced' || stored === 'high') preferredQuality = stored; } catch { /* storage is optional */ }
+const preferredQuality = resolveGraphicsQuality(new URLSearchParams(location.search).get('quality'),readGraphicsPreference(qualityKey));
 let scene3d: Cave3D | null = null;
 if (webgl) {
   try { scene3d = new Cave3D(webgl, { overlay: floats, quality: preferredQuality, reduced: reduced.matches, mode: 'diorama' }); stage.dataset.mode = '3d'; }
@@ -69,7 +69,7 @@ qualityButton?.addEventListener('click', () => {
   const order: CaveQualityName[] = ['low', 'balanced', 'high'];
   const next = order[(order.indexOf(scene3d.qualityNameValue) + 1) % order.length]!;
   scene3d.setQuality(next);
-  try { localStorage.setItem(qualityKey, next); } catch { /* storage is optional */ }
+  saveGraphicsPreference(next);
   qualityLabel();
 });
 window.addEventListener('resize', () => scene3d?.resize());

@@ -37,16 +37,11 @@ try{
  await send('Page.addScriptToEvaluateOnNewDocument',{source:"window.__presenceRequests=[];const nativeFetch=window.fetch.bind(window);window.fetch=async(...args)=>{const response=await nativeFetch(...args);if(String(args[0]).includes('/presence/')){let body={};try{body=await response.clone().json()}catch{}window.__presenceRequests.push({path:String(args[0]),status:response.status,code:body.code,presence_id:body.presence_id})}return response}"});
  await send('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
  // This suite exercises the overhead creator, click-to-walk and map projection.
- await send('Page.navigate',{url:base+'/?view=map'});await wait("document.querySelector('a[href=\"/world\"]')");
- // The plaza auto-joins the shared world on load and that join owns the
- // visitor cookie. Let it finish before the identity-refresh reload so the
- // visitor is not replaced by a second login on this first visit.
- await wait("document.getElementById('connection')?.textContent.includes('HERE')");
+ await send('Page.navigate',{url:base});await wait("document.querySelector('#enter-guest')");
  await evaluate("sessionStorage.clear();localStorage.removeItem('agent-world-settings-v1');localStorage.removeItem('agent-world-discoveries-v1');localStorage.removeItem('agent-world-plaza-tour-v1');localStorage.removeItem('agent-world-diary-v1');localStorage.removeItem('agent-world-bestiary-v1');localStorage.removeItem('agent-world-frostgate-loot-v1');localStorage.removeItem('agent-world-trophies-v1');localStorage.removeItem('agent-world-region-reveals-v1')");
- await send('Page.reload',{ignoreCache:true});
- await wait("document.getElementById('connection')?.textContent.includes('HERE')");
+ await send('Page.navigate',{url:base+'/world?view=map'});
  await wait("document.getElementById('character-dialog')?.open");
- assert.ok(await evaluate("document.querySelector('#character-dialog h2')?.textContent.includes('Step into the live world')"),'the intro must greet returning visitors on every world load');
+ assert.ok(await evaluate("document.querySelector('#character-dialog h2')?.textContent.includes('Step into the live world')"),'a fresh tab must wait for an explicit entry choice');
  const googleIntro=await evaluate("(()=>{const button=document.getElementById('intro-google'),note=document.getElementById('intro-auth-note');return {text:button?.textContent||'',disabled:button?.disabled,note:note?.textContent||''}})()");
  assert.ok(googleIntro.text.includes('Continue with Google'),'the intro must offer a Google saved-instance sign-in');
  assert.ok(googleIntro.disabled?/not configured|Checking/.test(googleIntro.note):googleIntro.note.includes('Sign in with Google'),'the Google button must explain its configured or guest-only state');
@@ -54,6 +49,7 @@ try{
  assert.ok(await evaluate('getComputedStyle(document.getElementById("character-preview")).imageRendering==="pixelated"'),'the creator preview must stay pixel-perfect');
  assert.equal(await evaluate('document.querySelectorAll("#plaza-tour-steps li").length'),3,'the intro explains all three first steps');
  assert.ok(await evaluate('document.getElementById("plaza-tour-skip")&&!document.getElementById("plaza-tour-skip").hidden'),'new visitors can skip the tour');
+ await evaluate("document.getElementById('character-tab-appearance').click()");
  assert.equal(await evaluate('JSON.parse(localStorage.getItem("agent-world-settings-v1")).appearance.body'),'body_brown','new visitors start with the starter kit appearance');
  const focusedSwatch=await evaluate('(()=>{const b=document.querySelectorAll("#character-body-swatches button")[5];b.focus();return b.dataset.value})()');
  await evaluate('document.querySelectorAll("#character-body-swatches button")[5].click()');
@@ -92,15 +88,16 @@ try{
  await wait("fetch('/api/health').then(r=>r.json()).then(h=>h.presence.active_players>=1)");
  let localPlayerId=await evaluate("window.__presenceRequests.findLast(value=>value.presence_id)?.presence_id");assert.ok(localPlayerId);
  await evaluate("document.getElementById('avatar-change').click()");await wait("document.getElementById('character-dialog').open");
- await evaluate('document.getElementById("character-randomize").click()');
+ await evaluate('document.getElementById("character-tab-appearance").click();document.getElementById("character-randomize").click()');
  await wait(`fetch('/api/worlds/main/presence').then(r=>r.json()).then(s=>s.players.find(p=>p.player_id===${JSON.stringify(localPlayerId)})?.appearance?.hair)`);
  const changedAppearance=await evaluate(`fetch('/api/worlds/main/presence').then(r=>r.json()).then(s=>s.players.find(p=>p.player_id===${JSON.stringify(localPlayerId)}).appearance)`);
  assert.ok(changedAppearance&&changedAppearance.version===1&&changedAppearance.body&&changedAppearance.hair&&changedAppearance.outfit,'appearance changes must reach the server immediately');
  await evaluate("document.getElementById('character-close').click()");
  secondBrowser=await connectSecondBrowser();await secondBrowser.send('Runtime.enable');await secondBrowser.send('Page.enable');
  await secondBrowser.send('Page.navigate',{url:base+'/world?view=map'});
- // The world joins on load. A manual second join races that first request and
- // can leave a ghost visitor, so inspect the independent browser's live actor.
+ await secondBrowser.wait('document.getElementById("character-dialog")?.open');
+ assert.equal(await secondBrowser.evaluate('document.querySelectorAll("#plaza-tour-steps li").length'),3,'a second fresh tab sees the first steps');
+ await secondBrowser.evaluate('document.getElementById("plaza-tour-skip").click();document.getElementById("enter-world").click()');
  await secondBrowser.wait("document.getElementById('connection')?.textContent.includes('2 HERE')");
  const secondWorldPlayer=await secondBrowser.evaluate(`fetch('/api/worlds/main/presence').then(r=>r.json()).then(s=>s.players.find(p=>p.player_id!==${JSON.stringify(localPlayerId)}))`);
  assert.ok(secondWorldPlayer,'the independent browser should receive its own world actor');assert.notEqual(secondWorldPlayer.player_id,localPlayerId);
@@ -115,13 +112,7 @@ try{
  await secondBrowser.wait("document.getElementById('connection')?.textContent.includes('2 HERE')");
  await wait("document.getElementById('connection').textContent.includes('2 HERE')");
  assert.equal(await secondBrowser.evaluate("fetch('/api/worlds/main/presence').then(r=>r.json()).then(s=>s.players.length)"),2,'a refresh reuses the visitor identity instead of leaving a ghost');
- // Both real browsers are now in the plaza. Browser B gets a character so its
- // own quick-chat selector can be exercised too.
- await secondBrowser.wait('document.getElementById("character-dialog")?.open',8000);
- assert.equal(await secondBrowser.evaluate('document.querySelectorAll("#plaza-tour-steps li").length'),3,'the second visitor also sees the first steps');
- await secondBrowser.evaluate('document.getElementById("plaza-tour-skip").click()');
- await secondBrowser.evaluate("document.getElementById('enter-world').click()");
- await secondBrowser.wait('!document.getElementById("character-dialog").open');
+ assert.equal(await secondBrowser.evaluate("document.getElementById('character-dialog').open"),false,'a confirmed tab resumes on reload');
  await secondBrowser.wait("document.getElementById('world-canvas').dataset.plazaTour===''");
  assert.equal(await secondBrowser.evaluate("JSON.parse(localStorage.getItem('agent-world-plaza-tour-v1')).done"),true,'skipping the tour is remembered');
  await wait('!document.getElementById("quick-chat-prompt").hidden');
@@ -196,10 +187,8 @@ try{
  await secondBrowser.evaluate('document.getElementById("duel-return").click()');
  await wait("location.pathname==='/world'",10000);
  await secondBrowser.wait("location.pathname==='/world'",10000);
- await wait('document.getElementById("character-dialog")?.open',10000);
- await evaluate('document.getElementById("enter-world").click()');await wait('!document.getElementById("character-dialog").open');
- await secondBrowser.wait('document.getElementById("character-dialog")?.open',10000);
- await secondBrowser.evaluate('document.getElementById("enter-world").click()');await secondBrowser.wait('!document.getElementById("character-dialog").open');
+ await wait('!document.body.classList.contains("awaiting-entry")&&!document.getElementById("character-dialog").open');
+ await secondBrowser.wait('!document.body.classList.contains("awaiting-entry")&&!document.getElementById("character-dialog").open');
  const mainReturn=await evaluate('JSON.parse(localStorage.getItem("agent-world-settings-v1")).position');
  const guestReturn=await secondBrowser.evaluate('JSON.parse(localStorage.getItem("agent-world-settings-v1")).position');
  assert.ok(Math.hypot(mainReturn.x-mainHome.x,mainReturn.y-mainHome.y)<1,'the challenger returns to its own saved coordinate');
@@ -237,10 +226,8 @@ try{
  await secondBrowser.evaluate('document.getElementById("duel-return").click()');
  await wait("location.pathname==='/world'",10000);
  await secondBrowser.wait("location.pathname==='/world'",10000);
- await wait('document.getElementById("character-dialog")?.open',10000);
- await evaluate('document.getElementById("enter-world").click()');await wait('!document.getElementById("character-dialog").open');
- await secondBrowser.wait('document.getElementById("character-dialog")?.open',10000);
- await secondBrowser.evaluate('document.getElementById("enter-world").click()');await secondBrowser.wait('!document.getElementById("character-dialog").open');
+ await wait('!document.body.classList.contains("awaiting-entry")&&!document.getElementById("character-dialog").open');
+ await secondBrowser.wait('!document.body.classList.contains("awaiting-entry")&&!document.getElementById("character-dialog").open');
  const mainRpsReturn=await evaluate('JSON.parse(localStorage.getItem("agent-world-settings-v1")).position');
  const guestRpsReturn=await secondBrowser.evaluate('JSON.parse(localStorage.getItem("agent-world-settings-v1")).position');
  assert.ok(Math.hypot(mainRpsReturn.x-mainHome.x,mainRpsReturn.y-mainHome.y)<1,'RPS also returns the challenger to its own coordinate');
@@ -276,8 +263,7 @@ try{
  // exercising the real interaction and navigation handoff.
  await send('Page.navigate',{url:base+'/labs/world'});
  await wait('location.pathname==="/labs/world"&&document.getElementById("world-lab")&&!document.getElementById("world-lab").hidden');
- await wait('document.getElementById("character-dialog").open');
- await evaluate('document.getElementById("enter-world").click()');await wait('!document.getElementById("character-dialog").open');
+ await wait('!document.body.classList.contains("awaiting-entry")&&!document.getElementById("character-dialog").open');
  // The first-steps tour advances by walking, without gating movement.
  await evaluate('window.__worldTeleport({x:772,y:532})');
  await wait("document.getElementById('world-canvas').dataset.plazaTour.includes('Find the Arena door')");
@@ -310,7 +296,7 @@ try{
  await wait("document.getElementById('world-canvas').dataset.farmGuide.length>0");
  await teleportFarm(21);
  await wait("document.getElementById('world-canvas').dataset.farmGuide===''");
- await evaluate('document.getElementById("enter-world").click()');await wait('!document.getElementById("character-dialog").open');
+ await wait('!document.getElementById("character-dialog").open');
  // The Blockchain House is entered through its physical door. The interior is a
  // separate walkable page with read-only exhibits, and the exit returns to the
  // exact exterior position that was persisted on entry.
@@ -365,15 +351,13 @@ try{
  await wait("location.pathname==='/world'",10000);
  const houseReturn=await evaluate("JSON.parse(localStorage.getItem('agent-world-settings-v1')).position");
  assert.ok(Math.hypot(houseReturn.x-1302,houseReturn.y-398)<3,`leaving the hall restores the exterior door position (${JSON.stringify(houseReturn)})`);
- await wait('document.getElementById("character-dialog").open',10000);
- await evaluate('document.getElementById("character-close").click()');
- await wait('!document.getElementById("character-dialog").open');
+ await wait('!document.body.classList.contains("awaiting-entry")&&!document.getElementById("character-dialog").open');
  await wait("document.getElementById('world-hint').textContent.includes('ENTER BLOCKCHAIN HOUSE')");
  await screenshot('blockchain-house-exterior');
  // Scenic trails are authored destinations rather than dead ends.
  await send('Page.navigate',{url:base+'/labs/world'});
  await wait('location.pathname==="/labs/world"&&document.getElementById("world-lab")&&!document.getElementById("world-lab").hidden');
- await wait('document.getElementById("character-dialog").open');await evaluate('document.getElementById("enter-world").click()');await wait('!document.getElementById("character-dialog").open');
+ await wait('!document.body.classList.contains("awaiting-entry")&&!document.getElementById("character-dialog").open');
  const willow=SCENIC_SITE_BY_ID['willow-pond'];
  await evaluate(`window.__worldTeleport(${JSON.stringify(willow.position)})`);await waitPosition(willow.position.x,willow.position.y,4);
  await wait("!document.getElementById('interact').disabled&&document.getElementById('world-hint').textContent.includes('WILLOW POND')");
@@ -513,9 +497,8 @@ try{
  await wait('location.pathname==="/arena"&&document.querySelectorAll(".room-card").length===4');
  assert.equal(await evaluate("document.querySelector('a[href=\"/world?return=arena\"]')?.getAttribute('href')"),'/world?return=arena');
  await evaluate("localStorage.setItem('agent-world-settings-v1',JSON.stringify({version:1,avatar:'visitor_ember',position:{x:780,y:-540},muted:true}))");
- await send('Page.navigate',{url:base+'/world?return=arena'});await wait('location.pathname==="/world"&&document.getElementById("character-dialog")?.open===true');
- assert.ok(await evaluate("document.querySelector('#character-dialog h2')?.textContent.includes('Step into the live world')"),'a returning visitor still sees the intro');
- await evaluate('document.getElementById("enter-world").click()');await wait('!document.getElementById("character-dialog").open&&document.activeElement?.id==="world-canvas"');
+ await send('Page.navigate',{url:base+'/world?return=arena'});
+ await wait('location.pathname==="/world"&&!document.getElementById("character-dialog").open&&document.activeElement?.id==="world-canvas"');
  await wait('document.getElementById("connection").textContent.includes("WORLD ONLINE")');
  assert.ok(await evaluate('(()=>{const r=document.getElementById("world-minimap").getBoundingClientRect();return r.width>0&&r.width<=160})()'),'the desktop local map must stay compact');
  await wait("document.getElementById('minimap-canvas').dataset.locationLabels?.includes('ARENA')");
@@ -526,7 +509,7 @@ try{
  assert.deepEqual(await evaluate('JSON.parse(localStorage.getItem("agent-world-settings-v1")).position'),{x:780,y:-540},'returning from Arena must restore the saved world position');
  await wait("fetch('/api/arena/statistics').then(r=>r.json()).then(s=>s.totals.matches>0)");
  await send('Page.navigate',{url:base+'/labs/world'});await wait('location.pathname==="/labs/world"&&document.getElementById("world-lab")&&!document.getElementById("world-lab").hidden');
- await wait('document.getElementById("character-dialog").open');await evaluate('document.getElementById("enter-world").click()');await wait('!document.getElementById("character-dialog").open');
+ await wait('!document.body.classList.contains("awaiting-entry")&&!document.getElementById("character-dialog").open');
  await evaluate("[...document.querySelectorAll('#world-lab button')].find(b=>b.textContent==='Teleport: Open arena statistics').click()");
  await waitPosition(560,790);
  await wait('!document.getElementById("interact").disabled');
@@ -556,7 +539,7 @@ try{
  assert.equal(await evaluate("fetch('/api/arena/statistics').then(r=>r.json()).then(s=>s.agents.some(a=>a.name==='Browser Agent'))"),false,'private agents must not enter canonical rankings');
  await send('Page.navigate',{url:base+'/labs/world'});
  await wait('location.pathname==="/labs/world"&&document.getElementById("world-lab")&&!document.getElementById("world-lab").hidden&&document.getElementById("connection").textContent.includes("WORLD ONLINE")');
- await wait('document.getElementById("character-dialog").open');await evaluate('document.getElementById("enter-world").click()');await wait('!document.getElementById("character-dialog").open');
+ await wait('!document.body.classList.contains("awaiting-entry")&&!document.getElementById("character-dialog").open');
  await wait("(()=>{const value=document.querySelector('#world-lab pre').textContent;return value&&JSON.parse(value).npcs.length>=3})()");
  await evaluate("window.__npcBefore=JSON.parse(document.querySelector('#world-lab pre').textContent).npcs");
  await wait("(()=>{const after=JSON.parse(document.querySelector('#world-lab pre').textContent).npcs,before=new Map(window.__npcBefore.map(n=>[n.id,n.position]));return after.filter(n=>{const old=before.get(n.id);return old&&Math.hypot(n.position.x-old.x,n.position.y-old.y)>8}).length>=2})()");
@@ -773,9 +756,7 @@ try{
  // Return to the lab view for the remaining deterministic movement probes.
  await send('Page.navigate',{url:base+'/labs/world'});
  await wait('location.pathname==="/labs/world"&&document.getElementById("world-lab")&&!document.getElementById("world-lab").hidden');
- await wait('document.getElementById("character-dialog").open');
- await evaluate('document.getElementById("enter-world").click()');
- await wait('!document.getElementById("character-dialog").open');
+ await wait('!document.body.classList.contains("awaiting-entry")&&!document.getElementById("character-dialog").open');
  await wait('document.activeElement?.id==="world-canvas"');
  await delay(180);
  const caveMarkerBefore=await evaluate("document.getElementById('minimap-canvas').dataset.player");
@@ -1201,19 +1182,17 @@ try{
  await wait("document.getElementById('snow-canvas').dataset.return==='1'");
  await evaluate("document.getElementById('snow-return').click()");
  await wait("location.pathname==='/world'",10000);
- await wait('document.getElementById("character-dialog").open');
- await evaluate('document.getElementById("enter-world").click()');
- await wait('!document.getElementById("character-dialog").open');
+ await wait('!document.body.classList.contains("awaiting-entry")&&!document.getElementById("character-dialog").open');
  const passReturn=await evaluate('JSON.parse(localStorage.getItem("agent-world-settings-v1")).position');
  assert.ok(Math.hypot(passReturn.x-576,passReturn.y-(-2320))<1,'returning from the snow restores the Frostgate position');
  await send('Page.navigate',{url:base+'/labs/world'});
  await wait('location.pathname==="/labs/world"&&document.getElementById("world-lab")&&!document.getElementById("world-lab").hidden');
- await wait('document.getElementById("character-dialog").open');await evaluate('document.getElementById("enter-world").click()');await wait('!document.getElementById("character-dialog").open');
+ await wait('!document.body.classList.contains("awaiting-entry")&&!document.getElementById("character-dialog").open');
  // The lab teleport intentionally bypasses movement rules. Rejoin from the
  // persisted location before testing client movement against server speed limits.
  const releasedPresence=await evaluate("fetch('/api/worlds/main/presence/leave',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).then(r=>r.status)");assert.equal(releasedPresence,200,'test player should leave cleanly before reconnecting at its teleported lab position');
  await send('Page.reload');await wait('document.getElementById("world-lab")&&!document.getElementById("world-lab").hidden&&document.getElementById("connection").textContent.includes("WORLD ONLINE")');
- await wait('document.getElementById("character-dialog").open');await evaluate('document.getElementById("enter-world").click()');await wait('!document.getElementById("character-dialog").open');
+ await wait('!document.body.classList.contains("awaiting-entry")&&!document.getElementById("character-dialog").open');
  localPlayerId=await evaluate("window.__presenceRequests.findLast(value=>value.presence_id)?.presence_id");assert.ok(localPlayerId);
  assert.deepEqual(await evaluate(`fetch('/api/worlds/main/presence').then(r=>r.json()).then(s=>s.players.find(p=>p.player_id===${JSON.stringify(localPlayerId)})?.appearance)`),await evaluate('JSON.parse(localStorage.getItem("agent-world-settings-v1")).appearance'),'a refresh keeps the saved appearance');
  await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});await send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});
@@ -1224,6 +1203,7 @@ try{
  await wait('document.querySelectorAll(".world-minimap__label").length===9');
  assert.ok(await evaluate('(()=>{const m=document.getElementById("world-minimap").getBoundingClientRect();return [...document.querySelectorAll(".world-minimap__label")].every(node=>{const r=node.getBoundingClientRect();return r.width>0&&r.left>=m.left-1&&r.right<=m.right+1&&r.top>=m.top-1&&r.bottom<=m.bottom+1&&parseFloat(getComputedStyle(node).fontSize)>=5})})()'),'all nine labels stay inside a 390px compact map');
  await evaluate("document.getElementById('avatar-change').click()");await wait("document.getElementById('character-dialog').open");
+ await evaluate("document.getElementById('character-tab-appearance').click()");
  assert.ok(await evaluate('(()=>{const d=document.getElementById("character-dialog");return d.scrollWidth<=d.clientWidth+1&&document.documentElement.scrollWidth<=390})()'),'the character creator must not overflow a 390px viewport');
  assert.ok(await evaluate('(()=>{const b=document.querySelector("#character-body-swatches button");const r=b.getBoundingClientRect();return r.width>=28&&r.height>=28})()'),'mobile swatches must stay tappable');
  await screenshot('mobile-creator');await evaluate("document.getElementById('character-close').click()");await wait("!document.getElementById('character-dialog').open");
@@ -1318,12 +1298,12 @@ try{
  await wait("!document.getElementById('interaction-dialog').open");
  await send('Emulation.setTouchEmulationEnabled',{enabled:false});
  await send('Emulation.setDeviceMetricsOverride',{width:360,height:780,deviceScaleFactor:1,mobile:true});
- await send('Page.navigate',{url:base});await wait("document.querySelector('a[href=\"/world\"]')");
+ await send('Page.navigate',{url:base});await wait("document.getElementById('enter-guest')");
  assert.ok(await evaluate('document.documentElement.scrollWidth<=360'),'original Last Seat page must fit a 360px viewport');
- assert.ok(await evaluate("document.querySelector('a[href=\"/world\"]').getBoundingClientRect().width>0"),'world entry must remain visible on mobile');
+ assert.ok(await evaluate("document.getElementById('enter-guest').getBoundingClientRect().width>0"),'world entry must remain visible on mobile');
  await send('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
  await send('Page.navigate',{url:base+'/labs/world'});await wait('location.pathname==="/labs/world"&&document.getElementById("world-lab")&&!document.getElementById("world-lab").hidden');
- await wait('document.getElementById("character-dialog").open');await evaluate('document.getElementById("enter-world").click()');await wait('!document.getElementById("character-dialog").open');
+ await wait('!document.body.classList.contains("awaiting-entry")&&!document.getElementById("character-dialog").open');
  await evaluate("[...document.querySelectorAll('#world-lab button')].find(b=>b.textContent==='Teleport: Enter detention compound').click()");
  await waitPosition(-220,994);
  await wait('!document.getElementById("interact").disabled');

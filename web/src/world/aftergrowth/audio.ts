@@ -4,12 +4,12 @@ import { isInside, parks, crosses, surfaceHeight } from './district.js';
 import { CAFE, footHeight } from './navigation.js';
 import { FOUNTAIN, PATHS } from '../map.js';
 import { WILDERNESS_AREAS, groveMixAt } from './woodland.js';
+import { readAudioPreferences, saveAudioPreferences } from '../audio-prefs.js';
 
 export const steps=['step-land','step-tile','step-soil','step-road','step-paving','step-wood'] as const;
 type Step=typeof steps[number];
 const clips=['gymnopedie','wind','water','sip','porcelain','chair','cloth','switch',...steps] as const;
 type Clip=typeof clips[number];
-const storageKey='aftergrowth-audio-v1';
 const fountain={x:FOUNTAIN.x+FOUNTAIN.width/2,y:FOUNTAIN.y+FOUNTAIN.height/2};
 const beats:[number,Clip,number][]=[[.75,'cloth',.19],[2.38,'sip',.24],[5.27,'porcelain',.32],[6.38,'chair',.23]];
 export const stepLength=.64;
@@ -88,14 +88,9 @@ export function soundscape(signal:AbortSignal){
   const toggle=document.getElementById('city-mute') as HTMLButtonElement;
   const panel=document.getElementById('city-audio')!;
   panel.hidden=false;
-  let muted=false;
-  try{
-    const prefs=JSON.parse(localStorage.getItem(storageKey)??'null');
-    if(prefs){
-      for(const [key,slider] of Object.entries(sliders))if(Number.isFinite(prefs[key]))slider.value=prefs[key];
-      muted=prefs.muted===true;
-    }
-  }catch{}
+  const prefs=readAudioPreferences();
+  let muted=prefs.muted;
+  for(const key of Object.keys(sliders) as (keyof typeof sliders)[])sliders[key].value=String(prefs[key]);
   let context:AudioContext|undefined,score:GainNode,fx:GainNode,boots:GainNode,field:GainNode;
   let wind:GainNode,water:GainNode,pan:StereoPannerNode,airFilter:BiquadFilterNode;
   // Woodland bed: dark canopy air, a dry leaf rustle, a narrow whisper band
@@ -118,8 +113,7 @@ export function soundscape(signal:AbortSignal){
   }
   function save(){
     levels();
-    const values=Object.fromEntries(Object.entries(sliders).map(([key,slider])=>[key,+slider.value]));
-    try{localStorage.setItem(storageKey,JSON.stringify({...values,muted}));}catch{}
+    saveAudioPreferences({music:+music.value,effects:+effects.value,footsteps:+footsteps.value,ambience:+ambience.value,muted});
   }
   levels();
   function startLoop(key:Clip,output:AudioNode){

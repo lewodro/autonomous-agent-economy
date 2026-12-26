@@ -62,6 +62,8 @@ async function ready(c,base,quality='low'){
  // performance caveat, which the default path falls back on. The default
  // selection rules are unit-tested separately in world-view-selection.test.js.
  await c.send('Page.navigate',{url:base+'/world?view=city&diagnostics=1&quality='+quality});
+ await until(()=>c.eval("document.getElementById('character-dialog')?.open"),'entry choice');
+ await c.eval("document.getElementById('enter-world').click()");
  await until(async()=>{const play=await c.eval("document.getElementById('city-play')&&!document.getElementById('city-play').hidden");if(play)await c.eval("document.getElementById('city-play').click()");const snap=await c.snapshot();return snap?.ready;},'city renderer');
  await c.eval("document.getElementById('skip-sip').click();document.getElementById('world-canvas').focus()");
  await until(()=>c.eval("document.getElementById('connection')?.textContent.includes('ONLINE')"),'real presence');
