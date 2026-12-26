@@ -258,7 +258,7 @@ export interface AuthGateway {
   configured: boolean;
   signedIn: boolean;
   signIn(): Promise<boolean>;
-  signOut(): Promise<void>;
+  signOut(options?: { requireWorldLogout?: boolean }): Promise<void>;
 }
 
 /** Clerk is loaded lazily and only when the deployment exposes a publishable key. */
@@ -293,10 +293,11 @@ export function createAuth(getConfig: () => Promise<{ configured: boolean; publi
       gateway.signedIn = true;
       return true;
     },
-    async signOut() {
+    async signOut(options) {
       const clerk = clerkFromWindow();
       if (clerk?.user) { try { await clerk.signOut(); } catch { /* local cookie still clears */ } }
-      try { await read(await fetch('/api/world/auth/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })); } catch { /* offline sign-out is harmless */ }
+      try { await read(await fetch('/api/world/auth/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(5000) })); }
+      catch (error) { if (options?.requireWorldLogout) throw error; }
       gateway.signedIn = false;
     },
   };

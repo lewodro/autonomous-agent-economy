@@ -19,8 +19,8 @@ test('world HTTP gateway serves deployable assets, shared rooms and capability-s
   for(const route of ['/','/arena']){const html=await(await fetch(base+route)).text();assert.doesNotMatch(html,/moltbook|openclaw/i,`${route} should not render external ecosystem cards`);}
   const rootHtml=await(await fetch(base+'/')).text();
   assert.match(rootHtml,/id="enter-card"/,'the root landing offers the first-open entry card');
-  assert.match(rootHtml,/Continue as guest/,'the landing offers guest play without an account');
-  assert.match(rootHtml,/id="enter-google"[^>]*>[\s\S]*?Continue with Google/,'the landing offers Google account sign-in');
+  assert.match(rootHtml,/Play as Guest/,'the landing offers guest play without an account');
+  assert.match(rootHtml,/id="enter-google"[^>]*>[\s\S]*?Login \/ Sign Up/,'the landing offers saved-account sign-in');
   assert.match(rootHtml,/rel="icon" href="\/favicon\.ico"/,'every page links the favicon');
   assert.match(rootHtml,/rel="apple-touch-icon" sizes="180x180" href="\/assets\/branding\/apple-touch-icon\.png"/,'mobile home-screen icon is linked');
   assert.match(rootHtml,/rel="manifest" href="\/site\.webmanifest"/,'the web manifest is linked');

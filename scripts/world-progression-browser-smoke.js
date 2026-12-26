@@ -55,16 +55,9 @@ async function browser(debugUrl) {
   };
 }
 async function enterWorld(page) {
+  await page.wait('document.querySelector("#character-dialog")?.open || !document.body.classList.contains("awaiting-entry")', 20_000);
+  await dismissIntro(page);
   await page.wait('document.getElementById("connection")?.textContent.includes("HERE")', 20_000);
-  // The intro dialog can open a moment after the connection label appears.
-  for (let attempt = 0; attempt < 10; attempt++) {
-    if (await page.evaluate('document.getElementById("character-dialog")?.open === true')) {
-      await page.evaluate('document.getElementById("enter-world").click()');
-      await page.wait('document.getElementById("character-dialog").open === false');
-      return;
-    }
-    await delay(100);
-  }
 }
 async function dismissIntro(page) {
   if (await page.evaluate('document.getElementById("character-dialog")?.open === true')) {

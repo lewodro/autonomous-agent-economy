@@ -123,8 +123,9 @@ async function main() {
     await send('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
     await send('Page.addScriptToEvaluateOnNewDocument',{source:transportPatch});
     await send('Page.navigate',{url:baseUrl+'/labs/world'});await wait("document.getElementById('world-canvas')&&window.__worldTeleport",10000);
-    await wait("document.getElementById('connection')?.textContent.includes('HERE')",10000);
+    await wait("document.querySelector('#character-dialog')?.open || !document.body.classList.contains('awaiting-entry')",10000);
     if(await evaluate("document.getElementById('character-dialog')?.open")){await evaluate("document.getElementById('enter-world').click()");}
+    await wait("document.getElementById('connection')?.textContent.includes('HERE')",10000);
     await wait('window.__worldTeleport',5000);
     await wait("document.querySelectorAll('#world-lab').length===1",5000);
     await wait("document.getElementById('world-lab').hidden===false",5000);

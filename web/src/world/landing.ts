@@ -1,115 +1,134 @@
-/**
- * First-open entry gate for the Last Seat landing page.
- *
- * Guests enter the shared world with a browser-scoped temporary account;
- * "Continue with Google" opens Clerk when the deployment is configured and
- * links the temporary account to a durable Last Seat user before entering.
- * The chosen channel is remembered so /world can skip its in-game character
- * dialog and go straight into play.
- */
-import { createAuth } from './farm.js';
+import { appearanceSprites, parseAppearance } from './appearance.js';
+import { readAudioPreferences, saveAudioPreferences, type AudioPreferences } from './audio-prefs.js';
+import { createAuth, FarmClient, type FarmAccount } from './farm.js';
+import { parseGraphicsQuality, resolveGraphicsQuality, saveGraphicsPreference } from './graphics-prefs.js';
+import { VISITOR_SPRITES } from './visitor-sprites.js';
 
-export interface WorldEntrySnapshot {
-  account?: {
-    signed_in?: boolean;
-    display_name?: string | null;
-  } | null;
-}
-
-const ENTRY_KEY = 'lastseat-entry-v1';
-type EntryChannel = 'guest' | 'account';
-
-function rememberEntry(channel: EntryChannel): void {
-  try { localStorage.setItem(ENTRY_KEY, channel); } catch { /* storage is optional */ }
-}
-
-function enterWorld(channel: EntryChannel): void {
-  rememberEntry(channel);
-  location.assign(`/world?enter=${channel}`);
-}
-
-export function startLandingEntry(doc: Document = document): void {
-  if (!doc.getElementById('enter-card')) return;
-  const google = doc.getElementById('enter-google') as HTMLButtonElement | null;
-  const googleLabel = doc.getElementById('enter-google-label');
-  const guest = doc.getElementById('enter-guest') as HTMLButtonElement | null;
-  const note = doc.getElementById('enter-note');
-  const title = doc.getElementById('enter-title');
-  const lede = doc.getElementById('enter-lede');
-
-  const setNote = (text: string, tone: 'info' | 'good' | 'warn' | '' = ''): void => {
-    if (!note) return;
-    note.textContent = text;
-    if (tone) note.dataset.tone = tone; else delete note.dataset.tone;
+function setupSettings(): void {
+  const dialog = document.querySelector<HTMLDialogElement>('#entry-settings')!;
+  const buttons = [...dialog.querySelectorAll<HTMLButtonElement>('[data-quality]')];
+  const override = parseGraphicsQuality(new URLSearchParams(location.search).get('quality'));
+  const paint = () => {
+    const quality = resolveGraphicsQuality(override);
+    document.body.dataset.quality = quality;
+    for (const button of buttons) button.setAttribute('aria-pressed', String(button.dataset.quality === quality));
+    document.querySelector('#entry-quality-note')!.textContent = override
+      ? 'This link overrides graphics for this visit. Changes are saved for future visits.'
+      : { low: 'Prioritizes performance and stills the entry scene.', balanced: 'Full city lighting without the cinematic film pass.', high: 'Sharper shadows and cinematic lighting on supported hardware.' }[quality];
   };
-
-  let configured = false;
-  let signedIn = false;
-
-  guest?.addEventListener('click', () => enterWorld('guest'));
-
-  const auth = createAuth(async () => {
-    const response = await fetch('/api/world/auth', { credentials: 'same-origin', signal: AbortSignal.timeout(5000) });
-    if (!response.ok) throw new Error('Sign-in service unavailable');
-    return await response.json() as { configured: boolean; publishable_key: string | null };
-  });
-
-  google?.addEventListener('click', async () => {
-    if (signedIn) { enterWorld('account'); return; }
-    if (!configured || !google) return;
-    google.disabled = true;
-    setNote('Opening Google sign-in…', 'info');
-    try {
-      const signed = await auth.signIn();
-      if (signed) {
-        signedIn = true;
-        setNote('Signed in. Opening the world…', 'good');
-        enterWorld('account');
-      } else {
-        google.disabled = false;
-        setNote('Sign-in did not complete. You can continue as a guest.', 'warn');
-      }
-    } catch (error) {
-      google.disabled = false;
-      setNote(error instanceof Error ? error.message : 'Sign-in failed. You can continue as a guest.', 'warn');
-    }
-  });
-
-  async function initialise(): Promise<void> {
-    let snapshot: WorldEntrySnapshot | null = null;
-    let config: { configured?: boolean; publishable_key?: string | null } | null = null;
-    try {
-      const [snapshotResponse, configResponse] = await Promise.all([
-        fetch('/api/world/farm', { credentials: 'same-origin', signal: AbortSignal.timeout(7000) }).catch(() => null),
-        fetch('/api/world/auth', { credentials: 'same-origin', signal: AbortSignal.timeout(5000) }).catch(() => null),
-      ]);
-      if (snapshotResponse?.ok) snapshot = await snapshotResponse.json() as WorldEntrySnapshot;
-      if (configResponse?.ok) config = await configResponse.json() as { configured?: boolean; publishable_key?: string | null };
-    } catch { /* stay on guest fallback */ }
-
-    configured = Boolean(config?.configured && config?.publishable_key);
-    signedIn = Boolean(snapshot?.account?.signed_in);
-    if (!google) return;
-    if (signedIn) {
-      const name = String(snapshot?.account?.display_name || '').trim();
-      google.disabled = false;
-      if (googleLabel) googleLabel.textContent = name ? `Continue as ${name}` : 'Continue with your account';
-      setNote('Signed in. Your character, credits, farm and cave progress follow your account.', 'good');
-      if (title) title.textContent = 'Welcome back';
-      if (lede) lede.textContent = 'Your account is linked. Enter the shared world, or continue as a guest on this browser instead.';
-    } else if (configured) {
-      google.disabled = false;
-      setNote('Continue with Google to save your character, farm, cave progress and credits across devices.', 'info');
-    } else {
-      google.disabled = true;
-      setNote('Google sign-in is not configured on this deployment yet — guest play works fully and saves in this browser.', 'info');
-    }
+  for (const button of buttons) button.onclick = () => {
+    const quality = parseGraphicsQuality(button.dataset.quality);
+    if (quality) saveGraphicsPreference(quality);
+    paint();
+  };
+  paint();
+  const prefs = readAudioPreferences();
+  for (const slider of dialog.querySelectorAll<HTMLInputElement>('[data-audio]')) {
+    const key = slider.dataset.audio as Exclude<keyof AudioPreferences, 'muted'>;
+    slider.value = String(prefs[key]);
+    slider.oninput = () => { prefs[key] = +slider.value; saveAudioPreferences(prefs); };
   }
-
-  void initialise();
+  const mute = dialog.querySelector<HTMLInputElement>('#entry-mute')!;
+  mute.checked = prefs.muted;
+  mute.onchange = () => { prefs.muted = mute.checked; saveAudioPreferences(prefs); };
+  document.querySelector<HTMLButtonElement>('#entry-settings-open')!.onclick = () => dialog.showModal();
 }
 
-if (typeof document !== 'undefined') {
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => startLandingEntry(), { once: true });
-  else startLandingEntry();
+async function showSavedCharacter(account: FarmAccount): Promise<void> {
+  const summary = document.getElementById('entry-character')!;
+  document.getElementById('entry-name')!.textContent = account.display_name;
+  const detail = [`Level ${account.level}`, `${account.xp} XP`];
+  if (account.cave?.deepest_depth) detail.push(`Depth ${account.cave.deepest_depth}`);
+  document.getElementById('entry-progress')!.textContent = detail.join(' · ');
+  summary.hidden = false;
+  const canvas = document.querySelector<HTMLCanvasElement>('#entry-avatar')!;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const appearance = parseAppearance(account.profile?.appearance);
+  const preset = VISITOR_SPRITES.find(sprite => sprite.id === account.profile?.avatar);
+  ctx.imageSmoothingEnabled = false;
+  if (appearance) {
+    const sheet = await appearanceSprites.loadSheet(appearance);
+    if (!sheet) return;
+    ctx.drawImage(sheet, 0, 0, 32, 32, 0, 0, canvas.width, canvas.height);
+  } else if (preset?.preview) {
+    const image = new Image(); image.src = preset.preview;
+    try { await image.decode(); } catch { return; }
+    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+  } else return;
+  canvas.hidden = false;
 }
+
+function startLandingEntry(): void {
+  if (!document.getElementById('enter-card')) return;
+  setupSettings();
+  const login = document.querySelector<HTMLButtonElement>('#enter-google')!;
+  const guest = document.querySelector<HTMLButtonElement>('#enter-guest')!;
+  const label = document.getElementById('enter-google-label')!;
+  const note = document.getElementById('enter-note')!;
+  const farm = new FarmClient();
+  let signedIn = false, configured = false, busy = false;
+  const setNote = (message: string, tone: 'info' | 'good' | 'warn' = 'info') => {
+    note.textContent = message;
+    note.dataset.tone = tone;
+  };
+  const enter = (channel: 'guest' | 'account') => {
+    const next = new URL('/world', location.origin);
+    next.searchParams.set('enter', channel);
+    const override = parseGraphicsQuality(new URLSearchParams(location.search).get('quality'));
+    if (override) next.searchParams.set('quality', override);
+    location.assign(next);
+  };
+  const config = fetch('/api/world/auth', { signal: AbortSignal.timeout(5000) })
+    .then(async response => response.ok ? await response.json() as { configured: boolean; publishable_key: string | null } : null)
+    .catch(() => null);
+  const auth = createAuth(async () => await config ?? { configured: false, publishable_key: null });
+  // Resolve the farm read (and any visitor cookie it sets) before navigation or Clerk linking.
+  const ready = Promise.all([farm.load().catch(() => null), config]).then(([snapshot, cfg]) => {
+    configured = Boolean(cfg?.configured && cfg.publishable_key);
+    const account = snapshot?.account;
+    if (account?.signed_in) {
+      signedIn = true;
+      label.textContent = account.display_name ? `Continue as ${account.display_name}` : 'Continue with your account';
+      guest.classList.replace('btn--primary', 'btn--outline');
+      login.classList.replace('btn--outline', 'btn--primary');
+      login.parentElement?.prepend(login);
+      setNote('Play as Guest signs out of your saved world account on this browser. Your progress stays saved.', 'good');
+      void showSavedCharacter(account);
+    } else if (configured) setNote('Guest progress stays in this browser. Sign in to play across devices.');
+    else setNote('Sign-in is unavailable here. Guest play works and saves in this browser.');
+    login.disabled = busy || (!signedIn && !configured);
+    return snapshot;
+  });
+  function lock(): boolean {
+    if (busy) return false;
+    busy = guest.disabled = login.disabled = true;
+    return true;
+  }
+  function unlock(): void {
+    busy = guest.disabled = false;
+    login.disabled = !signedIn && !configured;
+  }
+  guest.onclick = async () => {
+    if (!lock()) return;
+    const snapshot = await ready;
+    try {
+      // If the lookup failed, clear the world account cookie before choosing guest.
+      if (signedIn || !snapshot) await auth.signOut({ requireWorldLogout: true });
+      enter('guest');
+    } catch { unlock(); setNote('Could not switch to guest. Please try again.', 'warn'); }
+  };
+  login.onclick = async () => {
+    if (!lock()) return;
+    if (signedIn) { enter('account'); return; }
+    setNote('Opening sign-in…');
+    try {
+      if (await auth.signIn()) { enter('account'); return; }
+      setNote('Sign-in did not complete. Try again or play as a guest.', 'warn');
+    } catch (error) { setNote(error instanceof Error ? error.message : 'Sign-in failed. Try again or play as a guest.', 'warn'); }
+    unlock();
+  };
+  window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
+}
+
+startLandingEntry();

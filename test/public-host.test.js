@@ -84,8 +84,8 @@ test('private experiments survive restart and stay isolated while the world stay
       if (route === '/' || route === '/home' || route === '/landing') {
         assert.match(content, /id="entry-loader"[^>]*data-mode="transition"/, 'the landing uses the shared entry animation');
         assert.match(content, /id="enter-card"/, 'the landing offers the first-open entry card');
-        assert.match(content, /Continue as guest/, 'the landing offers guest play without sign-up');
-        assert.match(content, /Continue with Google/, 'the landing offers the saved-account Google option');
+        assert.match(content, /Play as Guest/, 'the landing offers guest play without sign-up');
+        assert.match(content, /Login \/ Sign Up/, 'the landing offers saved-account sign-in');
         assert.match(content, /href="\/post\/">/, 'the landing links the devlog');
         assert.match(content, /property="og:title" content="Last Seat · Aftergrowth"/, 'the landing has the 3D-era social card');
         assert.doesNotMatch(content, /I made agents fight until they were out/, 'the old pixel arena copy is replaced');

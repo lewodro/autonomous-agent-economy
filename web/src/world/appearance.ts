@@ -98,6 +98,14 @@ export class AppearanceSprites {
     }
   }
 
+  /** For static portraits, wait for the same cached layers without polling frames. */
+  async loadSheet(appearance: Appearance): Promise<HTMLCanvasElement | null> {
+    const layers = APPEARANCE_CATEGORIES.filter(category => appearance[category]);
+    try { await Promise.all(layers.map(category => this.image(layerUrl(appearance, category)).decode())); }
+    catch { return null; }
+    return this.sheet(appearance);
+  }
+
   /** Returns a composed 96×128 sheet, or null while layers are still loading. */
   sheet(appearance: Appearance): HTMLCanvasElement | null {
     const key = appearanceKey(appearance);

@@ -1,6 +1,7 @@
 import { buildReturnLocation, loadReturnLocation, safeReturnPosition, saveReturnLocation, RETURN_REGION, RETURN_RETRIGGER_SUPPRESS_MS } from './return-location.js';
 import { KeyboardInput, TouchJoystickInput } from './input.js';
-import { CanvasWorldRenderer } from './renderer.js';
+import { parseGraphicsQuality, resolveGraphicsQuality, saveGraphicsPreference } from './graphics-prefs.js';
+import { CanvasWorldRenderer, type WorldRenderer } from './renderer.js';
 import { preferredWorldView } from './view-selection.js';
 import { heldItemFor } from './held-item.js';
 import { moveActor, moveToward, followCamera } from './movement.js';
@@ -78,20 +79,15 @@ if(returningFromVenue&&savedReturn&&savedReturnMatches){
 }
 // Both views use the same simulation, identity and venue returns.
 const url=new URL(location.href);
-// Landing-page choice: guests and signed-in visitors skip the blocking 2D
-// character dialog and enter the shared world directly. Direct /world links
-// keep the existing in-game intro and account-linking controls.
-let landingEntry:string|null=null,hadLandingEntry=false;
+// Only a choice made on the launch screen or in this tab unlocks play.
+const requestedEntry=url.searchParams.get('enter');
+const landingEntry=requestedEntry==='guest'||requestedEntry==='account'?requestedEntry:null;
+let confirmedInTab=false,hasPlayedBefore=false;
 try{
-  const requestedEntry=url.searchParams.get('enter');
-  const storedEntry=localStorage.getItem('lastseat-entry-v1');
-  hadLandingEntry=storedEntry==='guest'||storedEntry==='account';
-  landingEntry=requestedEntry==='guest'||requestedEntry==='account'?requestedEntry:(hadLandingEntry?storedEntry:null);
-  if(landingEntry){
-    sessionStorage.setItem('agent-world-entered','1');
-    if(requestedEntry==='guest'||requestedEntry==='account'){localStorage.setItem('lastseat-entry-v1',requestedEntry);url.searchParams.delete('enter');history.replaceState(history.state,'',url);}
-  }
-}catch{landingEntry=null;}
+  confirmedInTab=sessionStorage.getItem('agent-world-entered')==='1';
+  hasPlayedBefore=Boolean(localStorage.getItem('lastseat-entry-v1'));
+}catch{/* storage is optional */}
+if(url.searchParams.has('enter')){url.searchParams.delete('enter');history.replaceState(history.state,'',url);}
 const localCity=['127.0.0.1','localhost','[::1]'].includes(url.hostname);
 const restartCafe=localCity&&url.searchParams.get('spawn')==='cafe';
 const viewParam=restartCafe?'city':url.searchParams.get('view');
@@ -108,50 +104,11 @@ let city:import('./aftergrowth/index.js').CityView|undefined;
 // overhead fallback before downloading the 3D bundle. An explicit city link
 // may relax the caveat and try anyway.
 const mayShowCity=location.pathname!=='/labs/world'&&viewParam!=='map'&&(viewParam==='city'||storedView!=='map');
-let strictContext:WebGL2RenderingContext|null=null,cityContext:WebGL2RenderingContext|null=null;
-if(mayShowCity){
-  strictContext=canvas.getContext('webgl2',{antialias:true,powerPreference:'high-performance',failIfMajorPerformanceCaveat:true});
-  cityContext=strictContext;
-  if(!cityContext&&viewParam==='city')cityContext=canvas.getContext('webgl2',{antialias:true,powerPreference:'high-performance',failIfMajorPerformanceCaveat:false});
-}
-if(preferredWorldView({requested:viewParam,stored:storedView,strictWebgl:strictContext!==null,relaxedWebgl:cityContext!==null})==='city'&&cityContext){
-  try{
-    $('city-boot').hidden=false;
-    const {CityView,CAFE}=await import('./aftergrowth/index.js');
-    const fromLanding=Boolean(landingEntry)&&['/','/home','/landing'].includes(referrerPath);
-    const fresh=restartCafe||!returningFromVenue&&navigation?.type!=='reload'&&!['/world','/labs/world'].includes(referrerPath)&&!(fromLanding&&hadLandingEntry);
-    city=new CityView(canvas,fresh,restartCafe&&url.searchParams.get('wait')==='1');
-    if(fresh){settings.position={...CAFE};initialFacing='up';saveSettings(settings,city.safe);}
-    if(restartCafe){
-      url.searchParams.delete('spawn');
-      url.searchParams.delete('wait');
-      url.searchParams.delete('return');
-      history.replaceState(history.state,'',url);
-    }
-    if(localCity)$('cafe-replay').hidden=false;
-    if(!fresh&&!returningFromVenue)settings.position=loadSettings(city.safe).position;
-    settings.position=city.safe(settings.position);
-    const toggle=$<HTMLAnchorElement>('switch-view');
-    toggle.href='/world?view=map';toggle.textContent='Overhead map (legacy)';
-    document.body.classList.add('first-person');
-  }catch(error){
-    $('city-boot').hidden=true;
-    console.warn('First person unavailable. Using the overhead map.',error);
-    const replacement=canvas.cloneNode(false) as HTMLCanvasElement;
-    canvas.replaceWith(replacement);canvas=replacement;
-  }
-}
-if(localCity&&url.searchParams.get('diagnostics')==='1')Object.defineProperty(window,'__lastSeatGraphics',{configurable:true,get:()=>city?.diagnostics()??{view:'map'}});
+const quality=resolveGraphicsQuality(url.searchParams.get('quality'));
+let renderer:WorldRenderer|undefined,keyboard:KeyboardInput|undefined,touch:TouchJoystickInput|undefined;
+if(localCity&&url.searchParams.get('diagnostics')==='1')Object.defineProperty(window,'__lastSeatGraphics',{configurable:true,get:()=>city?.diagnostics()??{view:renderer?'map':'entry'}});
 const player:WorldActor={id:'visitor',type:'human',name:'You',position:settings.position,facing:initialFacing,movementState:'idle',spriteId:settings.avatar,appearance:settings.appearance,activity:'Exploring',recentWinner:false};
-const renderer=city??new CanvasWorldRenderer(canvas),keyboard=new KeyboardInput(canvas,{holdDelayMs:QUICK_CHAT_HOLD_MS,onHold:openQuickChat,onHoldEnd:closeQuickChatFromHold}),touch=new TouchJoystickInput($('joystick'),$('joystick-knob'),$<HTMLButtonElement>('interact'));
 const minimap=new WorldMinimap($<HTMLCanvasElement>('minimap-canvas'),$<HTMLButtonElement>('minimap-toggle'),$('minimap-body'),$('minimap-region'),$<HTMLButtonElement>('minimap-journal'));
-if(!city&&location.pathname!=='/labs/world'){
-  try{sessionStorage.setItem('world-view','map');}catch{}
-  const back=document.createElement('a');
-  back.href='/world?view=city';back.textContent='First person (3D)';
-  document.querySelector('.world-header nav')?.prepend(back);
-}
-if(city&&matchMedia('(max-width: 800px)').matches)minimap.setCollapsed(true,true);
 const discoveries=new Set(loadDiscoveries());
 // Trophy progress is reconstructed from server discoveries plus the visitor's
 // own local expeditions. Nothing here can grant items, credits or an advantage.
@@ -162,7 +119,6 @@ let trophyToastTimer=0,trophyToastQueue:TrophyDefinition[]=[],trophyToastActive=
 // their own visitor-local stores but render in the same journal.
 let diary:DiaryState=loadDiary();
 let rivalryState=loadRivalryState();
-void syncGameplayProfile().then(profile=>{if(profile)rivalryState=loadRivalryState();});
 let bestiaryKinds=new Set(loadBestiary());
 const questGiver:WorldActor={id:'quest-giver',type:'npc',name:QUEST_GIVER.name,position:{...QUEST_GIVER.position},facing:'down',movementState:'idle',spriteId:'mentor',activity:'Keeping watch over the plaza',activityState:'idle',recentWinner:false,idleAnimation:true};
 // The first-steps tour is deliberately small and local: it points at the
@@ -195,7 +151,7 @@ let outgoingChallenge:PresenceChallenge|null=null,outgoingChallengeTimer=0,chall
 let challengeBusy=false,duelNavigating=false;
 let presenceClient:WorldPresenceClient|undefined,presenceState:'idle'|'connecting'|'connected'|'reconnecting'|'closed'='idle';
 let presenceHeartbeat=0,presenceReconnect=0,presenceConnecting=false,presenceEverConnected=false,presenceStateTimer=0,lastPresenceMoveAt=0,lastPresenceMoveState='';
-let camera=followCamera({...MAP.spawn},player.position,renderer.viewport().width,renderer.viewport().height,100);
+let camera={...MAP.spawn};
 let requestedAgent=new URLSearchParams(location.search).get('agent');
 let nearby:Interactable|undefined,entered=false,stopped=false,raf=0,previous=performance.now(),lastSave=0,lastMoveEvent=0;
 let restoreWorldFocus=false;
@@ -219,7 +175,8 @@ let farmSnapshot:FarmSnapshot|null=null,lastPlayTick=0;
 let progressView:WorldProgress|null=null,progressRequest:Promise<WorldProgress|null>|null=null;
 let lastActiveReportAt=0,activeInputBursts=0,lastInputBurstAt=0,progressOwner:string|null=null;
 let discoveryReportTimer=0,discoveryReporting=false,discoveryRewardSeen=new Set<string>();
-let replayPosition=Boolean(city&&restartCafe);
+let replayPosition=restartCafe;
+let farmRequest:Promise<void>|null=null;
 let savedProfileApplied=false,savedProfileDirty=false,savedProfileTimer=0,authConfigured=false;
 const knownTiles=new Map<string,string>();
 const auth=createAuth(async()=>{
@@ -538,6 +495,7 @@ function seasonChipText(progress:WorldProgress):string{
   return `SEASON ${progress.season.id.replace(/^season-/,'')} · LVL ${progress.season.level} · ${progress.season.points} PTS · DAILY ${daily}/${progress.objectives.day.items.length}`;
 }
 function updateSeasonChip():void{
+  renderCharacterMenu();
   const chip=$<HTMLButtonElement>('hud-season');if(!chip)return;
   const progress=progressView;
   chip.hidden=!(farmSnapshot?.account?.signed_in===true&&progress);
@@ -1068,7 +1026,7 @@ function updateWorldLabel():void {
 }
 function updateConnectionLabel():void {
   updateWorldLabel();
-  if(!entered){setConnectionText('WORLD LIVE · JOINING');return;}
+  if(!entered){setConnectionText('WORLD · AWAITING ENTRY');return;}
   const presenceText=presenceState==='connected'?'ONLINE':presenceState==='reconnecting'?'RECONNECTING':presenceState==='closed'?'OFFLINE':'CONNECTING';
   setConnectionText(`WORLD ${presenceText} · ${remotePlayers.size+1} HERE`);
 }
@@ -1207,7 +1165,7 @@ async function leavePresence():Promise<void> {
   remotePlayers.clear();updateConnectionLabel();
   try{await client.leave();}catch{client.close();}
 }
-function resetInput():void {keyboard.reset();touch.reset();moveTarget=null;targetStuckMs=0;}
+function resetInput():void {keyboard?.reset();touch?.reset();moveTarget=null;targetStuckMs=0;}
 /** Closest human inside the server's quick-chat radius, if any. */
 function quickChatNeighbour():{actor:WorldActor;position:{x:number;y:number};distance:number}|null {
   let best:{actor:WorldActor;position:{x:number;y:number};distance:number}|null=null;
@@ -1830,7 +1788,7 @@ function footstepPuff(position:{x:number;y:number},time:number):void{
 function clampToWorld(position:{x:number;y:number}):{x:number;y:number}{
   return {x:Math.max(WORLD_BOUNDS.minX,Math.min(WORLD_BOUNDS.maxX,position.x)),y:Math.max(WORLD_BOUNDS.minY,Math.min(WORLD_BOUNDS.maxY,position.y))};
 }
-function mergeFarmAccount(account?:FarmAccount|null):void{if(!account||!farmSnapshot)return;farmSnapshot.account=account;farmHud.show(farmSnapshot);renderItemHud();refreshTrophies(false);}
+function mergeFarmAccount(account?:FarmAccount|null):void{if(!account||!farmSnapshot)return;farmSnapshot.account=account;farmHud.show(farmSnapshot);renderItemHud();refreshTrophies(false);renderCharacterMenu();}
 
 /* ------------------------------------------------ inventory / equipment HUD */
 function equipmentCatalog():EquipmentItem[] {return (farmSnapshot?.equipment?.catalog||[]) as EquipmentItem[];}
@@ -1964,15 +1922,18 @@ function renderItemHud():void {
 async function hotbarCommand(action:'assign'|'clear'|'use',slot:number,itemId?:string):Promise<void> {
   try{
     const result=await farmClient.hotbar(action,{slot,...(itemId?{item_id:itemId}:{})});
-    mergeFarmAccount(result.account as FarmAccount|undefined);renderItemHud();
+    mergeFarmAccount(result.account as FarmAccount|undefined);
     if(action==='use'){
       city?.swingItem();
       const heal=Number(result.heal)||0;
       farmHud.notice(heal?`Hotbar consumable used · +${heal} HP`:'Hotbar item used','good');
       sparkle(player.position,['#f7d979','#d8fbff'],8);
-    }else if(action==='assign')farmHud.notice(`Hotbar slot ${slot+1} assigned`,'good');
-    else if(action==='clear')farmHud.notice(`Hotbar slot ${slot+1} cleared`,'info');
-  }catch(error){farmHud.notice(error instanceof Error?error.message:'Hotbar action failed','warn');}
+    }else{
+      const message=`Hotbar slot ${slot+1} ${action==='assign'?'assigned':'cleared'}`;
+      farmHud.notice(message,action==='assign'?'good':'info');
+      if(character.open)characterNotice(message);
+    }
+  }catch(error){const message=error instanceof Error?error.message:'Hotbar action failed';farmHud.notice(message,'warn');if(character.open)characterNotice(message,true);}
 }
 async function useHotbarSlot(slot:number):Promise<void> {
   const id=farmSnapshot?.account?.hotbar?.[slot];
@@ -2018,7 +1979,7 @@ function applySavedProfile(snapshot:FarmSnapshot):void{
   }else if(savedAppearance&&(!current||current.body!==savedAppearance.body||current.hair!==savedAppearance.hair||current.outfit!==savedAppearance.outfit||current.accessory!==savedAppearance.accessory)){
     player.appearance=savedAppearance;settings.appearance=savedAppearance;appearanceChanged=true;
   }
-  if(profile.position&&!replayPosition){
+  if(profile.position&&renderer&&!replayPosition&&!returningFromVenue){
     const next=city?.safe(profile.position)??safePosition(profile.position);
     if(Math.hypot(next.x-player.position.x,next.y-player.position.y)>2){player.position=next;positionChanged=true;}
   }
@@ -2034,19 +1995,23 @@ function applySavedProfile(snapshot:FarmSnapshot):void{
       :appearanceChanged?client.updateAppearance(player.appearance??null).then(()=>avatarChanged?client.updateAvatar(player.spriteId):undefined):avatarChanged?client.updateAvatar(player.spriteId):Promise.resolve();
     void update.catch(()=>presenceError(client));
   }
-  if(appearanceChanged){updateCharacterControls();drawCharacterPreview();}
-  farmHud.notice('Restored your saved world instance','good');
+  if(avatarChanged||appearanceChanged){updateCharacterControls();void drawCharacterPreview();}
+  if(entered)farmHud.notice('Restored your saved world instance','good');
 }
-async function loadFarm():Promise<void>{
+function loadFarm():Promise<void>{
+  return farmRequest??=(readFarm().finally(()=>{farmRequest=null;}));
+}
+async function readFarm():Promise<void>{
   try{
     const snapshot=await farmClient.load(),previous=farmSnapshot;
+    if(stopped)return;
     farmSnapshot=snapshot;applySavedProfile(snapshot);
-    if(replayPosition){
+    if(replayPosition&&renderer){
       replayPosition=false;
       persist();
       if(snapshot.account?.signed_in)void flushSavedProfile();
     }
-    farmHud.show(snapshot);renderItemHud();updateIntroAccount(snapshot);
+    farmHud.show(snapshot);renderItemHud();updateIntroAccount(snapshot);renderCharacterMenu();
     const known=snapshot.account?.discovery?.rewarded_groups||[];
     for(const id of known)discoveryRewardSeen.add(id);
     let synced=false;
@@ -2150,15 +2115,30 @@ function equipmentStats(item:EquipmentItem):string {
   if(item.slot==='armor')return `${Math.round((item.mitigation??0)*100)}% LESS DAMAGE · +${item.bonus_hp??0} HP`;
   return `RESTORE ${item.heal??0} HP IN CAVES`;
 }
-function equipmentSection():void {
+let characterActionPending=false;
+function characterAction(key:string,label:string,action:()=>Promise<void>):HTMLButtonElement {
+  const button=document.createElement('button');button.type='button';button.textContent=label;button.dataset.characterAction=key;
+  button.onclick=()=>{
+    if(!entered||characterActionPending)return;
+    characterActionPending=true;button.setAttribute('aria-busy','true');
+    void action().finally(()=>{characterActionPending=false;button.removeAttribute('aria-busy');});
+  };
+  return button;
+}
+function equipmentSection(host:HTMLElement=content,ownedOnly=false):void {
   const account=farmSnapshot?.account;
-  if(!account){text('p','The equipment ledger is still loading.');return;}
-  const catalog=(farmSnapshot?.equipment?.catalog||[]) as EquipmentItem[];
-  text('h3','ADVENTURING EQUIPMENT');
-  text('p','Gear lives in the same inventory as your produce. Swords and armor change cave combat; Arena duels use standardised stats so purchases cannot buy a win.');
+  if(!account){text('p','The equipment ledger is still loading.',host);return;}
   const equipped=account.equipment.equipped;
-  text('p',`Equipped · ${equipped.weapon||'none'} · ${equipped.armor||'no armor'} · ${account.equipment.owned.health_potion||0} potions in bag.`);
-  const grid=document.createElement('div');grid.className='equipment-grid';content.append(grid);
+  const catalog=equipmentCatalog().filter(item=>!ownedOnly||account.equipment.owned[item.id]||equipped.weapon===item.id||equipped.armor===item.id);
+  if(ownedOnly){
+    text('h4','Owned gear',host);
+    if(!catalog.length)text('p','No gear in your pack.',host);
+  }else{
+    text('h3','ADVENTURING EQUIPMENT',host);
+    text('p','Gear lives in the same inventory as your produce. Swords and armor change cave combat; Arena duels use standardised stats so purchases cannot buy a win.',host);
+    text('p',`Equipped · ${equipped.weapon||'none'} · ${equipped.armor||'no armor'} · ${account.equipment.owned.health_potion||0} potions in bag.`,host);
+  }
+  const grid=document.createElement('div');grid.className='equipment-grid';host.append(grid);
   for(const item of catalog){
     const card=document.createElement('article');card.className='equipment-card';card.dataset.item=item.id;
     card.append(equipmentIconCanvas(item.id,3));
@@ -2168,28 +2148,30 @@ function equipmentSection():void {
     const owned=account.equipment.owned[item.id]||0;
     const isEquipped=equipped.weapon===item.id||equipped.armor===item.id;
     text('p',item.starter?'STARTER · ALWAYS YOURS':isEquipped?'EQUIPPED':owned?`OWNED × ${owned}`:`${item.price} CREDITS`,card).className='equipment-status';
-    if(!item.starter){
+    if(!ownedOnly&&!item.starter){
       const buy=document.createElement('button');buy.type='button';buy.textContent=`Buy · ${item.price} CR`;
       buy.disabled=account.credits<item.price;
       buy.onclick=()=>void buyEquipment(item);
       card.append(buy);
     }
-    if(item.slot==='weapon'||item.slot==='armor'){
-      const toggle=document.createElement('button');toggle.type='button';
-      toggle.textContent=isEquipped?'Unequip':'Equip';toggle.disabled=!owned&&!isEquipped;
-      toggle.onclick=()=>void toggleEquipment(item,isEquipped);
+    if((!ownedOnly||entered)&&(item.slot==='weapon'||item.slot==='armor')){
+      const label=isEquipped?'Unequip':'Equip';
+      const toggle=ownedOnly?characterAction(`equip-${item.id}`,label,()=>toggleEquipment(item,isEquipped)):document.createElement('button');
+      toggle.type='button';toggle.textContent=label;toggle.disabled=!owned&&!isEquipped;
+      if(!ownedOnly)toggle.onclick=()=>void toggleEquipment(item,isEquipped);
       card.append(toggle);
     }
-    if(owned>0){
+    if(owned>0&&(!ownedOnly||entered)){
       // Hotbar slots hold owned items only; the server re-checks ownership.
       const assign=document.createElement('div');assign.className='hotbar-assign';
       const label=document.createElement('span');label.textContent='HOTBAR';assign.append(label);
       for(let slot=0;slot<3;slot++){
-        const button=document.createElement('button');button.type='button';button.textContent=String(slot+1);
+        const button=ownedOnly?characterAction(`assign-${item.id}-${slot}`,String(slot+1),()=>hotbarCommand('assign',slot,item.id)):document.createElement('button');
+        button.type='button';button.textContent=String(slot+1);
         button.dataset.hotbarSlot=String(slot);button.dataset.item=item.id;
         button.setAttribute('aria-label',`Assign ${item.name} to hotbar slot ${slot+1}`);
         button.disabled=account.hotbar[slot]===item.id;
-        button.onclick=()=>void hotbarCommand('assign',slot,item.id);
+        if(!ownedOnly)button.onclick=()=>void hotbarCommand('assign',slot,item.id);
         assign.append(button);
       }
       card.append(assign);
@@ -2203,7 +2185,7 @@ async function buyEquipment(item:EquipmentItem):Promise<void> {
     mergeFarmAccount(result.account as FarmAccount|undefined);
     farmHud.notice(`${item.name} purchased · −${item.price} credits`,'good');
     sparkle(player.position,['#f7d979','#d8fbff'],12);
-    await showBazaar();
+    if(dialog.open&&$('interaction-title').textContent?.startsWith('BAZAAR'))await showBazaar();
   }catch(error){farmHud.notice(error instanceof Error?error.message:'Purchase failed','warn');}
 }
 async function toggleEquipment(item:EquipmentItem,currentlyEquipped:boolean):Promise<void> {
@@ -2211,8 +2193,9 @@ async function toggleEquipment(item:EquipmentItem,currentlyEquipped:boolean):Pro
     const result=await farmClient.equipment(currentlyEquipped?'unequip':'equip',currentlyEquipped?{slot:item.slot}:{item_id:item.id});
     mergeFarmAccount(result.account as FarmAccount|undefined);
     farmHud.notice(currentlyEquipped?`${item.name} unequipped`:`${item.name} equipped`,'good');
-    await showBazaar();
-  }catch(error){farmHud.notice(error instanceof Error?error.message:'Equipment change failed','warn');}
+    if(character.open)characterNotice(currentlyEquipped?`${item.name} unequipped.`:`${item.name} equipped.`);
+    if(dialog.open&&$('interaction-title').textContent?.startsWith('BAZAAR'))await showBazaar();
+  }catch(error){const message=error instanceof Error?error.message:'Equipment change failed';farmHud.notice(message,'warn');if(character.open)characterNotice(message,true);}
 }
 async function sellProduce(crop:CropKind,quantity:number):Promise<void>{
   try{
@@ -2220,7 +2203,7 @@ async function sellProduce(crop:CropKind,quantity:number):Promise<void>{
     mergeFarmAccount(result.account as FarmAccount|undefined);
     farmHud.notice(`Sold ${quantity} ${cropLabel(crop).toLowerCase()} · +${result.credits} CR`,'good');
     sparkle(player.position,['#f0cf75','#dcc46f']);
-    await showBazaar();
+    if(dialog.open&&$('interaction-title').textContent?.startsWith('BAZAAR'))await showBazaar();
   }catch(error){farmHud.notice(error instanceof Error?error.message:'Sale failed','warn');}
 }
 function balanceSection():void{
@@ -2972,7 +2955,7 @@ function rebuildSwatches(container:HTMLElement|null,values:string[],selected:str
 }
 function setAppearance(next:Appearance):void {
   player.appearance=next;settings.appearance=next;appearanceSprites.preload(next);
-  persist();updateCharacterControls();drawCharacterPreview();
+  persist();updateCharacterControls();void drawCharacterPreview();
   const client=presenceClient;
   if(client)void client.updateAppearance(next).catch(()=>presenceClient===client&&presenceError(client));
 }
@@ -3016,16 +2999,21 @@ function updateCharacterControls():void {
   const accessoryLabel=$('character-accessory-label');
   if(accessoryLabel)accessoryLabel.textContent=appearance.accessory?appearance.accessory.replace(/^accessory_/,'').toUpperCase():'NONE';
 }
-function drawCharacterPreview(attempt=0):void {
-  const appearance=appearanceOf();appearanceSprites.preload(appearance);
-  const sheet=appearanceSprites.sheet(appearance);
-  if(!sheet){if(attempt<180)requestAnimationFrame(()=>drawCharacterPreview(attempt+1));return;}
-  const preview=$<HTMLCanvasElement>('character-preview'),context=preview?.getContext('2d');
-  if(preview&&context){context.imageSmoothingEnabled=false;context.clearRect(0,0,preview.width,preview.height);context.drawImage(sheet,0,0,32,32,0,0,preview.width,preview.height);}
-  const strip=$<HTMLCanvasElement>('character-preview-strip'),stripContext=strip?.getContext('2d');
-  if(strip&&stripContext){
-    stripContext.imageSmoothingEnabled=false;stripContext.clearRect(0,0,strip.width,strip.height);
-    [0,3,6,9].forEach((frame,index)=>{stripContext.drawImage(sheet,(frame%3)*32,Math.floor(frame/3)*32,32,32,index*64,0,64,64);});
+let portraitVersion=0;
+async function drawCharacterPreview():Promise<void> {
+  const version=++portraitVersion;
+  const sprite=SPRITES.find(value=>value.id===player.spriteId&&value.selectable);
+  let sheet:CanvasImageSource|null=null;
+  if(player.appearance)sheet=await appearanceSprites.loadSheet(player.appearance);
+  else if(sprite){
+    const image=new Image();image.src=sprite.sheet;
+    try{await image.decode();sheet=image;}catch{/* keep the preview empty if the art cannot load */}
+  }
+  if(version!==portraitVersion||!sheet)return;
+  for(const [id,frames] of [['character-preview',[0]],['character-preview-strip',[0,3,6,9]]] as const){
+    const surface=$<HTMLCanvasElement>(id),ctx=surface.getContext('2d');if(!ctx)continue;
+    ctx.imageSmoothingEnabled=false;ctx.clearRect(0,0,surface.width,surface.height);
+    frames.forEach((frame,index)=>ctx.drawImage(sheet,(frame%3)*32,Math.floor(frame/3)*32,32,32,index*surface.height,0,surface.height,surface.height));
   }
 }
 function bindCharacterControls():void {
@@ -3046,14 +3034,17 @@ async function setupCharacterCreator():Promise<void> {
   bindCharacterControls();
   try{characterCatalog=await loadAppearanceCatalog();}
   catch{characterCatalog=null;}
-  if(characterCatalog){appearanceSprites.preload(appearanceOf());updateCharacterControls();drawCharacterPreview();}
+  if(characterCatalog){appearanceSprites.preload(appearanceOf());updateCharacterControls();void drawCharacterPreview();}
   else updateCharacterControls();
 }
 function setIntroNote(message:string,tone:'info'|'good'|'warn'='info'):void{
   const note=$('intro-auth-note');if(!note)return;note.textContent=message;note.dataset.tone=tone;
 }
 function updateIntroAccount(snapshot?:FarmSnapshot|null):void{
+  if(entryStart&&!entered)return;
   const account=snapshot?.account,google=$<HTMLButtonElement>('intro-google');
+  $('enter-world').textContent=account?.signed_in?'Enter as '+account.display_name+' ▸':'Continue as guest ▸';
+  if(introSigningIn&&!account?.signed_in)return;
   if(account?.signed_in){
     if(google){google.textContent='Signed in';google.disabled=true;}
     setIntroNote(`Saved instance · ${account.display_name}. Your character and plaza position follow your account.`,'good');
@@ -3068,28 +3059,193 @@ function updateIntroAccount(snapshot?:FarmSnapshot|null):void{
       ?'Sign in with Google to save your character, plaza position and farm progress on every device.'
       :'Google sign-in is not configured on this deployment. Each browser gets a temporary account automatically; credits and crops are saved for your next visit.',authConfigured?'info':'good');
 }
-function openIntro():void{if(!character.open)character.showModal();}
+const characterTabs=[...character.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+let characterTab='overview',characterContentKey='',introSigningIn=false;
+let creatorReady:Promise<void>|undefined;
+function selectCharacterTab(tab:HTMLButtonElement,focus=false):void{
+  characterTab=tab.dataset.characterTab!;
+  for(const button of characterTabs){
+    const selected=button===tab;
+    button.setAttribute('aria-selected',String(selected));button.tabIndex=selected?0:-1;
+    $(button.getAttribute('aria-controls')!).hidden=!selected;
+  }
+  const tabs=tab.parentElement!;
+  const edge=tabs.getBoundingClientRect(),rect=tab.getBoundingClientRect();
+  if(rect.left<edge.left)tabs.scrollLeft+=rect.left-edge.left;
+  else if(rect.right>edge.right)tabs.scrollLeft+=rect.right-edge.right;
+  if(focus)tab.focus({preventScroll:true});
+  renderCharacterMenu();
+}
+for(const [index,tab] of characterTabs.entries()){
+  tab.onclick=()=>selectCharacterTab(tab);
+  tab.onkeydown=event=>{
+    let next:number;
+    switch(event.key){
+      case 'ArrowRight':next=(index+1)%characterTabs.length;break;
+      case 'ArrowLeft':next=(index+characterTabs.length-1)%characterTabs.length;break;
+      case 'Home':next=0;break;
+      case 'End':next=characterTabs.length-1;break;
+      default:return;
+    }
+    event.preventDefault();selectCharacterTab(characterTabs[next]!,true);
+  };
+}
+function characterNotice(message:string,warn=false):void{
+  const host=$('character-notice');host.hidden=!message;host.textContent=message;host.dataset.tone=warn?'warn':'info';
+}
+function characterStats(id:string,rows:ReadonlyArray<readonly [string,string|number]>):void{
+  const host=$(id);host.replaceChildren();
+  for(const [label,value] of rows){const cell=text('div','',host);text('dt',label,cell);text('dd',String(value),cell);}
+}
+function renderCharacterMenu():void{
+  if(!character.open)return;
+  const account=farmSnapshot?.account,progress=progressView,run=cave?.run;
+  const catalog=equipmentCatalog(),equipped=account?.equipment.equipped;
+  const weapon=catalog.find(item=>item.id===equipped?.weapon),armor=catalog.find(item=>item.id===equipped?.armor);
+  const evidence=characterTab==='achievements'?currentTrophyEvidence():null;
+  // Identical poll results must not replace buttons while a player is using them.
+  const key=JSON.stringify([characterTab,entered,account?.display_name,account?.signed_in,account?.level,account?.xp,account?.credits,account?.xp_next,account?.level_progress,account?.seconds_played,account?.plots_used,account?.plots_limit,
+    account?.inventory,account?.equipment,account?.hotbar,account?.stats,account?.cave,account?.discovery,progress,run?.player.hp,run?.player.stamina,run?.player.max_hp,run?.player.max_stamina,
+    evidence?unlockedTrophyCount(trophyState,evidence):null]);
+  if(key===characterContentKey)return;
+  characterContentKey=key;
+  $('character-name').textContent=account?.display_name??'Visitor';
+  $('character-identity').textContent=account?(account.signed_in?'Saved account':'Guest · this browser'):'World identity';
+  $('character-level').textContent=account?`Level ${account.level} · ${account.xp} XP`:'';
+  const loadout=$('character-equipped');loadout.replaceChildren();
+  for(const [label,item,id] of [['Weapon',weapon,equipped?.weapon],['Armor',armor,equipped?.armor]] as const){
+    const row=text('li','',loadout);if(item)row.append(equipmentIconCanvas(item.id,2));
+    const copy=text('div','',row);text('span',label,copy);text('strong',item?.name??id??(account?'None':'—'),copy);
+  }
+  const stats:Array<[string,string|number]>=account?[
+    ['Level',account.level],['Credits',account.credits],['Play time',durationLabel(account.seconds_played)],['Harvested',account.stats.harvested],
+    ['Deepest cave',account.cave?.deepest_depth??'—'],['Extractions',account.cave?.runs_extracted??'—'],
+  ]:[];
+  characterStats('character-stat-grid',stats);
+  const combat:Array<[string,string|number]>=[];
+  if(run){combat.push(['HP',`${Math.round(run.player.hp)} / ${run.player.max_hp}`],['Stamina',`${Math.round(run.player.stamina)} / ${run.player.max_stamina}`]);}
+  if(weapon?.damage!==undefined)combat.push(['Weapon damage',weapon.damage]);
+  if(weapon?.range!==undefined)combat.push(['Weapon reach',weapon.range]);
+  if(armor?.mitigation!==undefined)combat.push(['Damage reduction',`${Math.round(armor.mitigation*100)}%`]);
+  if(armor?.bonus_hp!==undefined)combat.push(['Armor HP bonus',`+${armor.bonus_hp}`]);
+  if(account?.stats.cave_kills!==undefined)combat.push(['Cave kills',account.stats.cave_kills]);
+  if(account?.cave)combat.push(['Cave defeats',account.cave.deaths]);
+  characterStats('character-combat-grid',combat);
+  $('character-combat-note').textContent=combat.length?'Cave stats · Arena uses standard loadouts.':'No cave stats to show yet.';
+  $('character-account').hidden=!entered||!account;
+
+  const host=document.getElementById(`character-content-${characterTab}`);
+  if(!host)return;
+  const focused=document.activeElement;
+  const focusKey=focused instanceof HTMLElement&&host.contains(focused)?focused.dataset.characterAction:null;
+  host.replaceChildren();
+  if(!account){
+    if(characterTab!=='overview')text('p','Account data is not available yet.',host);
+    return;
+  }
+  switch(characterTab){
+    case 'overview':
+      text('p',`${account.discovery.sites.length} recorded discoveries · ${account.plots_used}/${account.plots_limit} farm plots`,host);
+      if(account.cave?.relics.length)text('p',`Relics · ${account.cave.relics.map(id=>CAVE_RELICS.find(relic=>relic.id===id)?.name??id).join(', ')}`,host);
+      break;
+    case 'inventory': {
+      const rows=Object.entries(account.inventory).filter(([,quantity])=>quantity>0);
+      if(!rows.length)text('p','Your pack is empty.',host);
+      const grid=text('ul','',host);grid.className='character-bag';
+      for(const [id,quantity] of rows){
+        const row=text('li','',grid);row.dataset.item=id;
+        if(ITEM_ICON_IDS.includes(id))row.append(itemIconCanvas(id,2));
+        text('span',catalog.find(item=>item.id===id)?.name??RESOURCE_ITEMS.find(item=>item.id===id)?.name??id,row);
+        text('strong',`×${quantity}`,row);
+      }
+      text('p','Sell crops at the Bazaar. Switch to Equipment to manage gear and hotbar slots.',host);
+      break;
+    }
+    case 'equipment': {
+      text('h4','Hotbar',host);
+      const slots=text('ol','',host);slots.className='character-hotbar';
+      for(const [slot,id] of account.hotbar.slice(0,3).entries()){
+        const row=text('li',id?catalog.find(item=>item.id===id)?.name??id:'Empty',slots);
+        if(id&&entered){
+          const clear=characterAction(`clear-${slot}`,'Clear',()=>hotbarCommand('clear',slot));
+          clear.setAttribute('aria-label',`Clear hotbar slot ${slot+1}`);row.append(clear);
+        }
+      }
+      equipmentSection(host,true);
+      if(!entered)text('p','Enter the world to change equipment or hotbar slots.',host);
+      break;
+    }
+    case 'progression': {
+      text('p',`World level ${account.level} · ${account.xp} XP · ${Math.max(0,account.xp_next-account.xp)} XP to next level`,host);
+      const bar=document.createElement('progress');bar.max=1;bar.value=account.level_progress;bar.setAttribute('aria-label','World level progress');host.append(bar);
+      if(!account.signed_in){text('p','Sign in to track season objectives and verified activity across devices.',host);break;}
+      if(!progress){text('p','Season progress is not available yet.',host);break;}
+      text('h4',progress.season.title,host);
+      text('p',`Season level ${progress.season.level} · ${progress.season.points} points · ${progress.season.points_next} to next level`,host);
+      for(const [label,window] of [['Daily',progress.objectives.day],['Weekly',progress.objectives.week]] as const){
+        text('h4',`${label} objectives · resets in ${resetLabel(window.resets_at)}`,host);
+        for(const objective of window.items)objectiveRow(host,objective);
+      }
+      break;
+    }
+    case 'achievements':
+      if(progress){
+        text('h4',`Account badges · ${progress.achievements.unlocked}/${progress.achievements.total}`,host);
+        for(const achievement of progress.achievements.items)achievementRow(host,achievement);
+      }else text('p',account.signed_in?'Account badges are not available yet.':'Sign in for account achievement badges.',host);
+      if(evidence){
+        text('h4',`Trophy case · ${unlockedTrophyCount(trophyState,evidence)}/${TROPHY_CATALOG.length}`,host);
+        text('p','See the Diary for your full trophy case, including browser-local discoveries.',host);
+        for(const trophy of TROPHY_CATALOG){
+          const view=trophyView(trophy,trophyState,evidence);
+          if(view.unlocked)text('p',`✓ ${trophy.name} · ${trophy.authority==='server'?'World account':'This browser'}`,host);
+        }
+      }
+      break;
+  }
+  if(focusKey){
+    const next=host.querySelector<HTMLButtonElement>(`[data-character-action="${CSS.escape(focusKey)}"]`);
+    (next&&!next.disabled?next:host.parentElement)?.focus({preventScroll:true});
+  }
+}
+function openCharacter(mode:'entry'|'character'):void{
+  if(character.open)return;
+  if(chatOpen)closeChat();if(quickChatOpen)closeQuickChat();resetInput();
+  character.dataset.mode=mode;
+  character.setAttribute('closedby',mode==='entry'?'none':'closerequest');
+  $('character-title').textContent=mode==='entry'?'Step into the live world':'Character';
+  $('character-kicker').textContent=mode==='entry'?'AFTERGROWTH / ARRIVAL':'AFTERGROWTH / FIELD DOSSIER';
+  $('character-close').hidden=mode==='entry';
+  characterContentKey='';characterNotice('');character.showModal();
+  selectCharacterTab(characterTabs[0]!);
+  if(mode==='character')$('character-close').focus();
+  if(!creatorReady)creatorReady=setupCharacterCreator();else void drawCharacterPreview();
+}
 void fetch('/api/world/auth',{signal:AbortSignal.timeout(5000)}).then(response=>response.ok?response.json():null).then(config=>{
   authConfigured=Boolean(config?.configured&&config?.publishable_key);updateIntroAccount(farmSnapshot);
 }).catch(()=>{authConfigured=false;updateIntroAccount(farmSnapshot);});
 $('intro-google').onclick=async()=>{
-  if(!authConfigured){setIntroNote('Google sign-in is not configured on this deployment yet.','warn');return;}
-  const button=$<HTMLButtonElement>('intro-google');button.disabled=true;setIntroNote('Opening Google sign-in…');
+  if(!authConfigured||introSigningIn||entryStart&&!entered)return;
+  introSigningIn=true;
+  const button=$<HTMLButtonElement>('intro-google');button.disabled=true;setIntroNote('Opening sign-in…');
   try{
+    // Finish the guest-cookie handshake before the existing Clerk adoption call.
+    await farmRequest;
     const signed=await signInAbove(character);
-    if(signed){savedProfileApplied=false;setIntroNote('Signed in. Loading your saved instance…','good');await loadFarm();}
-    else setIntroNote('Sign-in did not complete. You can keep playing on your temporary account.','warn');
+    if(signed){savedProfileApplied=false;setIntroNote('Signed in. Loading your saved character…','good');await loadFarm();}
+    else setIntroNote('Sign-in did not complete. You can still play as a guest.','warn');
   }catch(error){setIntroNote(error instanceof Error?error.message:'Sign-in failed','warn');}
-  finally{if(!farmSnapshot?.account?.signed_in){button.disabled=false;button.textContent='Continue with Google';}}
+  finally{introSigningIn=false;if(!farmSnapshot?.account?.signed_in)button.disabled=false;button.focus();}
 };
-$('avatar-change').onclick=()=>{resetInput();updateCharacterControls();drawCharacterPreview();character.showModal();};
-$('character-close').onclick=()=>{if(entered)character.close();else $('enter-world').click();};
+$('avatar-change').onclick=()=>{if(entered)openCharacter('character');};
+$('character-close').onclick=()=>{if(entered)character.close();};
+$('character-account').onclick=()=>{if(entered){character.close();void showAccount();}};
 $('plaza-tour-skip').onclick=()=>skipPlazaTour();
 syncPlazaTourCard();
-$('enter-world').onclick=()=>{entered=true;restoreWorldFocus=true;persist();void flushSavedProfile();try{sessionStorage.setItem('agent-world-entered','1');}catch{}character.close();canvas.focus();const joined=startPresence();lastPlayTick=Date.now();lastActiveReportAt=Date.now();void joined.then(()=>loadFarm());};
+$('enter-world').onclick=enterWorld;
 // Act on the click immediately instead of waiting for the next frame's input
 // buffer, which a blur or reset can clear before it is read.
-$('interact').addEventListener('click',()=>{if(!nearby)return;touch.reset();void interact();});
+$('interact').addEventListener('click',()=>{if(!entered||!nearby||character.open||dialog.open)return;touch?.reset();void interact();});
 const legend=document.querySelector<HTMLDetailsElement>('.world-legend');if(legend&&matchMedia('(max-width:680px)').matches)legend.open=false;
 legend?.querySelector('[data-close-legend]')?.addEventListener('click',()=>{legend.open=false;});
 const worldMenu=document.querySelector<HTMLDetailsElement>('.world-menu');
@@ -3112,7 +3268,12 @@ if(worldMenu){
       else if(action==='account')void showAccount();
     });
   }
-  for(const link of worldMenu.querySelectorAll('a'))link.addEventListener('click',closeWorldMenu);
+  for(const link of worldMenu.querySelectorAll<HTMLAnchorElement>('a'))link.addEventListener('click',()=>{
+    const next=parseGraphicsQuality(link.dataset.quality);
+    if(next)saveGraphicsPreference(next);
+    closeWorldMenu();
+  });
+  worldMenu.querySelector(`[data-quality="${quality}"]`)?.setAttribute('aria-current','true');
   document.addEventListener('pointerdown',event=>{if(worldMenu.open&&!worldMenu.contains(event.target as Node))closeWorldMenu();});
   document.addEventListener('keydown',event=>{if(event.key==='Escape')closeWorldMenu();});
 }
@@ -3124,7 +3285,7 @@ byId<HTMLButtonElement>('cave-defend-btn')?.addEventListener('click',()=>{void c
 byId<HTMLButtonElement>('cave-respawn')?.addEventListener('click',()=>{void caveRespawn3D();});
 byId<HTMLButtonElement>('cave-leave')?.addEventListener('click',()=>{void caveLeaveDead3D();});
 window.addEventListener('keydown',event=>{
-  if(!cave||!city)return;
+  if(!entered||!cave||!city||character.open||dialog.open)return;
   const target=event.target;
   if(target instanceof HTMLElement&&(target.matches('input,textarea,select')||target.isContentEditable))return;
   if(event.metaKey||event.ctrlKey||event.altKey)return;
@@ -3137,17 +3298,16 @@ chatToggle.onclick=()=>{if(chatOpen)closeChat();else openChat();};
 for(const tab of chatRoot.querySelectorAll<HTMLElement>('[data-chat-tab]'))tab.onclick=()=>void setChatTab(tab.dataset.chatTab as ChatTab);
 chatForm.addEventListener('submit',event=>{event.preventDefault();void sendChatFromInput();});
 window.addEventListener('keydown',event=>{
+  if(!entered||character.open||dialog.open)return;
   const target=event.target;
   const typing=target instanceof HTMLElement&&(target.matches('input,textarea,select')||target.isContentEditable);
   if(event.key==='Escape'&&chatOpen&&(!typing||target===chatInput)){event.preventDefault();closeChat();return;}
   if(typing||event.metaKey||event.ctrlKey||event.altKey)return;
   if(event.key==='t'||event.key==='T'){event.preventDefault();if(chatOpen)closeChat();else openChat();}
 });
-void refreshChatHistory('global');void refreshChatHistory('nearby');void refreshSocialMe();
 updateDiscoverySummary();
 updateQuestGiverMarker();
 syncRegion(false);
-maybeRevealRegion(currentRegion);
 (window as unknown as {__worldTrophies?:()=>Record<string,unknown>}).__worldTrophies=()=>{
   const evidence=currentTrophyEvidence();
   return {unlocked:Object.keys(trophyState.unlocked),earned:TROPHY_CATALOG.filter(trophy=>trophyView(trophy,trophyState,evidence).unlocked).map(trophy=>trophy.id),
@@ -3169,13 +3329,16 @@ character.addEventListener('close',()=>{
   // while the setup dialog is open, so a late close event must not clear a
   // fresh key press.
   requestAnimationFrame(()=>{
-    if(!character.open&&(restoreWorldFocus||document.activeElement===document.body))canvas.focus();
+    // Some browsers do not let a never-activated page veto native dismissal.
+    if(!entered&&!introSigningIn&&!entryStart&&!stopped&&!character.open){character.showModal();return;}
+    if(entered&&!character.open&&(restoreWorldFocus||document.activeElement===document.body))canvas.focus();
     restoreWorldFocus=false;
   });
 });
-canvas.addEventListener('pointerdown',event=>{
+function onWorldPointer(event:PointerEvent):void {
+  if(!entered||!renderer||dialog.open||character.open||stopped)return;
   noteInputBurst();
-  canvas.focus();if(dialog.open||character.open||stopped||city)return;
+  canvas.focus();if(city)return;
   const rect=canvas.getBoundingClientRect(),view=renderer.viewport();
   const point={x:camera.x+(event.clientX-rect.left)*view.width/rect.width,y:camera.y+(event.clientY-rect.top)*view.height/rect.height};
   const time=performance.now();
@@ -3200,9 +3363,9 @@ canvas.addEventListener('pointerdown',event=>{
   moveTarget=clampToWorld(actor?actor.position:point);
   targetStuckMs=0;targetLastPosition={...player.position};
   clickSparkle(moveTarget,time);
-});
+}
 async function refreshProfiles():Promise<void> {
-  if(stopped)return;
+  if(stopped||!entered)return;
   try{
     profiles=await gateway.getAgentProfiles();
     if(Date.now()>=nextHistoryRefresh){
@@ -3310,7 +3473,9 @@ function ambientMotes(time:number):void {
   });
 }
 function frame(time:number):void {
+  if(stopped||!entered||!renderer||!keyboard||!touch)return;
   const dt=Math.min(.1,(time-previous)/1000);previous=time;
+  if(dialog.open||character.open)resetInput();
   const k=keyboard.read(),t=touch.read();
   if(k.x||k.y||k.interact||t.x||t.y||t.interact)noteInputBurst();
   if(cave&&city){updateCave3DFrame(time,dt,k,t);raf=requestAnimationFrame(frame);return;}
@@ -3435,8 +3600,9 @@ function frame(time:number):void {
   if(canvas.dataset.questMarker!==markerKey)canvas.dataset.questMarker=markerKey;
   renderer.render({actors:[player,questGiver,...[...remotePlayers.values()].map(remote=>remote.actor),...npcs,...externalAgents],camera,nearby,time,resources:worldResources,particles,farmTiles:farmSnapshot?.tiles||[],guide:farmGuideTarget??tourGuideTarget,moveTarget});raf=requestAnimationFrame(frame);
 }
-window.addEventListener('pagehide',()=>{stopped=true;persist();cancelAnimationFrame(raf);keyboard.destroy();touch.destroy();renderer.destroy();
+window.addEventListener('pagehide',()=>{stopped=true;if(entered)persist();cancelAnimationFrame(raf);keyboard?.destroy();touch?.destroy();renderer?.destroy();
   if(presenceHeartbeat)window.clearInterval(presenceHeartbeat);if(presenceReconnect)window.clearTimeout(presenceReconnect);if(worldLiveTimer)window.clearInterval(worldLiveTimer);presenceClient?.close();presenceClient=undefined;});
+window.addEventListener('pageshow',event=>{if(event.persisted)location.reload();});
 // The lab uses the production state and controller; no second renderer or game engine.
 if(location.pathname==='/labs/world'){
   const lab=$('world-lab');lab.hidden=false;
@@ -3459,29 +3625,101 @@ if(location.pathname==='/labs/world'){
   };
   const log=document.createElement('pre');lab.append(log);setInterval(()=>log.textContent=JSON.stringify({player:{...player.position,movementState:player.movementState,facing:player.facing},entered,interactionOpen:dialog.open,characterOpen:character.open,hidden:document.hidden,region:REGIONS[currentRegion],discovered:[...discoveries],minimap:{open:!minimap.isCollapsed(),markers:discoveryMarkers.length,outer:discoveryMarkers.filter(marker=>marker.kind!=='city').length},npcs:npcs.map(actor=>({id:actor.id,name:actor.name,position:{...actor.position},movementState:actor.movementState,activityState:actor.activityState,attention:!!actor.speech})),events},null,2),250);
 }
-try{entered=sessionStorage.getItem('agent-world-entered')==='1';}catch{}
-// The plaza is the landing page: agents, matches and presence start immediately.
-// In first person the café sequence replaces the blocking character card.
-// The same profile and sign-in controls stay available from Character.
-if(!entered){entered=true;try{sessionStorage.setItem('agent-world-entered','1');}catch{}}
-// entry.js exposes a gate that resolves when the shared page-entry animation
-// has finished. Wait for it so the character card does not cover the animation;
-// if the loader is missing or reduced motion is enabled, open immediately.
-void setupCharacterCreator();canvas.focus();
-// A venue exit (for example leaving a cave with E) sets a one-shot flag so the
-// world resumes straight into play. The Character/Profile button remains the
-// way to change appearance later.
-let skipIntroOnce=false;
-try{skipIntroOnce=sessionStorage.getItem('agent-world-skip-intro')==='1';sessionStorage.removeItem('agent-world-skip-intro');}catch{}
-const afterEntry=()=>{if(!city&&!skipIntroOnce&&!landingEntry)openIntro();};
-void (((window as Window & {entryGate?:Promise<unknown>}).entryGate)??Promise.resolve()).then(afterEntry,afterEntry);
-const joined=startPresence();lastPlayTick=Date.now();lastActiveReportAt=Date.now();
-// The presence join owns the anonymous visitor cookie. Wait for it before
-// loading other visitor-scoped state so a concurrent request cannot mint a
-// second identity and ghost this visitor on refresh.
-if(preview)updateConnectionLabel();
-else{
-  void refreshProfiles();void refreshWorldLive();void joined.then(()=>loadFarm());
-  worldLiveTimer=window.setInterval(()=>void refreshWorldLive(),4000);
+async function initializeRenderer():Promise<void>{
+  const opts:WebGLContextAttributes={antialias:quality!=='low',powerPreference:quality==='low'?'low-power':'high-performance'};
+  // The strict probe is the actual context. Never start a second WebGL renderer.
+  const strictContext=mayShowCity?canvas.getContext('webgl2',{...opts,failIfMajorPerformanceCaveat:true}):null;
+  const cityContext=strictContext??(mayShowCity&&viewParam==='city'?canvas.getContext('webgl2',opts):null);
+  const savedPosition=farmSnapshot?.account?.signed_in?farmSnapshot.account.profile?.position:null;
+  if(preferredWorldView({requested:viewParam,stored:storedView,strictWebgl:!!strictContext,relaxedWebgl:!!cityContext})==='city'&&cityContext){
+    try{
+      $('city-boot').hidden=false;
+      const {CityView,CAFE}=await import('./aftergrowth/index.js');
+      if(stopped)return;
+      const fresh=restartCafe||(!savedPosition&&!hasPlayedBefore&&!confirmedInTab&&!returningFromVenue&&navigation?.type!=='reload'&&!['/world','/world/','/labs/world'].includes(referrerPath));
+      city=new CityView(canvas,fresh,restartCafe&&url.searchParams.get('wait')==='1',quality,cityContext);
+      if(fresh){player.position={...CAFE};player.facing='up';}
+      else if(!returningFromVenue)player.position=city.safe(savedPosition??loadSettings(city.safe).position);
+      else player.position=city.safe(player.position);
+      if(restartCafe){
+        for(const key of ['spawn','wait','return'])url.searchParams.delete(key);
+        history.replaceState(history.state,'',url);
+      }
+      if(localCity)$('cafe-replay').hidden=false;
+      const toggle=$<HTMLAnchorElement>('switch-view');
+      toggle.href='/world?view=map';toggle.textContent='Overhead map (legacy)';
+      document.body.classList.add('first-person');
+      if(matchMedia('(max-width: 800px)').matches)minimap.setCollapsed(true,true);
+    }catch(error){
+      $('city-boot').hidden=true;
+      console.warn('First person unavailable. Using the overhead map.',error);
+      city=undefined;
+    }
+  }
+  if(!city&&cityContext){
+    cityContext.getExtension('WEBGL_lose_context')?.loseContext();
+    const replacement=canvas.cloneNode(false) as HTMLCanvasElement;
+    canvas.replaceWith(replacement);canvas=replacement;
+  }
+  if(!city&&location.pathname!=='/labs/world'){
+    try{sessionStorage.setItem('world-view','map');}catch{}
+    const back=document.createElement('a');back.href='/world?view=city';back.textContent='First person (3D)';
+    document.querySelector('.world-header nav')?.prepend(back);
+  }
+  if(!city&&savedPosition&&!returningFromVenue)player.position=safePosition(savedPosition);
+  renderer=city??new CanvasWorldRenderer(canvas);
+  keyboard=new KeyboardInput(canvas,{holdDelayMs:QUICK_CHAT_HOLD_MS,onHold:openQuickChat,onHoldEnd:closeQuickChatFromHold});
+  touch=new TouchJoystickInput($('joystick'),$('joystick-knob'),$<HTMLButtonElement>('interact'));
+  canvas.addEventListener('pointerdown',onWorldPointer);
+  const view=renderer.viewport();camera=followCamera({...MAP.spawn},player.position,view.width,view.height,100);
 }
-raf=requestAnimationFrame(frame);
+
+let entryStart:Promise<void>|null=null;
+function enterWorld():void{
+  if(entryStart||entered||stopped||introSigningIn)return;
+  performance.mark('world-entry-confirmed');
+  const button=$<HTMLButtonElement>('enter-world');button.disabled=true;button.textContent='Entering Aftergrowth…';
+  entryStart=(async()=>{
+    // A completed farm read establishes the visitor cookie before anything else
+    // visitor-scoped can run. It also gives us the saved spawn before we join.
+    if(!preview&&!farmSnapshot)await loadFarm();
+    if(stopped)return;
+    await initializeRenderer();
+    if(stopped)return;
+    try{
+      sessionStorage.setItem('agent-world-entered','1');
+      localStorage.setItem('lastseat-entry-v1',farmSnapshot?.account?.signed_in?'account':'guest');
+    }catch{/* storage is optional */}
+    entered=true;restoreWorldFocus=true;
+    document.body.classList.remove('awaiting-entry');
+    for(const element of document.querySelectorAll<HTMLElement>('[data-world-play]'))element.inert=false;
+    if(character.open)character.close();
+    const joined=startPresence();
+    updateConnectionLabel();renderItemHud();
+    if(!city?.loading)canvas.focus();
+    lastPlayTick=lastActiveReportAt=Date.now();
+    previous=performance.now();raf=requestAnimationFrame(frame);
+    if(preview)return;
+    void refreshProfiles();void refreshWorldLive();
+    worldLiveTimer=window.setInterval(()=>void refreshWorldLive(),4000);
+    void joined.then(()=>{
+      if(stopped||!presenceClient?.player_id)return;
+      void refreshSocialMe();
+      void syncGameplayProfile().then(profile=>{if(profile)rivalryState=loadRivalryState();});
+      if(!farmSnapshot||replayPosition)void loadFarm();
+    });
+  })().catch(error=>{
+    console.warn('Unable to start the world',error);
+    entryStart=null;
+    button.disabled=false;button.textContent='Retry entry';openCharacter('entry');
+    setIntroNote('Aftergrowth could not start. Try again or reload with the overhead map.','warn');
+  });
+}
+
+const afterEntry=()=>{
+  if(stopped)return;
+  if(landingEntry||confirmedInTab)enterWorld();
+  else{openCharacter('entry');void loadFarm();}
+};
+const entryGate=(window as Window & {entryGate?:Promise<unknown>}).entryGate??Promise.resolve();
+void entryGate.then(afterEntry,afterEntry);
