@@ -69,6 +69,7 @@ If `CLERK_PUBLISHABLE_KEY` is missing or invalid, the landing shows Google disab
    curl -fsS https://lastseat.ing/api/health
    curl -fsS https://lastseat.ing/api/status
    npm run accept:live         # read-only live acceptance checks
+   npm run accept:live -- --expect-commit "$(git rev-parse HEAD)"  # also fail on a stale build
    ```
 
    `/api/ready` must be 200, `/api/health` must be 200 with `production_storage.mode: postgres`, and `/api/status` must report the deployed commit and `startup_phase: ready`. `test:postgres` (`42/42`) and `smoke:production-equivalent` cover durable persistence, restart recovery and the signed-in beta journey locally.

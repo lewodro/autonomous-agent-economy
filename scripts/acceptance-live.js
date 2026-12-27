@@ -9,6 +9,7 @@
  *
  * Usage:
  *   npm run accept:live
+ *   npm run accept:live -- --expect-commit "$(git rev-parse HEAD)"
  *   node scripts/acceptance-live.js --origin https://lastseat.ing
  *   node scripts/acceptance-live.js --json
  */
@@ -59,9 +60,11 @@ function detail(entry) {
  * Runs the acceptance matrix and returns a machine-readable result.
  * `checks` is ordered; the first failure does not stop the rest.
  */
-export async function runAcceptance({ origin = DEFAULT_ORIGIN, fetchImpl = fetch, timeoutMs = 15_000 } = {}) {
+export async function runAcceptance({ origin = DEFAULT_ORIGIN, fetchImpl = fetch, timeoutMs = 15_000, expectCommit = null } = {}) {
   const base = parseOrigin(origin);
   const timeout = Math.max(1_000, Math.min(120_000, Number(timeoutMs) || 15_000));
+  const expectedCommit = expectCommit ? String(expectCommit).trim().toLowerCase() : null;
+  if (expectedCommit !== null && !/^[0-9a-f]{7,40}$/.test(expectedCommit)) throw new Error('Expected commit must be a 7-40 character hexadecimal SHA');
   const checks = [];
   const record = (name, path, ok, entry, note = null) => {
     checks.push({ name, path, ok, status: entry?.status ?? null, detail: note || (entry ? detail(entry) : 'no response') });
@@ -72,10 +75,21 @@ export async function runAcceptance({ origin = DEFAULT_ORIGIN, fetchImpl = fetch
     catch (error) { return { name, path, error }; }
   };
 
-  // Pages and discovery are required before any deeper check is meaningful.
-  for (const [name, path] of [['home', '/'], ['world', '/world'], ['arena', '/arena'], ['robots', '/robots.txt']]) {
+  // Pages, liveness and discovery are required before any deeper check is
+  // meaningful. /api/live and /devlog/ also catch a stale deployed build:
+  // the old pixel-arena release answers 200 on /, /world and /api/health
+  // while both of these paths are still 404.
+  for (const [name, path] of [['home', '/'], ['world', '/world'], ['arena', '/arena'], ['devlog', '/devlog/'], ['robots', '/robots.txt']]) {
     const { entry, error } = await request(name, path);
     record(name, path, !error && entry.status === 200, entry, error ? `request failed: ${error.name || 'Error'}` : null);
+  }
+
+  const live = await request('liveness', '/api/live');
+  if (live.error) record('liveness', '/api/live', false, null, `request failed: ${live.error.name || 'Error'}`);
+  else {
+    const body = live.entry.json || {};
+    const ok = live.entry.status === 200 && body.ok === true && body.live === true;
+    record('liveness', '/api/live', ok, live.entry, ok ? detail(live.entry) : `stale or unhealthy build · ${detail(live.entry)}`);
   }
 
   const status = await request('status', '/api/status');
@@ -84,10 +98,13 @@ export async function runAcceptance({ origin = DEFAULT_ORIGIN, fetchImpl = fetch
     const body = status.entry.json || {};
     const database = body.database || {};
     const component = Array.isArray(body.components) ? body.components.find(item => item?.id === 'database') : null;
+    const commit = String(body.commit || '').toLowerCase();
+    const commitOk = !expectedCommit || (commit.length >= 7 && commit.startsWith(expectedCommit));
     const ok = status.entry.status === 200 && body.ok === true && body.status === 'operational'
-      && database.status === 'ok' && database.reachable === true && component?.state === 'operational';
+      && database.status === 'ok' && database.reachable === true && component?.state === 'operational' && commitOk;
+    const commitNote = `commit:${body.commit || 'unknown'}${expectedCommit && !commitOk ? ` (expected ${expectedCommit})` : ''}`;
     record('status', '/api/status', ok, status.entry,
-      ok ? `${detail(status.entry)} · commit:${body.commit || 'unknown'}` : `degraded · ${detail(status.entry)} · commit:${body.commit || 'unknown'}`);
+      ok ? `${detail(status.entry)} · ${commitNote}` : `${commitOk ? 'degraded' : 'wrong build'} · ${detail(status.entry)} · ${commitNote}`);
   }
 
   const health = await request('health', '/api/health');
@@ -122,14 +139,15 @@ export async function runAcceptance({ origin = DEFAULT_ORIGIN, fetchImpl = fetch
 }
 
 function usage() {
-  return `Last Seat live acceptance (read-only)\n\n  node scripts/acceptance-live.js [--origin URL] [--json] [--timeout MS]\n\nDefaults to ${DEFAULT_ORIGIN}. Exits 0 only when every check passes.`;
+  return `Last Seat live acceptance (read-only)\n\n  node scripts/acceptance-live.js [--origin URL] [--expect-commit SHA] [--json] [--timeout MS]\n\nDefaults to ${DEFAULT_ORIGIN}. Exits 0 only when every check passes.`;
 }
 
 async function main(argv) {
-  const options = { origin: DEFAULT_ORIGIN, json: false, timeoutMs: 15_000 };
+  const options = { origin: DEFAULT_ORIGIN, json: false, timeoutMs: 15_000, expectCommit: null };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === '--origin') options.origin = argv[++index];
+    else if (arg === '--expect-commit') options.expectCommit = argv[++index];
     else if (arg === '--json') options.json = true;
     else if (arg === '--timeout') options.timeoutMs = Number(argv[++index]);
     else if (arg === '--help' || arg === '-h') { console.log(usage()); return 0; }

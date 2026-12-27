@@ -208,9 +208,12 @@ npm run accept:live
 DATABASE_URL="$DATABASE_URL_EXTERNAL" npm run db:diagnose
 ```
 
-`accept:live` is read-only and checks the public origin, status, health,
-readiness, canonical agents, Survival, external agents, market research and
-economy endpoints. `db:diagnose` must exit `0`.
+`accept:live` is read-only and checks the public origin, `/devlog/`, `/api/live`
+liveness, status, health, readiness, canonical agents, Survival, external
+agents, market research and economy endpoints. Pass `--expect-commit <sha>`
+(for example `npm run accept:live -- --expect-commit "$(git rev-parse HEAD)"`)
+to make it fail when Render is still serving an older build. `db:diagnose` must
+exit `0`.
 
 After those pass, and only with owner approval, run the deeper write check
 (it creates one small private test experiment):

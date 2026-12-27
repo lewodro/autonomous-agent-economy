@@ -19,6 +19,7 @@ function healthy(path) {
       arena: { status: 'ok' }, survival: { status: 'ok' },
     };
   }
+  if (path === '/api/live') return { ok: true, live: true, status: 'live', application: 'Last Seat', commit: 'abc1234' };
   if (path === '/api/ready') return { ok: true, ready: true };
   if (path === '/api/arena/agents') return { agents: Array.from({ length: 20 }, (_, index) => ({ id: `agent-${index + 1}` })) };
   if (path === '/api/market-research/snapshot') return { markets: [], scheduler: {} };
@@ -51,11 +52,13 @@ test('a healthy live origin passes every read-only acceptance check', async () =
   const { impl, calls } = fakeFetch();
   const result = await runAcceptance({ origin: ORIGIN, fetchImpl: impl });
   assert.equal(result.ok, true, JSON.stringify(result.checks.filter(check => !check.ok)));
-  assert.equal(result.checks.length, 12);
+  assert.equal(result.checks.length, 14);
   assert.ok(result.checks.every(check => check.status === 200));
   const status = result.checks.find(check => check.name === 'status');
   assert.match(status.detail, /commit:abc1234/);
-  assert.ok(calls.length >= 12);
+  assert.ok(result.checks.some(check => check.name === 'liveness' && check.path === '/api/live'));
+  assert.ok(result.checks.some(check => check.name === 'devlog' && check.path === '/devlog/'));
+  assert.ok(calls.length >= 14);
   for (const call of calls) {
     assert.equal(call.options.method, 'GET', 'acceptance never mutates the live origin');
     assert.ok(call.path.startsWith('/'));
@@ -97,6 +100,27 @@ test('HTTP pages and network errors are reported without throwing', async () => 
   const agents = result.checks.find(check => check.name === 'canonical agents');
   assert.equal(agents.ok, false);
   assert.match(agents.detail, /request failed: Error/);
+});
+
+test('a stale build missing liveness and devlog fails even when the older endpoints answer 200', async () => {
+  const notFound = { status: 404, headers: new Map(), async text() { return 'Not found'; } };
+  const { impl } = fakeFetch({ '/api/live': notFound, '/devlog/': notFound });
+  const result = await runAcceptance({ origin: ORIGIN, fetchImpl: impl });
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.checks.filter(check => !check.ok).map(check => check.name), ['devlog', 'liveness']);
+  assert.match(result.checks.find(check => check.name === 'liveness').detail, /stale or unhealthy build/);
+});
+
+test('expectCommit requires the deployed status commit to match', async () => {
+  const matching = await runAcceptance({ origin: ORIGIN, fetchImpl: fakeFetch().impl, expectCommit: 'abc1234' });
+  assert.equal(matching.ok, true);
+  const stale = await runAcceptance({ origin: ORIGIN, fetchImpl: fakeFetch().impl, expectCommit: 'def5678' });
+  assert.equal(stale.ok, false);
+  assert.deepEqual(stale.checks.filter(check => !check.ok).map(check => check.name), ['status']);
+  const status = stale.checks.find(check => check.name === 'status');
+  assert.match(status.detail, /wrong build/);
+  assert.match(status.detail, /expected def5678/);
+  await assert.rejects(() => runAcceptance({ origin: ORIGIN, fetchImpl: fakeFetch().impl, expectCommit: 'not-a-sha' }), /Expected commit/);
 });
 
 test('the origin must be an HTTPS origin without a path', async () => {
