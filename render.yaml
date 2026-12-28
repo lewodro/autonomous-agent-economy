@@ -21,6 +21,12 @@ services:
       # with the same sustained throughput (docs/operations/postgres-memory-budget.md).
       - key: DATABASE_POOL_MAX
         value: "2"
+      # Bounded startup recovery: wait out a transient PostgreSQL restart
+      # instead of exiting on the first failed restore phase.
+      - key: STARTUP_DB_RETRY_ATTEMPTS
+        value: "12"
+      - key: STARTUP_DB_RETRY_BUDGET_MS
+        value: "120000"
       # External-agent emergency switches and bounded quotas. Each capability
       # is independent; world presence and messaging default off. Raising the
       # owner limit above 1 is an explicit operator decision.

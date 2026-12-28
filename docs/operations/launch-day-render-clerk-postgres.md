@@ -144,7 +144,7 @@ healthCheckPath: /api/live
    STARTUP_DB_RETRY_BUDGET_MS=120000
    ```
 
-   Startup retries only transient connection errors, logs `startup_database_retry` / `startup_database_recovered`, and still fails closed if the database never becomes reachable.
+   Startup retries only transient connection errors, logs `startup_database_retry` / `startup_database_recovered`, and still fails closed if the database never becomes reachable. The retry now wraps every PostgreSQL-backed startup restore phase (not only the initial connection gate), so a mid-startup connection drop during `world_farm` or another restore retries instead of exiting on attempt 1.
 5. `market_evidence_binance_failed` / `market_research_background_failed` during the same period are downstream symptoms: external quote/evidence calls and armed background writers fail while the DB is down. Binance failing with `code: Error` while Coinbase/Jupiter fallback succeeds is harmless warning noise and is not the cause of the deploy failure.
 6. Verify with:
 

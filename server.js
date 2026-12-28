@@ -2447,10 +2447,16 @@ try{
   // A refused connection is not a migration failure. Wait briefly for the
   // shared pool to reach PostgreSQL, then open the durable tables; both are
   // bounded and fail closed if the database never becomes reachable.
+  const retry=startupRetryConfig();
+  const dbPhase=async(phase,fn)=>{
+    startupPhase=phase;
+    if(!sharedDatabasePool) return fn();
+    const out=await withStartupRetry(phase,fn,{config:retry});
+    return out.result;
+  };
   if(sharedDatabasePool){
-    const retry=startupRetryConfig();
     await waitForDatabase(sharedDatabasePool,{phase:startupPhase,config:retry});
-    await withStartupRetry(startupPhase,()=>durableDatabase.open(),{config:retry});
+    await dbPhase(startupPhase,()=>durableDatabase.open());
   }else{
     await durableDatabase.open();
   }
@@ -2460,80 +2466,68 @@ try{
   await funded.restore();
   // Durable stores open first so arena restores can roll completed matches into
   // the cumulative document before the live schedulers start.
-  startupPhase='world_store';
-  await worldStore.open();
-  startupPhase='economy_settings';
-  await economySettings.open();
+  await dbPhase('world_store',()=>worldStore.open());
+  await dbPhase('economy_settings',()=>economySettings.open());
   applyRuntimeInferenceConfig();
-  try{await marketResearch.open();marketResearch.start();}
+  try{await dbPhase('market_research',()=>marketResearch.open());marketResearch.start();}
   catch(error){console.error(JSON.stringify({event:'market_research_start_failed',code:error?.code||error?.name||'UNKNOWN'}));}
-  try{await perpPaper.open();perpPaper.start();}
+  try{await dbPhase('perp_paper',()=>perpPaper.open());perpPaper.start();}
   catch(error){console.error(JSON.stringify({event:'perp_paper_start_failed',code:error?.code||error?.name||'UNKNOWN'}));}
-  startupPhase='inference_gateway';
-  await inferenceCreditGateway.open();
-  await inferenceConversations.open();
-  await rewardBatches.open();
-  await revenueLedger.open();
-  startupPhase='world_farm';
-  await worldFarm.restore();
-  await payoutPreflight.open();
-  if(payoutConfig.enabled){
-    const signer=payoutConfig.mode==='manual'?null:payoutConfig.signer.mode==='devnet-file'
-      ?await new DevnetFileSigner({cluster:payoutConfig.cluster,keyFile:payoutConfig.signer.keyFile}).open()
-      :new RemotePayoutSigner(payoutConfig.signer);
-    const rpc=new SolanaRpc({url:payoutConfig.rpcUrl,genesisHash:payoutConfig.genesisHash});
-    payoutService=new SolanaPayoutService({store:worldStore,config:payoutConfig,signer,rpc,onState:state=>{worldFarm.state=state;}});
-    worldFarm.payoutService=payoutService;
-    await payoutService.open();
-    payoutService.start();
-  }
-  await worldEconomyStore.open();
-  startupPhase='treasury';
-  await treasuryStore.open();
-  await treasury.restore();
-  startupPhase='arena_cumulative';
-  await arenaCumulativeStore.open();
-  await arenaCumulative.restore();
-  await gameplayStore.open();
-  await gameplayProfile.restore();
-  startupPhase='gameplay_progress';
-  await progressStore.open();
-  await gameplayProgress.restore();
-  startupPhase='social';
-  await socialStore.open();
-  await socialWorld.restore();
-  startupPhase='world_events';
-  await eventsStore.open();
-  await worldEvents.restore();
-  startupPhase='arena_rooms';
-  await arenaRooms.restore();
-  await arenaSurvival.restore();
+  await dbPhase('inference_gateway',async()=>{
+    await inferenceCreditGateway.open();
+    await inferenceConversations.open();
+    await rewardBatches.open();
+    await revenueLedger.open();
+  });
+  await dbPhase('world_farm',async()=>{
+    await worldFarm.restore();
+    await payoutPreflight.open();
+    if(payoutConfig.enabled){
+      const signer=payoutConfig.mode==='manual'?null:payoutConfig.signer.mode==='devnet-file'
+        ?await new DevnetFileSigner({cluster:payoutConfig.cluster,keyFile:payoutConfig.signer.keyFile}).open()
+        :new RemotePayoutSigner(payoutConfig.signer);
+      const rpc=new SolanaRpc({url:payoutConfig.rpcUrl,genesisHash:payoutConfig.genesisHash});
+      payoutService=new SolanaPayoutService({store:worldStore,config:payoutConfig,signer,rpc,onState:state=>{worldFarm.state=state;}});
+      worldFarm.payoutService=payoutService;
+      await payoutService.open();
+      payoutService.start();
+    }
+  });
+  await dbPhase('world_economy',()=>worldEconomyStore.open());
+  await dbPhase('treasury',async()=>{await treasuryStore.open();await treasury.restore();});
+  await dbPhase('arena_cumulative',async()=>{
+    await arenaCumulativeStore.open();
+    await arenaCumulative.restore();
+    await gameplayStore.open();
+    await gameplayProfile.restore();
+  });
+  await dbPhase('gameplay_progress',async()=>{await progressStore.open();await gameplayProgress.restore();});
+  await dbPhase('social',async()=>{await socialStore.open();await socialWorld.restore();});
+  await dbPhase('world_events',async()=>{await eventsStore.open();await worldEvents.restore();});
+  await dbPhase('arena_rooms',async()=>{await arenaRooms.restore();await arenaSurvival.restore();});
   // Seed from retained checkpoints once, idempotently, so an existing deployment
   // does not lose its history when this feature ships.
   if(arenaCumulative.recordRooms(arenaRooms.runs()))await arenaCumulative.persist({reconcile:arenaSources});
   if(arenaCumulative.recordSurvival(arenaSurvival.researchHistory()))await arenaCumulative.persist({reconcile:arenaSources});
-  startupPhase='world_table';
-  await worldTable.restore();
-  startupPhase='external_agents';
-  await externalAgentStore.open();
-  await externalCompetitionStore.open();
-  await externalLeagueStore.open();
-  await externalAgents.restore();
-  await relationshipsStore.open();
-  await agentRelationships.restore();
-  await agentFeedbackStore.open();
-  await agentFeedback.restore();
-  await externalTableStore.open();
-  await externalTable.restore();
-  await externalGameplayStore.open();
-  await externalGameplay.restore();
-  await externalCompetitions.restore();
-  await externalLeague.restore();
+  await dbPhase('world_table',()=>worldTable.restore());
+  await dbPhase('external_agents',async()=>{
+    await externalAgentStore.open();
+    await externalCompetitionStore.open();
+    await externalLeagueStore.open();
+    await externalAgents.restore();
+    await relationshipsStore.open();
+    await agentRelationships.restore();
+    await agentFeedbackStore.open();
+    await agentFeedback.restore();
+    await externalTableStore.open();
+    await externalTable.restore();
+    await externalGameplayStore.open();
+    await externalGameplay.restore();
+    await externalCompetitions.restore();
+    await externalLeague.restore();
+  });
   externalLeague.start();
-  startupPhase='compound';
-  await compoundGame.restore();
-  await compoundGame.restoreHistory();
-  await worldEconomy.restore();
+  await dbPhase('compound',async()=>{await compoundGame.restore();await compoundGame.restoreHistory();await worldEconomy.restore();});
   worldFarm.start();funded.start();arenaRooms.start();arenaSurvival.start();compoundGame.start();
   setInterval(()=>void announceEventPhases(),60_000).unref();
   void announceEventPhases();
