@@ -17,8 +17,9 @@ Source repository: <https://github.com/lewodro/autonomous-agent-economy>
 6. [Living world and the pre-overhaul graphics baseline](#living-world) · 17 milestones
 7. [Aftergrowth release, production resilience and agent runtime](#aftergrowth-release) · 4 milestones
 8. [Gameplay v2: procedural caves, a shared cave loop and a game-first HUD](#gameplay-v2) · 3 milestones
-9. [Launch surface: first-open landing, guest entry and a visible devlog](#launch-surface) · 2 milestones
-10. [Upcoming: the full 3D graphics overhaul](#graphics-overhaul) · 0 milestones
+9. [Launch surface: first-open landing, guest entry and a visible devlog](#launch-surface) · 3 milestones
+10. [Launch hardening: entry fixes, stale-build acceptance and Render recovery](#launch-hardening) · 1 milestone
+11. [Upcoming: the full 3D graphics overhaul](#graphics-overhaul) · 0 milestones
 
 ---
 
@@ -847,6 +848,12 @@ Gameplay v2, the streamed 3D cave presentation and external-agent gameplay are c
 
 The root page becomes a 3D Aftergrowth landing with an explicit Continue with Google or Continue as guest choice, fresh 3D-era social assets and a visible build log with a /devlog alias. Direct world links, classic experiment links and the existing game remain intact.
 
+### 2026-12-25 · Aftergrowth entry screen and character dossier
+
+`world` · `open-pr` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/e7e98dc6b3a1e9a42079273de64514452f6030cc) · [source](../devlog/2026-12-25-aftergrowth-entry-and-character-dossier.md)
+
+A cinematic launch screen and a tabbed character dossier now gate world startup. The city renderer, Canvas fallback and multiplayer presence wait for an explicit entry choice.
+
 ### 2026-12-25 · Cyberpunk survival HUD for the first-person world
 
 `world` · `open-pr` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/f6f65a67) · [source](../devlog/2026-12-25-cyberpunk-hud.md)
@@ -861,8 +868,23 @@ The root page becomes a 3D-era landing with an explicit Continue with Google or 
 
 ---
 
+<a id="launch-hardening"></a>
+## 10. Launch hardening: entry fixes, stale-build acceptance and Render recovery
+
+**2026-12-26 → 2026-12-31**
+
+Post-merge stabilisation after the entry/dossier and HUD releases: browser regression repairs, live acceptance that rejects stale builds and wrong commits, and bounded transient-database retries across every PostgreSQL-backed startup restore phase so a flapping Render database no longer exits a deploy on attempt 1.
+
+### 2026-12-31 · Render deploy recovery, startup retries and stale-build acceptance
+
+`infrastructure` · `merged` · [commit](https://github.com/lewodro/autonomous-agent-economy/commit/6e47f1f52d9321530acf87bc2e24c5ea9389cfa6) · [source](../devlog/2026-12-31-render-deploy-recovery.md)
+
+Render builds succeeded while deploys failed on a PostgreSQL connection drop during startup restores. Every database-backed startup phase now retries transient failures within a bounded budget, and live acceptance rejects stale builds and wrong commits.
+
+---
+
 <a id="graphics-overhaul"></a>
-## 10. Upcoming: the full 3D graphics overhaul
+## 11. Upcoming: the full 3D graphics overhaul
 
 **2026-12-14 · proposed, not scheduled** · **PLANNED, NOT SHIPPED**
 
@@ -874,4 +896,4 @@ A proposed presentation overhaul. The simulation, network architecture, game mec
 
 ---
 
-122 recorded milestones across 9 historical eras. The upcoming graphics era is marked planned and contains no shipped milestone. Dates come from the dated entries; commits and pull requests are the evidence links.
+124 recorded milestones across 10 historical eras. The upcoming graphics era is marked planned and contains no shipped milestone. Dates come from the dated entries; commits and pull requests are the evidence links.

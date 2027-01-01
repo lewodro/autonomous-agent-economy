@@ -68,6 +68,13 @@
       "summary": "The root page becomes a 3D Aftergrowth landing with an explicit Continue with Google or Continue as guest choice, fresh 3D-era social assets and a visible build log with a /devlog alias. Direct world links, classic experiment links and the existing game remain intact."
     },
     {
+      "id": "launch-hardening",
+      "title": "Launch hardening: entry fixes, stale-build acceptance and Render recovery",
+      "start": "2026-12-26",
+      "end": "2026-12-31",
+      "summary": "Post-merge stabilisation after the entry/dossier and HUD releases: browser regression repairs, live acceptance that rejects stale builds and wrong commits, and bounded transient-database retries across every PostgreSQL-backed startup restore phase so a flapping Render database no longer exits a deploy on attempt 1."
+    },
+    {
       "id": "graphics-overhaul",
       "title": "Upcoming: the full 3D graphics overhaul",
       "start": "2026-12-14",
